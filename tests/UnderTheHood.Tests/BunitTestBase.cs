@@ -1,0 +1,24 @@
+using Microsoft.Extensions.DependencyInjection;
+using UnderTheHood.Services;
+
+namespace UnderTheHood.Tests;
+
+/// <summary>A bUnit context wired with the real content and in-memory storage.</summary>
+public abstract class BunitTestBase : TestContext
+{
+    protected MemoryKeyValueStore Store { get; } = new();
+
+    protected BunitTestBase()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddSingleton<IContentSource>(new FileContentSource(TestContent.WwwRoot));
+        Services.AddSingleton<ContentService>();
+        Services.AddSingleton<SearchService>();
+        Services.AddSingleton<IKeyValueStore>(Store);
+        Services.AddSingleton<ProgressService>();
+        Services.AddSingleton<ThemeService>();
+        Services.AddSingleton<INavigator, NavigationManagerNavigator>();
+    }
+
+    protected ProgressService Progress => Services.GetRequiredService<ProgressService>();
+}

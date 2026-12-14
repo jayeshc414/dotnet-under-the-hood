@@ -1,0 +1,122 @@
+@inject ContentService Content
+@inject ProgressService Progress
+
+<PageTitle>Under the Hood .NET · interactive .NET interview prep</PageTitle>
+
+<section class="hero">
+    <div>
+        <div class="eyebrow">Interactive .NET interview prep</div>
+        <h1>See what .NET really does, one step at a time.</h1>
+        <p class="lead">
+            Under the Hood .NET walks you from the CLR to system design with animated diagrams that build up as you go:
+            objects moving through GC generations, requests flowing through middleware, IL turning into machine code.
+            Every lesson ends with how to say it in an interview.
+        </p>
+        <div class="actions">
+            @if (_resume is not null)
+            {
+                <a class="btn primary" href="@_resumeHref">Continue: @_resume.Title <Icon Name="next" /></a>
+                <a class="btn" href="#/progress">Your progress</a>
+            }
+            else if (_first is not null)
+            {
+                <a class="btn primary" href="@HashRoute.ForLesson(_first.Id)">Start with lesson 1 <Icon Name="next" /></a>
+                <a class="btn" href="#/about">How it works</a>
+            }
+        </div>
+    </div>
+    <div class="card hero-art" aria-hidden="true">
+        <HeroArt />
+    </div>
+</section>
+
+@if (_course is null)
+{
+    <div class="spinner" role="status" aria-label="Loading course"></div>
+}
+else
+{
+    <div class="stats">
+        <div class="card stat"><b>@_course.Modules.Count</b><span>modules</span></div>
+        <div class="card stat"><b>@_available</b><span>lessons live</span></div>
+        <div class="card stat"><b>@_completed</b><span>you finished</span></div>
+    </div>
+
+    <div class="section-head">
+        <h2>Course outline</h2>
+        <span class="faint">Beginner → advanced, in order</span>
+    </div>
+
+    <div class="module-grid">
+        @foreach (var module in _course.Modules)
+        {
+            var done = module.Lessons.Count(l => IsDone(l.Id));
+            var pct = module.Lessons.Count == 0 ? 0 : done * 100 / module.Lessons.Count;
+            <a class="card module-card @(module.AvailableCount == 0 ? "locked" : null)" href="@HashRoute.ForModule(module.Id)">
+                <div class="top">
+                    <span class="module-num">@module.Number</span>
+                    <h3>@module.Title</h3>
+                </div>
+                <p>@module.Summary</p>
+                <div class="foot">
+                    <span class="badge @module.Level.ToLowerInvariant()">@module.Level</span>
+                    @if (module.AvailableCount == 0)
+                    {
+                        <span class="badge soon">Coming soon</span>
+                    }
+                    else
+                    {
+                        <div class="progress-bar" role="progressbar" aria-label="@($"Module {module.Number} progress")"
+                             aria-valuenow="@pct" aria-valuemin="0" aria-valuemax="100"><span style="width:@(pct)%"></span></div>
+                        <span>@done/@module.Lessons.Count</span>
+                    }
+                </div>
+            </a>
+        }
+    </div>
+}
+
+@code {
+    private Course? _course;
+    private ProgressData _progress = new();
+    private LessonInfo? _first;
+    private LessonInfo? _resume;
+    private string _resumeHref = "#/";
+    private int _available;
+    private int _completed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _course = await Content.GetCourseAsync();
+        _progress = await Progress.GetAsync();
+        _first = _course.AllLessons.FirstOrDefault(l => l.Available);
+        _available = _course.AllLessons.Count(l => l.Available);
+        _completed = _course.AllLessons.Count(l => IsDone(l.Id));
+
+        var last = _progress.Lessons
+            .Where(p => _course.FindLesson(p.Key) is { Lesson.Available: true })
+            .OrderByDescending(p => p.Value.UpdatedAt)
+            .FirstOrDefault();
+        if (last.Key is not null)
+        {
+            var info = _course.FindLesson(last.Key)!.Value.Lesson;
+            if (last.Value.Completed)
+            {
+                // Finished the last lesson they touched: suggest the next one.
+                var next = _course.NextAvailableLesson(info.Id);
+                if (next is not null)
+                {
+                    _resume = next;
+                    _resumeHref = HashRoute.ForLesson(next.Id);
+                }
+            }
+            else
+            {
+                _resume = info;
+                _resumeHref = HashRoute.ForLesson(info.Id, Math.Max(1, last.Value.LastStep));
+            }
+        }
+    }
+
+    private bool IsDone(string id) => _progress.Lessons.TryGetValue(id, out var p) && p.Completed;
+}

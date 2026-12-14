@@ -1,0 +1,140 @@
+@inject ContentService Content
+@inject ProgressService Progress
+@inject IJSRuntime JS
+
+<PageTitle>Your progress · Under the Hood .NET</PageTitle>
+<div class="page-narrow">
+    <h1>Your progress</h1>
+    <p class="muted">Progress lives only in this browser's local storage. Nothing is sent anywhere.</p>
+
+    @if (_course is null)
+    {
+        <div class="spinner" role="status" aria-label="Loading progress"></div>
+    }
+    else
+    {
+        <div class="progress-summary">
+            <div class="card stat" style="display:grid;place-items:center"><ProgressRing Percent="@CoursePercent" Label="of live lessons finished" /></div>
+            <div class="card stat"><b>@_completed</b><span>lessons finished of @_available live</span></div>
+            <div class="card stat"><b>@_started</b><span>lessons started</span></div>
+            <div class="card stat"><b>@QuizAverage</b><span>average best quiz score</span></div>
+        </div>
+
+        <h2>By module</h2>
+        <ul class="module-progress">
+            @foreach (var module in _course.Modules)
+            {
+                var done = module.Lessons.Count(l => Done(l.Id));
+                var pct = module.Lessons.Count == 0 ? 0 : done * 100 / module.Lessons.Count;
+                <li class="card">
+                    <div class="row">
+                        <a href="@HashRoute.ForModule(module.Id)">@module.Number. @module.Title</a>
+                        <span class="faint">@(module.AvailableCount == 0 ? "coming soon" : $"{done}/{module.Lessons.Count}")</span>
+                    </div>
+                    <div class="progress-bar" role="progressbar" aria-label="@($"Module {module.Number}")"
+                         aria-valuenow="@pct" aria-valuemin="0" aria-valuemax="100"><span style="width:@(pct)%"></span></div>
+                </li>
+            }
+        </ul>
+
+        <h2>Back up or reset</h2>
+        <div class="card danger-zone">
+            <p class="muted" style="margin:0">Moving to another browser? Export your progress as a file and import it there.</p>
+            <div class="row">
+                <button type="button" class="btn" @onclick="ExportAsync">Export progress</button>
+                <label class="btn" for="import-file">Import progress</label>
+                <InputFile id="import-file" class="sr-only" accept=".json,application/json" OnChange="ImportAsync" />
+                @if (_confirmReset)
+                {
+                    <button type="button" class="btn danger" @onclick="ResetAsync">Yes, erase everything</button>
+                    <button type="button" class="btn ghost" @onclick="() => _confirmReset = false">Cancel</button>
+                }
+                else
+                {
+                    <button type="button" class="btn danger" @onclick="() => _confirmReset = true">Reset progress</button>
+                }
+            </div>
+            @if (_message is not null)
+            {
+                <p class="notice @(_messageBad ? "bad" : null)" role="status">@_message</p>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private Course? _course;
+    private ProgressData _data = new();
+    private int _available;
+    private int _completed;
+    private int _started;
+    private bool _confirmReset;
+    private string? _message;
+    private bool _messageBad;
+
+    internal int CoursePercent => _available == 0 ? 0 : _completed * 100 / _available;
+
+    private string QuizAverage
+    {
+        get
+        {
+            var scored = _data.Lessons.Values.Where(p => p.QuizTotal > 0).ToList();
+            return scored.Count == 0 ? "–" : $"{scored.Average(p => 100.0 * p.BestQuizScore / p.QuizTotal):0}%";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _course = await Content.GetCourseAsync();
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        _data = await Progress.GetAsync();
+        var available = _course!.AllLessons.Where(l => l.Available).Select(l => l.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _available = available.Count;
+        _completed = _data.Lessons.Count(p => p.Value.Completed && available.Contains(p.Key));
+        _started = _data.Lessons.Count(p => p.Value.MaxStep > 0 && available.Contains(p.Key));
+    }
+
+    private bool Done(string id) => _data.Lessons.TryGetValue(id, out var p) && p.Completed;
+
+    private async Task ExportAsync()
+    {
+        var json = await Progress.ExportAsync();
+        try
+        {
+            await JS.InvokeVoidAsync("uth.download", "under-the-hood-dotnet-progress.json", json);
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    private async Task ImportAsync(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            using var reader = new StreamReader(e.File.OpenReadStream(maxAllowedSize: 512 * 1024));
+            var ok = await Progress.ImportAsync(await reader.ReadToEndAsync());
+            _message = ok ? "Progress imported." : "That file is not an Under the Hood .NET progress export.";
+            _messageBad = !ok;
+        }
+        catch (IOException)
+        {
+            _message = "The file could not be read.";
+            _messageBad = true;
+        }
+        await RefreshAsync();
+    }
+
+    private async Task ResetAsync()
+    {
+        await Progress.ResetAsync();
+        _confirmReset = false;
+        _message = "Progress erased.";
+        _messageBad = false;
+        await RefreshAsync();
+    }
+}

@@ -1,0 +1,208 @@
+using UnderTheHood.Models;
+using UnderTheHood.Services;
+
+namespace UnderTheHood.Tests;
+
+/// <summary>
+/// Guards every lesson file. If you add or edit a lesson and break a reference, a bound or a quiz,
+/// one of these tests names the lesson and the problem.
+/// </summary>
+public class ContentValidationTests
+{
+    private static readonly ContentService Content = TestContent.CreateService();
+
+    public static TheoryData<string> AvailableLessonIds()
+    {
+        var data = new TheoryData<string>();
+        foreach (var lesson in Content.GetCourseAsync().GetAwaiter().GetResult().AllLessons.Where(l => l.Available))
+        {
+            data.Add(lesson.Id);
+        }
+        return data;
+    }
+
+    [Fact]
+    public async Task Course_has_fourteen_numbered_modules()
+    {
+        var course = await Content.GetCourseAsync();
+        Assert.Equal("Under the Hood .NET", course.Title);
+        Assert.Equal(14, course.Modules.Count);
+        Assert.Equal(Enumerable.Range(1, 14), course.Modules.Select(m => m.Number));
+        Assert.All(course.Modules, m =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(m.Title));
+            Assert.False(string.IsNullOrWhiteSpace(m.Summary));
+            Assert.Contains(m.Level, new[] { "Beginner", "Intermediate", "Advanced", "Expert" });
+            Assert.InRange(m.Lessons.Count, 4, 8);
+        });
+    }
+
+    [Fact]
+    public async Task Ids_are_unique_url_safe_and_not_reserved()
+    {
+        var course = await Content.GetCourseAsync();
+        var moduleIds = course.Modules.Select(m => m.Id).ToList();
+        var lessonIds = course.AllLessons.Select(l => l.Id).ToList();
+
+        Assert.Equal(moduleIds.Count, moduleIds.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(lessonIds.Count, lessonIds.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.All(moduleIds.Concat(lessonIds), id =>
+        {
+            Assert.Matches("^[a-z0-9]+(-[a-z0-9]+)*$", id);
+            Assert.False(HashRoute.IsReserved(id), $"'{id}' clashes with a page route");
+        });
+    }
+
+    [Fact]
+    public async Task Module_one_is_complete()
+    {
+        var course = await Content.GetCourseAsync();
+        Assert.All(course.Modules[0].Lessons, l => Assert.True(l.Available, $"{l.Id} should be available"));
+    }
+
+    [Fact]
+    public async Task Lesson_files_match_the_outline()
+    {
+        var course = await Content.GetCourseAsync();
+        var available = course.AllLessons.Where(l => l.Available).Select(l => l.Id).ToHashSet();
+        var files = Directory.GetFiles(TestContent.LessonsDir, "*.json").Select(Path.GetFileNameWithoutExtension).ToHashSet();
+
+        Assert.Empty(available.Except(files!));   // marked available but no file
+        Assert.Empty(files.Except(available)!);   // a file nobody links to
+    }
+
+    [Theory]
+    [MemberData(nameof(AvailableLessonIds))]
+    public async Task Lesson_is_well_formed(string id)
+    {
+        var course = await Content.GetCourseAsync();
+        var lesson = await Content.GetLessonAsync(id);
+        Assert.NotNull(lesson);
+        var info = course.FindLesson(id)!.Value.Lesson;
+
+        Assert.Equal(id, lesson!.Id);
+        Assert.Equal(info.Title, lesson.Title);
+        Assert.False(string.IsNullOrWhiteSpace(lesson.Intro));
+        Assert.InRange(lesson.Steps.Count, 4, 14);
+        Assert.All(lesson.Steps, s =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(s.Title));
+            Assert.False(string.IsNullOrWhiteSpace(s.Text));
+        });
+        Assert.Contains(lesson.Steps, s => s.Question is not null);
+
+        Assert.False(string.IsNullOrWhiteSpace(lesson.WrapUp.InterviewAnswer));
+        Assert.False(string.IsNullOrWhiteSpace(lesson.WrapUp.Code));
+        Assert.InRange(lesson.WrapUp.Traps.Count, 3, 8);
+        Assert.InRange(lesson.Quiz.Count, 3, 5);
+
+        foreach (var q in lesson.Steps.Select(s => s.Question).OfType<Question>().Concat(lesson.Quiz))
+        {
+            Assert.False(string.IsNullOrWhiteSpace(q.Prompt));
+            Assert.InRange(q.Options.Count, 2, 6);
+            Assert.InRange(q.Answer, 0, q.Options.Count - 1);
+            Assert.Equal(q.Options.Count, q.Options.Distinct().Count());
+            Assert.False(string.IsNullOrWhiteSpace(q.Explanation), $"'{q.Prompt}' needs an explanation");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(AvailableLessonIds))]
+    public async Task Diagram_references_are_valid(string id)
+    {
+        var lesson = (await Content.GetLessonAsync(id))!;
+        var elements = lesson.Diagram.Elements;
+        var byId = elements.ToDictionary(e => e.Id);   // throws on duplicate ids
+
+        Assert.NotEmpty(elements);
+        foreach (var e in elements)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(e.Id));
+            Assert.Contains(e.Kind, DiagramElement.Kinds);
+            Assert.True(DiagramElement.Tones.Contains(e.Tone), $"{id}/{e.Id}: unknown tone '{e.Tone}'");
+            if (e.Kind == "arrow")
+            {
+                Assert.True(byId.TryGetValue(e.From, out var from) && from.Kind != "arrow", $"{id}/{e.Id}: bad 'from'");
+                Assert.True(byId.TryGetValue(e.To, out var to) && to.Kind != "arrow", $"{id}/{e.Id}: bad 'to'");
+                Assert.NotEqual(e.From, e.To);
+            }
+        }
+
+        for (var i = 0; i < lesson.Steps.Count; i++)
+        {
+            var s = lesson.Steps[i];
+            var where = $"{id} step {i + 1}";
+            foreach (var r in s.Show.Concat(s.Hide).Concat(s.Focus).Concat(s.Change.Select(c => c.Id)))
+            {
+                Assert.True(byId.ContainsKey(r), $"{where}: unknown element '{r}'");
+            }
+            foreach (var r in s.Flow)
+            {
+                Assert.True(byId.TryGetValue(r, out var e) && e.Kind == "arrow", $"{where}: flow '{r}' is not an arrow");
+            }
+            foreach (var c in s.Change.Where(c => c.Tone is not null))
+            {
+                Assert.True(DiagramElement.Tones.Contains(c.Tone!), $"{where}: unknown tone '{c.Tone}'");
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(AvailableLessonIds))]
+    public async Task Every_element_is_used_and_stays_inside_the_canvas(string id)
+    {
+        var lesson = (await Content.GetLessonAsync(id))!;
+        var everShown = new HashSet<string>();
+
+        for (var step = 0; step <= lesson.Steps.Count; step++)
+        {
+            var frame = DiagramEngine.FrameAt(lesson, step);
+            foreach (var el in frame.Elements.Where(e => e.Visible))
+            {
+                everShown.Add(el.Element.Id);
+                if (el.Element.Kind is "arrow" or "text")
+                {
+                    continue;
+                }
+                Assert.True(el.X >= 0 && el.Y >= 0 &&
+                            el.X + el.Element.W <= lesson.Diagram.Width &&
+                            el.Y + el.Element.H <= lesson.Diagram.Height,
+                    $"{id}/{el.Element.Id} is outside the {lesson.Diagram.Width}x{lesson.Diagram.Height} canvas at step {step}");
+            }
+        }
+
+        var neverShown = lesson.Diagram.Elements.Select(e => e.Id).Except(everShown).ToList();
+        Assert.True(neverShown.Count == 0, $"{id}: never shown: {string.Join(", ", neverShown)}");
+    }
+
+    [Theory]
+    [MemberData(nameof(AvailableLessonIds))]
+    public async Task Code_sample_highlights_losslessly(string id)
+    {
+        var code = (await Content.GetLessonAsync(id))!.WrapUp.Code;
+        Assert.Equal(code, string.Concat(CSharpHighlighter.Tokenize(code).Select(t => t.Text)));
+    }
+
+    [Fact]
+    public async Task Glossary_terms_are_unique_and_link_to_real_lessons()
+    {
+        var course = await Content.GetCourseAsync();
+        var glossary = await Content.GetGlossaryAsync();
+        Assert.NotEmpty(glossary);
+        Assert.Equal(glossary.Count, glossary.Select(t => t.Term).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.All(glossary, t =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(t.Definition));
+            Assert.All(t.Lessons, l => Assert.True(course.FindLesson(l) is not null, $"{t.Term}: unknown lesson '{l}'"));
+        });
+    }
+
+    [Fact]
+    public async Task Planned_lesson_is_not_loaded()
+    {
+        var course = await Content.GetCourseAsync();
+        var planned = course.AllLessons.First(l => !l.Available);
+        Assert.Null(await Content.GetLessonAsync(planned.Id));
+        Assert.Null(await Content.GetLessonAsync("no-such-lesson"));
+    }
+}

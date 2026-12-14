@@ -1,0 +1,132 @@
+{
+  "id": "assemblies",
+  "title": "Assemblies, metadata and loading",
+  "intro": "Every .NET build produces assemblies. Interviewers like to ask what is inside one, how the runtime finds them, and how you would load plugins. Let's open one up.",
+  "diagram": {
+    "width": 800,
+    "height": 430,
+    "elements": [
+      { "id": "dll", "kind": "zone", "x": 20, "y": 20, "w": 330, "h": 395, "label": "app.dll", "sub": "a PE file on every OS", "tone": "violet" },
+      { "id": "pe", "kind": "box", "x": 40, "y": 70, "w": 290, "h": 46, "label": "PE header", "sub": "standard executable format", "tone": "slate" },
+      { "id": "clrh", "kind": "box", "x": 40, "y": 122, "w": 290, "h": 46, "label": "CLR header", "sub": "where metadata and IL start", "tone": "slate" },
+      { "id": "manifest", "kind": "box", "x": 40, "y": 174, "w": 290, "h": 58, "label": "Manifest", "sub": "name, version, culture, key, references", "tone": "amber" },
+      { "id": "meta", "kind": "box", "x": 40, "y": 240, "w": 290, "h": 46, "label": "Metadata tables", "sub": "TypeDef, MethodDef, TypeRef…", "tone": "teal" },
+      { "id": "ilb", "kind": "box", "x": 40, "y": 294, "w": 290, "h": 46, "label": "IL code", "sub": "method bodies", "tone": "violet" },
+      { "id": "res", "kind": "box", "x": 40, "y": 348, "w": 290, "h": 46, "label": "Resources", "sub": "embedded files, strings", "tone": "slate" },
+
+      { "id": "alc", "kind": "box", "x": 430, "y": 30, "w": 340, "h": 56, "label": "Default AssemblyLoadContext", "sub": "resolves from the TPA list", "tone": "teal" },
+      { "id": "a-dll-alc", "kind": "arrow", "from": "dll", "to": "alc", "label": "loaded on demand", "tone": "teal" },
+      { "id": "fw", "kind": "box", "x": 430, "y": 115, "w": 340, "h": 52, "label": "shared/Microsoft.NETCore.App/9.0.x", "sub": "the shared framework folder", "tone": "slate" },
+      { "id": "c-runtime", "kind": "chip", "x": 430, "y": 190, "w": 160, "h": 30, "label": "System.Runtime", "tone": "teal" },
+      { "id": "c-polly", "kind": "chip", "x": 610, "y": 190, "w": 160, "h": 30, "label": "Polly.dll v8", "tone": "teal" },
+
+      { "id": "plc", "kind": "box", "x": 430, "y": 275, "w": 340, "h": 56, "label": "Plugin AssemblyLoadContext", "sub": "isolated from the default context", "tone": "pink" },
+      { "id": "p-plugin", "kind": "chip", "x": 430, "y": 365, "w": 160, "h": 30, "label": "Plugin.dll", "tone": "pink" },
+      { "id": "p-polly", "kind": "chip", "x": 610, "y": 365, "w": 160, "h": 30, "label": "Polly.dll v7", "tone": "pink" },
+      { "id": "a-plc-plugin", "kind": "arrow", "from": "plc", "to": "p-plugin", "tone": "pink" },
+      { "id": "a-plc-polly", "kind": "arrow", "from": "plc", "to": "p-polly", "tone": "pink" }
+    ]
+  },
+  "steps": [
+    {
+      "title": "An assembly is a PE file",
+      "text": "An **assembly** is the unit of deployment and versioning in .NET: usually one `.dll` file. Even on Linux and macOS it uses the **PE** (Portable Executable) format that Windows uses for native programs.\n\nA **CLR header** inside it tells the runtime where the .NET parts start: metadata, IL and the entry point.",
+      "show": ["dll", "pe", "clrh"],
+      "focus": ["pe", "clrh"]
+    },
+    {
+      "title": "The manifest: who am I, what do I need?",
+      "text": "The **manifest** describes the assembly itself: its **identity** (simple name, version, culture and, if signed, a public key token) and the list of assemblies it **references**.\n\nThe identity looks like `MyApp, Version=1.2.0.0, Culture=neutral, PublicKeyToken=null`. The assembly version is not the same thing as the file version or the NuGet package version.",
+      "show": ["manifest"],
+      "focus": ["manifest"]
+    },
+    {
+      "title": "Metadata describes everything",
+      "text": "**Metadata** is a set of tables: every type defined (`TypeDef`), every method (`MethodDef`), every field, every type used from elsewhere (`TypeRef`), plus attributes.\n\nMetadata is why .NET has no header files. The compiler reads a referenced assembly's metadata to type-check your calls; the runtime reads it to load types; reflection and your IDE read it too.",
+      "show": ["meta"],
+      "focus": ["meta"],
+      "question": {
+        "prompt": "You reference `Lib.dll` and call `new Lib.Parser().Parse(text)`. How does the C# compiler know `Parse` exists and takes a string?",
+        "options": ["It reads a C header file shipped with the DLL", "It reads the metadata tables inside `Lib.dll`", "It decompiles the IL of `Parse`", "It doesn't; errors only appear at run time"],
+        "answer": 1,
+        "explanation": "Assemblies are self-describing. The compiler checks your call against the method signatures in the referenced assembly's metadata."
+      }
+    },
+    {
+      "title": "IL and resources",
+      "text": "The **IL** section holds the bodies of all methods, which the JIT compiles on first use. **Resources** hold embedded files: localized strings, images, JSON.\n\nSatellite assemblies (`fr/MyApp.resources.dll`) carry translated resources only; they are why the identity includes a culture.",
+      "show": ["ilb", "res"],
+      "focus": ["ilb", "res"]
+    },
+    {
+      "title": "Loading happens on demand",
+      "text": "Assemblies are not all loaded at startup. When the JIT compiles a method that uses a type from another assembly, the runtime loads that assembly then.\n\nIt asks the **default AssemblyLoadContext** (ALC). The default ALC looks up the file in the TPA list that hostpolicy built from `deps.json`: the **shared framework folder** for framework assemblies and the app folder for everything else.",
+      "show": ["alc", "a-dll-alc", "fw"],
+      "focus": ["alc"],
+      "flow": ["a-dll-alc"]
+    },
+    {
+      "title": "References become loaded assemblies",
+      "text": "Each referenced assembly is loaded once per load context: `System.Runtime` from the framework folder, `Polly.dll` (a NuGet package) from the app folder.\n\nA type's identity includes its assembly. `MyApp.Order` loaded from two different assemblies, or two different load contexts, is **two different types**, even if the code is identical.",
+      "show": ["c-runtime", "c-polly"],
+      "focus": ["c-runtime", "c-polly"]
+    },
+    {
+      "title": "Custom load contexts: plugins",
+      "text": "You can create your own `AssemblyLoadContext`. Assemblies loaded into it are **isolated**: the plugin can bring its own `Polly.dll v7` while the app keeps v8.\n\nThis replaces the AppDomains of .NET Framework. Modern .NET has exactly one AppDomain, and `AppDomain.CreateDomain` throws `PlatformNotSupportedException`.",
+      "show": ["plc", "p-plugin", "p-polly", "a-plc-plugin", "a-plc-polly"],
+      "focus": ["plc", "p-polly", "c-polly"],
+      "flow": ["a-plc-plugin", "a-plc-polly"],
+      "question": {
+        "prompt": "In modern .NET, how do you run two versions of the same library side by side in one process?",
+        "options": ["Install both in the GAC", "Create a new AppDomain for each", "Load each into its own `AssemblyLoadContext`", "It is impossible"],
+        "answer": 2,
+        "explanation": "Each `AssemblyLoadContext` resolves its own dependencies. There is no GAC in modern .NET, and AppDomains cannot be created."
+      }
+    },
+    {
+      "title": "Unloading and the missing GAC",
+      "text": "Create the context with `isCollectible: true` and call `Unload()` to drop a plugin. It is cooperative: unloading finishes only when nothing references the plugin's types or objects any more.\n\nAlso gone from modern .NET: the **Global Assembly Cache**. Apps carry their dependencies in their own folder (or use the shared framework), so two apps on one machine never fight over a DLL version.",
+      "change": [{ "id": "plc", "sub": "isCollectible: true → Unload()" }],
+      "focus": ["plc"]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "An **assembly** is .NET's unit of deployment and versioning: a PE file containing a **manifest** (identity and references), **metadata** tables describing every type and member, the **IL** for method bodies, and resources. Metadata makes assemblies self-describing: no header files, and reflection works.\n\nAt run time assemblies load **on demand**, when the JIT first needs a type from one. The default **AssemblyLoadContext** resolves them from the list built from `deps.json`. For plugins or side-by-side versions you create your own `AssemblyLoadContext`, which can be **collectible** so it can be unloaded. Modern .NET has no GAC and no extra AppDomains.",
+    "codeCaption": "Inspecting assemblies and loading a plugin",
+    "code": "using System.Reflection;\nusing System.Runtime.Loader;\n\n// Identity and location of the assembly that defines List<T>.\nvar coreLib = typeof(List<int>).Assembly;\nConsole.WriteLine(coreLib.GetName());   // System.Private.CoreLib, Version=9.0.0.0, ...\nConsole.WriteLine(coreLib.Location);    // .../shared/Microsoft.NETCore.App/9.0.x/...\n\n// The references recorded in our own manifest.\nforeach (var reference in Assembly.GetExecutingAssembly().GetReferencedAssemblies())\n{\n    Console.WriteLine($\"references {reference.Name} {reference.Version}\");\n}\n\n// Load a plugin into its own, unloadable context.\nvar context = new AssemblyLoadContext(\"plugin\", isCollectible: true);\nvar plugin = context.LoadFromAssemblyPath(Path.GetFullPath(\"plugins/Plugin.dll\"));\nConsole.WriteLine(plugin.FullName);\n\n// Unloading completes once nothing references the plugin's types or objects.\ncontext.Unload();",
+    "traps": [
+      "Saying you would \"put it in the GAC\" or \"create an AppDomain\". Neither exists in modern .NET; use the app folder and `AssemblyLoadContext`.",
+      "Expecting `Unload()` to be immediate. It only completes after every reference to the context's types and objects is gone (and a GC runs).",
+      "The \"cannot cast `Foo` to `Foo`\" error: the same type loaded in two load contexts is two types. Share contract types from the default context.",
+      "Confusing the three versions: `AssemblyVersion` (used for binding), `FileVersion` (shown in file properties) and the NuGet package version.",
+      "Thinking strong naming is a security feature. In modern .NET it only gives an identity; the runtime does not validate signatures when loading."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which part of an assembly lets the compiler type-check calls into it without header files?",
+      "options": ["The PE header", "The metadata tables", "The resources section", "The deps.json file"],
+      "answer": 1,
+      "explanation": "Metadata describes every type and member, so compilers, the runtime, reflection and tools can all read it."
+    },
+    {
+      "prompt": "When is a referenced assembly loaded, by default?",
+      "options": ["At app startup, all at once", "When the JIT first compiles code that needs a type from it", "When the app is published", "Only when you call `Assembly.Load` yourself"],
+      "answer": 1,
+      "explanation": "Loading is lazy. An assembly that is referenced but never used at run time is never loaded."
+    },
+    {
+      "prompt": "What happens if you call `AppDomain.CreateDomain` in .NET 9?",
+      "options": ["A new isolated domain is created", "It throws `PlatformNotSupportedException`", "It creates an AssemblyLoadContext instead", "It works only on Windows"],
+      "answer": 1,
+      "explanation": "Modern .NET supports a single AppDomain. Use `AssemblyLoadContext` for isolation and processes or containers for security boundaries."
+    },
+    {
+      "prompt": "Why might `(IPlugin)instance` throw `InvalidCastException` even though the type implements `IPlugin`?",
+      "options": ["The plugin was compiled in Release mode", "`IPlugin` was loaded twice, once in each load context, so they are different types", "Interfaces cannot cross assembly boundaries", "The JIT has not compiled the interface yet"],
+      "answer": 1,
+      "explanation": "Type identity includes the assembly and its load context. Make the plugin context defer to the default context for the shared contract assembly."
+    }
+  ]
+}

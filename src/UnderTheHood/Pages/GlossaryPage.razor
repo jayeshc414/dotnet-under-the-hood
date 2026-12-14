@@ -1,0 +1,78 @@
+@inject ContentService Content
+@inject INavigator Nav
+
+<PageTitle>Glossary · Under the Hood .NET</PageTitle>
+<div class="page-narrow">
+    <h1>Glossary</h1>
+    <p class="muted">Short definitions of the terms used across the course, with links to where they are explained.</p>
+
+    <div class="toolbar-row">
+        <label for="glossary-filter" class="sr-only">Filter terms</label>
+        <input id="glossary-filter" class="field" type="search" placeholder="Filter terms, e.g. JIT" value="@Query"
+               @oninput="OnInput" autocomplete="off" />
+        <span class="faint">@Filtered.Count() of @_terms.Count</span>
+    </div>
+
+    @if (_loading)
+    {
+        <div class="spinner" role="status" aria-label="Loading glossary"></div>
+    }
+    else if (!Filtered.Any())
+    {
+        <p class="empty">No terms match “@Query”. <a href="@HashRoute.ForSearch(Query)">Search the lessons instead</a>.</p>
+    }
+    else
+    {
+        <dl class="glossary">
+            @foreach (var term in Filtered)
+            {
+                <div class="card term">
+                    <dt>@term.Term</dt>
+                    <dd><InlineRich Text="@term.Definition" /></dd>
+                    @if (term.Lessons.Count > 0)
+                    {
+                        <dd class="links">
+                            <span class="faint">Explained in:</span>
+                            @foreach (var id in term.Lessons)
+                            {
+                                var info = _course?.FindLesson(id)?.Lesson;
+                                if (info is not null)
+                                {
+                                    <a href="@HashRoute.ForLesson(info.Id)">@info.Title</a>
+                                }
+                            }
+                        </dd>
+                    }
+                </div>
+            }
+        </dl>
+    }
+</div>
+
+@code {
+    [Parameter] public string Query { get; set; } = "";
+
+    private bool _loading = true;
+    private List<GlossaryTerm> _terms = [];
+    private Course? _course;
+
+    internal IEnumerable<GlossaryTerm> Filtered =>
+        string.IsNullOrWhiteSpace(Query)
+            ? _terms
+            : _terms.Where(t => t.Term.Contains(Query.Trim(), StringComparison.OrdinalIgnoreCase) ||
+                                t.Definition.Contains(Query.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        _course = await Content.GetCourseAsync();
+        _terms = (await Content.GetGlossaryAsync()).OrderBy(t => t.Term, StringComparer.OrdinalIgnoreCase).ToList();
+        _loading = false;
+    }
+
+    private void OnInput(ChangeEventArgs e)
+    {
+        var q = e.Value?.ToString() ?? "";
+        Query = q;
+        Nav.Go(string.IsNullOrWhiteSpace(q) ? "#/glossary" : $"#/glossary?q={Uri.EscapeDataString(q)}", replace: true);
+    }
+}

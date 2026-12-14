@@ -1,0 +1,360 @@
+@* The lesson player. The URL is the source of truth for the step: #/lesson-id/3 or #/lesson-id/recap. *@
+@implements IAsyncDisposable
+@inject ContentService Content
+@inject ProgressService Progress
+@inject INavigator Nav
+@inject IJSRuntime JS
+
+@if (_loading)
+{
+    <div class="spinner" role="status" aria-label="Loading lesson"></div>
+}
+else if (_lesson is null || _module is null || _info is null)
+{
+    <NotFoundPage Message="@_missingMessage" />
+}
+else
+{
+    <PageTitle>@(Recap ? $"Recap: {_lesson.Title}" : $"{_lesson.Title} ({CurrentStep}/{_lesson.Steps.Count})") · Under the Hood .NET</PageTitle>
+
+    <nav class="crumbs" aria-label="Breadcrumb">
+        <a href="#/">Course</a><span aria-hidden="true">/</span>
+        <a href="@HashRoute.ForModule(_module.Id)">Module @_module.Number: @_module.Title</a>
+    </nav>
+
+    <div class="lesson-top">
+        <div>
+            <h1>@(Recap ? "Recap: " : "")@_lesson.Title</h1>
+        </div>
+        <div class="meta">
+            @if (Recap)
+            {
+                <span>Interview answer · code · traps · quiz</span>
+            }
+            else
+            {
+                <span>Step @CurrentStep of @_lesson.Steps.Count · about @_info.Minutes min</span>
+            }
+        </div>
+    </div>
+
+    <StepTimeline Steps="_lesson.Steps" Current="CurrentStep" AtRecap="Recap" MaxSeen="_maxSeen" OnSelect="GoToAsync" />
+
+    @if (_gateNote is not null)
+    {
+        <p class="gate-note" role="status">@_gateNote</p>
+    }
+
+    @if (Recap)
+    {
+        <div class="recap">
+            <section class="card" aria-labelledby="ia-h">
+                <h2 id="ia-h"><span class="ico"><Icon Name="mic" /></span>How to answer this in an interview</h2>
+                <div class="interview-answer"><RichText Text="@_lesson.WrapUp.InterviewAnswer" /></div>
+            </section>
+
+            @if (!string.IsNullOrWhiteSpace(_lesson.WrapUp.Code))
+            {
+                <section class="card" aria-labelledby="code-h">
+                    <h2 id="code-h"><span class="ico"><Icon Name="code" /></span>In code</h2>
+                    <CodeBlock Code="@_lesson.WrapUp.Code" Caption="@_lesson.WrapUp.CodeCaption" />
+                </section>
+            }
+
+            <section class="card" aria-labelledby="traps-h">
+                <h2 id="traps-h"><span class="ico"><Icon Name="alert" /></span>Common traps</h2>
+                <ul class="traps">
+                    @foreach (var trap in _lesson.WrapUp.Traps)
+                    {
+                        <li><span><InlineRich Text="@trap" /></span></li>
+                    }
+                </ul>
+            </section>
+
+            <section class="card" aria-labelledby="quiz-h">
+                <h2 id="quiz-h"><span class="ico"><Icon Name="quiz" /></span>Quiz</h2>
+                @if (_progress.QuizTotal > 0)
+                {
+                    <p class="faint">Your best score so far: @_progress.BestQuizScore / @_progress.QuizTotal</p>
+                }
+                <Quiz Questions="_lesson.Quiz" OnFinished="OnQuizFinishedAsync" />
+            </section>
+
+            <section class="card next-lesson">
+                <button type="button" class="btn" @onclick="BackAsync"><Icon Name="back" />Back to the steps</button>
+                @if (_next is not null)
+                {
+                    <a class="btn primary" href="@HashRoute.ForLesson(_next.Id)">Next: @_next.Title <Icon Name="next" /></a>
+                }
+                else
+                {
+                    <a class="btn primary" href="@HashRoute.ForModule(_module.Id)">Back to the module</a>
+                }
+            </section>
+        </div>
+    }
+    else
+    {
+        var step = _lesson.Steps[CurrentStep - 1];
+        <div class="player">
+            <DiagramView Diagram="_lesson.Diagram" Frame="_frame" Caption="@($"{CurrentStep}. {InlineText.Plain(step.Title)}")" />
+
+            <div class="step-panel">
+                <article class="card step-card" aria-live="polite">
+                    @* Keyed so the enter animation runs on each new step. *@
+                    <div @key="CurrentStep" class="step-enter">
+                        <div class="step-count">Step @CurrentStep of @_lesson.Steps.Count</div>
+                        <h2><InlineRich Text="@step.Title" /></h2>
+                        @if (CurrentStep == 1 && !string.IsNullOrWhiteSpace(_lesson.Intro))
+                        {
+                            <div class="muted"><RichText Text="@_lesson.Intro" /></div>
+                        }
+                        <div class="step-text"><RichText Text="@step.Text" /></div>
+                        @if (step.Question is { } q)
+                        {
+                            <QuestionCard Question="q" Label="Check yourself" IdPrefix="@($"step-{CurrentStep}")"
+                                          Selected="AnswerFor(CurrentStep)"
+                                          SelectedChanged="v => OnAnswered(CurrentStep, v)" />
+                        }
+                    </div>
+                </article>
+
+                <div class="controls">
+                    <button type="button" class="btn" @onclick="BackAsync" disabled="@(CurrentStep <= 1)" aria-label="Previous step">
+                        <Icon Name="back" /><span>Back</span>
+                    </button>
+                    <button type="button" class="btn replay" @onclick="ReplayAsync" aria-label="Replay this step's animation" title="Replay">
+                        <Icon Name="replay" />
+                    </button>
+                    <button type="button" class="btn primary" @onclick="NextAsync" disabled="@(!CanAdvance)"
+                            aria-label="@(CurrentStep == _lesson.Steps.Count ? "Go to the recap" : "Next step")">
+                        <span>@(CurrentStep == _lesson.Steps.Count ? "Recap" : "Next")</span><Icon Name="next" />
+                    </button>
+                </div>
+                @if (!CanAdvance)
+                {
+                    <p class="gate-note">Answer the question to continue.</p>
+                }
+                <p class="keyhint">Tip: use <kbd>←</kbd> and <kbd>→</kbd> to move between steps.</p>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public string LessonId { get; set; } = "";
+    [Parameter] public int Step { get; set; } = 1;
+    [Parameter] public bool Recap { get; set; }
+
+    private bool _loading = true;
+    private string? _loadedId;
+    private Lesson? _lesson;
+    private ModuleInfo? _module;
+    private LessonInfo? _info;
+    private LessonInfo? _next;
+    private LessonProgress _progress = new();
+    private int _maxSeen;
+    private string _missingMessage = "That lesson does not exist.";
+    private DiagramFrame _frame = new([]);
+    private readonly Dictionary<int, int> _answers = new();
+    private string? _gateNote;
+    private int _replayToken;
+    private DotNetObjectReference<LessonPage>? _selfRef;
+
+    internal int CurrentStep => _lesson is null ? 1 : Math.Clamp(Step, 1, _lesson.Steps.Count);
+
+    /// <summary>Next is blocked only by an unanswered question the learner has never passed before.</summary>
+    internal bool CanAdvance
+    {
+        get
+        {
+            if (_lesson is null) return false;
+            var step = _lesson.Steps[CurrentStep - 1];
+            return step.Question is null || _answers.ContainsKey(CurrentStep) || CurrentStep < _progress.MaxStep;
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!string.Equals(_loadedId, LessonId, StringComparison.OrdinalIgnoreCase))
+        {
+            _loading = true;
+            _answers.Clear();
+            _loadedId = LessonId;
+
+            var course = await Content.GetCourseAsync();
+            var found = course.FindLesson(LessonId);
+            _module = found?.Module;
+            _info = found?.Lesson;
+            if (_info is { Available: false })
+            {
+                _missingMessage = $"“{_info.Title}” is planned but not written yet. Check back after a later milestone.";
+                _lesson = null;
+            }
+            else
+            {
+                _lesson = found is null ? null : await Content.GetLessonAsync(LessonId);
+            }
+            _next = _info is null ? null : course.NextAvailableLesson(_info.Id);
+            if (_lesson is not null)
+            {
+                _progress = await Progress.GetLessonAsync(_lesson.Id);
+                _maxSeen = _progress.MaxStep;
+            }
+            _loading = false;
+        }
+
+        if (_lesson is null)
+        {
+            return;
+        }
+
+        _gateNote = null;
+        _replayToken++;
+        _frame = DiagramEngine.FrameAt(_lesson, Recap ? _lesson.Steps.Count : CurrentStep);
+
+        if (!Recap)
+        {
+            _maxSeen = Math.Max(_maxSeen, CurrentStep);
+            await Progress.RecordStepAsync(_lesson.Id, CurrentStep);
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _selfRef = DotNetObjectReference.Create(this);
+            try
+            {
+                await JS.InvokeVoidAsync("uth.registerKeys", _selfRef);
+            }
+            catch (JSException)
+            {
+            }
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnKey(string key)
+    {
+        if (_lesson is null) return;
+        if (key == "ArrowRight" && !Recap) await NextAsync();
+        else if (key == "ArrowLeft") await BackAsync();
+        StateHasChanged();
+    }
+
+    private int? AnswerFor(int step) => _answers.TryGetValue(step, out var a) ? a : null;
+
+    private void OnAnswered(int step, int value)
+    {
+        _answers[step] = value;
+        _gateNote = null;
+    }
+
+    private Task NextAsync()
+    {
+        if (_lesson is null || Recap || !CanAdvance)
+        {
+            return Task.CompletedTask;
+        }
+        Nav.Go(CurrentStep >= _lesson.Steps.Count
+            ? HashRoute.ForRecap(_lesson.Id)
+            : HashRoute.ForLesson(_lesson.Id, CurrentStep + 1));
+        return Task.CompletedTask;
+    }
+
+    private Task BackAsync()
+    {
+        if (_lesson is null)
+        {
+            return Task.CompletedTask;
+        }
+        if (Recap)
+        {
+            Nav.Go(HashRoute.ForLesson(_lesson.Id, _lesson.Steps.Count));
+        }
+        else if (CurrentStep > 1)
+        {
+            Nav.Go(HashRoute.ForLesson(_lesson.Id, CurrentStep - 1));
+        }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Jumps from the timeline. Going forward past an unanswered question the learner has not passed before
+    /// stops at that question instead.
+    /// </summary>
+    internal Task GoToAsync(int target)
+    {
+        if (_lesson is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var from = Recap ? _lesson.Steps.Count + 1 : CurrentStep;
+        if (target > from)
+        {
+            for (var s = from; s < target && s <= _lesson.Steps.Count; s++)
+            {
+                if (_lesson.Steps[s - 1].Question is not null && !_answers.ContainsKey(s) && s >= _progress.MaxStep)
+                {
+                    if (s != CurrentStep || Recap)
+                    {
+                        Nav.Go(HashRoute.ForLesson(_lesson.Id, s));
+                    }
+                    _gateNote = $"Step {s} has a question to answer before you can skip ahead.";
+                    return Task.CompletedTask;
+                }
+            }
+        }
+
+        Nav.Go(target > _lesson.Steps.Count
+            ? HashRoute.ForRecap(_lesson.Id)
+            : HashRoute.ForLesson(_lesson.Id, target));
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Shows the previous frame, then animates to the current one again.</summary>
+    private async Task ReplayAsync()
+    {
+        if (_lesson is null || Recap)
+        {
+            return;
+        }
+        var token = ++_replayToken;
+        _frame = DiagramEngine.FrameAt(_lesson, CurrentStep - 1);
+        StateHasChanged();
+        await Task.Delay(450);
+        if (token != _replayToken)
+        {
+            return;
+        }
+        _frame = DiagramEngine.FrameAt(_lesson, CurrentStep);
+    }
+
+    private async Task OnQuizFinishedAsync((int Score, int Total) result)
+    {
+        if (_lesson is null)
+        {
+            return;
+        }
+        await Progress.RecordQuizAsync(_lesson.Id, result.Score, result.Total);
+        _progress = await Progress.GetLessonAsync(_lesson.Id);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("uth.unregisterKeys");
+        }
+        catch (JSException)
+        {
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        _selfRef?.Dispose();
+    }
+}

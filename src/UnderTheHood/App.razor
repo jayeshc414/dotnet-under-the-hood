@@ -1,0 +1,86 @@
+@* The whole site is one page. The hash part of the URL (#/...) picks what to show,
+   so GitHub Pages never needs to know about our routes. *@
+@implements IDisposable
+@inject NavigationManager Nav
+@inject ThemeService Theme
+@inject IJSRuntime JS
+
+<MainLayout Route="_route">
+    @switch (_route.Kind)
+    {
+        case RouteKind.Home:
+            <HomePage />
+            break;
+        case RouteKind.Module:
+            <ModulePage ModuleId="@_route.Id" />
+            break;
+        case RouteKind.Lesson:
+            <LessonPage LessonId="@_route.Id" Step="_route.Step" Recap="_route.Recap" />
+            break;
+        case RouteKind.Progress:
+            <ProgressPage />
+            break;
+        case RouteKind.Glossary:
+            <GlossaryPage Query="@_route.Query" />
+            break;
+        case RouteKind.Search:
+            <SearchPage Query="@_route.Query" />
+            break;
+        case RouteKind.About:
+            <AboutPage />
+            break;
+        default:
+            <NotFoundPage />
+            break;
+    }
+</MainLayout>
+
+@code {
+    private HashRoute _route = new(RouteKind.Home);
+
+    protected override void OnInitialized()
+    {
+        _route = HashRoute.Parse(Nav.Uri);
+        Nav.LocationChanged += OnLocationChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await Theme.InitializeAsync();
+        }
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        var next = HashRoute.Parse(e.Location);
+        if (next == _route)
+        {
+            return;
+        }
+
+        // Moving between steps of the same lesson keeps the scroll position; anything else starts at the top.
+        var sameLesson = next.Kind == RouteKind.Lesson && _route.Kind == RouteKind.Lesson &&
+                         string.Equals(next.Id, _route.Id, StringComparison.OrdinalIgnoreCase) && !next.Recap && !_route.Recap;
+        var searchTyping = next.Kind == _route.Kind && next.Kind is RouteKind.Search or RouteKind.Glossary;
+        _route = next;
+        await InvokeAsync(StateHasChanged);
+
+        if (!sameLesson && !searchTyping)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("uth.scrollTop");
+            }
+            catch (JSException)
+            {
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+    }
+
+    public void Dispose() => Nav.LocationChanged -= OnLocationChanged;
+}

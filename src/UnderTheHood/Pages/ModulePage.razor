@@ -1,0 +1,109 @@
+@inject ContentService Content
+@inject ProgressService Progress
+
+@if (_course is null)
+{
+    <div class="spinner" role="status" aria-label="Loading module"></div>
+}
+else if (_module is null)
+{
+    <NotFoundPage Message="That module does not exist." />
+}
+else
+{
+    <PageTitle>Module @_module.Number: @_module.Title · Under the Hood .NET</PageTitle>
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Course</a><span aria-hidden="true">/</span><span>Module @_module.Number</span></nav>
+
+    <header class="module-head">
+        <div class="meta">
+            <span class="badge @_module.Level.ToLowerInvariant()">@_module.Level</span>
+            <span class="faint">@_module.Lessons.Count lessons · about @_module.Lessons.Sum(l => l.Minutes) min</span>
+        </div>
+        <h1>@_module.Number. @_module.Title</h1>
+        <p class="muted">@_module.Summary</p>
+    </header>
+
+    <ol class="lesson-list">
+        @for (var i = 0; i < _module.Lessons.Count; i++)
+        {
+            var lesson = _module.Lessons[i];
+            var p = _progress.Lessons.TryGetValue(lesson.Id, out var lp) ? lp : null;
+            var done = p?.Completed == true;
+            <li>
+                @if (lesson.Available)
+                {
+                    <a class="card lesson-row @(done ? "done" : null)" href="@Href(lesson, p)">
+                        <span class="idx">@(done ? "✓" : (i + 1).ToString())</span>
+                        <div class="body">
+                            <h3>@lesson.Title</h3>
+                            <p>@lesson.Summary</p>
+                        </div>
+                        <div class="side">
+                            @if (done)
+                            {
+                                <span class="badge done">Done@(p!.QuizTotal > 0 ? $" · {p.BestQuizScore}/{p.QuizTotal}" : "")</span>
+                            }
+                            else if (p is { MaxStep: > 0 })
+                            {
+                                <span class="badge going">In progress</span>
+                            }
+                            <span>@lesson.Minutes min</span>
+                        </div>
+                    </a>
+                }
+                else
+                {
+                    <div class="card lesson-row" aria-disabled="true">
+                        <span class="idx">@(i + 1)</span>
+                        <div class="body">
+                            <h3>@lesson.Title</h3>
+                            <p>@lesson.Summary</p>
+                        </div>
+                        <div class="side"><span class="badge soon">Coming soon</span></div>
+                    </div>
+                }
+            </li>
+        }
+    </ol>
+
+    <nav class="pager" aria-label="Modules">
+        @if (_prev is not null)
+        {
+            <a class="btn" href="@HashRoute.ForModule(_prev.Id)"><Icon Name="back" />Module @_prev.Number</a>
+        }
+        else
+        {
+            <span></span>
+        }
+        @if (_nextModule is not null)
+        {
+            <a class="btn" href="@HashRoute.ForModule(_nextModule.Id)">Module @_nextModule.Number<Icon Name="next" /></a>
+        }
+    </nav>
+}
+
+@code {
+    [Parameter, EditorRequired] public string ModuleId { get; set; } = "";
+
+    private Course? _course;
+    private ModuleInfo? _module;
+    private ModuleInfo? _prev;
+    private ModuleInfo? _nextModule;
+    private ProgressData _progress = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _course = await Content.GetCourseAsync();
+        _progress = await Progress.GetAsync();
+        _module = _course.FindModule(ModuleId);
+        if (_module is not null)
+        {
+            var index = _course.Modules.IndexOf(_module);
+            _prev = index > 0 ? _course.Modules[index - 1] : null;
+            _nextModule = index + 1 < _course.Modules.Count ? _course.Modules[index + 1] : null;
+        }
+    }
+
+    private static string Href(LessonInfo lesson, LessonProgress? p) =>
+        p is { Completed: false, LastStep: > 1 } ? HashRoute.ForLesson(lesson.Id, p.LastStep) : HashRoute.ForLesson(lesson.Id);
+}

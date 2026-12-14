@@ -1,0 +1,148 @@
+# Under the Hood .NET
+
+An interactive .NET interview-prep course. Every lesson is a short sequence of steps over an animated diagram
+that builds up as you press **Next**: the host starting the runtime, IL turning into native code, objects moving
+between GC generations, requests flowing through middleware. Each lesson ends with how to answer the topic in an
+interview, a C# sample, common traps and a short quiz.
+
+- **Stack:** Blazor WebAssembly on .NET 9, published as a static site to GitHub Pages by GitHub Actions.
+- **No backend, no login.** Progress and theme live in the browser's `localStorage`.
+- **Linkable steps:** hash routing, so any step has its own URL, e.g. `#/clr-basics/3` or `#/clr-basics/recap`.
+- **Data-driven:** lessons are JSON files. Adding one needs no UI code.
+
+Curriculum: 14 modules from the .NET platform and C# basics to architecture, performance and interview drills.
+See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
+
+## Run it on a Mac
+
+1. Install the .NET 9 SDK, either from <https://dotnet.microsoft.com/download/dotnet/9.0> (pick the Arm64
+   installer on Apple silicon, x64 on Intel) or with Homebrew:
+
+   ```sh
+   brew install --cask dotnet-sdk@9   # or: brew install --cask dotnet-sdk
+   dotnet --list-sdks                 # should show a 9.0.x SDK
+   ```
+
+2. Clone and run:
+
+   ```sh
+   git clone https://github.com/jayeshc414/dotnet-under-the-hood.git
+   cd dotnet-under-the-hood
+   dotnet watch --project src/UnderTheHood
+   ```
+
+   `dotnet watch` opens the site (usually <http://localhost:5000> or the port it prints) and reloads when you edit
+   files. Use `dotnet run --project src/UnderTheHood` if you don't want hot reload.
+
+3. Run the tests:
+
+   ```sh
+   dotnet test
+   ```
+
+4. Optional: build what GitHub Pages serves.
+
+   ```sh
+   dotnet publish src/UnderTheHood -c Release -o publish
+   cd publish/wwwroot && python3 -m http.server 8080   # then open http://localhost:8080
+   ```
+
+`global.json` asks for a 9.0 SDK but allows a newer one (`rollForward: latestMajor`), so a .NET 10 SDK also builds it.
+
+## Project layout
+
+```
+src/UnderTheHood/            Blazor WebAssembly app
+  App.razor                  hash router: picks the page from #/...
+  Pages/                     Home, Module, Lesson (player + recap), Progress, Glossary, Search, About
+  Components/                DiagramView, StepTimeline, QuestionCard, Quiz, CodeBlock, RichText…
+  Services/                  HashRoute, DiagramEngine, ContentService, ProgressService, SearchService,
+                             CSharpHighlighter, InlineText, ThemeService, INavigator
+  Models/                    Course, Lesson, Diagram, ProgressData (+ source-generated JSON context)
+  wwwroot/content/
+    course.json              the outline: 14 modules and every planned lesson
+    glossary.json            glossary terms
+    lessons/<id>.json        one file per lesson
+tests/UnderTheHood.Tests/    xUnit + bUnit tests, including content validation
+.github/workflows/ci.yml     build, test, publish; deploy to Pages from the default branch
+```
+
+## Add a lesson
+
+1. **Outline.** In `src/UnderTheHood/wwwroot/content/course.json`, find the module and the lesson entry (or add
+   one). Ids are lowercase words joined by hyphens, unique across the course, and must not be `module`,
+   `progress`, `glossary`, `search` or `about`. Set `"available": true`.
+
+2. **Lesson file.** Create `wwwroot/content/lessons/<id>.json`. The title must match the outline.
+
+   ```jsonc
+   {
+     "id": "gc-generations",
+     "title": "GC generations",
+     "intro": "One or two sentences shown on step 1.",
+     "diagram": {
+       "width": 800, "height": 420,               // the SVG coordinate space
+       "elements": [
+         { "id": "gen0", "kind": "zone", "x": 20, "y": 40, "w": 240, "h": 300, "label": "Gen 0", "tone": "green" },
+         { "id": "obj",  "kind": "chip", "x": 40, "y": 100, "w": 90, "h": 28, "label": "order", "tone": "pink" },
+         { "id": "gen1", "kind": "zone", "x": 280, "y": 40, "w": 240, "h": 300, "label": "Gen 1", "tone": "amber" },
+         { "id": "a1",   "kind": "arrow", "from": "gen0", "to": "gen1", "label": "promote", "dashed": true }
+       ]
+     },
+     "steps": [
+       {
+         "title": "Objects start in gen 0",
+         "text": "Paragraphs are separated by a blank line (\\n\\n). Use **bold**, *italic* and `code`.",
+         "show": ["gen0", "obj"],                 // visible from this step on
+         "focus": ["obj"]                         // emphasised on this step only
+       },
+       {
+         "title": "Survivors are promoted",
+         "text": "…",
+         "show": ["gen1", "a1"],
+         "flow": ["a1"],                          // a packet runs along this arrow on this step only
+         "change": [{ "id": "obj", "x": 300, "label": "order (gen 1)", "tone": "amber" }],  // moves animate
+         "question": {                            // optional; must be answered before Next
+           "prompt": "Why…?",
+           "options": ["A", "B", "C", "D"],
+           "answer": 1,                           // zero-based
+           "explanation": "Shown after answering."
+         }
+       }
+     ],
+     "wrapUp": {
+       "interviewAnswer": "How you would say it in an interview.",
+       "codeCaption": "Program.cs",
+       "code": "Console.WriteLine(\"C# sample\");",
+       "traps": ["At least three common mistakes."]
+     },
+     "quiz": [ { "prompt": "…", "options": ["…", "…"], "answer": 0, "explanation": "…" } ]  // 3 to 5
+   }
+   ```
+
+   Element kinds: `box` (label + optional `sub`), `zone` (dashed container), `chip` (small pill, good for objects
+   that move), `text` (centred at x, y) and `arrow` (joins two non-arrow elements and follows them when they move;
+   `curve` bends it). Labels may contain `\n` for extra lines. Tones: `slate`, `teal`, `blue`, `violet`, `amber`,
+   `red`, `green`, `pink`. Elements are hidden until a step shows them, unless they have `"visible": true`.
+
+   Step changes are cumulative (`show`, `hide`, `change`); `focus` and `flow` apply only to their own step.
+   Positions animate with CSS transitions, so moving a chip is all it takes to animate an object.
+
+3. **Glossary (optional).** Add terms to `content/glossary.json` with the lesson id in `lessons`.
+
+4. **Check it.** Run `dotnet test`. The content validation tests fail with the lesson id and the problem if an
+   element id is wrong, something is outside the canvas or never shown, a quiz has the wrong size, or a file is
+   missing. Then `dotnet watch` and step through the lesson at `#/<id>/1`.
+
+## Deployment
+
+`.github/workflows/ci.yml` runs on every push and pull request: restore, build, test, publish. On the default
+branch it also deploys to GitHub Pages. One-time setup: in the repository's **Settings → Pages**, set
+**Source** to **GitHub Actions**. The workflow rewrites `<base href>` to `/<repository-name>/` at publish time.
+
+## Content accuracy
+
+Lessons describe current .NET (runtime, C# and ASP.NET Core as they ship today) and call out where .NET Framework
+differs. Corrections are welcome as issues or pull requests.
+
+Under the Hood .NET is an independent project, not affiliated with or endorsed by Microsoft.

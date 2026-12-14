@@ -1,0 +1,116 @@
+using System.Text.Json;
+using UnderTheHood.Models;
+
+namespace UnderTheHood.Services;
+
+/// <summary>Reads and writes the learner's progress. Everything stays in the browser.</summary>
+public sealed class ProgressService(IKeyValueStore store, TimeProvider? clock = null)
+{
+    public const string StorageKey = "uth.progress.v1";
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private ProgressData? _data;
+
+    public event Action? Changed;
+
+    public async Task<ProgressData> GetAsync()
+    {
+        if (_data is not null)
+        {
+            return _data;
+        }
+
+        var json = await store.GetAsync(StorageKey);
+        _data = Deserialize(json);
+        return _data;
+    }
+
+    public async Task<LessonProgress> GetLessonAsync(string lessonId)
+    {
+        var data = await GetAsync();
+        return data.Lessons.TryGetValue(lessonId, out var p) ? p : new LessonProgress();
+    }
+
+    /// <summary>Records that the learner is on <paramref name="step"/> (1-based).</summary>
+    public Task RecordStepAsync(string lessonId, int step) =>
+        UpdateAsync(lessonId, p => p with { LastStep = step, MaxStep = Math.Max(p.MaxStep, step) });
+
+    public Task RecordQuizAsync(string lessonId, int score, int total) =>
+        UpdateAsync(lessonId, p => p with
+        {
+            Completed = true,
+            QuizTotal = total,
+            BestQuizScore = Math.Max(p.BestQuizScore, score),
+        });
+
+    public Task MarkCompletedAsync(string lessonId) =>
+        UpdateAsync(lessonId, p => p with { Completed = true });
+
+    public async Task ResetAsync()
+    {
+        _data = new ProgressData();
+        await store.RemoveAsync(StorageKey);
+        Changed?.Invoke();
+    }
+
+    public async Task<string> ExportAsync() =>
+        JsonSerializer.Serialize(await GetAsync(), ContentJsonContext.Default.ProgressData);
+
+    /// <summary>Replaces progress with an exported copy. Returns false if the text is not valid progress.</summary>
+    public async Task<bool> ImportAsync(string json)
+    {
+        ProgressData? data;
+        try
+        {
+            data = JsonSerializer.Deserialize(json, ContentJsonContext.Default.ProgressData);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        if (data is null)
+        {
+            return false;
+        }
+
+        _data = Normalize(data);
+        await SaveAsync();
+        return true;
+    }
+
+    private async Task UpdateAsync(string lessonId, Func<LessonProgress, LessonProgress> update)
+    {
+        var data = await GetAsync();
+        var current = data.Lessons.TryGetValue(lessonId, out var p) ? p : new LessonProgress();
+        data.Lessons[lessonId] = update(current) with { UpdatedAt = _clock.GetUtcNow() };
+        await SaveAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        await store.SetAsync(StorageKey, JsonSerializer.Serialize(_data!, ContentJsonContext.Default.ProgressData));
+        Changed?.Invoke();
+    }
+
+    private static ProgressData Deserialize(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return new ProgressData();
+        }
+
+        try
+        {
+            var data = JsonSerializer.Deserialize(json, ContentJsonContext.Default.ProgressData);
+            return data is null ? new ProgressData() : Normalize(data);
+        }
+        catch (JsonException)
+        {
+            // Corrupt or foreign data: start fresh rather than break the site.
+            return new ProgressData();
+        }
+    }
+
+    private static ProgressData Normalize(ProgressData data) =>
+        data with { Lessons = new Dictionary<string, LessonProgress>(data.Lessons, StringComparer.OrdinalIgnoreCase) };
+}

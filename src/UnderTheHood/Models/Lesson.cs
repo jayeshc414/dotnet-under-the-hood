@@ -1,0 +1,64 @@
+namespace UnderTheHood.Models;
+
+/// <summary>A full lesson: animated steps over one diagram, then the wrap-up.</summary>
+public sealed record Lesson
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Intro { get; set; } = "";
+    public Diagram Diagram { get; set; } = new();
+    public List<LessonStep> Steps { get; set; } = [];
+    public WrapUp WrapUp { get; set; } = new();
+    public List<Question> Quiz { get; set; } = [];
+}
+
+public sealed record LessonStep
+{
+    public string Title { get; set; } = "";
+    public string Text { get; set; } = "";
+
+    /// <summary>Elements that become visible from this step on.</summary>
+    public List<string> Show { get; set; } = [];
+
+    /// <summary>Elements that are hidden from this step on.</summary>
+    public List<string> Hide { get; set; } = [];
+
+    /// <summary>Elements drawn with emphasis during this step only.</summary>
+    public List<string> Focus { get; set; } = [];
+
+    /// <summary>Arrows that carry an animated packet during this step only.</summary>
+    public List<string> Flow { get; set; } = [];
+
+    /// <summary>Position or appearance changes that stick from this step on.</summary>
+    public List<ElementChange> Change { get; set; } = [];
+
+    public Question? Question { get; set; }
+}
+
+/// <summary>Changes one element: move it, relabel it or change its colour.</summary>
+public sealed record ElementChange
+{
+    public string Id { get; set; } = "";
+    public double? X { get; set; }
+    public double? Y { get; set; }
+    public string? Label { get; set; }
+    public string? Sub { get; set; }
+    public string? Tone { get; set; }
+}
+
+public sealed record Question
+{
+    public string Prompt { get; set; } = "";
+    public List<string> Options { get; set; } = [];
+    public int Answer { get; set; }
+    public string Explanation { get; set; } = "";
+}
+
+public sealed record WrapUp
+{
+    /// <summary>How to answer this topic in an interview, in a few sentences.</summary>
+    public string InterviewAnswer { get; set; } = "";
+    public string Code { get; set; } = "";
+    public string CodeCaption { get; set; } = "";
+    public List<string> Traps { get; set; } = [];
+}

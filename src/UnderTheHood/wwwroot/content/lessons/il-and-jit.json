@@ -1,0 +1,151 @@
+{
+  "id": "il-and-jit",
+  "title": "From C# to machine code: IL and the JIT",
+  "intro": "C# is compiled twice: once at build time into IL, and again at run time into native code for your CPU. Knowing what happens at each stage explains startup time, warm-up, and why benchmarks need care.",
+  "diagram": {
+    "width": 800,
+    "height": 420,
+    "elements": [
+      { "id": "src", "kind": "box", "x": 20, "y": 30, "w": 165, "h": 58, "label": "Program.cs", "sub": "C# source", "tone": "blue" },
+      { "id": "roslyn", "kind": "box", "x": 225, "y": 30, "w": 165, "h": 58, "label": "Roslyn (csc)", "sub": "build time", "tone": "blue" },
+      { "id": "dll", "kind": "box", "x": 430, "y": 30, "w": 165, "h": 58, "label": "app.dll", "sub": "IL + metadata", "tone": "violet" },
+      { "id": "il", "kind": "box", "x": 625, "y": 12, "w": 155, "h": 96, "label": "ldarg.0\nldarg.1\nadd\nret", "tone": "slate" },
+      { "id": "a-src-roslyn", "kind": "arrow", "from": "src", "to": "roslyn", "tone": "blue" },
+      { "id": "a-roslyn-dll", "kind": "arrow", "from": "roslyn", "to": "dll", "tone": "blue" },
+      { "id": "a-dll-il", "kind": "arrow", "from": "dll", "to": "il", "dashed": true, "tone": "slate" },
+
+      { "id": "call", "kind": "chip", "x": 40, "y": 124, "w": 125, "h": 30, "label": "Add(2, 3)", "tone": "pink" },
+
+      { "id": "stub", "kind": "box", "x": 20, "y": 175, "w": 165, "h": 58, "label": "Precode stub", "sub": "first call lands here", "tone": "amber" },
+      { "id": "jit", "kind": "box", "x": 225, "y": 175, "w": 165, "h": 58, "label": "JIT (RyuJIT)", "sub": "one method at a time", "tone": "violet" },
+      { "id": "tier0", "kind": "box", "x": 430, "y": 175, "w": 165, "h": 58, "label": "Tier 0 code", "sub": "fast to produce", "tone": "teal" },
+      { "id": "tier1", "kind": "box", "x": 625, "y": 175, "w": 155, "h": 58, "label": "Tier 1 code", "sub": "fully optimized", "tone": "green" },
+      { "id": "a-stub-jit", "kind": "arrow", "from": "stub", "to": "jit", "tone": "amber" },
+      { "id": "a-jit-t0", "kind": "arrow", "from": "jit", "to": "tier0", "tone": "violet" },
+      { "id": "a-t0-t1", "kind": "arrow", "from": "tier0", "to": "tier1", "curve": -60, "tone": "green" },
+
+      { "id": "counter", "kind": "chip", "x": 440, "y": 248, "w": 145, "h": 30, "label": "calls: 1", "tone": "slate" },
+
+      { "id": "r2r", "kind": "box", "x": 20, "y": 340, "w": 165, "h": 58, "label": "ReadyToRun", "sub": "precompiled at publish", "tone": "amber" },
+      { "id": "a-r2r-t0", "kind": "arrow", "from": "r2r", "to": "tier0", "label": "used instead of Tier 0", "dashed": true, "tone": "amber" },
+      { "id": "aot", "kind": "box", "x": 625, "y": 340, "w": 155, "h": 58, "label": "Native AOT", "sub": "no JIT at run time", "tone": "red" }
+    ]
+  },
+  "steps": [
+    {
+      "title": "It starts as C#",
+      "text": "Take one tiny method:\n\n`static int Add(int a, int b) => a + b;`\n\nYour CPU has no idea what C# is. Two compilers will run before this becomes instructions it can execute.",
+      "show": ["src"],
+      "focus": ["src"]
+    },
+    {
+      "title": "Roslyn compiles C# to IL",
+      "text": "At **build time**, the C# compiler (Roslyn) turns your source into an assembly, `app.dll`. It contains:\n\n**IL** (Intermediate Language, also called CIL or MSIL): compact, CPU-independent instructions.\n\n**Metadata**: tables describing every type, method, field and reference.\n\nRoslyn does very little optimization. That is deliberately left to the JIT, which knows the real CPU.",
+      "show": ["roslyn", "dll", "a-src-roslyn", "a-roslyn-dll"],
+      "focus": ["roslyn", "dll"],
+      "flow": ["a-src-roslyn", "a-roslyn-dll"]
+    },
+    {
+      "title": "What IL looks like",
+      "text": "IL is a **stack machine**. `Add` becomes four instructions: push argument 0, push argument 1, add the top two values, return the result.\n\nYou can see the IL for any code with tools such as ILSpy, or online with sharplab.io. Watching what Roslyn emits for `foreach`, `async` or a lambda is a great way to learn.",
+      "show": ["il", "a-dll-il"],
+      "focus": ["il"],
+      "question": {
+        "prompt": "The same `app.dll` runs on an x64 Windows laptop and an Arm64 Mac. Why does that work?",
+        "options": ["The DLL contains native code for both CPUs", "IL is CPU-independent; the JIT on each machine turns it into native code for that CPU", "macOS emulates x64 for every .NET app", "The runtime interprets IL instruction by instruction"],
+        "answer": 1,
+        "explanation": "A normal build ships IL only. Each machine's runtime compiles it for the local CPU. (ReadyToRun and Native AOT add precompiled native code, which is why those builds are platform-specific.)"
+      }
+    },
+    {
+      "title": "The first call hits a stub",
+      "text": "When a type is loaded, its methods do not have native code yet. Each method's entry point points to a small **precode stub**.\n\nThe first time anyone calls `Add(2, 3)`, the call lands in that stub, which asks the runtime to compile the method.",
+      "show": ["stub", "call"],
+      "focus": ["stub", "call"]
+    },
+    {
+      "title": "The JIT produces Tier 0 code",
+      "text": "The **JIT** compiles just this one method. By default it starts with **Tier 0**: almost no optimization, so compiling is fast and the app starts quickly.\n\nThe method's entry is then patched to point at the new native code. Every later call jumps straight there; the stub is never involved again for this tier.",
+      "show": ["jit", "tier0", "a-stub-jit", "a-jit-t0", "counter"],
+      "change": [{ "id": "call", "x": 455 }],
+      "focus": ["jit", "tier0"],
+      "flow": ["a-stub-jit", "a-jit-t0"]
+    },
+    {
+      "title": "Hot methods are compiled again: Tier 1",
+      "text": "The runtime counts calls. Once a method has been called **30 times** (after a short startup delay), it is queued for a background re-compile at **Tier 1**: inlining, loop optimizations, register allocation, the works.\n\nWith **Dynamic PGO** (on by default since .NET 8), hot methods first get an *instrumented* version that records which types and branches are really used. Tier 1 then uses that profile, for example to devirtualize an interface call that almost always hits the same class.",
+      "show": ["tier1", "a-t0-t1"],
+      "change": [
+        { "id": "counter", "label": "calls: 30+", "tone": "amber" },
+        { "id": "call", "x": 640 },
+        { "id": "tier1", "sub": "optimized with PGO" }
+      ],
+      "focus": ["tier1", "counter"],
+      "flow": ["a-t0-t1"],
+      "question": {
+        "prompt": "Why does .NET compile a hot method twice instead of fully optimizing it the first time?",
+        "options": ["The first compile is a debug build that is always replaced", "Startup stays fast, and optimization time is spent only on methods that matter, with real profile data", "Tier 1 code cannot be produced until the GC has run", "To support hot reload"],
+        "answer": 1,
+        "explanation": "Most methods run only a few times. Compiling them quickly saves startup time; spending effort on the hot ones (with PGO data) gives better steady-state speed than a single up-front compile could."
+      }
+    },
+    {
+      "title": "Long loops: on-stack replacement",
+      "text": "A method called once but looping a million times would be stuck in slow Tier 0 code. Since .NET 7, **on-stack replacement** (OSR) fixes that: the running method is swapped to optimized code *in the middle of the loop*.\n\nThis is why methods with loops start at Tier 0 too, and why a quick `Stopwatch` test of a loop can show the speed changing as it runs.",
+      "change": [{ "id": "a-t0-t1", "label": "hot, or OSR mid-loop" }],
+      "focus": ["tier0", "tier1", "a-t0-t1"],
+      "flow": ["a-t0-t1"]
+    },
+    {
+      "title": "ReadyToRun: precompiled, but still tiered",
+      "text": "Startup still pays for JIT work. **ReadyToRun** (R2R) moves some of it to publish time: the assembly gets native code next to its IL (`<PublishReadyToRun>true</PublishReadyToRun>`).\n\nAt run time, R2R code is used **instead of Tier 0**. It is not as good as Tier 1, so hot methods are still re-jitted. The framework's own libraries ship as R2R, which is one reason `dotnet` apps start reasonably fast.",
+      "show": ["r2r", "a-r2r-t0"],
+      "focus": ["r2r"],
+      "flow": ["a-r2r-t0"]
+    },
+    {
+      "title": "Native AOT: no JIT at all",
+      "text": "**Native AOT** (`<PublishAot>true</PublishAot>`) compiles the whole app, with the parts of the runtime it needs, into one native executable. There is no IL to JIT at run time.\n\nYou get very fast startup and a small memory footprint, which suits CLI tools, serverless functions and containers. The cost: no runtime code generation (`Reflection.Emit`), no loading arbitrary assemblies, trimming warnings to fix, and no Tier 1 / PGO re-optimization.",
+      "show": ["aot"],
+      "focus": ["aot"]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "C# is compiled by **Roslyn** at build time into **IL** plus metadata. IL is CPU-independent. At run time the **JIT** compiles each method to native code the first time it is called.\n\nModern .NET uses **tiered compilation**: methods start with quickly generated Tier 0 code, and methods called often (30 calls by default) are recompiled in the background at Tier 1, using **Dynamic PGO** data since .NET 8. Long-running loops get upgraded mid-run through **on-stack replacement**.\n\nTo cut startup cost you can publish with **ReadyToRun** (precompiled code that can still be re-jitted) or **Native AOT** (no JIT at all, with restrictions on reflection and dynamic code).",
+    "codeCaption": "Seeing tiering from code",
+    "code": "using System.Diagnostics;\nusing System.Runtime.CompilerServices;\n\n// Roslyn emits: ldarg.0, ldarg.1, add, ret\nstatic int Add(int a, int b) => a + b;\n\n// Opts out of tiering: compiled once, fully optimized.\n// Careful: this also opts out of Dynamic PGO, so it can end up slower.\n[MethodImpl(MethodImplOptions.AggressiveOptimization)]\nstatic long SumOfSquares(int[] values)\n{\n    long total = 0;\n    foreach (var v in values) total += (long)v * v;\n    return total;\n}\n\n// The first rounds run Tier 0 code; later rounds run Tier 1 code.\nvar sw = new Stopwatch();\nfor (var round = 1; round <= 5; round++)\n{\n    sw.Restart();\n    var sum = 0;\n    for (var i = 0; i < 1_000_000; i++) sum += Add(i, 1);\n    Console.WriteLine($\"round {round}: {sw.Elapsed.TotalMilliseconds:F2} ms\");\n}\n\nConsole.WriteLine(SumOfSquares([1, 2, 3]));\n\n// Build settings that change how code is compiled (.csproj):\n//   <TieredPGO>true</TieredPGO>                 default since .NET 8\n//   <PublishReadyToRun>true</PublishReadyToRun>   precompile, JIT still available\n//   <PublishAot>true</PublishAot>                 Native AOT, no JIT at run time",
+    "traps": [
+      "Saying the JIT compiles the whole assembly at startup. It compiles **one method at a time**, on first call.",
+      "Benchmarking with a `Stopwatch` and no warm-up. You measure Tier 0 code and JIT time. Use BenchmarkDotNet, which warms up and reports steady state.",
+      "Sprinkling `AggressiveOptimization` for speed. It disables tiering **and Dynamic PGO** for that method, which often makes it slower.",
+      "Thinking ReadyToRun code is final. It replaces Tier 0 only; hot methods are still re-jitted at Tier 1.",
+      "Assuming any library works with Native AOT. Code that uses `Reflection.Emit`, loads plugins at run time, or relies on unbounded reflection needs changes or source generators."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does Roslyn produce from your C# project?",
+      "options": ["Native code for the build machine's CPU", "An assembly containing IL and metadata", "JavaScript for the browser", "A list of method stubs"],
+      "answer": 1,
+      "explanation": "Roslyn emits IL plus metadata into an assembly (.dll). Native code comes later, from the JIT, ReadyToRun or Native AOT."
+    },
+    {
+      "prompt": "With default settings, what happens the first time a normal method is called?",
+      "options": ["It is interpreted", "It is compiled quickly at Tier 0", "It is compiled at Tier 1 with full optimization", "Nothing: methods are compiled when the assembly loads"],
+      "answer": 1,
+      "explanation": "Tiered compilation starts with fast Tier 0 code. Only methods that turn out to be hot are recompiled at Tier 1."
+    },
+    {
+      "prompt": "Which deployment option removes the JIT from the running app entirely?",
+      "options": ["ReadyToRun", "Tiered PGO", "Native AOT", "Self-contained deployment"],
+      "answer": 2,
+      "explanation": "Native AOT compiles everything ahead of time. ReadyToRun still ships IL and keeps the JIT; self-contained only bundles the runtime with the app."
+    },
+    {
+      "prompt": "What does Dynamic PGO use to optimize Tier 1 code?",
+      "options": ["Profile data gathered while the app runs, such as which types a call site really sees", "A profile file you must create with a profiler", "Hints written in XML comments", "The results of unit tests"],
+      "answer": 0,
+      "explanation": "Instrumented code records real behaviour (types at call sites, hot branches). Tier 1 uses it for guarded devirtualization, inlining and code layout. No manual step is needed."
+    }
+  ]
+}

@@ -1,0 +1,289 @@
+using AngleSharp.Dom;
+using Bunit.TestDoubles;
+using Microsoft.Extensions.DependencyInjection;
+using UnderTheHood.Components;
+using UnderTheHood.Layout;
+using UnderTheHood.Models;
+using UnderTheHood.Pages;
+using UnderTheHood.Services;
+
+namespace UnderTheHood.Tests;
+
+public class ComponentTests : BunitTestBase
+{
+    private static readonly Question SampleQuestion = new()
+    {
+        Prompt = "Pick **B**",
+        Options = ["A", "B", "C"],
+        Answer = 1,
+        Explanation = "Because B.",
+    };
+
+    [Fact]
+    public void QuestionCard_reveals_the_answer_after_a_pick()
+    {
+        int? picked = null;
+        var cut = RenderComponent<QuestionCard>(p => p
+            .Add(x => x.Question, SampleQuestion)
+            .Add(x => x.SelectedChanged, v => picked = v));
+
+        Assert.Empty(cut.FindAll(".feedback"));
+        Assert.Equal("B", cut.Find(".prompt strong").TextContent);
+
+        cut.FindAll(".option")[1].Click();
+
+        Assert.Equal(1, picked);
+        Assert.Contains("Correct", cut.Find(".feedback").TextContent);
+        Assert.All(cut.FindAll(".option"), o => Assert.True(o.HasAttribute("disabled")));
+    }
+
+    [Fact]
+    public void QuestionCard_without_reveal_only_marks_the_pick()
+    {
+        var cut = RenderComponent<QuestionCard>(p => p
+            .Add(x => x.Question, SampleQuestion)
+            .Add(x => x.RevealAnswer, false)
+            .Add(x => x.LockAfterAnswer, false));
+
+        cut.FindAll(".option")[2].Click();
+
+        Assert.Contains("picked", cut.FindAll(".option")[2].ClassName);
+        Assert.Empty(cut.FindAll(".feedback"));
+        Assert.Empty(cut.FindAll(".option.right"));
+        Assert.False(cut.FindAll(".option")[0].HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public void Quiz_scores_and_can_be_retaken()
+    {
+        (int Score, int Total)? result = null;
+        var questions = new List<Question> { SampleQuestion, SampleQuestion with { Answer = 0 } };
+        var cut = RenderComponent<Quiz>(p => p
+            .Add(x => x.Questions, questions)
+            .Add(x => x.OnFinished, r => result = r));
+
+        cut.FindAll(".quiz-q")[0].QuerySelectorAll(".option")[1].Click(); // right
+        cut.FindAll(".quiz-q")[1].QuerySelectorAll(".option")[2].Click(); // wrong
+        Assert.Empty(cut.FindAll(".feedback"));                           // nothing revealed yet
+
+        cut.Find(".btn.primary").Click();
+
+        Assert.Equal((1, 2), result);
+        Assert.Contains("1 / 2", cut.Find(".quiz-result").TextContent);
+        Assert.Equal(2, cut.FindAll(".feedback").Count);
+
+        cut.Find(".quiz-result .btn").Click();
+        Assert.Empty(cut.FindAll(".quiz-result"));
+        Assert.True(cut.Find(".btn.primary").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public void CodeBlock_highlights_tokens()
+    {
+        var cut = RenderComponent<CodeBlock>(p => p.Add(x => x.Code, "var s = \"hi\"; // note"));
+        Assert.Equal("var", cut.Find(".tok-k").TextContent);
+        Assert.Equal("\"hi\"", cut.Find(".tok-s").TextContent);
+        Assert.Equal("// note", cut.Find(".tok-c").TextContent);
+        Assert.Equal("var s = \"hi\"; // note", cut.Find("pre code").TextContent);
+    }
+
+    [Fact]
+    public void RichText_never_renders_raw_html()
+    {
+        var cut = RenderComponent<RichText>(p => p.Add(x => x.Text, "<script>alert(1)</script> and **bold**\n\nSecond"));
+        Assert.Empty(cut.FindAll("script"));
+        Assert.Equal(2, cut.FindAll("p").Count);
+        Assert.Equal("bold", cut.Find("strong").TextContent);
+    }
+
+    [Fact]
+    public void StepTimeline_reports_clicks_and_marks_questions()
+    {
+        var steps = new List<LessonStep>
+        {
+            new() { Title = "One" },
+            new() { Title = "Two", Question = SampleQuestion },
+            new() { Title = "Three" },
+        };
+        int? selected = null;
+        var cut = RenderComponent<StepTimeline>(p => p
+            .Add(x => x.Steps, steps)
+            .Add(x => x.Current, 2)
+            .Add(x => x.OnSelect, n => selected = n));
+
+        var buttons = cut.FindAll("button");
+        Assert.Equal(4, buttons.Count);
+        Assert.Contains("has-q", buttons[1].ClassName);
+        Assert.Equal("step", buttons[1].GetAttribute("aria-current"));
+        Assert.Contains("seen", buttons[0].ClassName);
+
+        buttons[3].Click();
+        Assert.Equal(4, selected);
+    }
+
+    [Fact]
+    public void DiagramView_zoom_buttons_change_the_scale()
+    {
+        var lesson = new Lesson
+        {
+            Diagram = new Diagram { Elements = [new DiagramElement { Id = "a", Label = "A", Visible = true }] },
+        };
+        var cut = RenderComponent<DiagramView>(p => p
+            .Add(x => x.Diagram, lesson.Diagram)
+            .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0))
+            .Add(x => x.Caption, "Test"));
+
+        Assert.Equal("100%", cut.Find(".zoom-val").TextContent);
+        cut.Find("[aria-label='Zoom in']").Click();
+        Assert.Equal("125%", cut.Find(".zoom-val").TextContent);
+        Assert.Contains("width: 125%", cut.Find(".diagram-scroll svg").GetAttribute("style"));
+        cut.Find("[aria-label='Zoom out']").Click();
+        cut.Find("[aria-label='Zoom out']").Click();
+        Assert.Equal("75%", cut.Find(".zoom-val").TextContent);
+        Assert.True(cut.Find("[aria-label='Zoom out']").HasAttribute("disabled"));
+        cut.Find("[aria-label='Reset zoom']").Click();
+        Assert.Equal("100%", cut.Find(".zoom-val").TextContent);
+    }
+
+    [Fact]
+    public void DiagramView_draws_arrows_only_when_both_ends_are_visible()
+    {
+        var lesson = new Lesson
+        {
+            Diagram = new Diagram
+            {
+                Elements =
+                [
+                    new DiagramElement { Id = "a", Visible = true },
+                    new DiagramElement { Id = "b", X = 300 },
+                    new DiagramElement { Id = "ab", Kind = "arrow", From = "a", To = "b", Visible = true },
+                ],
+            },
+            Steps = [new LessonStep { Show = ["b"], Flow = ["ab"] }],
+        };
+        var cut = RenderComponent<DiagramView>(p => p
+            .Add(x => x.Diagram, lesson.Diagram)
+            .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0)));
+        Assert.Contains("off", cut.Find("[data-id=ab] path").ClassName);
+        Assert.Empty(cut.FindAll(".dg-packet"));
+
+        cut.SetParametersAndRender(p => p.Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 1)));
+        Assert.DoesNotContain("off", cut.Find("[data-id=ab] path").ClassName);
+        Assert.NotNull(cut.Find(".dg-packet animateMotion"));
+    }
+
+    [Fact]
+    public void HomePage_lists_all_modules_and_marks_planned_ones()
+    {
+        var cut = RenderComponent<HomePage>();
+        cut.WaitForState(() => cut.FindAll(".module-card").Count > 0);
+
+        Assert.Equal(14, cut.FindAll(".module-card").Count);
+        Assert.Contains("Under the Hood .NET", cut.Markup);
+        Assert.DoesNotContain("Coming soon", cut.FindAll(".module-card")[0].TextContent);
+        Assert.Contains("Coming soon", cut.FindAll(".module-card")[13].TextContent);
+        Assert.Contains("#/clr-basics/1", cut.Find(".hero .btn.primary").GetAttribute("href"));
+    }
+
+    [Fact]
+    public async Task HomePage_offers_to_continue()
+    {
+        await Progress.RecordStepAsync("il-and-jit", 3);
+        var cut = RenderComponent<HomePage>();
+        cut.WaitForState(() => cut.FindAll(".module-card").Count > 0);
+        var cta = cut.Find(".hero .btn.primary");
+        Assert.Contains("Continue", cta.TextContent);
+        Assert.Equal("#/il-and-jit/3", cta.GetAttribute("href"));
+    }
+
+    [Fact]
+    public async Task ModulePage_shows_lessons_with_status()
+    {
+        await Progress.RecordQuizAsync("clr-basics", 4, 4);
+        var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "platform"));
+        cut.WaitForState(() => cut.FindAll(".lesson-row").Count > 0);
+
+        Assert.Equal(5, cut.FindAll(".lesson-row").Count);
+        Assert.Contains("done", cut.FindAll(".lesson-row")[0].ClassName);
+        Assert.Contains("4/4", cut.FindAll(".lesson-row")[0].TextContent);
+        Assert.Equal("#/module/csharp-basics", cut.Find(".pager a").GetAttribute("href"));
+    }
+
+    [Fact]
+    public void ModulePage_planned_lessons_are_not_links()
+    {
+        var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "memory-gc"));
+        cut.WaitForState(() => cut.FindAll(".lesson-row").Count > 0);
+        Assert.Empty(cut.FindAll("a.lesson-row"));
+        Assert.Equal(5, cut.FindAll(".badge.soon").Count);
+    }
+
+    [Fact]
+    public async Task ProgressPage_summarises_and_resets()
+    {
+        await Progress.RecordQuizAsync("clr-basics", 3, 4);
+        await Progress.RecordStepAsync("il-and-jit", 2);
+        var cut = RenderComponent<ProgressPage>();
+        cut.WaitForState(() => cut.FindAll(".module-progress li").Count > 0);
+
+        Assert.Equal(20, cut.Instance.CoursePercent); // 1 of 5 live lessons
+        Assert.Contains("75%", cut.Markup);
+
+        cut.Find(".danger-zone .btn.danger").Click();
+        cut.Find(".danger-zone .btn.danger").Click(); // confirm
+        Assert.Contains("Progress erased", cut.Markup);
+        Assert.Empty((await Progress.GetAsync()).Lessons);
+    }
+
+    [Fact]
+    public void GlossaryPage_filters_terms()
+    {
+        var cut = RenderComponent<GlossaryPage>(p => p.Add(x => x.Query, "hostfxr"));
+        cut.WaitForState(() => cut.FindAll(".spinner").Count == 0);
+        var terms = cut.FindAll("dt").Select(t => t.TextContent).ToList();
+        Assert.Contains("hostfxr", terms);
+        Assert.DoesNotContain("Boxing", terms);
+        Assert.NotEmpty(cut.FindAll(".links a"));
+    }
+
+    [Fact]
+    public void SearchPage_shows_highlighted_results()
+    {
+        var cut = RenderComponent<SearchPage>(p => p.Add(x => x.Query, "metadata"));
+        cut.WaitForState(() => cut.FindAll(".result").Count > 0);
+        Assert.NotEmpty(cut.FindAll(".result mark"));
+        Assert.All(cut.FindAll(".result"), r => Assert.StartsWith("#/", r.GetAttribute("href")));
+    }
+
+    [Fact]
+    public void SearchPage_typing_updates_the_url()
+    {
+        var nav = Services.GetRequiredService<FakeNavigationManager>();
+        var cut = RenderComponent<SearchPage>();
+        cut.Find("input").Input("jit");
+        cut.WaitForAssertion(() => Assert.EndsWith("#/search?q=jit", nav.Uri));
+    }
+
+    [Fact]
+    public void Layout_toggles_the_theme()
+    {
+        var cut = RenderComponent<MainLayout>(p => p.AddChildContent("<p>child</p>"));
+        var toggle = cut.Find(".theme-toggle");
+        Assert.Equal("Switch to dark theme", toggle.GetAttribute("aria-label"));
+
+        toggle.Click();
+
+        Assert.Equal("Switch to light theme", cut.Find(".theme-toggle").GetAttribute("aria-label"));
+        Assert.Equal("dark", Store.Items[ThemeService.StorageKey]);
+        JSInterop.VerifyInvoke("uth.setTheme");
+    }
+
+    [Fact]
+    public void Layout_highlights_the_active_section()
+    {
+        var cut = RenderComponent<MainLayout>(p => p.Add(x => x.Route, new HashRoute(RouteKind.Glossary)));
+        var active = cut.FindAll(".site-nav a.active");
+        Assert.Single(active);
+        Assert.Equal("Glossary", active[0].TextContent);
+    }
+}

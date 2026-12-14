@@ -1,0 +1,151 @@
+{
+  "id": "clr-basics",
+  "title": "The CLR: what runs your code",
+  "intro": "A .NET app is not a normal native program. Something has to start a runtime, load your code and look after it while it runs. That something is the **Common Language Runtime** (CLR).",
+  "diagram": {
+    "width": 800,
+    "height": 420,
+    "elements": [
+      { "id": "rc", "kind": "chip", "x": 395, "y": 8, "w": 200, "h": 28, "label": "app.runtimeconfig.json", "tone": "amber" },
+      { "id": "deps", "kind": "chip", "x": 617, "y": 8, "w": 150, "h": 28, "label": "app.deps.json", "tone": "amber" },
+
+      { "id": "cmd", "kind": "box", "x": 20, "y": 44, "w": 170, "h": 56, "label": "dotnet app.dll", "sub": "you start the app", "tone": "slate" },
+      { "id": "host", "kind": "box", "x": 215, "y": 44, "w": 170, "h": 56, "label": "dotnet host", "sub": "the \"muxer\"", "tone": "blue" },
+      { "id": "hostfxr", "kind": "box", "x": 410, "y": 44, "w": 170, "h": 56, "label": "hostfxr", "sub": "picks the runtime", "tone": "blue" },
+      { "id": "hostpolicy", "kind": "box", "x": 605, "y": 44, "w": 175, "h": 56, "label": "hostpolicy", "sub": "builds the file list", "tone": "blue" },
+      { "id": "a-cmd-host", "kind": "arrow", "from": "cmd", "to": "host", "tone": "blue" },
+      { "id": "a-host-fxr", "kind": "arrow", "from": "host", "to": "hostfxr", "tone": "blue" },
+      { "id": "a-fxr-policy", "kind": "arrow", "from": "hostfxr", "to": "hostpolicy", "tone": "blue" },
+
+      { "id": "clr", "kind": "zone", "x": 20, "y": 150, "w": 570, "h": 250, "label": "CoreCLR", "sub": "coreclr.dll · libcoreclr.so · libcoreclr.dylib", "tone": "teal" },
+      { "id": "a-policy-clr", "kind": "arrow", "from": "hostpolicy", "to": "clr", "label": "loads", "tone": "teal" },
+
+      { "id": "loader", "kind": "box", "x": 40, "y": 200, "w": 165, "h": 58, "label": "Type loader", "sub": "builds method tables", "tone": "teal" },
+      { "id": "gc", "kind": "box", "x": 222, "y": 200, "w": 165, "h": 58, "label": "Garbage collector", "sub": "reclaims memory", "tone": "green" },
+      { "id": "jit", "kind": "box", "x": 404, "y": 200, "w": 165, "h": 58, "label": "JIT compiler", "sub": "IL → native code", "tone": "violet" },
+      { "id": "exc", "kind": "box", "x": 40, "y": 320, "w": 165, "h": 58, "label": "Exceptions", "sub": "throw, catch, finally", "tone": "red" },
+      { "id": "threads", "kind": "box", "x": 222, "y": 320, "w": 165, "h": 58, "label": "Thread pool", "sub": "threads, timers, I/O", "tone": "blue" },
+      { "id": "interop", "kind": "box", "x": 404, "y": 320, "w": 165, "h": 58, "label": "Interop", "sub": "P/Invoke, COM", "tone": "amber" },
+
+      { "id": "il-chip", "kind": "chip", "x": 45, "y": 274, "w": 155, "h": 28, "label": "Program.Main · IL", "tone": "pink" },
+
+      { "id": "main", "kind": "box", "x": 615, "y": 200, "w": 165, "h": 58, "label": "Your Main()", "sub": "managed code", "tone": "violet" },
+      { "id": "a-jit-main", "kind": "arrow", "from": "jit", "to": "main", "label": "runs", "tone": "violet" },
+      { "id": "os", "kind": "box", "x": 615, "y": 320, "w": 165, "h": 58, "label": "Operating system", "sub": "Windows, Linux, macOS", "tone": "slate" },
+      { "id": "a-interop-os", "kind": "arrow", "from": "interop", "to": "os", "tone": "amber" },
+      { "id": "a-main-os", "kind": "arrow", "from": "main", "to": "os", "label": "syscalls via the runtime", "dashed": true, "tone": "slate" }
+    ]
+  },
+  "steps": [
+    {
+      "title": "You type `dotnet app.dll`",
+      "text": "Your build produced `app.dll`, but that file holds **IL**, not machine code. The operating system cannot run it directly.\n\nSo every .NET app starts with a small **native host** program. Here it is `dotnet`. A self-contained or framework-dependent app can also have its own launcher, `app.exe` on Windows or `app` on Linux and macOS, called the *apphost*. It does the same job.",
+      "show": ["cmd"],
+      "focus": ["cmd"]
+    },
+    {
+      "title": "The host hands off to hostfxr",
+      "text": "`dotnet` is a *muxer*: the same executable runs SDK commands (`dotnet build`) and apps (`dotnet app.dll`). For an app, it loads the **hostfxr** library.\n\nhostfxr reads `app.runtimeconfig.json` to learn which shared framework the app needs, for example `Microsoft.NETCore.App 9.0`, and finds the best installed version using the **roll-forward** rules.",
+      "show": ["host", "hostfxr", "a-cmd-host", "a-host-fxr", "rc"],
+      "focus": ["hostfxr", "rc"],
+      "flow": ["a-cmd-host", "a-host-fxr"]
+    },
+    {
+      "title": "hostpolicy builds the list of files",
+      "text": "hostfxr loads **hostpolicy**, which reads `app.deps.json`. That file lists every assembly the app depends on: its own, NuGet packages and the framework.\n\nFrom it, hostpolicy builds the *Trusted Platform Assemblies* (TPA) list: the exact file paths the runtime is allowed to load by default.",
+      "show": ["hostpolicy", "a-fxr-policy", "deps"],
+      "focus": ["hostpolicy", "deps"],
+      "flow": ["a-fxr-policy"],
+      "question": {
+        "prompt": "Which file decides which version of the .NET runtime an app runs on?",
+        "options": ["`global.json`", "`app.runtimeconfig.json`", "`app.deps.json`", "The `.csproj` file, read at run time"],
+        "answer": 1,
+        "explanation": "`app.runtimeconfig.json` names the framework and roll-forward policy, and hostfxr reads it at startup. `global.json` only picks the **SDK** used to build; the `.csproj` is not read at run time at all."
+      }
+    },
+    {
+      "title": "CoreCLR starts",
+      "text": "hostpolicy loads **CoreCLR**, the runtime library (`coreclr.dll` on Windows, `libcoreclr.so` on Linux, `libcoreclr.dylib` on macOS), and passes it the TPA list.\n\nThe CLR is a *virtual execution engine*. Everything inside the green box is a service it provides to your code. Code that runs with these services is called **managed code**.",
+      "show": ["clr", "a-policy-clr"],
+      "focus": ["clr"],
+      "flow": ["a-policy-clr"]
+    },
+    {
+      "title": "The type loader reads metadata",
+      "text": "The runtime finds `Program.Main` and needs its type, `Program`. The **type loader** reads the type's metadata from the assembly and builds an in-memory **method table**: field layout, size, base type, interfaces and a slot for every method.\n\nTypes are loaded lazily: only when code first needs them.",
+      "show": ["loader", "il-chip"],
+      "focus": ["loader", "il-chip"]
+    },
+    {
+      "title": "The JIT compiles Main",
+      "text": "Every method starts out as IL. The first time `Main` is called, the **JIT compiler** turns its IL into native code for the CPU you are on (x64, Arm64…), then patches the method's entry so later calls go straight to that native code.\n\nThe next lesson goes much deeper: tiers, profile-guided optimization, ReadyToRun and Native AOT.",
+      "show": ["jit", "main", "a-jit-main"],
+      "change": [{ "id": "il-chip", "x": 409, "label": "Main · native code", "tone": "violet" }],
+      "focus": ["jit", "il-chip", "main"],
+      "flow": ["a-jit-main"]
+    },
+    {
+      "title": "The garbage collector manages memory",
+      "text": "When `Main` runs `new List<int>()`, the CLR allocates the object on the **managed heap**. You never free it. The **garbage collector** finds objects nothing references any more and reclaims their memory, compacting the heap as it goes.\n\nThe GC is the reason C# code has no `delete` and no use-after-free bugs. Module 5 shows the generations in action.",
+      "show": ["gc"],
+      "focus": ["gc"]
+    },
+    {
+      "title": "Exceptions, threads and interop",
+      "text": "The CLR also provides:\n\n**Exception handling**: when you `throw`, the runtime walks the stack looking for a matching `catch`, running `finally` blocks on the way.\n\n**Threading**: managed threads and the **thread pool** that runs `Task`s, timers and I/O callbacks.\n\n**Interop**: P/Invoke and COM let managed code call native libraries.\n\nIt also enforces **type safety**: an invalid cast throws `InvalidCastException`, and array access is bounds-checked.",
+      "show": ["exc", "threads", "interop"],
+      "focus": ["exc", "threads", "interop"]
+    },
+    {
+      "title": "Managed code on a real OS",
+      "text": "Underneath, it is still a normal process on Windows, Linux or macOS. The CLR talks to the operating system for memory, threads and files, and interop lets your code do the same directly.\n\nThat is the whole picture: **a native host starts the runtime; the runtime loads, compiles and supervises your code.**",
+      "show": ["os", "a-interop-os", "a-main-os"],
+      "focus": ["os"],
+      "flow": ["a-interop-os"],
+      "question": {
+        "prompt": "Which of these is **not** a job of the CLR?",
+        "options": ["Compiling IL to native code", "Reclaiming memory from unreachable objects", "Compiling C# source code into IL", "Throwing `InvalidCastException` on a bad cast"],
+        "answer": 2,
+        "explanation": "C# is compiled to IL at **build time** by the Roslyn compiler. The CLR only ever sees IL; it never reads C#."
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "The CLR is .NET's virtual execution engine. When an app starts, a small native host (`dotnet` or the app's own apphost) loads **hostfxr**, which reads `runtimeconfig.json` to choose the framework version, then **hostpolicy**, which reads `deps.json` to build the list of assemblies, and finally loads **CoreCLR**.\n\nThe CLR then loads types from assembly metadata, **JIT-compiles** IL to native code method by method, manages memory with a **garbage collector**, enforces type safety, and provides exception handling, threading and interop. Code that runs under these services is called *managed code*.",
+    "codeCaption": "Program.cs — asking the runtime about itself",
+    "code": "using System.Runtime;\nusing System.Runtime.InteropServices;\n\n// Which runtime and platform are we on?\nConsole.WriteLine(RuntimeInformation.FrameworkDescription); // e.g. \".NET 9.0.x\"\nConsole.WriteLine(RuntimeInformation.RuntimeIdentifier);    // e.g. \"osx-arm64\"\nConsole.WriteLine($\"Server GC: {GCSettings.IsServerGC}\");\n\n// Square is JIT-compiled the first time it is called, not at startup.\nConsole.WriteLine(Square(7));\n\n// Memory is allocated on the managed heap and reclaimed by the GC.\nvar numbers = new List<int>(capacity: 1_000);\nConsole.WriteLine($\"Managed heap: {GC.GetTotalMemory(forceFullCollection: false):N0} bytes\");\n\n// Type safety is enforced at run time.\nobject boxed = \"not a number\";\ntry\n{\n    var n = (int)boxed;\n}\ncatch (InvalidCastException ex)\n{\n    Console.WriteLine(ex.Message);\n}\n\nstatic int Square(int x) => x * x;",
+    "traps": [
+      "Saying the CLR compiles C#. Roslyn compiles C# to IL at build time; the CLR compiles **IL** to native code at run time.",
+      "Mixing up `global.json` (chooses the SDK for building) with `runtimeconfig.json` (chooses the runtime for running).",
+      "Calling managed code *interpreted*. CoreCLR JIT-compiles it to native code (or uses precompiled code from ReadyToRun or Native AOT).",
+      "Treating \"CLR\" as one product. .NET Framework has its own Windows-only CLR; modern .NET uses the cross-platform **CoreCLR**; the **Mono** runtime still powers Blazor WebAssembly (including this site) and mobile apps.",
+      "Forgetting that the CLR loads types and compiles methods **lazily**. A type or method that is never used is never loaded or compiled."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does `hostfxr` do when an app starts?",
+      "options": ["Compiles IL to native code", "Reads `runtimeconfig.json` and resolves which framework version to use", "Runs the garbage collector", "Downloads missing NuGet packages"],
+      "answer": 1,
+      "explanation": "hostfxr resolves the framework using the runtime config and roll-forward rules, then hands over to hostpolicy. Nothing is downloaded at run time."
+    },
+    {
+      "prompt": "By default, when is a method's IL turned into native code?",
+      "options": ["When the project is built", "When the assembly is loaded", "The first time the method is called", "Only after it has been called 30 times"],
+      "answer": 2,
+      "explanation": "The JIT compiles a method on its first call. (Hot methods may be compiled again later with more optimization; that is tiered compilation.)"
+    },
+    {
+      "prompt": "Which statement about \"managed code\" is correct?",
+      "options": ["It is code that runs inside a virtual machine that interprets every instruction", "It is code whose execution is supervised by the CLR: memory, type safety, exceptions", "It is any code written in C#, even after Native AOT removes the runtime", "It is code that has no access to the operating system"],
+      "answer": 1,
+      "explanation": "Managed code runs with CLR services: GC, type safety, exception handling. It is compiled to native code, not interpreted, and it can reach the OS through the runtime or interop. Even Native AOT apps include a slimmed runtime with a GC."
+    },
+    {
+      "prompt": "What is the TPA list?",
+      "options": ["A list of trusted publishers for code signing", "The list of assembly paths hostpolicy gives the runtime, built from `deps.json`", "The thread pool's queue of pending work items", "The list of types the JIT has already compiled"],
+      "answer": 1,
+      "explanation": "Trusted Platform Assemblies: the exact files the default load context can load, built by hostpolicy from `deps.json` and the framework folders."
+    }
+  ]
+}

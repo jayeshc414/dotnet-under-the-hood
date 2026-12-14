@@ -1,0 +1,48 @@
+using UnderTheHood.Services;
+
+namespace UnderTheHood.Tests;
+
+public class InlineTextTests
+{
+    [Fact]
+    public void Parses_bold_italic_and_code()
+    {
+        var spans = InlineText.Parse("A **bold** and *soft* `code` end");
+        Assert.Equal(
+        [
+            new TextSpan(SpanKind.Text, "A "),
+            new TextSpan(SpanKind.Bold, "bold"),
+            new TextSpan(SpanKind.Text, " and "),
+            new TextSpan(SpanKind.Italic, "soft"),
+            new TextSpan(SpanKind.Text, " "),
+            new TextSpan(SpanKind.Code, "code"),
+            new TextSpan(SpanKind.Text, " end"),
+        ], spans);
+    }
+
+    [Fact]
+    public void Stars_inside_code_are_left_alone() =>
+        Assert.Equal([new TextSpan(SpanKind.Code, "a * b ** c")], InlineText.Parse("`a * b ** c`"));
+
+    [Theory]
+    [InlineData("2 * 3 = 6")]
+    [InlineData("unclosed **bold")]
+    [InlineData("a lone ` tick")]
+    public void Unmatched_marks_stay_as_text(string text) =>
+        Assert.Equal([new TextSpan(SpanKind.Text, text)], InlineText.Parse(text));
+
+    [Fact]
+    public void Paragraphs_split_on_blank_lines() =>
+        Assert.Equal(["One.", "Two\nlines.", "Three."], InlineText.Paragraphs("One.\n\nTwo\nlines.\r\n\r\nThree.\n\n"));
+
+    [Fact]
+    public void Plain_strips_marks() =>
+        Assert.Equal("Use List<int> now", InlineText.Plain("Use `List<int>` **now**"));
+
+    [Fact]
+    public void Empty_input() 
+    {
+        Assert.Empty(InlineText.Parse(null));
+        Assert.Empty(InlineText.Paragraphs("  "));
+    }
+}

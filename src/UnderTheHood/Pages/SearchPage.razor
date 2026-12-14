@@ -1,0 +1,103 @@
+@inject SearchService Search
+@inject INavigator Nav
+
+<PageTitle>@(string.IsNullOrWhiteSpace(Query) ? "Search" : $"Search: {Query}") · Under the Hood .NET</PageTitle>
+<div class="page-narrow">
+    <h1>Search the lessons</h1>
+    <div class="toolbar-row">
+        <label for="search-box" class="sr-only">Search lessons</label>
+        <input id="search-box" class="field" type="search" placeholder="Try: tiered compilation, boxing, assembly" value="@Query"
+               @oninput="OnInput" autocomplete="off" autofocus />
+    </div>
+
+    @if (_searching)
+    {
+        <div class="spinner" role="status" aria-label="Searching"></div>
+    }
+    else if (string.IsNullOrWhiteSpace(Query))
+    {
+        <p class="muted">Search covers every step, interview answer, trap and quiz question. Results link straight to the step.</p>
+    }
+    else if (_hits.Count == 0)
+    {
+        <p class="empty">Nothing found for “@Query”. Try a shorter word, or browse the <a href="#/glossary">glossary</a>.</p>
+    }
+    else
+    {
+        <p class="faint" role="status">@_hits.Count result@(_hits.Count == 1 ? "" : "s")</p>
+        <ul class="results">
+            @foreach (var hit in _hits)
+            {
+                <li>
+                    <a class="card result" href="@hit.Href">
+                        <div class="where">@hit.ModuleTitle · @hit.Where</div>
+                        <h3>@hit.LessonTitle</h3>
+                        <p>@foreach (var part in Highlight(hit.Snippet))
+                        {
+                            if (part.Match) { <mark>@part.Text</mark> } else { @part.Text }
+                        }</p>
+                    </a>
+                </li>
+            }
+        </ul>
+    }
+</div>
+
+@code {
+    [Parameter] public string Query { get; set; } = "";
+
+    private IReadOnlyList<SearchHit> _hits = [];
+    private bool _searching;
+    private string? _lastQuery;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_lastQuery == Query)
+        {
+            return;
+        }
+        _lastQuery = Query;
+        if (string.IsNullOrWhiteSpace(Query))
+        {
+            _hits = [];
+            return;
+        }
+        _searching = _hits.Count == 0;
+        _hits = await Search.SearchAsync(Query);
+        _searching = false;
+    }
+
+    private void OnInput(ChangeEventArgs e) =>
+        Nav.Go(HashRoute.ForSearch(e.Value?.ToString() ?? ""), replace: true);
+
+    private IEnumerable<(string Text, bool Match)> Highlight(string text)
+    {
+        var terms = SearchService.Terms(Query);
+        var i = 0;
+        while (i < text.Length)
+        {
+            var best = -1;
+            var bestLen = 0;
+            foreach (var t in terms)
+            {
+                var at = text.IndexOf(t, i, StringComparison.OrdinalIgnoreCase);
+                if (at >= 0 && (best < 0 || at < best))
+                {
+                    best = at;
+                    bestLen = t.Length;
+                }
+            }
+            if (best < 0)
+            {
+                yield return (text[i..], false);
+                yield break;
+            }
+            if (best > i)
+            {
+                yield return (text[i..best], false);
+            }
+            yield return (text.Substring(best, bestLen), true);
+            i = best + bestLen;
+        }
+    }
+}
