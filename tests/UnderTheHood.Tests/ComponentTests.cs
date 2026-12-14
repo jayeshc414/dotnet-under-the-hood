@@ -226,7 +226,8 @@ public class ComponentTests : BunitTestBase
         var cut = RenderComponent<ProgressPage>();
         cut.WaitForState(() => cut.FindAll(".module-progress li").Count > 0);
 
-        Assert.Equal(20, cut.Instance.CoursePercent); // 1 of 5 live lessons
+        var live = (await TestContent.CreateService().GetCourseAsync()).AllLessons.Count(l => l.Available);
+        Assert.Equal(100 / live, cut.Instance.CoursePercent); // 1 finished lesson
         Assert.Contains("75%", cut.Markup);
 
         cut.Find(".danger-zone .btn.danger").Click();
