@@ -132,7 +132,9 @@ tests/UnderTheHood.Tests/    xUnit + bUnit tests, including content validation
 
 4. **Check it.** Run `dotnet test`. The content validation tests fail with the lesson id and the problem if an
    element id is wrong, something is outside the canvas or never shown, a quiz has the wrong size, or a file is
-   missing. Then `dotnet watch` and step through the lesson at `#/<id>/1`.
+   missing. The code sample is also **compiled with Roslyn** (C# 13, implicit usings, nullable on); if it needs
+   NuGet packages or ASP.NET Core, set `"codeStandalone": false` in `wrapUp` to skip that check. Then
+   `dotnet watch` and step through the lesson at `#/<id>/1`.
 
 ## Deployment
 
