@@ -1,0 +1,447 @@
+{
+  "id": "mocking",
+  "title": "Mocking and test doubles",
+  "intro": "Code under test usually depends on things you don't want in a unit test: a payment provider, an email server, the clock, a database. A **test double** stands in for a dependency. The names matter in interviews: a **stub** returns canned answers, a **mock** checks how it was called, a **fake** is a simple working implementation (plus **dummies**, passed but never used, and **spies**, which record calls). This lesson tests one checkout service with each kind, using **NSubstitute** (Moq and FakeItEasy work the same way) and `FakeTimeProvider`, and shows where mocking goes wrong.",
+  "caseStudy": {
+    "title": "The refactor that broke 40 tests",
+    "question": "A developer extracts a validation step from a service. Its behaviour doesn't change: same results, same data saved, same emails. Yet 40 unit tests fail, all with messages like \"Expected to receive exactly 1 call matching Find(7), actually received 2\". What's wrong with those tests, and how should they have been written?",
+    "answer": "The tests verify **how** the service works internally (which repository calls it makes, and how many times) instead of **what** it does. That's **over-specification**: any refactor breaks them even when the behaviour is correct, so they stop protecting you and start resisting change.\n\nWe ran the same two tests against the original service and a refactor that looks the order up twice. The brittle test, `Received(1).Find(7)`, **passed on v1 and failed on v2**. The robust test, which checks the result and the saved status, **passed on both**. Verify interactions only where the interaction is the behaviour (an email sent, a payment taken), and prefer checking outputs and state."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "under test"
+      },
+      {
+        "tone": "amber",
+        "label": "stub"
+      },
+      {
+        "tone": "violet",
+        "label": "mock"
+      },
+      {
+        "tone": "teal",
+        "label": "fake"
+      },
+      {
+        "tone": "red",
+        "label": "pitfall"
+      }
+    ],
+    "elements": [
+      {
+        "id": "sut",
+        "kind": "box",
+        "x": 290,
+        "y": 24,
+        "w": 220,
+        "h": 60,
+        "label": "CheckoutService",
+        "sub": "system under test",
+        "tone": "blue"
+      },
+      {
+        "id": "repo",
+        "kind": "box",
+        "x": 20,
+        "y": 124,
+        "w": 230,
+        "h": 56,
+        "label": "Fake repository",
+        "sub": "in memory, really stores",
+        "tone": "teal"
+      },
+      {
+        "id": "pay",
+        "kind": "box",
+        "x": 285,
+        "y": 124,
+        "w": 230,
+        "h": 56,
+        "label": "Stub payment gateway",
+        "sub": "canned answers",
+        "tone": "amber"
+      },
+      {
+        "id": "mail",
+        "kind": "box",
+        "x": 550,
+        "y": 124,
+        "w": 230,
+        "h": 56,
+        "label": "Mock email sender",
+        "sub": "calls are verified",
+        "tone": "violet"
+      },
+      {
+        "id": "repoc",
+        "kind": "chip",
+        "x": 20,
+        "y": 190,
+        "w": 230,
+        "h": 28,
+        "label": "status: Paid",
+        "tone": "teal"
+      },
+      {
+        "id": "payc",
+        "kind": "chip",
+        "x": 285,
+        "y": 190,
+        "w": 230,
+        "h": 28,
+        "label": "Rejected: card declined",
+        "tone": "amber"
+      },
+      {
+        "id": "mailc",
+        "kind": "chip",
+        "x": 550,
+        "y": 190,
+        "w": 230,
+        "h": 28,
+        "label": "Received(1), DidNotReceive()",
+        "tone": "violet"
+      },
+      {
+        "id": "clock",
+        "kind": "box",
+        "x": 20,
+        "y": 246,
+        "w": 230,
+        "h": 56,
+        "label": "FakeTimeProvider",
+        "sub": "16:30, then Advance(45 min)",
+        "tone": "teal"
+      },
+      {
+        "id": "clockc",
+        "kind": "chip",
+        "x": 20,
+        "y": 310,
+        "w": 230,
+        "h": 28,
+        "label": "ships 2026-03-03",
+        "tone": "teal"
+      },
+      {
+        "id": "nv",
+        "kind": "box",
+        "x": 20,
+        "y": 356,
+        "w": 230,
+        "h": 60,
+        "label": "Non-virtual Rate()",
+        "sub": "still 0.20; setup went elsewhere",
+        "tone": "red"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 285,
+        "y": 246,
+        "w": 495,
+        "h": 172,
+        "label": "Same tests, after a refactor",
+        "tone": "red"
+      },
+      {
+        "id": "brittle",
+        "kind": "chip",
+        "x": 300,
+        "y": 286,
+        "w": 465,
+        "h": 28,
+        "label": "Received(1).Find(7): v1 passed, v2 failed",
+        "tone": "red"
+      },
+      {
+        "id": "robust",
+        "kind": "chip",
+        "x": 300,
+        "y": 324,
+        "w": 465,
+        "h": 28,
+        "label": "check result and saved status: both passed",
+        "tone": "green"
+      },
+      {
+        "id": "tally",
+        "kind": "chip",
+        "x": 300,
+        "y": 372,
+        "w": 465,
+        "h": 28,
+        "label": "8 tests: 7 passed, 1 failed (the brittle one)",
+        "tone": "slate"
+      },
+      {
+        "id": "a-repo",
+        "kind": "arrow",
+        "from": "sut",
+        "to": "repo"
+      },
+      {
+        "id": "a-pay",
+        "kind": "arrow",
+        "from": "sut",
+        "to": "pay"
+      },
+      {
+        "id": "a-mail",
+        "kind": "arrow",
+        "from": "sut",
+        "to": "mail"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Why test doubles",
+      "kind": "setup",
+      "text": "`CheckoutService.PlaceAsync` finds an order, charges it, saves the status and emails the customer, and orders after 17:00 ship the next day. A unit test can't call a real payment provider or email server: it would be slow, cost money, need the network and fail for reasons unrelated to our code.\n\nBecause the service takes its dependencies as **interfaces** through its constructor (dependency injection), a test can pass in **test doubles** instead.",
+      "show": [
+        "sut",
+        "repo",
+        "pay",
+        "mail",
+        "a-repo",
+        "a-pay",
+        "a-mail"
+      ],
+      "focus": [
+        "sut"
+      ],
+      "metrics": [
+        {
+          "label": "Dependencies",
+          "value": "4",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Stubs: canned answers",
+      "kind": "insight",
+      "text": "A **stub** provides inputs to the code under test and nothing else. `_payments.ChargeAsync(Arg.Any<decimal>()).Returns(new PaymentResult(true))` makes every charge succeed; the hand-written `AlwaysDeclines` class makes every charge fail.\n\nWith the declining stub, the service returned **\"Rejected: card declined\"** and saved the status `Rejected`. Stubs let you reach paths that are hard to trigger for real, such as a declined card or a timeout, and you never assert on a stub.",
+      "show": [
+        "payc"
+      ],
+      "focus": [
+        "pay",
+        "payc"
+      ],
+      "metrics": [
+        {
+          "label": "Result",
+          "value": "Rejected",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Mocks: verifying calls",
+      "kind": "insight",
+      "text": "A **mock** is checked afterwards for how it was called. Sending an email has no return value or state the test can look at, so the call itself is the behaviour: `_email.Received(1).SendAsync(\"ana@example.com\", \"Order 7 ships 2026-03-02\")` passed for a paid order, and `DidNotReceive()` passed for a declined one.\n\nUse interaction checks for **side effects that leave the system**: messages, emails, payments, audit logs.",
+      "show": [
+        "mailc"
+      ],
+      "focus": [
+        "mail",
+        "mailc"
+      ],
+      "metrics": [
+        {
+          "label": "Emails on success",
+          "value": "1",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "On decline",
+          "value": "0"
+        }
+      ],
+      "keyIdea": "Stubs feed the code inputs; mocks check its outgoing calls. Assert on mocks only when the call is the behaviour.",
+      "question": {
+        "prompt": "What's the difference between a stub and a mock?",
+        "options": [
+          "None",
+          "A stub returns canned data; a mock is verified for how it was called",
+          "Mocks are hand-written, stubs are generated",
+          "Stubs are only for async code"
+        ],
+        "answer": 1,
+        "explanation": "Stubs supply inputs; mocks check outgoing interactions."
+      }
+    },
+    {
+      "title": "Fakes: working stand-ins",
+      "kind": "insight",
+      "text": "A **fake** really works, just in a simpler way. `InMemoryOrderRepository` stores orders in a dictionary, so the test checks **state** (`StatusOf(7)` is `\"Paid\"`) instead of which repository methods were called.\n\nTime is a dependency too. `FakeTimeProvider` (Microsoft.Extensions.TimeProvider.Testing) started the test at 16:30; `Advance(TimeSpan.FromMinutes(45))` moved it to 17:15 instantly, and the order shipped **2026-03-03**. The service takes `TimeProvider` rather than reading `DateTime.Now`, which is what makes that testable.",
+      "show": [
+        "repoc",
+        "clock",
+        "clockc"
+      ],
+      "focus": [
+        "repo",
+        "repoc",
+        "clock",
+        "clockc"
+      ],
+      "metrics": [
+        {
+          "label": "Status",
+          "value": "Paid",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Ship date",
+          "value": "next day"
+        }
+      ]
+    },
+    {
+      "title": "Over-mocking",
+      "kind": "insight",
+      "text": "`CheckoutServiceV2` behaves exactly like the original but looks the order up twice. Two styles of test ran against both versions:\n\n- **Brittle:** `repo.Received(1).Find(7)` passed on v1 and **failed on v2** (\"actually received 2 matching calls\").\n- **Robust:** checks the result and that `Paid` was saved, and **passed on both**.\n\nThe run ended **7 passed, 1 failed**. Tests that mirror the implementation line by line break on every refactor and prove little.",
+      "show": [
+        "zr",
+        "brittle",
+        "robust",
+        "tally"
+      ],
+      "focus": [
+        "brittle",
+        "robust"
+      ],
+      "metrics": [
+        {
+          "label": "Brittle on refactor",
+          "value": "failed",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Robust",
+          "value": "passed",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A refactor keeps behaviour the same, but tests fail on call counts. What does that say about the tests?",
+        "options": [
+          "The refactor is wrong",
+          "They verify implementation details instead of behaviour",
+          "The mocking library is broken",
+          "There are too few tests"
+        ],
+        "answer": 1,
+        "explanation": "Assert outcomes; verify calls only when the call is the point."
+      }
+    },
+    {
+      "title": "What not to mock",
+      "kind": "insight",
+      "text": "Mocking libraries generate subclasses, so they can only replace **interface members and virtual methods**. We configured `tax.Rate().Returns(0.07m)` on a non-virtual method: no error, `Rate()` still returned the real **0.20**, and NSubstitute applied the setup to the **last virtual call** instead, so `VirtualRate()` now returned 0.07. (The NSubstitute.Analyzers package flags this.)\n\nAlso avoid mocking types you don't own, such as `HttpClient` internals or EF Core's `DbContext`: wrap them behind your own interface, or test them for real in integration tests. Don't mock simple values or records; just create them.",
+      "show": [
+        "nv"
+      ],
+      "focus": [
+        "nv"
+      ],
+      "metrics": [
+        {
+          "label": "Rate()",
+          "value": "0.20 (real)",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Test doubles in one picture",
+      "kind": "recap",
+      "text": "**Stubs** supply inputs, **mocks** check outgoing calls, **fakes** are lightweight working implementations; **dummies** fill parameters and **spies** record calls. Inject dependencies (including `TimeProvider`) so they can be replaced.\n\nCheck **outcomes and state** first, and verify interactions only for side effects that leave the system. Mock only what you own, and leave the real database and HTTP stack to integration tests.",
+      "focus": [
+        "pay",
+        "mail",
+        "repo",
+        "robust"
+      ],
+      "metrics": [
+        {
+          "label": "Prefer",
+          "value": "state over interactions",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Test doubles replace dependencies in unit tests. A **dummy** is passed but never used; a **stub** returns canned answers so I can drive the code down a path, such as a declined payment; a **spy** records calls; a **mock** is verified for how it was called; a **fake** is a lightweight working implementation, such as an in-memory repository or `FakeTimeProvider` for time. Libraries like NSubstitute, Moq or FakeItEasy generate stubs and mocks; fakes are usually hand-written.\n\nI prefer checking **outputs and state**, and only verify interactions when the call is the behaviour, like sending an email or publishing a message. Verifying internal calls ties tests to the implementation, so harmless refactors break them. I mock only types I own and inject things like `TimeProvider` rather than reading `DateTime.Now`. Mocking libraries can only intercept interface and virtual members, so I don't try to mock concrete classes. Infrastructure like `DbContext` or `HttpClient` I wrap behind my own interfaces or cover with integration tests.",
+    "codeCaption": "One checkout service tested with a fake repository, a stubbed payment gateway, a mocked email sender and FakeTimeProvider, plus a brittle and a robust test run against a refactor (needs xUnit, NSubstitute and Microsoft.Extensions.TimeProvider.Testing)",
+    "code": "// Code.cs: the service under test, a fake and a stub\nnamespace Shop;\n\npublic record Order(int Id, string Email, decimal Total);\npublic record PaymentResult(bool Approved, string? Reason = null);\n\npublic interface IPaymentGateway { Task<PaymentResult> ChargeAsync(decimal amount); }\npublic interface IEmailSender { Task SendAsync(string to, string subject); }\npublic interface IOrderRepository\n{\n    Order? Find(int id);\n    void Save(Order order, string status, DateOnly shipDate);\n    string? StatusOf(int id);\n}\n\npublic class CheckoutService(IOrderRepository orders, IPaymentGateway payments, IEmailSender email, TimeProvider clock)\n{\n    public async Task<string> PlaceAsync(int orderId)\n    {\n        var order = orders.Find(orderId) ?? throw new InvalidOperationException(\"No such order.\");\n        var payment = await payments.ChargeAsync(order.Total);\n        if (!payment.Approved)\n        {\n            orders.Save(order, \"Rejected\", default);\n            return $\"Rejected: {payment.Reason}\";\n        }\n        // Orders placed after 17:00 ship the next day.\n        var now = clock.GetLocalNow();\n        var ship = DateOnly.FromDateTime(now.Hour >= 17 ? now.Date.AddDays(1) : now.Date);\n        orders.Save(order, \"Paid\", ship);\n        await email.SendAsync(order.Email, $\"Order {order.Id} ships {ship:yyyy-MM-dd}\");\n        return $\"Paid, ships {ship:yyyy-MM-dd}\";\n    }\n}\n\n// The same behaviour after a harmless refactor: it looks the order up twice\n// (say, a validation step was extracted). Nothing a customer sees changes.\npublic class CheckoutServiceV2(IOrderRepository orders, IPaymentGateway payments, IEmailSender email, TimeProvider clock)\n{\n    private readonly CheckoutService _inner = new(orders, payments, email, clock);\n    public Task<string> PlaceAsync(int orderId)\n    {\n        if (orders.Find(orderId) is null) throw new InvalidOperationException(\"No such order.\");\n        return _inner.PlaceAsync(orderId);\n    }\n}\n\n// A fake: a real, working implementation that is only suitable for tests.\npublic class InMemoryOrderRepository : IOrderRepository\n{\n    private readonly Dictionary<int, (Order Order, string Status, DateOnly Ship)> _rows = new();\n    public void Add(Order o) => _rows[o.Id] = (o, \"New\", default);\n    public Order? Find(int id) => _rows.TryGetValue(id, out var r) ? r.Order : null;\n    public void Save(Order order, string status, DateOnly shipDate) => _rows[order.Id] = (order, status, shipDate);\n    public string? StatusOf(int id) => _rows.TryGetValue(id, out var r) ? r.Status : null;\n}\n\n// A stub: returns canned answers and records nothing.\npublic class AlwaysDeclines : IPaymentGateway\n{\n    public Task<PaymentResult> ChargeAsync(decimal amount) => Task.FromResult(new PaymentResult(false, \"card declined\"));\n}\n\n// A concrete class with a non-virtual method: mocking libraries can't replace it.\npublic class TaxCalculator\n{\n    public decimal Rate() => 0.20m;\n    public virtual decimal VirtualRate() => 0.20m;\n}\n\n// Tests.cs\nusing Microsoft.Extensions.Time.Testing;\nusing NSubstitute;\nusing Shop;\n\npublic class CheckoutTests\n{\n    private readonly InMemoryOrderRepository _orders = new();          // fake\n    private readonly IPaymentGateway _payments = Substitute.For<IPaymentGateway>(); // stub, configured below\n    private readonly IEmailSender _email = Substitute.For<IEmailSender>(); // mock, verified below\n    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 3, 2, 16, 30, 0, TimeSpan.Zero));\n\n    public CheckoutTests()\n    {\n        _orders.Add(new Order(7, \"ana@example.com\", 49m));\n        _clock.SetLocalTimeZone(TimeZoneInfo.Utc);\n        _payments.ChargeAsync(Arg.Any<decimal>()).Returns(new PaymentResult(true));\n    }\n\n    [Fact]\n    public async Task Paid_order_is_saved_and_confirmed_by_email()\n    {\n        var result = await new CheckoutService(_orders, _payments, _email, _clock).PlaceAsync(7);\n\n        Assert.Equal(\"Paid, ships 2026-03-02\", result);          // output\n        Assert.Equal(\"Paid\", _orders.StatusOf(7));                // state in the fake\n        await _email.Received(1).SendAsync(\"ana@example.com\", \"Order 7 ships 2026-03-02\"); // interaction\n    }\n\n    [Fact]\n    public async Task Declined_payment_sends_no_email()\n    {\n        var sut = new CheckoutService(_orders, new AlwaysDeclines(), _email, _clock);\n        Assert.Equal(\"Rejected: card declined\", await sut.PlaceAsync(7));\n        Assert.Equal(\"Rejected\", _orders.StatusOf(7));\n        await _email.DidNotReceive().SendAsync(Arg.Any<string>(), Arg.Any<string>());\n    }\n\n    [Fact]\n    public async Task Orders_after_five_ship_tomorrow()\n    {\n        _clock.Advance(TimeSpan.FromMinutes(45)); // 17:15, no waiting\n        var result = await new CheckoutService(_orders, _payments, _email, _clock).PlaceAsync(7);\n        Assert.Equal(\"Paid, ships 2026-03-03\", result);\n    }\n}\n\n// Two ways to test the same behaviour, run against the original and the refactor.\npublic class RefactorTests\n{\n    private static (IOrderRepository repo, IPaymentGateway pay, IEmailSender mail, TimeProvider clock) Parts()\n    {\n        var repo = Substitute.For<IOrderRepository>();\n        repo.Find(7).Returns(new Order(7, \"ana@example.com\", 49m));\n        var pay = Substitute.For<IPaymentGateway>();\n        pay.ChargeAsync(Arg.Any<decimal>()).Returns(new PaymentResult(true));\n        return (repo, pay, Substitute.For<IEmailSender>(), new FakeTimeProvider(new DateTimeOffset(2026, 3, 2, 10, 0, 0, TimeSpan.Zero)));\n    }\n\n    public static TheoryData<string> Versions => [\"v1\", \"v2\"];\n\n    private static Task<string> Run(string version, (IOrderRepository repo, IPaymentGateway pay, IEmailSender mail, TimeProvider clock) p)\n        => version == \"v1\"\n            ? new CheckoutService(p.repo, p.pay, p.mail, p.clock).PlaceAsync(7)\n            : new CheckoutServiceV2(p.repo, p.pay, p.mail, p.clock).PlaceAsync(7);\n\n    [Theory, MemberData(nameof(Versions))]\n    public async Task Brittle_verifies_every_internal_call(string version)\n    {\n        var p = Parts();\n        await Run(version, p);\n        p.repo.Received(1).Find(7);                         // how it works inside\n        p.repo.Received(1).Save(Arg.Any<Order>(), \"Paid\", Arg.Any<DateOnly>());\n    }\n\n    [Theory, MemberData(nameof(Versions))]\n    public async Task Robust_checks_the_outcome(string version)\n    {\n        var p = Parts();\n        var result = await Run(version, p);\n        Assert.StartsWith(\"Paid\", result);                    // what it does\n        p.repo.Received(1).Save(Arg.Any<Order>(), \"Paid\", Arg.Any<DateOnly>());\n    }\n}\n\npublic class LimitsTests\n{\n    [Fact]\n    public void Non_virtual_members_cannot_be_replaced()\n    {\n        var tax = Substitute.For<TaxCalculator>();\n        tax.VirtualRate().Returns(0.05m);\n        Assert.Equal(0.05m, tax.VirtualRate()); // virtual: replaced\n\n        tax.Rate().Returns(0.07m);              // non-virtual: no error is thrown...\n        Assert.Equal(0.20m, tax.Rate());        // ...the real code still runs...\n        Assert.Equal(0.07m, tax.VirtualRate()); // ...and Returns went to the last call it saw\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Verifying every internal call, so behaviour-preserving refactors break tests.",
+      "Asserting on a stub's calls instead of the code's result.",
+      "Mocking non-virtual members of concrete classes: the real code runs and the setup can land on another call.",
+      "Mocking types you don't own, like DbContext or HttpClient internals.",
+      "Reading DateTime.Now directly, so time-based logic can't be tested.",
+      "A mock setup that returns another mock that returns another mock: a sign the design needs fewer dependencies."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which test double is a simple working implementation, like an in-memory repository?",
+      "options": [
+        "Stub",
+        "Mock",
+        "Fake",
+        "Dummy"
+      ],
+      "answer": 2,
+      "explanation": "Fakes really work, just not for production."
+    },
+    {
+      "prompt": "When is verifying a call (Received/Verify) the right assertion?",
+      "options": [
+        "Always",
+        "When the call is the behaviour, like sending an email",
+        "For every repository call",
+        "Never"
+      ],
+      "answer": 1,
+      "explanation": "Otherwise prefer outcomes and state."
+    },
+    {
+      "prompt": "Why couldn't NSubstitute replace TaxCalculator.Rate()?",
+      "options": [
+        "It's static",
+        "It isn't virtual, so a generated subclass can't override it",
+        "It returns decimal",
+        "It's public"
+      ],
+      "answer": 1,
+      "explanation": "Proxies override interface and virtual members only."
+    },
+    {
+      "prompt": "How do you test code that depends on the current time?",
+      "options": [
+        "Run the test at 17:00",
+        "Inject TimeProvider and use FakeTimeProvider in tests",
+        "Mock DateTime.Now",
+        "Use Thread.Sleep"
+      ],
+      "answer": 1,
+      "explanation": "FakeTimeProvider can set and advance time instantly."
+    }
+  ]
+}
