@@ -1,0 +1,661 @@
+{
+  "id": "sql-procedures-in-depth",
+  "title": "Stored procedures in depth",
+  "intro": "A stored procedure is a named batch of T-SQL stored in the database, with parameters, a return value and its own error handling. Procedures are easy to write and easy to get subtly wrong: a failed statement doesn't necessarily stop one, and dynamic SQL inside one can be injected just like SQL built in C#. This lesson calls procedures from C# the way an app does, against **SQL Server 2022**, and checks what's left in the tables afterwards.",
+  "caseStudy": {
+    "title": "Orders with no lines",
+    "question": "`PlaceOrder` inserts an order and then its order line inside `BEGIN TRAN ... COMMIT`. When the line insert fails a CHECK constraint, the C# caller correctly gets a `SqlException` and shows an error. Yet finance keeps finding orders with **no lines**. The insert is inside a transaction. How can half of it have been committed?",
+    "answer": "With the default **`XACT_ABORT OFF`**, many run-time errors, including constraint violations, roll back only the **failing statement**. The procedure carries on to the next line, which is `COMMIT`, and the order row is committed. The error is still sent to the client, so the app looks right. We reproduced it: the call threw **error 547**, and afterwards there was **1 order without lines**.\n\nPut `SET XACT_ABORT ON` at the top of procedures that use transactions, so the error aborts the batch and rolls everything back, and add `BEGIN TRY ... BEGIN CATCH IF @@TRANCOUNT > 0 ROLLBACK; THROW; END CATCH`. With either, the failed calls left **nothing** behind."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "caller"
+      },
+      {
+        "tone": "violet",
+        "label": "procedure"
+      },
+      {
+        "tone": "teal",
+        "label": "tables"
+      },
+      {
+        "tone": "green",
+        "label": "safe"
+      },
+      {
+        "tone": "red",
+        "label": "broken"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 760,
+        "h": 130,
+        "label": "Calling a procedure from C#",
+        "tone": "slate"
+      },
+      {
+        "id": "app",
+        "kind": "box",
+        "x": 35,
+        "y": 56,
+        "w": 200,
+        "h": 74,
+        "label": "SqlCommand",
+        "sub": "CommandType.StoredProcedure",
+        "tone": "blue"
+      },
+      {
+        "id": "proc",
+        "kind": "box",
+        "x": 290,
+        "y": 56,
+        "w": 250,
+        "h": 74,
+        "label": "dbo.PlaceOrder",
+        "sub": "BEGIN TRAN · order · line · COMMIT",
+        "tone": "violet"
+      },
+      {
+        "id": "tables",
+        "kind": "box",
+        "x": 595,
+        "y": 56,
+        "w": 170,
+        "h": 74,
+        "label": "Orders, OrderLines",
+        "sub": "CHECK (Quantity > 0)",
+        "tone": "teal"
+      },
+      {
+        "id": "a-call",
+        "kind": "arrow",
+        "from": "app",
+        "to": "proc"
+      },
+      {
+        "id": "a-write",
+        "kind": "arrow",
+        "from": "proc",
+        "to": "tables"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 166,
+        "w": 250,
+        "h": 258,
+        "label": "Parameters and results",
+        "tone": "blue"
+      },
+      {
+        "id": "p-out",
+        "kind": "chip",
+        "x": 35,
+        "y": 202,
+        "w": 220,
+        "h": 28,
+        "label": "@OrderId OUTPUT = 1",
+        "tone": "blue"
+      },
+      {
+        "id": "p-ret",
+        "kind": "chip",
+        "x": 35,
+        "y": 282,
+        "w": 220,
+        "h": 28,
+        "label": "RETURN 1: no exception",
+        "tone": "amber"
+      },
+      {
+        "id": "p-cnt",
+        "kind": "chip",
+        "x": 35,
+        "y": 242,
+        "w": 220,
+        "h": 28,
+        "label": "rows affected: −1 (NOCOUNT)",
+        "tone": "blue"
+      },
+      {
+        "id": "p-50001",
+        "kind": "chip",
+        "x": 35,
+        "y": 322,
+        "w": 220,
+        "h": 28,
+        "label": "THROW 50001: not found",
+        "tone": "green"
+      },
+      {
+        "id": "ze",
+        "kind": "zone",
+        "x": 290,
+        "y": 166,
+        "w": 240,
+        "h": 258,
+        "label": "When the line insert fails",
+        "tone": "violet"
+      },
+      {
+        "id": "e-naive",
+        "kind": "chip",
+        "x": 305,
+        "y": 202,
+        "w": 210,
+        "h": 28,
+        "label": "naive: 547 + order kept",
+        "tone": "red"
+      },
+      {
+        "id": "e-abort",
+        "kind": "chip",
+        "x": 305,
+        "y": 242,
+        "w": 210,
+        "h": 28,
+        "label": "XACT_ABORT ON: rolled back",
+        "tone": "green"
+      },
+      {
+        "id": "e-catch",
+        "kind": "chip",
+        "x": 305,
+        "y": 282,
+        "w": 210,
+        "h": 28,
+        "label": "TRY/CATCH + THROW: 547",
+        "tone": "green"
+      },
+      {
+        "id": "e-orph",
+        "kind": "chip",
+        "x": 305,
+        "y": 322,
+        "w": 210,
+        "h": 28,
+        "label": "orphan orders at the end: 1",
+        "tone": "red"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 550,
+        "y": 166,
+        "w": 230,
+        "h": 258,
+        "label": "Dynamic SQL",
+        "tone": "pink"
+      },
+      {
+        "id": "d-unsafe",
+        "kind": "chip",
+        "x": 565,
+        "y": 202,
+        "w": 200,
+        "h": 28,
+        "label": "concatenated: 3 rows leak",
+        "tone": "red"
+      },
+      {
+        "id": "d-safe",
+        "kind": "chip",
+        "x": 565,
+        "y": 242,
+        "w": 200,
+        "h": 28,
+        "label": "sp_executesql: 0 rows",
+        "tone": "green"
+      },
+      {
+        "id": "d-quote",
+        "kind": "chip",
+        "x": 565,
+        "y": 282,
+        "w": 200,
+        "h": 28,
+        "label": "allow-list + QUOTENAME",
+        "tone": "green"
+      },
+      {
+        "id": "d-plans",
+        "kind": "chip",
+        "x": 565,
+        "y": 322,
+        "w": 200,
+        "h": 28,
+        "label": "cached plans: 3 vs 1",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Calling a procedure from .NET",
+      "kind": "setup",
+      "text": "In ADO.NET, set `CommandType = CommandType.StoredProcedure` and add **typed** parameters. Inputs are the default; an `OUTPUT` parameter needs `Direction = ParameterDirection.Output`, and the integer from `RETURN` arrives through a parameter with `ParameterDirection.ReturnValue`.\n\nA valid order came back with **@OrderId = 1** and return value **0**. `ExecuteNonQuery` returned **−1**, because the procedure starts with `SET NOCOUNT ON`, which suppresses the \"rows affected\" messages. That saves network chatter; just don't rely on the count from such a procedure.",
+      "show": [
+        "zc",
+        "app",
+        "proc",
+        "tables",
+        "a-call",
+        "a-write",
+        "zp",
+        "p-out",
+        "p-cnt"
+      ],
+      "flow": [
+        "a-call",
+        "a-write"
+      ],
+      "focus": [
+        "app",
+        "proc",
+        "p-out",
+        "p-cnt"
+      ],
+      "metrics": [
+        {
+          "label": "@OrderId",
+          "value": "1",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Return value",
+          "value": "0"
+        },
+        {
+          "label": "Rows affected",
+          "value": "−1"
+        }
+      ]
+    },
+    {
+      "title": "Return codes are easy to ignore",
+      "kind": "insight",
+      "text": "The naive procedure signals an unknown customer with `RETURN 1`. Calling it with customer 99 **didn't throw**: the call succeeded with return value **1** and an empty `@OrderId`. Any caller that forgets to check the return value carries on as if an order were placed.\n\nUse return codes, if at all, for status a caller may legitimately ignore. For errors, raise one: `THROW 50001, 'Customer not found.', 1` reached C# as a **SqlException with Number 50001**, which can't be overlooked. User-defined error numbers must be 50000 or higher.",
+      "show": [
+        "p-ret",
+        "p-50001"
+      ],
+      "focus": [
+        "proc",
+        "p-ret",
+        "p-50001"
+      ],
+      "change": [
+        {
+          "id": "proc",
+          "label": "dbo.PlaceOrderNaive",
+          "sub": "IF unknown customer: RETURN 1"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "RETURN 1",
+          "value": "no exception",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "THROW 50001",
+          "value": "SqlException",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A procedure does `RETURN 1` to report an error. What does the C# caller see?",
+        "options": [
+          "A SqlException",
+          "Nothing, unless it reads a ReturnValue parameter",
+          "A timeout",
+          "The connection closes"
+        ],
+        "answer": 1,
+        "explanation": "Return values are just data; THROW raises an exception."
+      }
+    },
+    {
+      "title": "A failed statement doesn't stop the procedure",
+      "kind": "insight",
+      "text": "Next, an order with quantity 0. The order row went in, then the line insert failed the CHECK constraint. The caller got **SqlException 547**, as expected.\n\nBut with **`XACT_ABORT OFF`** (the default), a constraint violation rolls back only the statement that failed. Execution continued with `COMMIT`, and the order was committed without its line: **1 orphan order**. `BEGIN TRAN` alone doesn't make a group of statements all-or-nothing.",
+      "show": [
+        "ze",
+        "e-naive"
+      ],
+      "flow": [
+        "a-call",
+        "a-write"
+      ],
+      "focus": [
+        "proc",
+        "tables",
+        "e-naive"
+      ],
+      "change": [
+        {
+          "id": "tables",
+          "tone": "red",
+          "sub": "order kept, line missing"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Caller saw",
+          "value": "error 547",
+          "icon": "alert"
+        },
+        {
+          "label": "Orders without lines",
+          "value": "1",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "With XACT_ABORT OFF, many errors roll back only the failing statement and the procedure carries on, possibly to COMMIT.",
+      "question": {
+        "prompt": "With XACT_ABORT OFF, an INSERT inside BEGIN TRAN fails a CHECK constraint. What happens next?",
+        "options": [
+          "The whole transaction rolls back",
+          "Only that statement is rolled back and the procedure continues",
+          "The connection is closed",
+          "SQL Server retries it"
+        ],
+        "answer": 1,
+        "explanation": "Statement-level rollback; later statements, including COMMIT, still run."
+      }
+    },
+    {
+      "title": "SET XACT_ABORT ON",
+      "kind": "insight",
+      "text": "`SET XACT_ABORT ON` makes most run-time errors **abort the batch and roll back the whole transaction**. The same call with quantity 0 raised the same error 547, and this time no order was kept: the orphan count stayed at the 1 left by the naive version.\n\nIt also protects against a subtler failure: if the client times out or cancels mid-transaction, XACT_ABORT ensures the transaction is rolled back instead of staying open on a pooled connection, holding locks. Make it the first line of every procedure that opens a transaction.",
+      "show": [
+        "e-abort"
+      ],
+      "focus": [
+        "proc",
+        "e-abort",
+        "tables"
+      ],
+      "change": [
+        {
+          "id": "proc",
+          "label": "dbo.PlaceOrderAbort",
+          "sub": "SET XACT_ABORT ON"
+        },
+        {
+          "id": "tables",
+          "tone": "teal",
+          "sub": "nothing kept"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Caller saw",
+          "value": "error 547"
+        },
+        {
+          "label": "New orphans",
+          "value": "0",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "What does SET XACT_ABORT ON change?",
+        "options": [
+          "It disables transactions",
+          "Most run-time errors roll back the entire transaction and stop the batch",
+          "It hides errors from the client",
+          "It commits automatically"
+        ],
+        "answer": 1,
+        "explanation": "All-or-nothing, including after client timeouts."
+      }
+    },
+    {
+      "title": "TRY/CATCH and THROW",
+      "kind": "insight",
+      "text": "For control over errors, wrap the body in `BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH`. In the CATCH block, roll back if a transaction is open (`IF @@TRANCOUNT > 0 ROLLBACK`), log if you need to, then **`THROW;`** with no arguments to re-raise the original error.\n\nThe caller got the real **error 547** for the bad quantity, **50001** for the unknown customer, and a valid call returned **@OrderId 5**. Ids 2 to 4 went to the failed attempts. At the end: 3 orders, 2 lines, and still only the **1 orphan** from the naive version. Prefer `THROW` to `RAISERROR`: it keeps the original number and line, and always ends the batch.",
+      "show": [
+        "e-catch",
+        "e-orph"
+      ],
+      "focus": [
+        "proc",
+        "e-catch",
+        "e-orph",
+        "p-50001"
+      ],
+      "change": [
+        {
+          "id": "proc",
+          "label": "dbo.PlaceOrder",
+          "sub": "TRY · CATCH: ROLLBACK; THROW;"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Bad quantity",
+          "value": "547, rolled back",
+          "tone": "ok"
+        },
+        {
+          "label": "Orphans at the end",
+          "value": "1 (naive)",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "CATCH: roll back if @@TRANCOUNT > 0, then THROW; so the caller sees the original error.",
+      "question": {
+        "prompt": "What should a CATCH block in a procedure that uses a transaction usually do?",
+        "options": [
+          "Return 0",
+          "Roll back if @@TRANCOUNT > 0, then THROW to re-raise the error",
+          "COMMIT what it can",
+          "PRINT the error"
+        ],
+        "answer": 1,
+        "explanation": "Swallowing errors hides failures from the caller."
+      }
+    },
+    {
+      "title": "Dynamic SQL and injection",
+      "kind": "insight",
+      "text": "Sometimes a procedure builds SQL at run time. Concatenating input into it is as dangerous in T-SQL as in C#. `EXEC (N'... WHERE Name = ''' + @Name + N'''')` with the name `x' OR '1'='1` returned **all 3 customers**: the input became part of the code. A procedure is not automatically safe.\n\n`sp_executesql` takes the SQL text and the values separately: `EXEC sp_executesql N'... WHERE Name = @n', N'@n nvarchar(50)', @n = @Name`. The same input matched **0 rows**, because it was compared as a value.",
+      "show": [
+        "zd",
+        "d-unsafe",
+        "d-safe"
+      ],
+      "focus": [
+        "proc",
+        "d-unsafe",
+        "d-safe"
+      ],
+      "change": [
+        {
+          "id": "proc",
+          "label": "dbo.FindCustomer",
+          "sub": "dynamic SQL"
+        },
+        {
+          "id": "tables",
+          "label": "Customers",
+          "sub": "3 rows"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Concatenated",
+          "value": "3 rows leaked",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "sp_executesql",
+          "value": "0 rows",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "How do you pass a value safely into dynamic SQL in T-SQL?",
+        "options": [
+          "Escape quotes with REPLACE",
+          "As a parameter of sp_executesql",
+          "With EXEC and string concatenation",
+          "Wrap it in QUOTENAME"
+        ],
+        "answer": 1,
+        "explanation": "Values are bound, never parsed as code."
+      }
+    },
+    {
+      "title": "Identifiers and plan reuse",
+      "kind": "insight",
+      "text": "Column and table names can't be parameters. For a sortable list, check the input against an **allow-list**, then wrap it with `QUOTENAME`: sorting by `Name` worked, and `Name; DROP TABLE Orders` was rejected with **error 50002** before any SQL ran.\n\nParameters also help the plan cache. After three searches each way, the concatenated version had **3 cached plans**, one per distinct text, while the `sp_executesql` version had **1**, reused. On a busy server, thousands of single-use plans waste memory and compile time.",
+      "show": [
+        "d-quote",
+        "d-plans"
+      ],
+      "focus": [
+        "d-quote",
+        "d-plans"
+      ],
+      "metrics": [
+        {
+          "label": "Bad sort column",
+          "value": "error 50002",
+          "tone": "ok",
+          "icon": "alert"
+        },
+        {
+          "label": "Plans: concatenated",
+          "value": "3",
+          "tone": "warn"
+        },
+        {
+          "label": "Parameterized",
+          "value": "1",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A procedure must ORDER BY a column chosen by the caller. What's the safe approach?",
+        "options": [
+          "Pass the column name as an sp_executesql parameter",
+          "Check it against an allow-list and use QUOTENAME",
+          "Concatenate it directly",
+          "Use a cursor"
+        ],
+        "answer": 1,
+        "explanation": "Identifiers can't be bound as parameters."
+      }
+    },
+    {
+      "title": "Procedures in one picture",
+      "kind": "recap",
+      "text": "Call procedures with `CommandType.StoredProcedure` and typed parameters; read `OUTPUT` and `ReturnValue` parameters (**@OrderId 1**, return **0**), and expect **−1** rows affected with `NOCOUNT ON`. Raise errors with `THROW` (50000+), because return codes are easy to ignore.\n\nWith `XACT_ABORT OFF`, a failed statement doesn't stop the procedure, and `COMMIT` can save half the work (**1 orphan order**). Use `SET XACT_ABORT ON` plus TRY/CATCH with `ROLLBACK; THROW;`. Pass values to dynamic SQL through `sp_executesql` (0 rows leaked, **1 plan instead of 3**), and allow-list and `QUOTENAME` identifiers.",
+      "focus": [
+        "e-naive",
+        "e-abort",
+        "e-catch",
+        "d-safe"
+      ],
+      "change": [
+        {
+          "id": "proc",
+          "label": "dbo.PlaceOrder",
+          "sub": "XACT_ABORT ON · TRY/CATCH · THROW"
+        },
+        {
+          "id": "tables",
+          "label": "Orders, OrderLines",
+          "sub": "all or nothing"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "First lines",
+          "value": "SET NOCOUNT, XACT_ABORT ON",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A stored procedure is a precompiled, named batch of T-SQL with input and OUTPUT parameters and an integer return value. Benefits are a stable interface to the data, fewer round trips, plan reuse and permission control (callers can execute the procedure without access to the tables). From .NET you call it with `CommandType.StoredProcedure`, typed `SqlParameter`s, `ParameterDirection.Output` and `ReturnValue`; Dapper and EF Core (`FromSql`, `ExecuteSql`) can call them too.\n\nError handling is where procedures go wrong. With the default `XACT_ABORT OFF`, many errors roll back only the failing statement and execution continues, so a later `COMMIT` can persist partial work. Start procedures with `SET NOCOUNT ON; SET XACT_ABORT ON;`, and use `BEGIN TRY ... BEGIN CATCH IF @@TRANCOUNT > 0 ROLLBACK; THROW; END CATCH` so the caller gets the original error. Use `THROW` with numbers from 50000 for business errors rather than return codes. Dynamic SQL must pass values through `sp_executesql` parameters, which also enables plan reuse; identifiers need an allow-list and `QUOTENAME`.",
+    "codeCaption": "Calling procedures from C# with OUTPUT and return values, a partial commit with XACT_ABORT OFF, XACT_ABORT ON and TRY/CATCH with THROW, SQL injection through EXEC vs sp_executesql, QUOTENAME with an allow-list, and plan cache counts (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using System.Data;\nusing Microsoft.Data.SqlClient;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Exec(Server, \"DROP DATABASE IF EXISTS Shop; CREATE DATABASE Shop;\");\nawait Exec(Db, \"\"\"\n    CREATE TABLE Customers (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL);\n    CREATE TABLE Orders (Id int IDENTITY PRIMARY KEY, CustomerId int NOT NULL REFERENCES Customers (Id), Total decimal(10, 2) NOT NULL);\n    CREATE TABLE OrderLines (OrderId int NOT NULL REFERENCES Orders (Id), Quantity int NOT NULL CHECK (Quantity > 0));\n    INSERT Customers VALUES (1, 'Ana'), (2, 'Ben'), (3, 'Cy');\n    \"\"\");\n\n// The same procedure three ways. Each inserts an order and its line in one transaction.\nconst string Body = \"\"\"\n    BEGIN TRAN;\n    INSERT Orders (CustomerId, Total) VALUES (@CustomerId, @Total);\n    SET @OrderId = SCOPE_IDENTITY();\n    INSERT OrderLines (OrderId, Quantity) VALUES (@OrderId, @Quantity);\n    COMMIT;\n    \"\"\";\nconst string Params = \"@CustomerId int, @Total decimal(10, 2), @Quantity int, @OrderId int OUTPUT\";\n// A) No error handling; XACT_ABORT is OFF by default, so a failed statement doesn't stop the procedure.\nawait Exec(Db, $\"\"\"\n    CREATE PROCEDURE dbo.PlaceOrderNaive {Params} AS\n    SET NOCOUNT ON;\n    IF NOT EXISTS (SELECT 1 FROM Customers WHERE Id = @CustomerId) RETURN 1;   -- return code: unknown customer\n    {Body}\n    RETURN 0;\n    \"\"\");\n// B) SET XACT_ABORT ON: most run-time errors abort the batch and roll the transaction back.\nawait Exec(Db, $\"CREATE PROCEDURE dbo.PlaceOrderAbort {Params} AS SET NOCOUNT ON; SET XACT_ABORT ON; {Body}\");\n// C) TRY/CATCH: roll back, then THROW re-raises the original error to the caller. Business errors use THROW 50000+.\nawait Exec(Db, $\"\"\"\n    CREATE PROCEDURE dbo.PlaceOrder {Params} AS\n    SET NOCOUNT ON; SET XACT_ABORT ON;\n    BEGIN TRY\n        IF NOT EXISTS (SELECT 1 FROM Customers WHERE Id = @CustomerId)\n            THROW 50001, 'Customer not found.', 1;\n        {Body}\n    END TRY\n    BEGIN CATCH\n        IF @@TRANCOUNT > 0 ROLLBACK;\n        THROW;\n    END CATCH;\n    \"\"\");\n\n// 1) Calling from .NET: input, OUTPUT and return-value parameters.\nawait Call(\"1a) naive, valid order\", \"dbo.PlaceOrderNaive\", 1, 120m, 2);\nawait Call(\"1b) naive, unknown customer 99\", \"dbo.PlaceOrderNaive\", 99, 10m, 1);\n\n// 2) Partial failure: quantity 0 breaks the CHECK on OrderLines after the order row was inserted.\nawait Call(\"2a) naive, quantity 0\", \"dbo.PlaceOrderNaive\", 2, 50m, 0);\nawait Show(\"2b) orders without lines\", \"SELECT COUNT(*) FROM Orders o WHERE NOT EXISTS (SELECT 1 FROM OrderLines l WHERE l.OrderId = o.Id)\");\nawait Call(\"2c) XACT_ABORT ON, quantity 0\", \"dbo.PlaceOrderAbort\", 2, 50m, 0);\nawait Show(\"2d) orders without lines\", \"SELECT COUNT(*) FROM Orders o WHERE NOT EXISTS (SELECT 1 FROM OrderLines l WHERE l.OrderId = o.Id)\");\n\n// 3) TRY/CATCH with THROW: the caller sees the original error number, and nothing is left behind.\nawait Call(\"3a) TRY/CATCH, quantity 0\", \"dbo.PlaceOrder\", 3, 70m, 0);\nawait Call(\"3b) TRY/CATCH, unknown customer\", \"dbo.PlaceOrder\", 99, 10m, 1);\nawait Call(\"3c) TRY/CATCH, valid order\", \"dbo.PlaceOrder\", 3, 70m, 1);\nawait Show(\"3d) orders, lines, orphans\", \"SELECT (SELECT COUNT(*) FROM Orders), (SELECT COUNT(*) FROM OrderLines), (SELECT COUNT(*) FROM Orders o WHERE NOT EXISTS (SELECT 1 FROM OrderLines l WHERE l.OrderId = o.Id))\");\n\n// 4) Dynamic SQL: concatenation lets input become code; sp_executesql passes it as a parameter.\nawait Exec(Db, \"\"\"\n    CREATE PROCEDURE dbo.FindCustomerUnsafe @Name nvarchar(50) AS\n    EXEC (N'SELECT Id, Name FROM Customers WHERE Name = ''' + @Name + N'''');\n    \"\"\");\nawait Exec(Db, \"\"\"\n    CREATE PROCEDURE dbo.FindCustomer @Name nvarchar(50) AS\n    EXEC sp_executesql N'SELECT Id, Name FROM Customers WHERE Name = @n', N'@n nvarchar(50)', @n = @Name;\n    \"\"\");\nconst string Attack = \"x' OR '1'='1\";\nawait Rows(\"4a) unsafe, name = Ana\", \"dbo.FindCustomerUnsafe\", \"Ana\");\nawait Rows($\"4b) unsafe, name = {Attack}\", \"dbo.FindCustomerUnsafe\", Attack);\nawait Rows($\"4c) sp_executesql, name = {Attack}\", \"dbo.FindCustomer\", Attack);\n\n// 5) Identifiers can't be parameters: allow-list them and QUOTENAME them.\nawait Exec(Db, \"\"\"\n    CREATE PROCEDURE dbo.ListCustomers @SortBy sysname AS\n    IF @SortBy NOT IN (N'Id', N'Name') THROW 50002, 'Invalid sort column.', 1;\n    DECLARE @sql nvarchar(200) = N'SELECT Id, Name FROM Customers ORDER BY ' + QUOTENAME(@SortBy) + N' DESC';\n    EXEC sp_executesql @sql;\n    \"\"\");\nawait Rows(\"5a) sort by Name\", \"dbo.ListCustomers\", \"Name\", \"@SortBy\");\nawait Rows(\"5b) sort by 'Name; DROP TABLE Orders'\", \"dbo.ListCustomers\", \"Name; DROP TABLE Orders\", \"@SortBy\");\n\n// 6) Plan reuse: each concatenated statement is new text and gets its own plan; the parameterized one is reused.\nawait Exec(Db, \"DBCC FREEPROCCACHE WITH NO_INFOMSGS;\");\nforeach (var name in new[] { \"Ana\", \"Ben\", \"Cy\" })\n{\n    await Rows(null, \"dbo.FindCustomerUnsafe\", name);\n    await Rows(null, \"dbo.FindCustomer\", name);\n}\nawait Show(\"6) cached plans: concatenated, parameterized\", \"\"\"\n    SELECT SUM(CASE WHEN t.text LIKE N'SELECT Id, Name FROM Customers WHERE Name = ''%' THEN 1 ELSE 0 END),\n           SUM(CASE WHEN t.text LIKE N'%WHERE Name = @n%' AND t.text NOT LIKE N'%CREATE PROC%' THEN 1 ELSE 0 END)\n    FROM sys.dm_exec_cached_plans p CROSS APPLY sys.dm_exec_sql_text(p.plan_handle) t\n    \"\"\");\n\n// Calls PlaceOrder* with typed parameters and prints the OUTPUT value, the return value, or the error.\nstatic async Task Call(string label, string proc, int customerId, decimal total, int quantity)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    await using var cmd = new SqlCommand(proc, c) { CommandType = CommandType.StoredProcedure };\n    cmd.Parameters.Add(\"@CustomerId\", SqlDbType.Int).Value = customerId;\n    cmd.Parameters.Add(\"@Total\", SqlDbType.Decimal).Value = total;\n    cmd.Parameters[\"@Total\"].Precision = 10; cmd.Parameters[\"@Total\"].Scale = 2;\n    cmd.Parameters.Add(\"@Quantity\", SqlDbType.Int).Value = quantity;\n    var orderId = cmd.Parameters.Add(\"@OrderId\", SqlDbType.Int);\n    orderId.Direction = ParameterDirection.Output;\n    var ret = cmd.Parameters.Add(\"@Return\", SqlDbType.Int);\n    ret.Direction = ParameterDirection.ReturnValue;\n    try\n    {\n        var affected = await cmd.ExecuteNonQueryAsync();\n        Console.WriteLine($\"{label}: OrderId = {orderId.Value}, return = {ret.Value}, rows affected = {affected}\");\n    }\n    catch (SqlException ex)\n    {\n        Console.WriteLine($\"{label}: SqlException {ex.Number}: {ex.Message.Split('\\n')[0]}\");\n    }\n}\n\n// Calls a procedure with one string parameter and prints the rows (or the error).\nstatic async Task Rows(string? label, string proc, string value, string name = \"@Name\")\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    await using var cmd = new SqlCommand(proc, c) { CommandType = CommandType.StoredProcedure };\n    cmd.Parameters.Add(name, SqlDbType.NVarChar, 128).Value = value;\n    try\n    {\n        await using var r = await cmd.ExecuteReaderAsync();\n        var rows = new List<string>();\n        while (await r.ReadAsync()) rows.Add($\"{r.GetInt32(0)} {r.GetString(1)}\");\n        if (label != null) Console.WriteLine($\"{label}: {rows.Count} rows [{string.Join(\", \", rows)}]\");\n    }\n    catch (SqlException ex)\n    {\n        if (label != null) Console.WriteLine($\"{label}: SqlException {ex.Number}: {ex.Message.Split('\\n')[0]}\");\n    }\n}\n\nstatic async Task Show(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    await using var r = await new SqlCommand(sql, c).ExecuteReaderAsync();\n    var rows = new List<string>();\n    while (await r.ReadAsync())\n        rows.Add(string.Join(\" | \", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? \"NULL\" : Convert.ToString(r.GetValue(i)))));\n    Console.WriteLine($\"{label}: {string.Join(\"; \", rows)}\");\n}\n\nstatic async Task Exec(string cs, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    try { await new SqlCommand(sql, c).ExecuteNonQueryAsync(); }\n    catch (SqlException ex) { Console.WriteLine($\"   error {ex.Number}: {ex.Message.Split('\\n')[0]}\"); }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Assuming BEGIN TRAN ... COMMIT is all-or-nothing without XACT_ABORT ON or TRY/CATCH.",
+      "Catching errors in T-SQL without re-throwing, so the caller thinks it worked.",
+      "Signalling failures with return codes that callers never check.",
+      "Building dynamic SQL by concatenating parameter values.",
+      "Passing identifiers into dynamic SQL without an allow-list and QUOTENAME.",
+      "Relying on ExecuteNonQuery's row count from a procedure with SET NOCOUNT ON.",
+      "Using RAISERROR where THROW would keep the original error."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which line should start a procedure that opens a transaction?",
+      "options": [
+        "SET ANSI_NULLS OFF",
+        "SET XACT_ABORT ON",
+        "SET IMPLICIT_TRANSACTIONS ON",
+        "SET ROWCOUNT 1"
+      ],
+      "answer": 1,
+      "explanation": "Together with SET NOCOUNT ON."
+    },
+    {
+      "prompt": "How do you read an OUTPUT parameter in ADO.NET?",
+      "options": [
+        "From the data reader",
+        "Add a SqlParameter with Direction = Output and read its Value after execution",
+        "From ExecuteScalar",
+        "It isn't possible"
+      ],
+      "answer": 1,
+      "explanation": "With a data reader, read it after the reader is closed."
+    },
+    {
+      "prompt": "What does `THROW;` with no arguments do inside a CATCH block?",
+      "options": [
+        "Raises error 50000",
+        "Re-raises the caught error with its original number",
+        "Clears the error",
+        "Commits the transaction"
+      ],
+      "answer": 1,
+      "explanation": "It must be inside CATCH."
+    },
+    {
+      "prompt": "Is a stored procedure immune to SQL injection?",
+      "options": [
+        "Yes, always",
+        "No, not if it concatenates input into dynamic SQL",
+        "Only with NOCOUNT ON",
+        "Only if called from C#"
+      ],
+      "answer": 1,
+      "explanation": "Use sp_executesql parameters."
+    }
+  ]
+}
