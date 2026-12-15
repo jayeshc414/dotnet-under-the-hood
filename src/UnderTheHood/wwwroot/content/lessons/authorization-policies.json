@@ -1,0 +1,535 @@
+{
+  "id": "authorization-policies",
+  "title": "Authorization policies",
+  "intro": "Authentication says who the caller is; **authorization** decides what they may do. ASP.NET Core builds every check, roles included, from **policies**: named sets of **requirements**, each satisfied by one or more **handlers**. This lesson runs an ASP.NET Core 9 app on TestServer with two authentication schemes and measures roles versus policies, how handlers combine, resource-based checks, the fallback policy, policy schemes, and authorization on minimal API endpoints and groups.",
+  "caseStudy": {
+    "title": "The endpoint everyone forgot to protect",
+    "question": "An API relies on `[Authorize]` and `RequireAuthorization()` on each endpoint. A developer adds `/profile` and forgets the attribute, and a penetration test finds personal data served to anonymous callers. How do you stop this class of bug instead of fixing one endpoint?",
+    "answer": "Set a **fallback policy**: it applies to every endpoint that has no authorization metadata at all. With `SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())`, our `/profile`, which had no attribute, returned **401** to an anonymous caller and **200** to a signed-in user. Public endpoints then opt out explicitly with `AllowAnonymous()`: `/health` returned **200**.\n\nThis makes the app **secure by default**: forgetting an attribute now fails closed rather than open. (The *default* policy is different: it's what a bare `[Authorize]` uses.) Note that the fallback policy only runs for endpoints reached through routing with `UseAuthorization`; static files served before it aren't covered."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "policies"
+      },
+      {
+        "tone": "violet",
+        "label": "handlers"
+      },
+      {
+        "tone": "teal",
+        "label": "resources"
+      },
+      {
+        "tone": "amber",
+        "label": "schemes"
+      },
+      {
+        "tone": "green",
+        "label": "allowed / safe"
+      },
+      {
+        "tone": "red",
+        "label": "denied"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Roles, policies and the fallback",
+        "tone": "blue"
+      },
+      {
+        "id": "p-fall",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "no attribute, anonymous: 401 (fallback)",
+        "tone": "green"
+      },
+      {
+        "id": "p-anon",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "/health AllowAnonymous: 200",
+        "tone": "blue"
+      },
+      {
+        "id": "p-role",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "RequireRole admin: user 403, admin 200",
+        "tone": "blue"
+      },
+      {
+        "id": "p-claim",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "policy Refunds: admin 403, support 200",
+        "tone": "blue"
+      },
+      {
+        "id": "zh",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Requirements and handlers",
+        "tone": "violet"
+      },
+      {
+        "id": "h-tenure",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Tenure(3): 1 year 403, 5 years 200",
+        "tone": "violet"
+      },
+      {
+        "id": "h-or",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "2nd handler, manager: 200 (OR)",
+        "tone": "violet"
+      },
+      {
+        "id": "h-and",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "refunds AND tenure: 403 then 200",
+        "tone": "violet"
+      },
+      {
+        "id": "h-fail",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "suspended: Fail() vetoes, 403",
+        "tone": "red"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Resource-based",
+        "tone": "teal"
+      },
+      {
+        "id": "r-svc",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "IAuthorizationService.AuthorizeAsync",
+        "tone": "teal"
+      },
+      {
+        "id": "r-own",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "ana reads order 1 (hers): 200",
+        "tone": "green"
+      },
+      {
+        "id": "r-other",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "ana reads order 2 (ben's): 403",
+        "tone": "red"
+      },
+      {
+        "id": "r-support",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "support reads order 2: 200",
+        "tone": "teal"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Schemes and endpoint groups",
+        "tone": "amber"
+      },
+      {
+        "id": "s-select",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "policy scheme picks header or API key",
+        "tone": "amber"
+      },
+      {
+        "id": "s-group",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "/internal group: key with scope 200",
+        "tone": "amber"
+      },
+      {
+        "id": "s-scheme",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "signed-in admin, wrong scheme: 401",
+        "tone": "red"
+      },
+      {
+        "id": "s-401",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "anonymous 401 · signed in, no right 403",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Secure by default: the fallback policy",
+      "kind": "setup",
+      "text": "The app sets a **fallback policy** of `RequireAuthenticatedUser()`. It applies to any endpoint with no authorization metadata, so `/profile`, which has no attribute, returned **401** anonymously and **200 \"profile of ana\"** when signed in. `/health` opts out with `AllowAnonymous()` and returned **200**.\n\nDon't confuse it with the **default policy**, which is what a bare `[Authorize]` or `RequireAuthorization()` uses (also 'authenticated user' unless you change it). The fallback only applies where nothing was specified.",
+      "show": [
+        "zp",
+        "p-fall",
+        "p-anon"
+      ],
+      "focus": [
+        "p-fall",
+        "p-anon"
+      ],
+      "metrics": [
+        {
+          "label": "No attribute, anonymous",
+          "value": "401",
+          "tone": "ok"
+        },
+        {
+          "label": "AllowAnonymous",
+          "value": "200"
+        }
+      ],
+      "keyIdea": "A fallback policy makes forgetting an attribute fail closed instead of open."
+    },
+    {
+      "title": "Roles versus policies",
+      "kind": "insight",
+      "text": "`RequireRole(\"admin\")` let **admin** in (**200**) and refused a **user** (**403**). Roles are coarse: they say what someone *is*. A **policy** says what an action *needs*: `Refunds` requires the claim `permission=refunds`. An **admin** without it got **403**; a **support** agent with it got **200**.\n\nUnder the hood a role check is just a policy with a `RolesAuthorizationRequirement`. Name policies after operations (`Refunds`, `EditOrder`) so endpoints don't hard-code who may do what, and the rules can change in one place.",
+      "show": [
+        "p-role",
+        "p-claim"
+      ],
+      "focus": [
+        "p-role",
+        "p-claim"
+      ],
+      "metrics": [
+        {
+          "label": "Admin on Refunds",
+          "value": "403",
+          "tone": "warn"
+        },
+        {
+          "label": "Support with permission",
+          "value": "200",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why prefer a named policy such as \"Refunds\" over [Authorize(Roles = \"admin,support\")]?",
+        "options": [
+          "Policies are faster",
+          "The rule lives in one place and can use claims, not just roles",
+          "Roles are deprecated",
+          "Policies skip authentication"
+        ],
+        "answer": 1,
+        "explanation": "Endpoints name the operation; the policy decides what it takes."
+      }
+    },
+    {
+      "title": "Requirements and handlers",
+      "kind": "insight",
+      "text": "For rules that need code, add an `IAuthorizationRequirement` and an `AuthorizationHandler<T>`. `Senior` holds `TenureRequirement(3)`: **1** year got **403**, **5** years **200**.\n\nHow they combine: **all requirements** in a policy must succeed (AND). `SeniorRefunds` needs the refunds claim **and** tenure, so refunds plus 1 year got **403**, plus 4 years **200**. But **any handler** can satisfy a requirement (OR): a second handler that accepts managers let a 1-year **manager** in (**200**). A handler that doesn't call `Succeed` simply abstains.",
+      "show": [
+        "zh",
+        "h-tenure",
+        "h-or",
+        "h-and"
+      ],
+      "focus": [
+        "h-tenure",
+        "h-or",
+        "h-and"
+      ],
+      "metrics": [
+        {
+          "label": "Requirements",
+          "value": "AND"
+        },
+        {
+          "label": "Handlers per requirement",
+          "value": "OR"
+        }
+      ],
+      "question": {
+        "prompt": "A requirement has two handlers. One calls Succeed; the other does nothing. Result?",
+        "options": [
+          "Denied",
+          "Allowed",
+          "Error",
+          "Depends on order"
+        ],
+        "answer": 1,
+        "explanation": "A handler that doesn't succeed abstains; one success is enough, unless something calls Fail."
+      }
+    },
+    {
+      "title": "Fail() is a veto",
+      "kind": "insight",
+      "text": "A handler can also call `context.Fail()`. Our `SuspendedHandler` runs for **every** policy (it implements `IAuthorizationHandler` directly) and fails suspended accounts: a user with **5** years, who otherwise passes, got **403**. One `Fail` overrides every `Succeed`.\n\nAll registered handlers ran for one `/reports` request: **3** calls (both tenure handlers and the suspension check), because `InvokeHandlersAfterFailure` defaults to true. Keep handlers cheap, and cache anything they look up.",
+      "show": [
+        "h-fail"
+      ],
+      "focus": [
+        "h-fail"
+      ],
+      "metrics": [
+        {
+          "label": "Suspended, 5 years",
+          "value": "403",
+          "tone": "ok"
+        },
+        {
+          "label": "Handlers per request",
+          "value": "3",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Resource-based authorization",
+      "kind": "insight",
+      "text": "Attributes run **before** the endpoint loads data, so they can't answer 'is this *your* order?'. For that, call **`IAuthorizationService.AuthorizeAsync(user, order, requirement)`** after loading the resource, with an `AuthorizationHandler<TRequirement, Order>`.\n\nAna reading her own order **1** got **200**; reading Ben's order **2** got **403**; a **support** agent reading order 2 got **200**. Return `Forbid()` (or `NotFound()` if even revealing existence is a leak). Skipping this check is how IDOR bugs happen: the endpoint is authenticated but serves anyone's data by id.",
+      "show": [
+        "zr",
+        "r-svc",
+        "r-own",
+        "r-other",
+        "r-support"
+      ],
+      "focus": [
+        "r-own",
+        "r-other"
+      ],
+      "metrics": [
+        {
+          "label": "Own order",
+          "value": "200",
+          "tone": "ok"
+        },
+        {
+          "label": "Someone else's",
+          "value": "403",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "How do you check that the current user owns the order loaded by id?",
+        "options": [
+          "[Authorize(Roles = \"owner\")]",
+          "Call IAuthorizationService.AuthorizeAsync with the order after loading it",
+          "A fallback policy",
+          "Check the route value in middleware"
+        ],
+        "answer": 1,
+        "explanation": "Resource-based authorization runs where the resource is known."
+      }
+    },
+    {
+      "title": "Policy schemes and per-policy schemes",
+      "kind": "insight",
+      "text": "The default scheme is a **policy scheme** whose `ForwardDefaultSelector` sends requests with `X-Api-Key` to the API-key handler and the rest to the user handler. So `/profile` worked with a key too: **200 \"profile of service:k-reports\"**.\n\nA policy can also name its own schemes. `Service` uses only `apikey` and requires `scope=orders.read`: the right key got **200**, a key without the scope **403**. A **signed-in admin** using the user scheme got **401**, because under that policy they aren't authenticated at all.",
+      "show": [
+        "zs",
+        "s-select",
+        "s-group",
+        "s-scheme"
+      ],
+      "focus": [
+        "s-select",
+        "s-scheme"
+      ],
+      "metrics": [
+        {
+          "label": "Key with scope",
+          "value": "200",
+          "tone": "ok"
+        },
+        {
+          "label": "Admin, other scheme",
+          "value": "401",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Minimal APIs, groups, 401 and 403",
+      "kind": "insight",
+      "text": "Minimal APIs use `RequireAuthorization(\"Policy\")`, an inline builder (`RequireAuthorization(p => p.RequireRole(\"admin\"))`) or `AllowAnonymous()`. On a **group**, `MapGroup(\"/internal\").RequireAuthorization(\"Service\")` protects every endpoint inside, and one endpoint can still opt out: `/internal/ping` returned **200** anonymously.\n\nThe status codes follow one rule: not authenticated is a **challenge**, so anonymous `/refunds` got **401**; authenticated but not allowed is **forbidden**, so signed-in Ana got **403**.",
+      "show": [
+        "s-401"
+      ],
+      "focus": [
+        "s-group",
+        "s-401"
+      ],
+      "metrics": [
+        {
+          "label": "Anonymous",
+          "value": "401"
+        },
+        {
+          "label": "Signed in, not allowed",
+          "value": "403"
+        }
+      ]
+    },
+    {
+      "title": "Authorization policies, in one picture",
+      "kind": "recap",
+      "text": "Set a **fallback policy** so new endpoints are protected by default (**401**), and opt public ones out with `AllowAnonymous`. Name policies after operations; build them from claims, roles and custom **requirements**. Requirements combine with **AND**, handlers with **OR**, and `Fail()` vetoes.\n\nCheck ownership with **`IAuthorizationService`** once the resource is loaded (**403** for someone else's order). Policies can pick their authentication schemes, and groups apply a policy to many endpoints at once.",
+      "focus": [
+        "p-fall",
+        "h-and",
+        "h-fail",
+        "r-other",
+        "s-scheme"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "deny by default, check the resource",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "ASP.NET Core authorization is policy-based. A **policy** is a named set of **requirements**; each requirement is satisfied by one or more **handlers**. All requirements must pass, any one handler can satisfy a requirement, and a handler calling `Fail()` denies regardless. Roles and claims are built-in requirements, so `[Authorize(Roles = \"admin\")]` is just a policy. I name policies after operations, such as `Refunds`, and apply them with `[Authorize(Policy = ...)]` or `RequireAuthorization(...)` on endpoints and route groups.\n\nAttributes can't see data, so for ownership I use **resource-based** authorization: load the entity, then call `IAuthorizationService.AuthorizeAsync(user, resource, requirement)` and return 403 (or 404) on failure, which prevents IDOR bugs. I set a **fallback policy** requiring an authenticated user so endpoints are secure by default, with `AllowAnonymous` for public ones. Policies can also choose authentication schemes, and a policy scheme can pick a handler per request. Unauthenticated requests get a 401 challenge; authenticated but unauthorized ones get 403.",
+    "codeCaption": "ASP.NET Core 9 on TestServer with a policy scheme forwarding to header and API-key handlers: fallback policy, roles versus claim policies, custom requirements with AND, OR and Fail, resource-based checks with IAuthorizationService, per-policy schemes, and route-group authorization (references the ASP.NET Core shared framework and the TestHost package)",
+    "code": "// Authorization policies: roles vs policies, requirements and handlers (AND and OR),\n// resource-based checks, fallback and default policies, policy schemes, and minimal APIs.\nusing System.Security.Claims;\nusing System.Text.Encodings.Web;\nusing Microsoft.AspNetCore.Authentication;\nusing Microsoft.AspNetCore.Authorization;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.AspNetCore.Routing;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\nusing Microsoft.Extensions.Options;\n\nvar builder = WebApplication.CreateBuilder();\nbuilder.WebHost.UseTestServer();\nbuilder.Logging.ClearProviders();\n\nbuilder.Services.AddAuthentication(\"smart\")\n    .AddPolicyScheme(\"smart\", \"header or api key\", o =>\n        o.ForwardDefaultSelector = ctx => ctx.Request.Headers.ContainsKey(\"X-Api-Key\") ? \"apikey\" : \"header\")\n    .AddScheme<AuthenticationSchemeOptions, HeaderAuth>(\"header\", null)\n    .AddScheme<AuthenticationSchemeOptions, ApiKeyAuth>(\"apikey\", null);\n\nbuilder.Services.AddSingleton<IAuthorizationHandler, TenureHandler>();\nbuilder.Services.AddSingleton<IAuthorizationHandler, ManagerOverrideHandler>();\nbuilder.Services.AddSingleton<IAuthorizationHandler, OrderOwnerHandler>();\nbuilder.Services.AddSingleton<IAuthorizationHandler, SuspendedHandler>();\nbuilder.Services.AddSingleton<Counter>();\n\nbuilder.Services.AddAuthorizationBuilder()\n    .AddPolicy(\"Refunds\", p => p.RequireClaim(\"permission\", \"refunds\"))\n    .AddPolicy(\"Senior\", p => p.AddRequirements(new TenureRequirement(3)))\n    .AddPolicy(\"SeniorRefunds\", p => p.RequireClaim(\"permission\", \"refunds\").AddRequirements(new TenureRequirement(3)))\n    .AddPolicy(\"Service\", p => p.AddAuthenticationSchemes(\"apikey\").RequireClaim(\"scope\", \"orders.read\"))\n    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());\n\nvar app = builder.Build();\napp.UseAuthentication();\napp.UseAuthorization();\n\nvar orders = new Dictionary<int, Order> { [1] = new(1, \"ana\", 120m), [2] = new(2, \"ben\", 80m) };\n\napp.MapGet(\"/health\", () => \"ok\").AllowAnonymous();\napp.MapGet(\"/profile\", (ClaimsPrincipal u) => $\"profile of {u.Identity!.Name}\");   // no attribute: fallback policy applies\napp.MapGet(\"/admin\", () => \"admin area\").RequireAuthorization(p => p.RequireRole(\"admin\"));\napp.MapPost(\"/refunds\", () => \"refund issued\").RequireAuthorization(\"Refunds\");\napp.MapPost(\"/refunds/large\", () => \"large refund issued\").RequireAuthorization(\"SeniorRefunds\");\napp.MapGet(\"/reports\", () => \"report\").RequireAuthorization(\"Senior\");\napp.MapGet(\"/orders/{id:int}\", async (int id, ClaimsPrincipal user, IAuthorizationService auth) =>\n{\n    if (!orders.TryGetValue(id, out var order)) return Results.NotFound();\n    var result = await auth.AuthorizeAsync(user, order, new OrderOwnerRequirement());\n    return result.Succeeded ? Results.Ok($\"order {order.Id}: {order.Total}\") : Results.Forbid();\n});\nvar api = app.MapGroup(\"/internal\").RequireAuthorization(\"Service\");\napi.MapGet(\"/orders\", () => $\"{orders.Count} orders\");\napi.MapGet(\"/ping\", () => \"pong\").AllowAnonymous();\n\nawait app.StartAsync();\nvar client = app.GetTestClient();\n\nasync Task<string> Call(string method, string url, params (string, string)[] headers)\n{\n    var req = new HttpRequestMessage(new HttpMethod(method), url);\n    foreach (var (k, v) in headers) req.Headers.Add(k, v);\n    var res = await client.SendAsync(req);\n    var body = await res.Content.ReadAsStringAsync();\n    return $\"{(int)res.StatusCode}{(body.Length > 0 ? $\" \\\"{body.Trim('\"')}\\\"\" : \"\")}\";\n}\n(string, string) User(string name, string roles = \"\", string perms = \"\", int years = 0, bool suspended = false) =>\n    (\"X-User\", $\"{name};{roles};{perms};{years};{suspended}\");\n\n// 1) Fallback policy: endpoints with no attribute still need a signed-in user\nConsole.WriteLine($\"1) /profile anonymous: {await Call(\"GET\", \"/profile\")}; signed in: {await Call(\"GET\", \"/profile\", User(\"ana\"))}\");\nConsole.WriteLine($\"1) /health with AllowAnonymous: {await Call(\"GET\", \"/health\")}\");\n\n// 2) Roles vs policies\nConsole.WriteLine($\"2) /admin as ana (role user): {await Call(\"GET\", \"/admin\", User(\"ana\", \"user\"))}; as admin: {await Call(\"GET\", \"/admin\", User(\"root\", \"admin\"))}\");\nConsole.WriteLine($\"2) /refunds without permission: {await Call(\"POST\", \"/refunds\", User(\"ana\", \"admin\"))}; with permission: {await Call(\"POST\", \"/refunds\", User(\"cy\", \"support\", \"refunds\"))}\");\n\n// 3) Requirements and handlers: AND across requirements, OR across handlers, Fail() vetoes\nvar counter = app.Services.GetRequiredService<Counter>();\nConsole.WriteLine($\"3) /reports, 1 year: {await Call(\"GET\", \"/reports\", User(\"dev\", \"user\", \"\", 1))}; 5 years: {await Call(\"GET\", \"/reports\", User(\"dev\", \"user\", \"\", 5))}\");\nConsole.WriteLine($\"3) /reports, 1 year but manager: {await Call(\"GET\", \"/reports\", User(\"mo\", \"manager\", \"\", 1))}  (second handler for the same requirement)\");\nConsole.WriteLine($\"3) /reports, 5 years but suspended: {await Call(\"GET\", \"/reports\", User(\"sue\", \"user\", \"\", 5, true))}  (context.Fail)\");\nConsole.WriteLine($\"3) /refunds/large, refunds + 1 year: {await Call(\"POST\", \"/refunds/large\", User(\"cy\", \"support\", \"refunds\", 1))}; refunds + 4 years: {await Call(\"POST\", \"/refunds/large\", User(\"cy\", \"support\", \"refunds\", 4))}\");\ncounter.Calls = 0;\nawait Call(\"GET\", \"/reports\", User(\"dev\", \"user\", \"\", 5));\nConsole.WriteLine($\"3) handlers run for one /reports request: {counter.Calls}\");\n\n// 4) Resource-based authorization\nConsole.WriteLine($\"4) /orders/1 as ana (owner): {await Call(\"GET\", \"/orders/1\", User(\"ana\"))}\");\nConsole.WriteLine($\"4) /orders/2 as ana: {await Call(\"GET\", \"/orders/2\", User(\"ana\"))}; as support: {await Call(\"GET\", \"/orders/2\", User(\"cy\", \"support\"))}\");\n\n// 5) Policy scheme and per-policy schemes\nConsole.WriteLine($\"5) /profile with an API key: {await Call(\"GET\", \"/profile\", (\"X-Api-Key\", \"k-reports\"))}\");\nConsole.WriteLine($\"5) /internal/orders with API key scope orders.read: {await Call(\"GET\", \"/internal/orders\", (\"X-Api-Key\", \"k-orders\"))}\");\nConsole.WriteLine($\"5) /internal/orders with key lacking scope: {await Call(\"GET\", \"/internal/orders\", (\"X-Api-Key\", \"k-reports\"))}\");\nConsole.WriteLine($\"5) /internal/orders as a signed-in admin (header scheme): {await Call(\"GET\", \"/internal/orders\", User(\"root\", \"admin\"))}\");\nConsole.WriteLine($\"5) /internal/ping, AllowAnonymous on a protected group: {await Call(\"GET\", \"/internal/ping\")}\");\n\n// 6) Unauthenticated vs unauthorized\nConsole.WriteLine($\"6) /refunds anonymous: {await Call(\"POST\", \"/refunds\")}; signed in without permission: {await Call(\"POST\", \"/refunds\", User(\"ana\"))}\");\n\nawait app.StopAsync();\n\nrecord Order(int Id, string Owner, decimal Total);\nclass Counter { public int Calls; }\nrecord TenureRequirement(int Years) : IAuthorizationRequirement;\nrecord OrderOwnerRequirement : IAuthorizationRequirement;\n\nclass TenureHandler(Counter c) : AuthorizationHandler<TenureRequirement>\n{\n    protected override Task HandleRequirementAsync(AuthorizationHandlerContext ctx, TenureRequirement req)\n    {\n        c.Calls++;\n        if (int.TryParse(ctx.User.FindFirst(\"years\")?.Value, out var y) && y >= req.Years) ctx.Succeed(req);\n        return Task.CompletedTask;   // not calling Succeed leaves room for other handlers\n    }\n}\nclass ManagerOverrideHandler(Counter c) : AuthorizationHandler<TenureRequirement>\n{\n    protected override Task HandleRequirementAsync(AuthorizationHandlerContext ctx, TenureRequirement req)\n    {\n        c.Calls++;\n        if (ctx.User.IsInRole(\"manager\")) ctx.Succeed(req);\n        return Task.CompletedTask;\n    }\n}\nclass SuspendedHandler(Counter c) : IAuthorizationHandler\n{\n    public Task HandleAsync(AuthorizationHandlerContext ctx)\n    {\n        c.Calls++;\n        if (ctx.User.HasClaim(\"suspended\", \"True\")) ctx.Fail(new AuthorizationFailureReason(this, \"account suspended\"));\n        return Task.CompletedTask;\n    }\n}\nclass OrderOwnerHandler : AuthorizationHandler<OrderOwnerRequirement, Order>\n{\n    protected override Task HandleRequirementAsync(AuthorizationHandlerContext ctx, OrderOwnerRequirement req, Order order)\n    {\n        if (order.Owner == ctx.User.Identity?.Name || ctx.User.IsInRole(\"support\")) ctx.Succeed(req);\n        return Task.CompletedTask;\n    }\n}\n\nclass HeaderAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e) : AuthenticationHandler<AuthenticationSchemeOptions>(o, l, e)\n{\n    protected override Task<AuthenticateResult> HandleAuthenticateAsync()\n    {\n        if (!Request.Headers.TryGetValue(\"X-User\", out var v)) return Task.FromResult(AuthenticateResult.NoResult());\n        var p = v.ToString().Split(';');\n        var claims = new List<Claim> { new(ClaimTypes.Name, p[0]), new(\"years\", p[3]), new(\"suspended\", p[4]) };\n        claims.AddRange(p[1].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(r => new Claim(ClaimTypes.Role, r)));\n        claims.AddRange(p[2].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => new Claim(\"permission\", x)));\n        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name)), Scheme.Name)));\n    }\n}\nclass ApiKeyAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e) : AuthenticationHandler<AuthenticationSchemeOptions>(o, l, e)\n{\n    static readonly Dictionary<string, string> Keys = new() { [\"k-orders\"] = \"orders.read\", [\"k-reports\"] = \"reports.read\" };\n    protected override Task<AuthenticateResult> HandleAuthenticateAsync()\n    {\n        if (!Request.Headers.TryGetValue(\"X-Api-Key\", out var k)) return Task.FromResult(AuthenticateResult.NoResult());\n        if (!Keys.TryGetValue(k.ToString(), out var scope)) return Task.FromResult(AuthenticateResult.Fail(\"unknown key\"));\n        var id = new ClaimsIdentity([new Claim(ClaimTypes.Name, $\"service:{k}\"), new Claim(\"scope\", scope)], Scheme.Name);\n        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(id), Scheme.Name)));\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "No fallback policy, so a forgotten attribute leaves an endpoint public.",
+      "Checking only that the user is signed in, not that they own the resource (IDOR).",
+      "Hard-coding role lists on endpoints instead of naming policies after operations.",
+      "Expecting a handler that doesn't call Succeed to deny: it only abstains.",
+      "Forgetting that one Fail() overrides every Succeed.",
+      "Doing slow lookups in handlers that run on every request.",
+      "Returning 403 for an unauthenticated caller, or 401 for an authenticated one.",
+      "Calling UseAuthorization before UseRouting or UseAuthentication."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does a fallback policy apply to?",
+      "options": [
+        "Every endpoint",
+        "Endpoints with no authorization metadata",
+        "Only endpoints with [Authorize]",
+        "Failed authentication attempts"
+      ],
+      "answer": 1,
+      "explanation": "A bare [Authorize] uses the default policy instead."
+    },
+    {
+      "prompt": "A policy has two requirements. How must they be satisfied?",
+      "options": [
+        "Either one",
+        "Both",
+        "Only the first",
+        "At least half"
+      ],
+      "answer": 1,
+      "explanation": "Requirements combine with AND."
+    },
+    {
+      "prompt": "Which tool checks access to a specific order loaded from the database?",
+      "options": [
+        "A role attribute",
+        "IAuthorizationService.AuthorizeAsync with the order",
+        "The fallback policy",
+        "ClockSkew"
+      ],
+      "answer": 1,
+      "explanation": "That's resource-based authorization."
+    },
+    {
+      "prompt": "An anonymous caller hits an endpoint that requires a permission. What status should they get?",
+      "options": [
+        "403",
+        "401",
+        "404",
+        "500"
+      ],
+      "answer": 1,
+      "explanation": "Not authenticated means a challenge: 401."
+    }
+  ]
+}
