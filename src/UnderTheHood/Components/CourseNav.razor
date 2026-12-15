@@ -1,0 +1,94 @@
+@* The course tree in the left column (and, on small screens, in the drawer).
+   Modules are disclosure buttons; only the current module starts expanded. *@
+@implements IDisposable
+@inject ProgressService Progress
+
+@if (Course is not null)
+{
+    <div class="course-nav">
+        <div class="cn-title">
+            <Icon Name="folder" />
+            <span class="cn-name">Course</span>
+            <span class="cn-count">@Course.AllLessons.Count() lessons</span>
+        </div>
+        <ul class="cn-modules">
+            @foreach (var module in Course.Modules)
+            {
+                var open = _open.Contains(module.Id);
+                var done = module.Lessons.Count(l => IsDone(l.Id));
+                <li class="cn-module tone-m@(module.Number)">
+                    <button type="button" class="cn-module-btn" aria-expanded="@(open ? "true" : "false")"
+                            aria-controls="@($"cn-{module.Id}")" @onclick="() => Toggle(module.Id)">
+                        <span class="cn-chevron" aria-hidden="true"><Icon Name="next" /></span>
+                        <span class="cn-folder" aria-hidden="true"><Icon Name="folder" /></span>
+                        <span class="cn-module-title">@module.Number.ToString("00"). @module.Title</span>
+                        <span class="cn-module-count">@done/@module.Lessons.Count</span>
+                    </button>
+                    @if (open)
+                    {
+                        <ul class="cn-lessons" id="@($"cn-{module.Id}")">
+                            @foreach (var lesson in module.Lessons)
+                            {
+                                var current = string.Equals(lesson.Id, CurrentLessonId, StringComparison.OrdinalIgnoreCase);
+                                var lessonDone = IsDone(lesson.Id);
+                                <li>
+                                    @if (lesson.Available)
+                                    {
+                                        <a class="cn-lesson @(current ? "current" : null) @(lessonDone ? "done" : null)"
+                                           href="@HashRoute.ForLesson(lesson.Id)" aria-current="@(current ? "page" : null)">
+                                            <Icon Name="@(lessonDone ? "check-circle" : "page")" />
+                                            <span>@lesson.Title</span>
+                                        </a>
+                                    }
+                                    else
+                                    {
+                                        <span class="cn-lesson planned" title="Coming soon">
+                                            <Icon Name="page" /><span>@lesson.Title</span>
+                                        </span>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    }
+                </li>
+            }
+        </ul>
+    </div>
+}
+
+@code {
+    [Parameter] public Course? Course { get; set; }
+    [Parameter] public string? CurrentLessonId { get; set; }
+
+    private readonly HashSet<string> _open = new(StringComparer.OrdinalIgnoreCase);
+    private ProgressData _data = new();
+    private string? _seededFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Course is not null && _seededFor != CurrentLessonId)
+        {
+            _seededFor = CurrentLessonId;
+            var current = CurrentLessonId is null ? null : Course.FindLesson(CurrentLessonId)?.Module;
+            if (current is not null) _open.Add(current.Id);
+        }
+        _data = await Progress.GetAsync();
+    }
+
+    protected override void OnInitialized() => Progress.Changed += OnProgressChanged;
+
+    private async void OnProgressChanged()
+    {
+        _data = await Progress.GetAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private bool IsDone(string id) => _data.Lessons.TryGetValue(id, out var p) && p.Completed;
+
+    private void Toggle(string id)
+    {
+        if (!_open.Remove(id)) _open.Add(id);
+    }
+
+    public void Dispose() => Progress.Changed -= OnProgressChanged;
+}

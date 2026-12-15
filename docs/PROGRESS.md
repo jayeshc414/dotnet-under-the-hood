@@ -35,6 +35,7 @@ Notes:
 Jayesh's 16-part design brief, with his own colour palette in place of the brief's hex values.
 
 - **D1 design tokens (done):** `wwwroot/css/tokens.css` loads first and is the only file with colour values (a test fails on any hex colour elsewhere). It has light and dark blocks, the type, layout, shape, hard-shadow and motion tokens, and aliases for the older variable names. The fonts are self-hosted OFL `.woff2` files in `wwwroot/fonts` (Inter 400–700, Source Serif 4 700, JetBrains Mono 400/700) with their licences, using `font-display: swap`, and Inter 400/600 are preloaded. Contrast tests check body, muted and subtle text, links, and ink on the green "go" fill at 4.5:1 or better in both themes. `theme-color` follows the page colour.
+- **D2 app shell (done):** on screens 1100 px and wider, a lesson step fills the viewport under the 46 px header with three columns: the course tree (`CourseNav`), a centre card (breadcrumb, title, diagram, timeline) and a right column (step card, controls, "You'll learn" checklist). The centre and right columns scroll on their own and the page itself doesn't scroll. Measured at 1440×900: 0–214, 226–1106 and 1118–1428 px. Below 1100 px everything stacks in one column. Each module has its own folder colour token.
 
 ## Next
 

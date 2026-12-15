@@ -17,36 +17,36 @@ else
 {
     <PageTitle>@(Recap ? $"Recap: {_lesson.Title}" : $"{_lesson.Title} ({CurrentStep}/{_lesson.Steps.Count})") · Under the Hood .NET</PageTitle>
 
-    <nav class="crumbs" aria-label="Breadcrumb">
-        <a href="#/">Course</a><span aria-hidden="true">/</span>
-        <a href="@HashRoute.ForModule(_module.Id)">Module @_module.Number: @_module.Title</a>
-    </nav>
-
-    <div class="lesson-top">
-        <div>
-            <h1>@(Recap ? "Recap: " : "")@_lesson.Title</h1>
-        </div>
-        <div class="meta">
-            @if (Recap)
-            {
-                <span>Interview answer · code · traps · quiz</span>
-            }
-            else
-            {
-                <span>Step @CurrentStep of @_lesson.Steps.Count · about @_info.Minutes min</span>
-            }
-        </div>
-    </div>
-
-    <StepTimeline Steps="_lesson.Steps" Current="CurrentStep" AtRecap="Recap" MaxSeen="_maxSeen" OnSelect="GoToAsync" />
-
-    @if (_gateNote is not null)
-    {
-        <p class="gate-note" role="status">@_gateNote</p>
-    }
-
     @if (Recap)
     {
+        <nav class="crumbs" aria-label="Breadcrumb">
+            <a href="#/">Course</a><span aria-hidden="true">/</span>
+            <a href="@HashRoute.ForModule(_module.Id)">Module @_module.Number: @_module.Title</a>
+        </nav>
+
+        <div class="lesson-top">
+            <div>
+                <h1>@(Recap ? "Recap: " : "")@_lesson.Title</h1>
+            </div>
+            <div class="meta">
+                @if (Recap)
+                {
+                    <span>Interview answer · code · traps · quiz</span>
+                }
+                else
+                {
+                    <span>Step @CurrentStep of @_lesson.Steps.Count · about @_info.Minutes min</span>
+                }
+            </div>
+        </div>
+
+        <StepTimeline Steps="_lesson.Steps" Current="CurrentStep" AtRecap="Recap" MaxSeen="_maxSeen" OnSelect="GoToAsync" />
+
+        @if (_gateNote is not null)
+        {
+            <p class="gate-note" role="status">@_gateNote</p>
+        }
+
         <div class="recap">
             <section aria-labelledby="ia-h">
                 <h2 id="ia-h"><span class="ico"><Icon Name="mic" /></span>How to answer this in an interview</h2>
@@ -96,10 +96,29 @@ else
     else
     {
         var step = _lesson.Steps[CurrentStep - 1];
-        <div class="player">
-            <DiagramView Diagram="_lesson.Diagram" Frame="_frame" Instant="_instant" Caption="@($"{CurrentStep}. {InlineText.Plain(step.Title)}")" />
+        <div class="shell">
+            <aside class="shell-left" aria-label="Course outline">
+                <CourseNav Course="_course" CurrentLessonId="@_lesson.Id" />
+            </aside>
 
-            <div class="step-panel">
+            <section class="shell-centre" aria-label="Lesson">
+                <nav class="crumbs" aria-label="Breadcrumb">
+                    <a href="@HashRoute.ForModule(_module.Id)">@_module.Number.ToString("00"). @_module.Title</a><span aria-hidden="true">/</span>
+                    <span>Lesson @(_module.Lessons.IndexOf(_info) + 1) of @_module.Lessons.Count</span>
+                </nav>
+                <div class="lesson-top">
+                    <h1>@_lesson.Title</h1>
+                    <div class="meta"><span>Step @CurrentStep of @_lesson.Steps.Count · about @_info.Minutes min</span></div>
+                </div>
+                <DiagramView Diagram="_lesson.Diagram" Frame="_frame" Instant="_instant" Caption="@($"{CurrentStep}. {InlineText.Plain(step.Title)}")" />
+                <StepTimeline Steps="_lesson.Steps" Current="CurrentStep" AtRecap="false" MaxSeen="_maxSeen" OnSelect="GoToAsync" />
+                @if (_gateNote is not null)
+                {
+                    <p class="gate-note" role="status">@_gateNote</p>
+                }
+            </section>
+
+            <div class="shell-right step-panel">
                 <article class="step-card" aria-live="polite">
                     @* Keyed so the enter animation runs on each new step. *@
                     <div @key="CurrentStep" class="step-enter">
@@ -136,6 +155,17 @@ else
                     <p class="gate-note">Answer the question to continue.</p>
                 }
                 <p class="keyhint">Tip: use <kbd>←</kbd> and <kbd>→</kbd> to move between steps.</p>
+
+                <section class="learn-card" aria-labelledby="learn-h">
+                    <h2 id="learn-h">You'll learn</h2>
+                    <ul>
+                        @foreach (var (title, at) in LearnItems)
+                        {
+                            var done = at <= Math.Max(_maxSeen, CurrentStep);
+                            <li class="@(done ? "done" : null)"><span class="box" aria-hidden="true"></span><span><InlineRich Text="@title" /></span><span class="sr-only">@(done ? " (covered)" : "")</span></li>
+                        }
+                    </ul>
+                </section>
             </div>
         </div>
     }
@@ -153,6 +183,21 @@ else
     private LessonInfo? _info;
     private LessonInfo? _next;
     private LessonProgress _progress = new();
+    private Course? _course;
+
+    /// <summary>Up to six step titles, spread across the lesson, ticked once their step has been reached.</summary>
+    private IEnumerable<(string Title, int Step)> LearnItems
+    {
+        get
+        {
+            if (_lesson is null) yield break;
+            var n = _lesson.Steps.Count;
+            var take = Math.Min(6, n);
+            var picked = new SortedSet<int>();
+            for (var i = 0; i < take; i++) picked.Add((int)Math.Round(i * (n - 1) / (double)Math.Max(1, take - 1)) + 1);
+            foreach (var step in picked) yield return (_lesson.Steps[step - 1].Title, step);
+        }
+    }
     private int _maxSeen;
     private string _missingMessage = "That lesson does not exist.";
     private DiagramFrame _frame = new([]);
@@ -184,6 +229,7 @@ else
             _loadedId = LessonId;
 
             var course = await Content.GetCourseAsync();
+            _course = course;
             var found = course.FindLesson(LessonId);
             _module = found?.Module;
             _info = found?.Lesson;
