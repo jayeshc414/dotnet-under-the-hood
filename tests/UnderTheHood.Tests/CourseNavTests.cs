@@ -44,13 +44,13 @@ public class CourseNavTests : BunitTestBase
         var drawer = cut.Find("#course-drawer");
         Assert.True(drawer.HasAttribute("inert"));
 
-        cut.Find(".menu-btn").Click();
+        cut.InvokeAsync(() => cut.Find(".menu-btn").Click());
         cut.WaitForAssertion(() => Assert.Contains("open", cut.Find("#course-drawer").ClassName));
         Assert.False(cut.Find("#course-drawer").HasAttribute("inert"));
         Assert.Equal("true", cut.Find(".menu-btn").GetAttribute("aria-expanded"));
         Assert.NotNull(cut.Find(".drawer-scrim"));
 
-        cut.Find("#course-drawer").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
+        cut.InvokeAsync(() => cut.Find("#course-drawer").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" }));
         cut.WaitForAssertion(() => Assert.DoesNotContain("open", cut.Find("#course-drawer").ClassName));
         Assert.Empty(cut.FindAll(".drawer-scrim"));
         JSInterop.VerifyInvoke("uth.focus");

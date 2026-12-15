@@ -317,7 +317,7 @@ public class ComponentTests : BunitTestBase
         var toggle = cut.Find(".theme-toggle");
         Assert.Equal("Switch to dark theme", toggle.GetAttribute("aria-label"));
 
-        toggle.Click();
+        cut.InvokeAsync(() => cut.Find(".theme-toggle").Click());
 
         cut.WaitForAssertion(() => Assert.Equal("Switch to light theme", cut.Find(".theme-toggle").GetAttribute("aria-label")));
         Assert.Equal("dark", Store.Items[ThemeService.StorageKey]);
