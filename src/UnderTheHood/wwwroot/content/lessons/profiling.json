@@ -1,0 +1,488 @@
+{
+  "id": "profiling",
+  "title": "Profiling",
+  "intro": "Benchmarks answer \"which of these is faster?\"; **profiling** answers \"where is my application actually spending its time and memory?\" .NET has cross-platform command-line diagnostics tools that attach to a running process: **dotnet-counters** to watch health metrics, **dotnet-trace** to find hot code paths, and **dotnet-gcdump** and **dotnet-dump** to see what's on the heap and why it's kept alive. This lesson runs each one against a small order service with a CPU problem and a memory leak; every number comes from those runs.",
+  "caseStudy": {
+    "title": "The service that got slower every hour",
+    "question": "An order service handles about a million orders a second after a deployment, but its memory climbs steadily, and a few hours later throughput has collapsed and the process is restarted. There's no error in the logs. How do you find the cause?",
+    "answer": "Follow the evidence from cheap to detailed:\n\n1. **dotnet-counters** confirms the symptom: GC heap size keeps rising. In our leaking run the heap went from **1,214 MB** at 5 s to **2,637 MB** at 15 s, and throughput fell to **90,681 orders/s**, against about 3.3 million/s for the fixed version.\n2. **dotnet-gcdump** shows what fills the heap: **2,462,421 `byte[]`** arrays.\n3. **dotnet-dump** with `gcroot` shows why they stay: a `List<byte[]>` reachable from a **static field**, an audit cache that never removes anything.\n\nThe fix is to bound the cache (size limit or expiration) or not keep the data at all. Without `gcroot`, you'd know *what* leaks but not *who* holds it."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "counters"
+      },
+      {
+        "tone": "violet",
+        "label": "trace"
+      },
+      {
+        "tone": "amber",
+        "label": "dumps"
+      },
+      {
+        "tone": "red",
+        "label": "problem"
+      },
+      {
+        "tone": "green",
+        "label": "fixed"
+      }
+    ],
+    "elements": [
+      {
+        "id": "z1",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 174,
+        "label": "1. Watch: dotnet-counters",
+        "tone": "blue"
+      },
+      {
+        "id": "cpu",
+        "kind": "chip",
+        "x": 35,
+        "y": 58,
+        "w": 340,
+        "h": 28,
+        "label": "CPU: about 3.8 of 4 cores busy",
+        "tone": "blue"
+      },
+      {
+        "id": "alloc",
+        "kind": "chip",
+        "x": 35,
+        "y": 94,
+        "w": 340,
+        "h": 28,
+        "label": "allocated: 3.65 GB/s vs 1.73 GB/s",
+        "tone": "blue"
+      },
+      {
+        "id": "gc",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "gen0 GCs: 26 vs 13 per second",
+        "tone": "blue"
+      },
+      {
+        "id": "z2",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 174,
+        "label": "2. Find the hot path: dotnet-trace",
+        "tone": "violet"
+      },
+      {
+        "id": "proc",
+        "kind": "chip",
+        "x": 425,
+        "y": 58,
+        "w": 340,
+        "h": 28,
+        "label": "Process: 43.5% of worker time",
+        "tone": "red"
+      },
+      {
+        "id": "ctor",
+        "kind": "chip",
+        "x": 425,
+        "y": 94,
+        "w": 340,
+        "h": 28,
+        "label": "new Regex(...): 39.5%",
+        "tone": "red"
+      },
+      {
+        "id": "match",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "the match itself: 2.8%",
+        "tone": "slate"
+      },
+      {
+        "id": "fixed",
+        "kind": "chip",
+        "x": 425,
+        "y": 162,
+        "w": 340,
+        "h": 24,
+        "label": "fixed: 959,399 to 3,303,780 orders/s",
+        "tone": "green"
+      },
+      {
+        "id": "z3",
+        "kind": "zone",
+        "x": 20,
+        "y": 214,
+        "w": 370,
+        "h": 206,
+        "label": "3. Memory keeps growing",
+        "tone": "red"
+      },
+      {
+        "id": "h5",
+        "kind": "chip",
+        "x": 35,
+        "y": 252,
+        "w": 340,
+        "h": 28,
+        "label": "heap at 5 s: 1,214 MB",
+        "tone": "amber"
+      },
+      {
+        "id": "h10",
+        "kind": "chip",
+        "x": 35,
+        "y": 288,
+        "w": 340,
+        "h": 28,
+        "label": "heap at 10 s: 2,206 MB",
+        "tone": "amber"
+      },
+      {
+        "id": "h15",
+        "kind": "chip",
+        "x": 35,
+        "y": 324,
+        "w": 340,
+        "h": 28,
+        "label": "heap at 15 s: 2,637 MB",
+        "tone": "red"
+      },
+      {
+        "id": "slow",
+        "kind": "chip",
+        "x": 35,
+        "y": 372,
+        "w": 340,
+        "h": 28,
+        "label": "throughput: 90,681 orders/s",
+        "tone": "red"
+      },
+      {
+        "id": "z4",
+        "kind": "zone",
+        "x": 410,
+        "y": 214,
+        "w": 370,
+        "h": 206,
+        "label": "4. Why it stays: dumps",
+        "tone": "amber"
+      },
+      {
+        "id": "gcd",
+        "kind": "box",
+        "x": 425,
+        "y": 250,
+        "w": 340,
+        "h": 52,
+        "label": "dotnet-gcdump: 46 MB",
+        "sub": "2,462,421 byte[] on the heap",
+        "tone": "amber"
+      },
+      {
+        "id": "dmp",
+        "kind": "chip",
+        "x": 425,
+        "y": 312,
+        "w": 340,
+        "h": 28,
+        "label": "dotnet-dump: 4.7 GB, 17.6 s to write",
+        "tone": "amber"
+      },
+      {
+        "id": "root",
+        "kind": "chip",
+        "x": 425,
+        "y": 348,
+        "w": 340,
+        "h": 28,
+        "label": "gcroot: static List<byte[]>",
+        "tone": "red"
+      },
+      {
+        "id": "bound",
+        "kind": "chip",
+        "x": 425,
+        "y": 384,
+        "w": 340,
+        "h": 28,
+        "label": "fix: bound the cache or drop it",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Measure, don't guess",
+      "kind": "setup",
+      "text": "Our order service runs four workers that validate orders as fast as they can. In its `slow` mode it handled **959,399 orders/s**. Where does the time go? Guessing is unreliable, so measure the **running process**.\n\nThe .NET diagnostics tools (`dotnet tool install -g dotnet-counters`, and likewise for `dotnet-trace`, `dotnet-dump` and `dotnet-gcdump`) attach by process id over the runtime's diagnostics channel (EventPipe). They work on Windows, Linux and macOS, with no restart and no special build. The first step is the cheapest: **counters**.",
+      "show": [
+        "z1",
+        "cpu"
+      ],
+      "focus": [
+        "cpu"
+      ],
+      "metrics": [
+        {
+          "label": "Slow version",
+          "value": "959,399 orders/s",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "dotnet-counters: the vital signs",
+      "kind": "insight",
+      "text": "`dotnet-counters monitor -p <pid>` shows live metrics; `collect` writes them to CSV or JSON. We collected 8 seconds from the slow and fixed versions:\n\n- **CPU:** about 3.8 CPU-seconds per second in both: four busy cores. CPU alone doesn't say whether the work is useful.\n- **Allocation rate:** **3.65 GB/s** vs **1.73 GB/s**, even though the fixed version processed 3.4x more orders. That's about 3.8 KB per order against about 0.5 KB.\n- **Gen0 collections:** **26** vs **13** per second.\n\nCounters tell you **what** is unusual, not **where** in the code it comes from.",
+      "show": [
+        "alloc",
+        "gc"
+      ],
+      "focus": [
+        "alloc",
+        "gc"
+      ],
+      "metrics": [
+        {
+          "label": "Allocated",
+          "value": "3.65 GB/s",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Gen0 GCs",
+          "value": "26 per second"
+        }
+      ],
+      "question": {
+        "prompt": "dotnet-counters shows high CPU and a high allocation rate. What does it not tell you?",
+        "options": [
+          "How many GCs ran",
+          "Which methods are responsible",
+          "The heap size",
+          "The thread pool queue length"
+        ],
+        "answer": 1,
+        "explanation": "For that you need a trace."
+      }
+    },
+    {
+      "title": "dotnet-trace: where the time goes",
+      "kind": "insight",
+      "text": "`dotnet-trace collect -p <pid> --profile dotnet-sampled-thread-time` samples every thread's stack about 100 times a second. `dotnet-trace report <file> topN --inclusive` lists the methods most often on the stack, or open the file in PerfView, Visual Studio, or speedscope (`--format Speedscope`).\n\nOf the worker threads' time, `OrderProcessor.Process` took **43.5%**, and **39.5%** was the **`Regex` constructor**: parsing the same pattern again for every order. The match itself was **2.8%**. (The other samples were idle or waiting threads; this profile measures wall-clock time, not just CPU.)",
+      "show": [
+        "z2",
+        "proc",
+        "ctor",
+        "match"
+      ],
+      "focus": [
+        "proc",
+        "ctor",
+        "match"
+      ],
+      "metrics": [
+        {
+          "label": "Regex constructor",
+          "value": "39.5%",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Matching",
+          "value": "2.8%"
+        }
+      ],
+      "keyIdea": "Counters show that something is wrong; a trace shows which code is responsible."
+    },
+    {
+      "title": "Fix and measure again",
+      "kind": "insight",
+      "text": "The fix is one line: build the `Regex` **once**, in a `static readonly` field (here with `RegexOptions.Compiled`; the `[GeneratedRegex]` source generator is another option). Throughput went from **959,399 to 3,303,780 orders/s**, and in a new trace `Process` dropped to **9.3%** of worker time.\n\nAlways **re-measure after a fix**, with the same tool and workload. It confirms the change helped, and it shows the next bottleneck, which is now somewhere else.",
+      "show": [
+        "fixed"
+      ],
+      "focus": [
+        "fixed"
+      ],
+      "metrics": [
+        {
+          "label": "Throughput",
+          "value": "3.4x",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Process share",
+          "value": "9.3%"
+        }
+      ]
+    },
+    {
+      "title": "A leak in the counters",
+      "kind": "insight",
+      "text": "Run the `leak` mode and the heap only grows: **1,214 MB** at 5 s, **2,206 MB** at 10 s, **2,637 MB** at 15 s. Throughput collapsed to **90,681 orders/s** as the GC spent its time marking an ever larger heap of objects it can't free.\n\nA \"leak\" in .NET almost never means memory nobody references; the GC handles that. It means objects **still reachable** that you no longer need: caches without limits, event handlers never removed, static collections. The question is who holds them.",
+      "show": [
+        "z3",
+        "h5",
+        "h10",
+        "h15",
+        "slow"
+      ],
+      "focus": [
+        "h5",
+        "h10",
+        "h15",
+        "slow"
+      ],
+      "metrics": [
+        {
+          "label": "Heap",
+          "value": "2,637 MB and rising",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Throughput",
+          "value": "90,681/s",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "What does a memory leak usually mean in .NET?",
+        "options": [
+          "Memory the GC forgot to free",
+          "Objects that are still reachable, so the GC can't free them",
+          "Unmanaged memory only",
+          "Too many threads"
+        ],
+        "answer": 1,
+        "explanation": "Find what still references them."
+      }
+    },
+    {
+      "title": "Dumps: what's on the heap, and why",
+      "kind": "insight",
+      "text": "**`dotnet-gcdump collect`** captures the managed heap's objects and references (it triggers a full GC); ours was **46 MB**, and `dotnet-gcdump report` showed **2,462,421 `byte[]`** arrays. **`dotnet-dump collect`** captures the whole process: ours was **4.7 GB** and took **17.6 s** to write, during which the process was paused.\n\nIn `dotnet-dump analyze`, `dumpheap -stat` lists types by size, and **`gcroot <address>`** shows the reference chain keeping an object alive: our `List<byte[]>` hung off a **static field**. (Without symbols, SOS printed the wrong static field name, so check the chain against the code.) Dumps contain all process memory, including secrets and personal data: handle them carefully.",
+      "show": [
+        "z4",
+        "gcd",
+        "dmp",
+        "root",
+        "bound"
+      ],
+      "focus": [
+        "gcd",
+        "dmp",
+        "root"
+      ],
+      "metrics": [
+        {
+          "label": "gcdump",
+          "value": "46 MB",
+          "icon": "gauge"
+        },
+        {
+          "label": "Full dump",
+          "value": "4.7 GB",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Profiling in one picture",
+      "kind": "recap",
+      "text": "Go from cheap to detailed: **dotnet-counters** to spot the symptom (CPU, allocation rate, GC, heap size, thread pool queue), **dotnet-trace** to find the code responsible, **dotnet-gcdump** or **dotnet-dump** with `gcroot` to see what fills the heap and who holds it. Then fix and **re-measure**.\n\nGraphical tools (Visual Studio's profiler, PerfView, JetBrains dotTrace and dotMemory) read the same data. In production, `dotnet-monitor` and OpenTelemetry metrics give you counters and triggered traces or dumps without shell access.",
+      "focus": [
+        "alloc",
+        "ctor",
+        "root",
+        "fixed"
+      ],
+      "metrics": [
+        {
+          "label": "Workflow",
+          "value": "counters, trace, dump",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I profile the running process instead of guessing, going from cheap to detailed. **dotnet-counters** shows live runtime metrics: CPU, allocation rate, GC counts and pause time, heap size, thread pool queue length and, for ASP.NET Core, request rates. That tells me what kind of problem I have. For CPU or latency, **dotnet-trace** samples thread stacks and shows the hot methods; I read it with `dotnet-trace report`, PerfView, Visual Studio or speedscope. For memory, **dotnet-gcdump** gives a lightweight snapshot of managed objects by type, and **dotnet-dump** gives a full process dump I can analyse with SOS commands such as `dumpheap -stat` and **`gcroot`**, which shows the reference chain keeping an object alive.\n\nA .NET memory leak is almost always objects that are still referenced: unbounded caches, static collections, or event handlers that were never removed. After a fix I measure again with the same workload. In production I'd use dotnet-monitor or OpenTelemetry to collect counters and trigger traces or dumps. I keep in mind that full dumps pause the process, are large, and contain sensitive data.",
+    "codeCaption": "An order service with a slow hot path and a leaking static cache, plus the diagnostics commands run against it (dotnet-counters, dotnet-trace, dotnet-gcdump and dotnet-dump are installed as global tools)",
+    "code": "using System.Diagnostics;\nusing System.Text.RegularExpressions;\n\n// An \"order service\" with two problems, selected by the first argument:\n//   slow  - a hot path that builds a new Regex for every order\n//   leak  - a static cache that keeps every request's data forever\n//   fixed - both problems fixed\nvar mode = args.Length > 0 ? args[0] : \"slow\";\nvar seconds = args.Length > 1 ? int.Parse(args[1]) : 30;\nConsole.WriteLine($\"pid {Environment.ProcessId}, mode {mode}, running {seconds} s\");\n\nvar processed = 0L;\nvar sw = Stopwatch.StartNew();\nvar workers = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>\n{\n    var rng = new Random();\n    while (sw.Elapsed.TotalSeconds < seconds)\n    {\n        var order = new Order($\"ORD-{rng.Next(100000):D6}\", $\"user{rng.Next(1000)}@example.com\", rng.Next(1, 500));\n        OrderProcessor.Process(order, mode);\n        Interlocked.Increment(ref processed);\n    }\n})).ToArray();\n\nwhile (!Task.WaitAll(workers, 5000))\n    Console.WriteLine($\"{sw.Elapsed.TotalSeconds,4:0} s: {Interlocked.Read(ref processed):N0} orders, heap {GC.GetTotalMemory(false) / 1_048_576.0:0} MB\");\nConsole.WriteLine($\"done: {processed:N0} orders in {sw.Elapsed.TotalSeconds:0} s ({processed / sw.Elapsed.TotalSeconds:N0}/s), heap {GC.GetTotalMemory(false) / 1_048_576.0:0} MB\");\n\npublic record Order(string Id, string Email, decimal Total);\n\npublic static class OrderProcessor\n{\n    private static readonly Regex EmailPattern = new(@\"^[^@\\s]+@[^@\\s]+\\.[a-z]{2,}$\", RegexOptions.Compiled);\n    private static readonly List<byte[]> AuditCache = new(); // grows forever in \"leak\" mode\n\n    public static bool Process(Order order, string mode)\n    {\n        var valid = mode == \"slow\"\n            ? IsValidEmailSlow(order.Email)\n            : EmailPattern.IsMatch(order.Email);\n\n        if (mode == \"leak\")\n            lock (AuditCache) AuditCache.Add(new byte[1024]); // 1 KB kept per order\n\n        return valid && order.Total > 0;\n    }\n\n    // Builds and parses a new Regex on every call.\n    private static bool IsValidEmailSlow(string email) =>\n        new Regex(@\"^[^@\\s]+@[^@\\s]+\\.[a-z]{2,}$\").IsMatch(email);\n}\n\n// Commands used against the running process (install each with dotnet tool install -g <name>):\n//   dotnet-counters collect -p <pid> --duration 00:00:00:08 --format csv -o counters.csv\n//   dotnet-trace collect -p <pid> --profile dotnet-sampled-thread-time --duration 00:00:00:05 -o slow.nettrace\n//   dotnet-trace report slow.nettrace topN -n 15 --inclusive\n//   dotnet-gcdump collect -p <pid> -o leak.gcdump      then: dotnet-gcdump report leak.gcdump\n//   dotnet-dump collect -p <pid> -o leak.dmp           then: dotnet-dump analyze leak.dmp\n//     > dumpheap -stat -min 1000\n//     > dumpheap -type System.Collections.Generic.List -stat\n//     > gcroot <address of the List<byte[]>>",
+    "codeStandalone": true,
+    "traps": [
+      "Optimising by guesswork instead of measuring the running process.",
+      "Profiling a Debug build or a different workload from production.",
+      "Reading high CPU as useful work without checking where it goes.",
+      "Assuming a .NET leak means the GC failed, instead of looking for references that keep objects alive.",
+      "Taking full dumps in production without considering the pause, the disk space and the sensitive data inside.",
+      "Not re-measuring after a fix.",
+      "Constructing Regex (or other expensive objects) on every call in a hot path."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which tool shows live CPU, GC and allocation-rate metrics for a running .NET process?",
+      "options": [
+        "dotnet-dump",
+        "dotnet-counters",
+        "dotnet-gcdump",
+        "BenchmarkDotNet"
+      ],
+      "answer": 1,
+      "explanation": "Counters are the cheap first look."
+    },
+    {
+      "prompt": "Which tool helps find the methods where time is spent?",
+      "options": [
+        "dotnet-trace",
+        "dotnet-counters",
+        "dotnet-gcdump",
+        "dotnet-format"
+      ],
+      "answer": 0,
+      "explanation": "It samples stacks to find hot paths."
+    },
+    {
+      "prompt": "In dotnet-dump analyze, what does gcroot show?",
+      "options": [
+        "The largest types",
+        "The chain of references keeping an object alive",
+        "GC pause times",
+        "Thread CPU usage"
+      ],
+      "answer": 1,
+      "explanation": "It answers \"who holds this?\""
+    },
+    {
+      "prompt": "Why be careful with full process dumps in production?",
+      "options": [
+        "They're always tiny",
+        "They pause the process, can be gigabytes, and contain all memory including secrets",
+        "They restart the app",
+        "They need a Debug build"
+      ],
+      "answer": 1,
+      "explanation": "Ours was 4.7 GB and took 17.6 s to write."
+    }
+  ]
+}
