@@ -24,7 +24,7 @@ public class LessonPageTests : BunitTestBase
     {
         var cut = RenderLesson("clr-basics", 2);
 
-        Assert.Contains("Step 2 of 9", cut.Find(".step-count").TextContent);
+        Assert.Contains("Step 2 / 9", cut.Find(".step-count").TextContent);
         Assert.Contains("hostfxr", cut.Find(".step-card h2").TextContent);
         Assert.Equal(10, cut.FindAll(".timeline button").Count); // 9 steps + recap
         Assert.Contains("current", cut.FindAll(".timeline button")[1].ClassName);
@@ -127,7 +127,7 @@ public class LessonPageTests : BunitTestBase
     public void Step_beyond_the_end_is_clamped()
     {
         var cut = RenderLesson("clr-basics", 99);
-        Assert.Contains("Step 9 of 9", cut.Find(".step-count").TextContent);
+        Assert.Contains("Step 9 / 9", cut.Find(".step-count").TextContent);
     }
 
     [Fact]
@@ -217,5 +217,37 @@ public class LessonPageTests : BunitTestBase
 
         cut.InvokeAsync(() => cut.Find(".outline-link").Click());
         cut.WaitForAssertion(() => JSInterop.VerifyInvoke("uth.showOutline"));
+    }
+
+    [Fact]
+    public void Step_panel_has_kind_case_study_changes_key_idea_and_named_next()
+    {
+        var cut = RenderLesson("boxing", 1);
+        Assert.Equal("Step 1 / 8", cut.Find(".step-count").TextContent);
+        Assert.Equal("setup", cut.Find(".kind-pill").TextContent);
+        Assert.Contains("logger", cut.Find(".case-study .cs-title").TextContent);
+        Assert.NotNull(cut.Find(".case-study details summary"));
+        Assert.True(cut.Find(".controls .btn.secondary").HasAttribute("disabled"));
+        Assert.Contains("Next: Boxing: object o = n;", cut.Find(".controls .btn.primary").TextContent);
+        Assert.Contains("n : int", cut.Find(".what-changed").TextContent);
+
+        var two = RenderLesson("boxing", 2);
+        Assert.Equal("insight", two.Find(".kind-pill").TextContent);
+        Assert.Empty(two.FindAll(".case-study"));
+        Assert.Contains("heap allocation", two.Find(".key-idea").TextContent);
+        Assert.Contains("Boxed Int32", two.Find(".what-changed").TextContent);
+        Assert.Contains("Step 2 of 8", two.Find("[role=status]").TextContent);
+
+        var last = RenderLesson("boxing", 8);
+        Assert.Equal("recap", last.Find(".kind-pill").TextContent);
+        Assert.Contains("Recap and quiz", last.Find(".controls .btn.primary").TextContent);
+        Assert.Contains("Strings and immutability", last.Find(".up-next").TextContent);
+    }
+
+    [Fact]
+    public void Short_titles_cut_at_a_word()
+    {
+        Assert.Equal("Boxing: object o = n;", UnderTheHood.Services.StepPanel.ShortTitle("Boxing: `object o = n;`"));
+        Assert.Equal("The garbage collector…", UnderTheHood.Services.StepPanel.ShortTitle("The garbage collector manages memory"));
     }
 }

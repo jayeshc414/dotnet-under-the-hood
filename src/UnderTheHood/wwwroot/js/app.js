@@ -84,9 +84,15 @@ window.uth = (function () {
                 var tag = t && t.tagName ? t.tagName.toLowerCase() : '';
                 if (tag === 'input' || tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) { return; }
                 if (e.altKey || e.ctrlKey || e.metaKey) { return; }
-                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'r' || e.key === 'R') {
+                    if (tag === 'summary') { return; }
                     e.preventDefault();
                     dotnetRef.invokeMethodAsync('OnKey', e.key);
+                } else if (e.key === ' ') {
+                    // Space activates a focused button, link or disclosure as usual; elsewhere it pauses the stage.
+                    if (tag === 'button' || tag === 'a' || tag === 'summary') { return; }
+                    e.preventDefault();
+                    dotnetRef.invokeMethodAsync('OnKey', ' ');
                 }
             };
             document.addEventListener('keydown', keyHandler);

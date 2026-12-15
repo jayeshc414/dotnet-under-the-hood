@@ -132,6 +132,11 @@ public class ContentValidationTests
                 Assert.False(string.IsNullOrWhiteSpace(m.Label));
             }
             Assert.All(lesson.Steps, st => Assert.True(st.Metrics.Count <= 3, $"{id}: at most 3 metrics per step"));
+            Assert.All(lesson.Steps, st => Assert.True(StageMetric.StepKinds.Contains(st.Kind), $"{id}: step kind '{st.Kind}'"));
+            if (lesson.CaseStudy is { } cs)
+            {
+                Assert.False(string.IsNullOrWhiteSpace(cs.Title) || string.IsNullOrWhiteSpace(cs.Question) || string.IsNullOrWhiteSpace(cs.Answer), $"{id}: incomplete case study");
+            }
             Assert.True(DiagramElement.Tones.Contains(e.Tone), $"{id}/{e.Id}: unknown tone '{e.Tone}'");
             if (e.Kind == "arrow")
             {

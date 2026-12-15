@@ -121,7 +121,7 @@ else
                     }
                     <button type="button" class="outline-link" @onclick="ShowOutlineAsync">Course outline <span aria-hidden="true">↓</span></button>
                 </header>
-                <DiagramView Diagram="_lesson.Diagram" LessonTitle="@_lesson.Title" Frame="_frame" Instant="_instant" Caption="@($"{CurrentStep}. {InlineText.Plain(step.Title)}")"
+                <DiagramView @ref="_stage" Diagram="_lesson.Diagram" LessonTitle="@_lesson.Title" Frame="_frame" Instant="_instant" Caption="@($"{CurrentStep}. {InlineText.Plain(step.Title)}")"
                              Metrics="StageInfo.MetricsAt(_lesson, CurrentStep)" Legend="_legend" OnReplay="ReplayAsync" />
                 <StepTimeline Steps="_lesson.Steps" Current="CurrentStep" AtRecap="false" MaxSeen="_maxSeen" OnSelect="GoToAsync" />
                 @if (_gateNote is not null)
@@ -131,16 +131,51 @@ else
             </section>
 
             <div class="shell-right step-panel">
-                <article class="step-card" aria-live="polite">
+                <article class="step-card">
                     @* Keyed so the enter animation runs on each new step. *@
                     <div @key="CurrentStep" class="step-enter">
-                        <div class="step-count">Step @CurrentStep of @_lesson.Steps.Count</div>
+                        @{ var kind = StepPanel.KindOf(_lesson, CurrentStep); var changed = StepPanel.WhatChanged(_lesson, CurrentStep); }
+                        <div class="step-eyebrow">
+                            <span class="step-count">Step @CurrentStep / @_lesson.Steps.Count</span>
+                            <span class="@($"kind-pill kind-{kind}")">@kind</span>
+                        </div>
                         <h2><InlineRich Text="@step.Title" /></h2>
+                        @if (CurrentStep == 1 && _lesson.CaseStudy is { } cs)
+                        {
+                            <aside class="case-study" aria-label="Case study">
+                                <div class="cs-label">Case study</div>
+                                <div class="cs-title"><InlineRich Text="@cs.Title" /></div>
+                                <div class="cs-question"><RichText Text="@cs.Question" /></div>
+                                <details>
+                                    <summary>Show answer</summary>
+                                    <div class="cs-answer"><RichText Text="@cs.Answer" /></div>
+                                </details>
+                            </aside>
+                        }
                         @if (CurrentStep == 1 && !string.IsNullOrWhiteSpace(_lesson.Intro))
                         {
                             <div class="muted"><RichText Text="@_lesson.Intro" /></div>
                         }
                         <div class="step-text"><RichText Text="@step.Text" /></div>
+                        @if (changed.Count > 0)
+                        {
+                            <section class="what-changed" aria-label="What changed">
+                                <div class="eyebrow">What changed</div>
+                                <ul>
+                                    @foreach (var line in changed)
+                                    {
+                                        <li><span class="plus" aria-hidden="true">+</span>@line</li>
+                                    }
+                                </ul>
+                            </section>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(step.KeyIdea))
+                        {
+                            <aside class="key-idea" aria-label="Key idea">
+                                <span class="ki-icon" aria-hidden="true"><Icon Name="sparkle" /></span>
+                                <div><div class="eyebrow">Key idea</div><InlineRich Text="@step.KeyIdea" /></div>
+                            </aside>
+                        }
                         @if (step.Question is { } q)
                         {
                             <QuestionCard Question="q" Label="Check yourself" IdPrefix="@($"step-{CurrentStep}")"
@@ -148,22 +183,28 @@ else
                                           SelectedChanged="v => OnAnswered(CurrentStep, v)" />
                         }
                     </div>
-                </article>
 
-                <div class="controls">
-                    <button type="button" class="btn" @onclick="BackAsync" disabled="@(CurrentStep <= 1)" aria-label="Previous step">
-                        <Icon Name="back" /><span>Back</span>
-                    </button>
-                    <button type="button" class="btn primary" @onclick="NextAsync" disabled="@(!CanAdvance)"
-                            aria-label="@(CurrentStep == _lesson.Steps.Count ? "Go to the recap" : "Next step")">
-                        <span>@(CurrentStep == _lesson.Steps.Count ? "Recap" : "Next")</span><Icon Name="next" />
-                    </button>
-                </div>
-                @if (!CanAdvance)
-                {
-                    <p class="gate-note">Answer the question to continue.</p>
-                }
-                <p class="keyhint">Tip: use <kbd>←</kbd> and <kbd>→</kbd> to move between steps.</p>
+                    <div class="controls">
+                        <button type="button" class="btn secondary" @onclick="BackAsync" disabled="@(CurrentStep <= 1)" aria-label="Previous step">
+                            <Icon Name="back" /><span>Back</span>
+                        </button>
+                        @{ var last = CurrentStep == _lesson.Steps.Count; }
+                        <button type="button" class="btn primary" @onclick="NextAsync" disabled="@(!CanAdvance)"
+                                aria-label="@(last ? "Next: recap and quiz" : $"Next: {InlineText.Plain(_lesson.Steps[CurrentStep].Title)}")">
+                            <span>Next: @(last ? "Recap and quiz" : StepPanel.ShortTitle(_lesson.Steps[CurrentStep].Title))</span><Icon Name="next" />
+                        </button>
+                    </div>
+                    @if (last && _next is not null)
+                    {
+                        <p class="up-next">Then: <a href="@HashRoute.ForLesson(_next.Id)">@_next.Title</a></p>
+                    }
+                    @if (!CanAdvance)
+                    {
+                        <p class="gate-note">Answer the question to continue.</p>
+                    }
+                    <p class="keyhint"><kbd>←</kbd><kbd>→</kbd> steps <kbd>R</kbd> replay <kbd>Space</kbd> pause</p>
+                </article>
+                <p class="sr-only" role="status" aria-live="polite">Step @CurrentStep of @_lesson.Steps.Count: @InlineText.Plain(step.Title)</p>
 
                 <section class="learn-card" aria-labelledby="learn-h">
                     <h2 id="learn-h">You'll learn</h2>
@@ -216,6 +257,7 @@ else
     private string? _gateNote;
     private int _replayToken;
     private DotNetObjectReference<LessonPage>? _selfRef;
+    private DiagramView? _stage;
 
     internal int CurrentStep => _lesson is null ? 1 : Math.Clamp(Step, 1, _lesson.Steps.Count);
 
@@ -300,6 +342,8 @@ else
         if (_lesson is null) return;
         if (key == "ArrowRight" && !Recap) await NextAsync();
         else if (key == "ArrowLeft") await BackAsync();
+        else if ((key == "r" || key == "R") && !Recap) await ReplayAsync();
+        else if (key == " " && !Recap && _stage is not null) await _stage.TogglePauseAsync();
         StateHasChanged();
     }
 

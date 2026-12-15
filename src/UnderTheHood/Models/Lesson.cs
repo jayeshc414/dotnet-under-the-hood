@@ -6,6 +6,9 @@ public sealed record Lesson
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public string Intro { get; set; } = "";
+
+    /// <summary>An optional real-world puzzle shown on the first step, with its answer behind a disclosure.</summary>
+    public CaseStudy? CaseStudy { get; set; }
     public Diagram Diagram { get; set; } = new();
     public List<LessonStep> Steps { get; set; } = [];
     public WrapUp WrapUp { get; set; } = new();
@@ -16,6 +19,12 @@ public sealed record LessonStep
 {
     public string Title { get; set; } = "";
     public string Text { get; set; } = "";
+
+    /// <summary>"setup", "insight" or "recap". Empty: setup for the first step, recap for the last, insight otherwise.</summary>
+    public string Kind { get; set; } = "";
+
+    /// <summary>One sentence worth remembering from this step, shown as a "Key idea" callout.</summary>
+    public string KeyIdea { get; set; } = "";
 
     /// <summary>Elements that become visible from this step on.</summary>
     public List<string> Show { get; set; } = [];
@@ -52,6 +61,9 @@ public sealed record StageMetric
 
     public static readonly IReadOnlySet<string> Tones =
         new HashSet<string>(StringComparer.Ordinal) { "", "risk", "ok", "warn" };
+
+    public static readonly IReadOnlySet<string> StepKinds =
+        new HashSet<string>(StringComparer.Ordinal) { "", "setup", "insight", "recap" };
 }
 
 /// <summary>Changes one element: move it, relabel it or change its colour.</summary>
@@ -63,6 +75,13 @@ public sealed record ElementChange
     public string? Label { get; set; }
     public string? Sub { get; set; }
     public string? Tone { get; set; }
+}
+
+public sealed record CaseStudy
+{
+    public string Title { get; set; } = "";
+    public string Question { get; set; } = "";
+    public string Answer { get; set; } = "";
 }
 
 public sealed record Question
