@@ -1,0 +1,672 @@
+{
+  "id": "sql-grouping",
+  "title": "Grouping and aggregates",
+  "intro": "Aggregate functions turn many rows into one value, and `GROUP BY` decides which rows go together. The rules are few but strict, and the classic interview questions (WHERE vs HAVING, COUNT(*) vs COUNT(column), why an alias isn't visible) all follow from the order in which SQL evaluates a query. Every result here comes from **SQL Server 2022**, using the same shop data as the joins lesson.",
+  "caseStudy": {
+    "title": "Every order has one item?",
+    "question": "A dashboard shows the average quantity per order line with `SELECT AVG(Quantity) FROM OrderLines`. It has shown **1** for months. The warehouse says customers often buy two or three of something. `Quantity` is an `int` column. Is the dashboard wrong, and how do you fix it?",
+    "answer": "Yes. In SQL Server, **AVG of an integer column returns an integer**, truncating the fraction. Our 11 lines hold 15 units, so the real average is 1.36, but the query returned **1**.\n\nConvert before averaging: `AVG(Quantity * 1.0)` returned **1.363636**, or use `AVG(CAST(Quantity AS decimal(10, 2)))` to control the precision. Also check how the dashboard treats NULLs: AVG ignores them, which may or may not be what you want."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "slate",
+        "label": "query clauses"
+      },
+      {
+        "tone": "blue",
+        "label": "groups"
+      },
+      {
+        "tone": "violet",
+        "label": "aggregates"
+      },
+      {
+        "tone": "green",
+        "label": "result"
+      },
+      {
+        "tone": "red",
+        "label": "error or wrong"
+      }
+    ],
+    "elements": [
+      {
+        "id": "pipe",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 760,
+        "h": 96,
+        "label": "Logical processing order",
+        "tone": "slate"
+      },
+      {
+        "id": "p-from",
+        "kind": "box",
+        "x": 35,
+        "y": 54,
+        "w": 110,
+        "h": 44,
+        "label": "FROM / JOIN",
+        "tone": "slate"
+      },
+      {
+        "id": "p-where",
+        "kind": "box",
+        "x": 160,
+        "y": 54,
+        "w": 110,
+        "h": 44,
+        "label": "WHERE",
+        "tone": "slate"
+      },
+      {
+        "id": "p-group",
+        "kind": "box",
+        "x": 285,
+        "y": 54,
+        "w": 110,
+        "h": 44,
+        "label": "GROUP BY",
+        "tone": "slate"
+      },
+      {
+        "id": "p-having",
+        "kind": "box",
+        "x": 410,
+        "y": 54,
+        "w": 110,
+        "h": 44,
+        "label": "HAVING",
+        "tone": "slate"
+      },
+      {
+        "id": "p-select",
+        "kind": "box",
+        "x": 535,
+        "y": 54,
+        "w": 110,
+        "h": 44,
+        "label": "SELECT",
+        "tone": "slate"
+      },
+      {
+        "id": "p-order",
+        "kind": "box",
+        "x": 660,
+        "y": 54,
+        "w": 110,
+        "h": 44,
+        "label": "ORDER BY",
+        "tone": "slate"
+      },
+      {
+        "id": "a-p0",
+        "kind": "arrow",
+        "from": "p-from",
+        "to": "p-where"
+      },
+      {
+        "id": "a-p1",
+        "kind": "arrow",
+        "from": "p-where",
+        "to": "p-group"
+      },
+      {
+        "id": "a-p2",
+        "kind": "arrow",
+        "from": "p-group",
+        "to": "p-having"
+      },
+      {
+        "id": "a-p3",
+        "kind": "arrow",
+        "from": "p-having",
+        "to": "p-select"
+      },
+      {
+        "id": "a-p4",
+        "kind": "arrow",
+        "from": "p-select",
+        "to": "p-order"
+      },
+      {
+        "id": "grp",
+        "kind": "zone",
+        "x": 20,
+        "y": 132,
+        "w": 470,
+        "h": 170,
+        "label": "GROUP BY CustomerId: 8 orders → 5 groups",
+        "tone": "blue"
+      },
+      {
+        "id": "g1",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 210,
+        "h": 28,
+        "label": "cust 1 · 3 orders · 260",
+        "tone": "blue"
+      },
+      {
+        "id": "g2",
+        "kind": "chip",
+        "x": 35,
+        "y": 208,
+        "w": 210,
+        "h": 28,
+        "label": "cust 2 · 2 orders · 250",
+        "tone": "blue"
+      },
+      {
+        "id": "g3",
+        "kind": "chip",
+        "x": 35,
+        "y": 248,
+        "w": 210,
+        "h": 28,
+        "label": "cust 3 · 1 order · 200",
+        "tone": "blue"
+      },
+      {
+        "id": "g4",
+        "kind": "chip",
+        "x": 265,
+        "y": 168,
+        "w": 210,
+        "h": 28,
+        "label": "cust 4 · 1 order · 30",
+        "tone": "blue"
+      },
+      {
+        "id": "gn",
+        "kind": "chip",
+        "x": 265,
+        "y": 208,
+        "w": 210,
+        "h": 28,
+        "label": "NULL · 1 order · 45",
+        "tone": "amber"
+      },
+      {
+        "id": "meas",
+        "kind": "zone",
+        "x": 505,
+        "y": 132,
+        "w": 275,
+        "h": 170,
+        "label": "Aggregates, measured",
+        "tone": "violet"
+      },
+      {
+        "id": "m-count",
+        "kind": "chip",
+        "x": 520,
+        "y": 168,
+        "w": 245,
+        "h": 28,
+        "label": "COUNT *, col, DISTINCT: 8 · 7 · 4",
+        "tone": "violet"
+      },
+      {
+        "id": "m-avg",
+        "kind": "chip",
+        "x": 520,
+        "y": 208,
+        "w": 245,
+        "h": 28,
+        "label": "AVG(int qty): 1, not 1.36",
+        "tone": "red"
+      },
+      {
+        "id": "m-sum",
+        "kind": "chip",
+        "x": 520,
+        "y": 248,
+        "w": 245,
+        "h": 28,
+        "label": "SUM over no rows: NULL",
+        "tone": "amber"
+      },
+      {
+        "id": "ext",
+        "kind": "zone",
+        "x": 20,
+        "y": 318,
+        "w": 760,
+        "h": 106,
+        "label": "What SQL Server said",
+        "tone": "slate"
+      },
+      {
+        "id": "e-8120",
+        "kind": "chip",
+        "x": 35,
+        "y": 354,
+        "w": 175,
+        "h": 28,
+        "label": "error 8120",
+        "tone": "red"
+      },
+      {
+        "id": "e-having",
+        "kind": "chip",
+        "x": 220,
+        "y": 354,
+        "w": 175,
+        "h": 28,
+        "label": "> 200: Ana, Ben → Ana",
+        "tone": "green"
+      },
+      {
+        "id": "e-207",
+        "kind": "chip",
+        "x": 405,
+        "y": 354,
+        "w": 175,
+        "h": 28,
+        "label": "error 207",
+        "tone": "red"
+      },
+      {
+        "id": "e-rollup",
+        "kind": "chip",
+        "x": 590,
+        "y": 354,
+        "w": 175,
+        "h": 28,
+        "label": "ROLLUP total: 600",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Aggregates collapse rows",
+      "kind": "setup",
+      "text": "An aggregate function reads many rows and returns one value: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`. Over our 8 orders, three counts gave three answers: `COUNT(*)` = **8** (rows), `COUNT(CustomerId)` = **7** (non-NULL values: the guest order has none) and `COUNT(DISTINCT CustomerId)` = **4** (different customers).\n\nAll aggregates except `COUNT(*)` **ignore NULLs**. That's usually what you want, but it's a frequent interview question.",
+      "show": [
+        "pipe",
+        "p-from",
+        "p-where",
+        "p-group",
+        "p-having",
+        "p-select",
+        "p-order",
+        "a-p0",
+        "a-p1",
+        "a-p2",
+        "a-p3",
+        "a-p4",
+        "meas",
+        "m-count"
+      ],
+      "focus": [
+        "m-count"
+      ],
+      "metrics": [
+        {
+          "label": "COUNT(*)",
+          "value": "8",
+          "icon": "gauge"
+        },
+        {
+          "label": "COUNT(CustomerId)",
+          "value": "7"
+        },
+        {
+          "label": "COUNT(DISTINCT)",
+          "value": "4"
+        }
+      ]
+    },
+    {
+      "title": "GROUP BY makes buckets",
+      "kind": "insight",
+      "text": "`GROUP BY CustomerId` puts rows with the same key in one group and returns **one row per group**. Aggregates then run per group: customer 1 has **3 orders, 260** in total, customer 2 has 2 orders and 250.\n\nThe guest order formed its own group with key **NULL**. A join never matches NULL to NULL, but grouping (like `DISTINCT`) treats all NULLs as one group: we got **5 groups** from 8 orders.",
+      "show": [
+        "grp",
+        "g1",
+        "g2",
+        "g3",
+        "g4",
+        "gn"
+      ],
+      "focus": [
+        "g1",
+        "g2",
+        "g3",
+        "g4",
+        "gn"
+      ],
+      "metrics": [
+        {
+          "label": "Rows in",
+          "value": "8"
+        },
+        {
+          "label": "Groups out",
+          "value": "5",
+          "icon": "gauge"
+        },
+        {
+          "label": "NULL key",
+          "value": "one group",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "Three orders have CustomerId NULL. How many rows does `GROUP BY CustomerId` produce for them?",
+        "options": [
+          "None",
+          "One",
+          "Three",
+          "It's an error"
+        ],
+        "answer": 1,
+        "explanation": "GROUP BY treats NULLs as equal, so they form a single group."
+      }
+    },
+    {
+      "title": "Grouped or aggregated, nothing else",
+      "kind": "insight",
+      "text": "After grouping, each output row stands for a whole group. A column that is neither in `GROUP BY` nor inside an aggregate has many possible values per group, so SQL Server refuses: `SELECT CustomerId, Status, COUNT(*) ... GROUP BY CustomerId` failed with **error 8120**, *Column 'Orders.Status' is invalid in the select list because it is not contained in either an aggregate function or the GROUP BY clause.*\n\nAdd the column to `GROUP BY` if you want a row per combination, aggregate it (`MAX(Status)`), or join the grouped result back to the detail rows.",
+      "show": [
+        "ext",
+        "e-8120"
+      ],
+      "focus": [
+        "e-8120",
+        "g1"
+      ],
+      "metrics": [
+        {
+          "label": "Status per group",
+          "value": "many values"
+        },
+        {
+          "label": "Result",
+          "value": "error 8120",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ],
+      "question": {
+        "prompt": "Which query is valid?",
+        "options": [
+          "SELECT CustomerId, Total FROM Orders GROUP BY CustomerId",
+          "SELECT CustomerId, MAX(Total) FROM Orders GROUP BY CustomerId",
+          "SELECT Status, COUNT(*) FROM Orders GROUP BY CustomerId",
+          "SELECT * FROM Orders GROUP BY CustomerId"
+        ],
+        "answer": 1,
+        "explanation": "Every selected column is grouped or aggregated."
+      }
+    },
+    {
+      "title": "WHERE filters rows, HAVING filters groups",
+      "kind": "insight",
+      "text": "**WHERE** runs before grouping and decides which rows enter the groups. **HAVING** runs after aggregating and decides which groups survive, so it can test `SUM`, `COUNT` and the rest.\n\nCustomers who spent over 200: without a WHERE, **Ana (260)** and **Ben (250)** passed. With `WHERE Status <> 'Cancelled'`, Ben's cancelled 50 left before grouping, his total fell to 200, and only **Ana** remained. Filter rows in WHERE when you can: it's cheaper, because fewer rows get grouped.",
+      "show": [
+        "e-having"
+      ],
+      "focus": [
+        "p-where",
+        "p-having",
+        "e-having",
+        "g2"
+      ],
+      "change": [
+        {
+          "id": "g2",
+          "label": "cust 2 · 1 order · 200",
+          "tone": "amber"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "HAVING only",
+          "value": "Ana, Ben"
+        },
+        {
+          "label": "WHERE + HAVING",
+          "value": "Ana",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "WHERE decides which rows are grouped; HAVING decides which groups are returned. Aggregates belong in HAVING.",
+      "question": {
+        "prompt": "Where does `COUNT(*) > 1` go, to keep customers with more than one order?",
+        "options": [
+          "WHERE",
+          "HAVING",
+          "ON",
+          "SELECT"
+        ],
+        "answer": 1,
+        "explanation": "Aggregates are computed per group, after WHERE has run."
+      }
+    },
+    {
+      "title": "The order SQL really runs in",
+      "kind": "insight",
+      "text": "You write `SELECT ... FROM ... WHERE ... GROUP BY ... HAVING ... ORDER BY`, but it's evaluated as **FROM/JOIN → WHERE → GROUP BY → HAVING → SELECT → ORDER BY** (then `TOP` or `OFFSET`).\n\nThat explains the alias rules. `SELECT Total * 1.2 AS Gross ... WHERE Gross > 100` failed with **error 207**, *Invalid column name 'Gross'*: WHERE runs before SELECT has created the alias. `ORDER BY Gross DESC` worked, because ORDER BY runs after SELECT. Repeat the expression in WHERE, or define it in a CTE or `CROSS APPLY`.",
+      "show": [
+        "e-207"
+      ],
+      "flow": [
+        "a-p0",
+        "a-p1",
+        "a-p2",
+        "a-p3",
+        "a-p4"
+      ],
+      "focus": [
+        "p-where",
+        "p-select",
+        "p-order",
+        "e-207"
+      ],
+      "change": [
+        {
+          "id": "g2",
+          "label": "cust 2 · 2 orders · 250",
+          "tone": "blue"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Alias in WHERE",
+          "value": "error 207",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Alias in ORDER BY",
+          "value": "works",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why can ORDER BY use a SELECT alias but WHERE can't?",
+        "options": [
+          "ORDER BY is optional",
+          "ORDER BY is evaluated after SELECT; WHERE before it",
+          "Aliases only work with TOP",
+          "WHERE is case-sensitive"
+        ],
+        "answer": 1,
+        "explanation": "Logical processing order: WHERE, GROUP BY, HAVING, SELECT, ORDER BY."
+      }
+    },
+    {
+      "title": "Aggregate surprises",
+      "kind": "insight",
+      "text": "Two results that look like bugs but are by design:\n\n**AVG of an int is an int.** Our 11 order lines hold 15 units. `AVG(Quantity)` returned **1**; `AVG(Quantity * 1.0)` returned **1.363636**.\n\n**SUM over no rows is NULL, not 0.** `SUM(Total) WHERE Status = 'Refunded'` returned **NULL**, while `COUNT(*)` returned 0. In C#, reading that into a `decimal` throws; wrap it as `COALESCE(SUM(Total), 0)`, which returned **0.00**.",
+      "show": [
+        "m-avg",
+        "m-sum"
+      ],
+      "focus": [
+        "m-avg",
+        "m-sum"
+      ],
+      "metrics": [
+        {
+          "label": "AVG(Quantity)",
+          "value": "1",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "AVG(Quantity * 1.0)",
+          "value": "1.363636",
+          "tone": "ok"
+        },
+        {
+          "label": "SUM of nothing",
+          "value": "NULL",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "`SELECT SUM(Total) FROM Orders WHERE 1 = 0` returns what?",
+        "options": [
+          "0",
+          "NULL",
+          "An error",
+          "No rows"
+        ],
+        "answer": 1,
+        "explanation": "Aggregates over an empty set return one row with NULL; COUNT returns 0."
+      }
+    },
+    {
+      "title": "Subtotals: ROLLUP, CUBE, GROUPING SETS",
+      "kind": "insight",
+      "text": "**ROLLUP (City, Name)** adds subtotal rows for each city and a grand total. For shipped spend it returned 6 rows: Ben and Cy, a **Berlin subtotal of 400**, Ana and a Lisbon subtotal of 200, and an **all-cities total of 600**. Subtotal rows have NULL in the rolled-up columns; `GROUPING(col)` returns 1 for those, so you can label them and tell them apart from real NULLs.\n\n**GROUPING SETS** lists the groupings you want in one query: `((Status), (City))` returned 3 status counts and 3 city counts in 6 rows. **CUBE** produces every combination of the listed columns.",
+      "show": [
+        "e-rollup"
+      ],
+      "focus": [
+        "e-rollup"
+      ],
+      "metrics": [
+        {
+          "label": "Berlin subtotal",
+          "value": "400"
+        },
+        {
+          "label": "Grand total",
+          "value": "600",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "In a ROLLUP result, how do you tell a subtotal row from a row whose City is really NULL?",
+        "options": [
+          "You can't",
+          "GROUPING(City) returns 1 on subtotal rows",
+          "Subtotal rows come first",
+          "ISNULL(City, '')"
+        ],
+        "answer": 1,
+        "explanation": "GROUPING() marks rows where the column was rolled up."
+      }
+    },
+    {
+      "title": "Grouping in one picture",
+      "kind": "recap",
+      "text": "Aggregates ignore NULLs (`COUNT(*)` 8, `COUNT(col)` 7, `COUNT(DISTINCT)` 4). `GROUP BY` returns one row per group, with NULLs grouped together, and every selected column must be grouped or aggregated (**error 8120**).\n\nThe logical order is **FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY**: WHERE filters rows, HAVING filters groups, and SELECT aliases are visible only in ORDER BY (**error 207**). Watch integer `AVG` and NULL `SUM`, and use ROLLUP, CUBE or GROUPING SETS for subtotals.",
+      "flow": [
+        "a-p0",
+        "a-p1",
+        "a-p2",
+        "a-p3",
+        "a-p4"
+      ],
+      "focus": [
+        "p-where",
+        "p-having",
+        "m-avg",
+        "m-sum",
+        "e-8120"
+      ],
+      "metrics": [
+        {
+          "label": "Read it as",
+          "value": "FROM → … → ORDER BY",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Aggregate functions (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`) collapse rows into a value; with `GROUP BY` they're computed per group, and the query returns one row per group. Every selected column must either be in `GROUP BY` or inside an aggregate. All aggregates except `COUNT(*)` ignore NULLs, so `COUNT(column)` counts non-NULL values; `GROUP BY` puts all NULL keys into one group.\n\nThe key concept is **logical processing order**: FROM and joins, WHERE, GROUP BY, HAVING, SELECT, DISTINCT, ORDER BY, then TOP/OFFSET. So **WHERE** filters rows before grouping and can't use aggregates, while **HAVING** filters groups after aggregation; put row conditions in WHERE because it reduces the work. SELECT aliases are visible in ORDER BY but not in WHERE. In SQL Server, `AVG` over an integer column returns an integer, and `SUM` over no rows returns NULL, so use `COALESCE`. `ROLLUP`, `CUBE` and `GROUPING SETS` add subtotals, and `GROUPING()` identifies those rows.",
+    "codeCaption": "Aggregates and grouping run against SQL Server 2022 from C#: COUNT variants, NULL groups, WHERE vs HAVING, the 8120 and 207 errors, integer AVG, SUM over no rows, ROLLUP and GROUPING SETS (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using Microsoft.Data.SqlClient;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Exec(Server, \"DROP DATABASE IF EXISTS Shop; CREATE DATABASE Shop;\");\nawait Exec(Db, \"\"\"\n    CREATE TABLE Customers (Id int PRIMARY KEY, Name nvarchar(20) NOT NULL, City nvarchar(20) NOT NULL);\n    CREATE TABLE Orders (Id int PRIMARY KEY, CustomerId int NULL, Total decimal(8, 2) NOT NULL, Status varchar(10) NOT NULL);\n    CREATE TABLE OrderLines (OrderId int NOT NULL, Product nvarchar(20) NOT NULL, Quantity int NOT NULL);\n    CREATE TABLE Employees (Id int PRIMARY KEY, Name nvarchar(20) NOT NULL, ManagerId int NULL);\n    CREATE TABLE Suppliers (Name nvarchar(20) NOT NULL, City nvarchar(20) NOT NULL);\n    INSERT Customers VALUES (1, 'Ana', 'Lisbon'), (2, 'Ben', 'Berlin'), (3, 'Cy', 'Berlin'), (4, 'Di', 'Paris'), (5, 'Eve', 'Lisbon');\n    -- Order 107 is a guest checkout: no customer.\n    INSERT Orders VALUES (101, 1, 120, 'Shipped'), (102, 1, 80, 'Shipped'), (103, 2, 200, 'Shipped'), (104, 2, 50, 'Cancelled'),\n                         (105, 3, 200, 'Shipped'), (106, 4, 30, 'Open'), (107, NULL, 45, 'Shipped'), (108, 1, 60, 'Open');\n    INSERT OrderLines VALUES (101, 'Keyboard', 1), (101, 'Mouse', 2), (102, 'Monitor', 1), (103, 'Laptop', 1), (103, 'Dock', 1),\n                             (103, 'Cable', 3), (104, 'Mouse', 1), (105, 'Laptop', 1), (106, 'Cable', 2), (107, 'Mouse', 1), (108, 'Webcam', 1);\n    INSERT Employees VALUES (1, 'Grace', NULL), (2, 'Hal', 1), (3, 'Ivy', 1), (4, 'Jo', 2), (5, 'Kim', 2), (6, 'Lee', 4);\n    INSERT Suppliers VALUES ('Acme', 'Berlin'), ('Bolt', 'Madrid');\n    \"\"\");\n\n// 1) COUNT(*) counts rows; COUNT(column) skips NULLs; COUNT(DISTINCT column) skips NULLs and duplicates.\nawait Show(\"1) COUNT variants\", \"SELECT COUNT(*) AS AllRows, COUNT(CustomerId) AS WithCustomer, COUNT(DISTINCT CustomerId) AS Customers FROM Orders\");\n\n// 2) GROUP BY: one output row per group. NULL keys form one group of their own.\nawait Show(\"2) orders and spend per customer\", \"\"\"\n    SELECT CustomerId, COUNT(*) AS Orders, SUM(Total) AS Spent\n    FROM Orders\n    GROUP BY CustomerId\n    ORDER BY CustomerId\n    \"\"\");\n\n// 3) WHERE filters rows before grouping; HAVING filters groups after aggregating.\nawait Show(\"3a) spend over 200, cancelled orders excluded first\", \"\"\"\n    SELECT c.Name, SUM(o.Total) AS Spent\n    FROM Orders o\n    JOIN Customers c ON c.Id = o.CustomerId\n    WHERE o.Status <> 'Cancelled'\n    GROUP BY c.Name\n    HAVING SUM(o.Total) > 200\n    \"\"\");\nawait Show(\"3b) spend over 200, all orders\", \"\"\"\n    SELECT c.Name, SUM(o.Total) AS Spent\n    FROM Orders o\n    JOIN Customers c ON c.Id = o.CustomerId\n    GROUP BY c.Name\n    HAVING SUM(o.Total) > 200\n    ORDER BY c.Name\n    \"\"\");\n\n// 4) Every selected column must be grouped or aggregated.\nawait Show(\"4) a column that is neither grouped nor aggregated\", \"SELECT CustomerId, Status, COUNT(*) FROM Orders GROUP BY CustomerId\");\n\n// 5) SELECT is evaluated after WHERE, so WHERE can't see its aliases (ORDER BY can).\nawait Show(\"5a) alias in WHERE\", \"SELECT Id, Total * 1.2 AS Gross FROM Orders WHERE Gross > 100\");\nawait Show(\"5b) alias in ORDER BY\", \"SELECT TOP (2) Id, Total * 1.2 AS Gross FROM Orders ORDER BY Gross DESC\");\n\n// 6) AVG of an int column returns an int, and aggregates ignore NULLs.\nawait Show(\"6a) AVG(Quantity) vs AVG(Quantity * 1.0)\", \"SELECT AVG(Quantity) AS IntAvg, AVG(Quantity * 1.0) AS DecimalAvg, SUM(Quantity) AS Units, COUNT(*) AS Lines FROM OrderLines\");\nawait Show(\"6b) SUM over no rows\", \"SELECT SUM(Total) AS Refunded, COALESCE(SUM(Total), 0) AS RefundedOrZero, COUNT(*) AS Orders FROM Orders WHERE Status = 'Refunded'\");\n\n// 7) ROLLUP adds subtotal rows and a grand total; GROUPING() tells them apart from real NULLs.\nawait Show(\"7) shipped spend by city and customer, with ROLLUP\", \"\"\"\n    SELECT CASE WHEN GROUPING(c.City) = 1 THEN 'All cities' ELSE c.City END AS City,\n           CASE WHEN GROUPING(c.Name) = 1 THEN 'Subtotal' ELSE c.Name END AS Customer,\n           SUM(o.Total) AS Shipped\n    FROM Orders o\n    JOIN Customers c ON c.Id = o.CustomerId\n    WHERE o.Status = 'Shipped'\n    GROUP BY ROLLUP (c.City, c.Name)\n    ORDER BY GROUPING(c.City), c.City, GROUPING(c.Name), c.Name\n    \"\"\");\n\n// 8) GROUPING SETS: several groupings in one query.\nawait Show(\"8) GROUPING SETS: orders per status and per city\", \"\"\"\n    SELECT CASE WHEN GROUPING(o.Status) = 0 THEN 'status ' + o.Status ELSE 'city ' + c.City END AS GroupedBy, COUNT(*) AS Orders\n    FROM Orders o\n    JOIN Customers c ON c.Id = o.CustomerId\n    GROUP BY GROUPING SETS ((o.Status), (c.City))\n    \"\"\");\n\n// Runs a query and prints its rows.\nstatic async Task Show(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    try\n    {\n        await using var r = await new SqlCommand(sql, c).ExecuteReaderAsync();\n        var rows = new List<string>();\n        while (await r.ReadAsync())\n            rows.Add(string.Join(\" | \", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? \"NULL\" : Convert.ToString(r.GetValue(i)))));\n        Console.WriteLine($\"{label}: {rows.Count} rows\");\n        foreach (var row in rows) Console.WriteLine($\"   {row}\");\n    }\n    catch (SqlException ex)\n    {\n        Console.WriteLine($\"{label}: error {ex.Number}: {ex.Message}\");\n    }\n}\n\nstatic async Task Exec(string cs, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    await new SqlCommand(sql, c).ExecuteNonQueryAsync();\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Putting an aggregate condition in WHERE instead of HAVING.",
+      "Filtering in HAVING what could be filtered in WHERE, grouping rows only to discard them.",
+      "Assuming COUNT(column) counts every row.",
+      "Averaging an int column and getting a truncated integer.",
+      "Reading SUM over no rows into a non-nullable type: it's NULL, not 0.",
+      "Using a SELECT alias in WHERE or GROUP BY.",
+      "Confusing ROLLUP's subtotal NULLs with real NULL values."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What's the difference between COUNT(*) and COUNT(Email)?",
+      "options": [
+        "None",
+        "COUNT(*) counts rows; COUNT(Email) counts non-NULL emails",
+        "COUNT(Email) counts distinct emails",
+        "COUNT(*) skips NULL rows"
+      ],
+      "answer": 1,
+      "explanation": "Aggregates over a column ignore NULLs."
+    },
+    {
+      "prompt": "Which clause filters on the result of an aggregate?",
+      "options": [
+        "WHERE",
+        "HAVING",
+        "GROUP BY",
+        "FROM"
+      ],
+      "answer": 1,
+      "explanation": "HAVING runs after grouping."
+    },
+    {
+      "prompt": "Which is the logical processing order?",
+      "options": [
+        "SELECT, FROM, WHERE, GROUP BY",
+        "FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY",
+        "FROM, SELECT, WHERE, ORDER BY",
+        "WHERE, FROM, GROUP BY, SELECT"
+      ],
+      "answer": 1,
+      "explanation": "It explains which clauses see which names."
+    },
+    {
+      "prompt": "In SQL Server, `AVG` of an int column holding 1, 1 and 2 returns:",
+      "options": [
+        "1.33",
+        "1",
+        "2",
+        "NULL"
+      ],
+      "answer": 1,
+      "explanation": "The result has the int type, so the fraction is truncated."
+    }
+  ]
+}
