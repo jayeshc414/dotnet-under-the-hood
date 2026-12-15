@@ -1,0 +1,796 @@
+{
+  "id": "sql-triggers",
+  "title": "Triggers",
+  "intro": "A trigger is T-SQL that runs automatically when a table is changed. It runs inside the same transaction as the statement, once per statement however many rows changed, and invisibly to the code that issued the statement. That makes triggers useful for audit and integrity rules, and the source of some very confusing bugs. Every behaviour here was run on **SQL Server 2022**.",
+  "caseStudy": {
+    "title": "EF Core stopped saving products",
+    "question": "A DBA adds an audit trigger to the `Products` table. That afternoon, every `SaveChanges()` that adds a product fails with *The target table 'Products' of the DML statement cannot have any enabled triggers if the statement contains an OUTPUT clause without INTO clause.* Updates through raw SQL still work. What happened, and how do you fix it without dropping the trigger?",
+    "answer": "Since EF Core 7, the SQL Server provider reads generated keys with `INSERT ... OUTPUT inserted.Id`, which is efficient but **not allowed** on a table with enabled triggers. We got the same **error 334**; `OUTPUT ... INTO @ids` worked.\n\nTell EF Core about the trigger: `modelBuilder.Entity<Product>().ToTable(tb => tb.HasTrigger(\"trg_Products_Audit\"))`. EF then uses a statement shape that works with triggers. And never read the new id with `@@IDENTITY`: in our run the trigger inserted an audit row, so `@@IDENTITY` returned **1006**, the audit row's id, while `SCOPE_IDENTITY()` returned the product's **4**."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "statement and table"
+      },
+      {
+        "tone": "violet",
+        "label": "trigger"
+      },
+      {
+        "tone": "teal",
+        "label": "audit / history"
+      },
+      {
+        "tone": "green",
+        "label": "correct"
+      },
+      {
+        "tone": "red",
+        "label": "bug or error"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zf",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 760,
+        "h": 150,
+        "label": "One statement, one transaction",
+        "tone": "slate"
+      },
+      {
+        "id": "stmt",
+        "kind": "box",
+        "x": 35,
+        "y": 56,
+        "w": 180,
+        "h": 80,
+        "label": "UPDATE Products",
+        "sub": "SET Price = Price * 1.1",
+        "tone": "blue"
+      },
+      {
+        "id": "tbl",
+        "kind": "box",
+        "x": 240,
+        "y": 56,
+        "w": 170,
+        "h": 80,
+        "label": "Products",
+        "sub": "3 rows changed",
+        "tone": "blue"
+      },
+      {
+        "id": "trg",
+        "kind": "box",
+        "x": 435,
+        "y": 56,
+        "w": 180,
+        "h": 80,
+        "label": "AFTER UPDATE",
+        "sub": "fires once",
+        "tone": "violet"
+      },
+      {
+        "id": "aud",
+        "kind": "box",
+        "x": 640,
+        "y": 56,
+        "w": 125,
+        "h": 80,
+        "label": "PriceAudit",
+        "sub": "audit rows",
+        "tone": "teal"
+      },
+      {
+        "id": "a1",
+        "kind": "arrow",
+        "from": "stmt",
+        "to": "tbl"
+      },
+      {
+        "id": "a2",
+        "kind": "arrow",
+        "from": "tbl",
+        "to": "trg"
+      },
+      {
+        "id": "a3",
+        "kind": "arrow",
+        "from": "trg",
+        "to": "aud"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 186,
+        "w": 240,
+        "h": 238,
+        "label": "inserted and deleted",
+        "tone": "violet"
+      },
+      {
+        "id": "p-del",
+        "kind": "chip",
+        "x": 35,
+        "y": 222,
+        "w": 210,
+        "h": 28,
+        "label": "deleted: 3 old versions",
+        "tone": "violet"
+      },
+      {
+        "id": "p-ins",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 210,
+        "h": 28,
+        "label": "inserted: 3 new versions",
+        "tone": "violet"
+      },
+      {
+        "id": "p-var",
+        "kind": "chip",
+        "x": 35,
+        "y": 302,
+        "w": 210,
+        "h": 28,
+        "label": "variables: 1 audit row of 3",
+        "tone": "red"
+      },
+      {
+        "id": "p-set",
+        "kind": "chip",
+        "x": 35,
+        "y": 342,
+        "w": 210,
+        "h": 28,
+        "label": "set-based: 3 of 3",
+        "tone": "green"
+      },
+      {
+        "id": "p-zero",
+        "kind": "chip",
+        "x": 35,
+        "y": 382,
+        "w": 210,
+        "h": 28,
+        "label": "0-row UPDATE: still fires",
+        "tone": "amber"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 280,
+        "y": 186,
+        "w": 240,
+        "h": 238,
+        "label": "Side effects",
+        "tone": "pink"
+      },
+      {
+        "id": "s-throw",
+        "kind": "chip",
+        "x": 295,
+        "y": 222,
+        "w": 210,
+        "h": 28,
+        "label": "THROW: update undone",
+        "tone": "green"
+      },
+      {
+        "id": "s-scope",
+        "kind": "chip",
+        "x": 295,
+        "y": 262,
+        "w": 210,
+        "h": 28,
+        "label": "SCOPE_IDENTITY(): 4",
+        "tone": "green"
+      },
+      {
+        "id": "s-at",
+        "kind": "chip",
+        "x": 295,
+        "y": 302,
+        "w": 210,
+        "h": 28,
+        "label": "@@IDENTITY: 1006",
+        "tone": "red"
+      },
+      {
+        "id": "s-334",
+        "kind": "chip",
+        "x": 295,
+        "y": 342,
+        "w": 210,
+        "h": 28,
+        "label": "OUTPUT, no INTO: error 334",
+        "tone": "red"
+      },
+      {
+        "id": "s-into",
+        "kind": "chip",
+        "x": 295,
+        "y": 382,
+        "w": 210,
+        "h": 28,
+        "label": "OUTPUT ... INTO: works",
+        "tone": "green"
+      },
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 540,
+        "y": 186,
+        "w": 240,
+        "h": 238,
+        "label": "INSTEAD OF, and history",
+        "tone": "teal"
+      },
+      {
+        "id": "i-soft",
+        "kind": "chip",
+        "x": 555,
+        "y": 222,
+        "w": 210,
+        "h": 28,
+        "label": "DELETE → IsDeleted = 1",
+        "tone": "teal"
+      },
+      {
+        "id": "i-still",
+        "kind": "chip",
+        "x": 555,
+        "y": 262,
+        "w": 210,
+        "h": 28,
+        "label": "Mouse rows left: 1",
+        "tone": "amber"
+      },
+      {
+        "id": "t-hist",
+        "kind": "chip",
+        "x": 555,
+        "y": 302,
+        "w": 210,
+        "h": 28,
+        "label": "temporal: 2 history rows",
+        "tone": "green"
+      },
+      {
+        "id": "t-all",
+        "kind": "chip",
+        "x": 555,
+        "y": 342,
+        "w": 210,
+        "h": 28,
+        "label": "40 → 44 → 48",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "What a trigger is",
+      "kind": "setup",
+      "text": "An **AFTER trigger** runs after the INSERT, UPDATE or DELETE has changed the table, **inside the same transaction**. Two pseudo-tables describe the change: **`deleted`** holds the old version of every affected row, **`inserted`** the new one. An UPDATE fills both; an INSERT only `inserted`; a DELETE only `deleted`.\n\nWe gave Products a price-audit trigger and raised every price by 10%. One statement changed **3 rows**, and the trigger fired **once**, with 3 rows in each pseudo-table.",
+      "show": [
+        "zf",
+        "stmt",
+        "tbl",
+        "trg",
+        "aud",
+        "a1",
+        "a2",
+        "a3",
+        "zp",
+        "p-del",
+        "p-ins"
+      ],
+      "flow": [
+        "a1",
+        "a2",
+        "a3"
+      ],
+      "focus": [
+        "trg",
+        "p-del",
+        "p-ins"
+      ],
+      "metrics": [
+        {
+          "label": "Rows changed",
+          "value": "3"
+        },
+        {
+          "label": "Trigger runs",
+          "value": "1",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "The single-row trap",
+      "kind": "insight",
+      "text": "The first version copied the change into variables: `SELECT @id = i.Id, @old = d.Price, @new = i.Price FROM inserted i JOIN deleted d ...`. With three rows, that assignment keeps just one of them, and the trigger wrote **1 audit row for 3 price changes**. No error, just missing history.\n\nThis is the most common trigger bug. It hides in testing, where people update one row at a time, and appears with the first bulk update in production.",
+      "show": [
+        "p-var"
+      ],
+      "focus": [
+        "trg",
+        "p-var",
+        "aud"
+      ],
+      "change": [
+        {
+          "id": "trg",
+          "sub": "copies into variables"
+        },
+        {
+          "id": "aud",
+          "sub": "1 row of 3",
+          "tone": "red"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Prices changed",
+          "value": "3"
+        },
+        {
+          "label": "Audit rows",
+          "value": "1",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Triggers fire once per statement, not per row. Treat inserted and deleted as tables; never copy them into variables.",
+      "question": {
+        "prompt": "An UPDATE changes 500 rows. How many times does an AFTER UPDATE trigger fire?",
+        "options": [
+          "500",
+          "Once",
+          "Once per column",
+          "It depends on the index"
+        ],
+        "answer": 1,
+        "explanation": "inserted and deleted hold all 500 rows."
+      }
+    },
+    {
+      "title": "Writing it set-based",
+      "kind": "insight",
+      "text": "The fix is to join `inserted` to `deleted` on the key and insert from that join: `INSERT PriceAudit SELECT i.Id, d.Price, i.Price FROM inserted i JOIN deleted d ON d.Id = i.Id WHERE i.Price <> d.Price`. The same bulk update now wrote **3 audit rows**.\n\nThe `WHERE i.Price <> d.Price` matters too: an UPDATE that only touched the name still fires the trigger, but added **no** audit rows. (`UPDATE(Price)` only tells you the column was in the SET list, not that its value changed.)",
+      "show": [
+        "p-set"
+      ],
+      "focus": [
+        "trg",
+        "p-set",
+        "aud"
+      ],
+      "change": [
+        {
+          "id": "trg",
+          "sub": "INSERT ... SELECT"
+        },
+        {
+          "id": "aud",
+          "sub": "3 rows of 3",
+          "tone": "green"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Audit rows",
+          "value": "3 of 3",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Name-only update",
+          "value": "0 added"
+        }
+      ],
+      "question": {
+        "prompt": "How do you find which rows' Price actually changed inside an UPDATE trigger?",
+        "options": [
+          "IF UPDATE(Price)",
+          "Join inserted to deleted on the key and compare the Price columns",
+          "Read @@ROWCOUNT",
+          "Query the table's history"
+        ],
+        "answer": 1,
+        "explanation": "UPDATE() only says the column was assigned."
+      }
+    },
+    {
+      "title": "It fires even for zero rows",
+      "kind": "insight",
+      "text": "A trigger fires **per statement**, so it also fires when the statement matched nothing. `UPDATE Products SET Price = 1 WHERE Id = -1` changed no rows, yet the trigger ran **once**, with **0 rows** in `inserted`.\n\nUsually harmless, but a trigger that does expensive work, sends messages or assumes at least one row can misbehave. Start with `IF NOT EXISTS (SELECT 1 FROM inserted) RETURN;` (or check `deleted` for DELETE triggers).",
+      "show": [
+        "p-zero"
+      ],
+      "focus": [
+        "stmt",
+        "trg",
+        "p-zero"
+      ],
+      "change": [
+        {
+          "id": "stmt",
+          "sub": "WHERE Id = -1"
+        },
+        {
+          "id": "tbl",
+          "sub": "0 rows changed"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Rows changed",
+          "value": "0"
+        },
+        {
+          "label": "Trigger runs",
+          "value": "1",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Does an AFTER UPDATE trigger fire for an UPDATE whose WHERE matches no rows?",
+        "options": [
+          "No",
+          "Yes, with empty inserted and deleted tables",
+          "Only if NOCOUNT is off",
+          "Only for INSTEAD OF triggers"
+        ],
+        "answer": 1,
+        "explanation": "It fires once per statement."
+      }
+    },
+    {
+      "title": "A trigger can veto the statement",
+      "kind": "insight",
+      "text": "Because the trigger runs inside the statement's transaction, an error in it undoes the statement. A second trigger rejects price cuts of more than half with `THROW 50010`. An update cutting two prices to 40% failed with **error 50010**, and both prices stayed at **48.40 and 24.20**.\n\nThe flip side: everything a trigger does adds to the time and locks of the caller's transaction, and the caller's code doesn't show it. Keep triggers short, set-based and free of remote calls; prefer CHECK and foreign key constraints for rules they can express.",
+      "show": [
+        "zs",
+        "s-throw"
+      ],
+      "focus": [
+        "trg",
+        "s-throw"
+      ],
+      "change": [
+        {
+          "id": "stmt",
+          "sub": "SET Price = Price * 0.4"
+        },
+        {
+          "id": "tbl",
+          "sub": "change rolled back"
+        },
+        {
+          "id": "trg",
+          "label": "AFTER UPDATE",
+          "sub": "THROW 50010"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Caller saw",
+          "value": "error 50010",
+          "icon": "alert"
+        },
+        {
+          "label": "Prices",
+          "value": "unchanged",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "An AFTER trigger raises an error. What happens to the statement that fired it?",
+        "options": [
+          "It stays committed",
+          "It's rolled back with the trigger's work",
+          "Only the trigger's work is undone",
+          "It's retried"
+        ],
+        "answer": 1,
+        "explanation": "They share one transaction."
+      }
+    },
+    {
+      "title": "Identity values and OUTPUT",
+      "kind": "insight",
+      "text": "An insert trigger that writes to another identity table changes **`@@IDENTITY`**, which returns the last identity generated in the session in any scope. After inserting product **4**, `SCOPE_IDENTITY()` returned **4**, but `@@IDENTITY` returned **1006**, the trigger's audit row. Use `SCOPE_IDENTITY()` or `OUTPUT`.\n\nAnd `INSERT ... OUTPUT inserted.Id` without `INTO` is **not allowed** on a table with an enabled trigger: **error 334**. `OUTPUT ... INTO @table` works. EF Core 7+ uses the first form by default, so tell it about triggers with `ToTable(tb => tb.HasTrigger(\"...\"))`.",
+      "show": [
+        "s-scope",
+        "s-at",
+        "s-334",
+        "s-into"
+      ],
+      "focus": [
+        "s-scope",
+        "s-at",
+        "s-334",
+        "s-into"
+      ],
+      "change": [
+        {
+          "id": "stmt",
+          "label": "INSERT Products",
+          "sub": "('Webcam', 60)"
+        },
+        {
+          "id": "tbl",
+          "sub": "new Id 4"
+        },
+        {
+          "id": "trg",
+          "label": "AFTER INSERT",
+          "sub": "writes PriceAudit"
+        },
+        {
+          "id": "aud",
+          "sub": "new AuditId 1006",
+          "tone": "teal"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "SCOPE_IDENTITY()",
+          "value": "4",
+          "tone": "ok"
+        },
+        {
+          "label": "@@IDENTITY",
+          "value": "1006",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "OUTPUT, no INTO",
+          "value": "error 334",
+          "tone": "risk"
+        }
+      ],
+      "keyIdea": "Triggers leak into identity values and OUTPUT clauses: use SCOPE_IDENTITY(), and declare triggers to EF Core with HasTrigger.",
+      "question": {
+        "prompt": "Why can @@IDENTITY return the wrong id?",
+        "options": [
+          "It's rounded",
+          "It returns the last identity in any scope, including one generated by a trigger",
+          "It only works with GUIDs",
+          "It's reset by COMMIT"
+        ],
+        "answer": 1,
+        "explanation": "SCOPE_IDENTITY() is limited to the current scope."
+      }
+    },
+    {
+      "title": "INSTEAD OF triggers",
+      "kind": "insight",
+      "text": "An **INSTEAD OF** trigger runs **in place of** the statement: the original change never happens unless the trigger does it. On Products, `INSTEAD OF DELETE` turned deletes into **soft deletes**: `DELETE Products WHERE Name = 'Mouse'` succeeded, and afterwards the Mouse row was **still there**, with `IsDeleted = 1`.\n\nINSTEAD OF triggers are also how you make complex views updatable. But a DELETE that doesn't delete is surprising to anyone reading the calling code; a soft-delete column with a query filter (for example EF Core's `HasQueryFilter`) is usually clearer.",
+      "show": [
+        "za",
+        "i-soft",
+        "i-still"
+      ],
+      "focus": [
+        "trg",
+        "i-soft",
+        "i-still"
+      ],
+      "change": [
+        {
+          "id": "stmt",
+          "label": "DELETE Products",
+          "sub": "WHERE Name = 'Mouse'"
+        },
+        {
+          "id": "tbl",
+          "sub": "kept, IsDeleted = 1"
+        },
+        {
+          "id": "trg",
+          "label": "INSTEAD OF DELETE",
+          "sub": "sets IsDeleted = 1"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Mouse rows after DELETE",
+          "value": "1",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "IsDeleted",
+          "value": "1"
+        }
+      ],
+      "question": {
+        "prompt": "What does an INSTEAD OF DELETE trigger do with the original DELETE?",
+        "options": [
+          "Runs it after the trigger",
+          "Replaces it: rows are deleted only if the trigger deletes them",
+          "Runs it before the trigger",
+          "Blocks it with an error"
+        ],
+        "answer": 1,
+        "explanation": "The trigger takes the statement's place."
+      }
+    },
+    {
+      "title": "Temporal tables instead of audit triggers",
+      "kind": "insight",
+      "text": "For a history of changes, SQL Server 2016+ has **system-versioned temporal tables**. Add two period columns and `WITH (SYSTEM_VERSIONING = ON)`, and every update or delete moves the old version into a history table, with no trigger code to get wrong.\n\nAfter two price changes, `PricesHistory` held **2 rows**, and `FOR SYSTEM_TIME ALL` returned the full timeline: **40 → 44 → 48**. `FOR SYSTEM_TIME AS OF '2026-01-01'` returns the table as it was at that moment. It doesn't record *who* made a change; add a column for that, or use SQL Server Audit.",
+      "show": [
+        "t-hist",
+        "t-all"
+      ],
+      "focus": [
+        "t-hist",
+        "t-all"
+      ],
+      "change": [
+        {
+          "id": "stmt",
+          "label": "UPDATE Prices",
+          "sub": "twice"
+        },
+        {
+          "id": "tbl",
+          "label": "Prices",
+          "sub": "SYSTEM_VERSIONING ON"
+        },
+        {
+          "id": "trg",
+          "label": "no trigger",
+          "sub": "engine keeps history"
+        },
+        {
+          "id": "aud",
+          "label": "PricesHistory",
+          "sub": "2 rows"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "History rows",
+          "value": "2",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Timeline",
+          "value": "40 → 44 → 48"
+        }
+      ],
+      "question": {
+        "prompt": "Which feature keeps old row versions automatically without writing triggers?",
+        "options": [
+          "Indexed views",
+          "System-versioned temporal tables",
+          "Filtered indexes",
+          "Table variables"
+        ],
+        "answer": 1,
+        "explanation": "Query history with FOR SYSTEM_TIME."
+      }
+    },
+    {
+      "title": "Triggers in one picture",
+      "kind": "recap",
+      "text": "Triggers run **once per statement**, inside its transaction, and see the change through `inserted` and `deleted`. Write them set-based (variables kept **1 of 3** changes; the join kept **3 of 3**), expect them to fire for **0 rows**, and keep them short: they add to every write and can roll it back.\n\nThey leak: `@@IDENTITY` returned the audit row's **1006**, and `OUTPUT` without INTO fails with **334**, which breaks EF Core unless you call `HasTrigger`. INSTEAD OF triggers replace the statement (a DELETE that kept the row). For history, **temporal tables** do the job without trigger code.",
+      "focus": [
+        "p-var",
+        "p-set",
+        "s-at",
+        "s-334",
+        "t-all"
+      ],
+      "change": [
+        {
+          "id": "stmt",
+          "label": "DML statement",
+          "sub": "INSERT, UPDATE or DELETE"
+        },
+        {
+          "id": "tbl",
+          "label": "table",
+          "sub": "any number of rows"
+        },
+        {
+          "id": "trg",
+          "label": "trigger",
+          "sub": "once, set-based"
+        },
+        {
+          "id": "aud",
+          "label": "audit",
+          "sub": "or a temporal table"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Think",
+          "value": "per statement, not per row",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A trigger is code that runs automatically on INSERT, UPDATE or DELETE. **AFTER** triggers run after the change, inside the same transaction, so they can validate and roll back the whole statement; **INSTEAD OF** triggers replace the statement and are used for updatable views or behaviours like soft delete. Inside a trigger, the `inserted` and `deleted` pseudo-tables hold the new and old versions of every affected row.\n\nThe key rule is that triggers fire **once per statement**, not per row, and even when no rows were affected, so they must be set-based: join `inserted` to `deleted` rather than copying values into variables. Triggers are invisible to calling code, add to every write's duration and locks, and have side effects: `@@IDENTITY` can return an id generated by a trigger (use `SCOPE_IDENTITY()` or `OUTPUT`), and `OUTPUT` without `INTO` isn't allowed on tables with triggers, which EF Core 7+ needs to be told about with `HasTrigger`. Prefer constraints for integrity rules and temporal tables for history, and keep triggers for what they do best: small, set-based rules close to the data.",
+    "codeCaption": "Triggers on SQL Server 2022: a single-row audit trigger losing changes, the set-based fix, firing on zero rows, a veto with THROW, @@IDENTITY vs SCOPE_IDENTITY, error 334 with OUTPUT, an INSTEAD OF soft delete and a temporal table (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using Microsoft.Data.SqlClient;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Exec(Server, \"DROP DATABASE IF EXISTS Shop; CREATE DATABASE Shop;\");\nawait Exec(Db, \"\"\"\n    CREATE TABLE Products (Id int IDENTITY PRIMARY KEY, Name nvarchar(50) NOT NULL, Price decimal(10, 2) NOT NULL, IsDeleted bit NOT NULL DEFAULT 0);\n    CREATE TABLE PriceAudit (AuditId int IDENTITY(1000, 1) PRIMARY KEY, ProductId int, OldPrice decimal(10, 2), NewPrice decimal(10, 2));\n    CREATE TABLE TriggerRuns (Rows int);\n    INSERT Products (Name, Price) VALUES ('Keyboard', 40), ('Mouse', 20), ('Monitor', 200);\n    \"\"\");\n\n// 1) A trigger written for one row: it copies a single row's values into variables.\nawait Exec(Db, \"\"\"\n    CREATE TRIGGER trg_Products_Price ON Products AFTER UPDATE AS\n    BEGIN\n        SET NOCOUNT ON;\n        INSERT TriggerRuns VALUES ((SELECT COUNT(*) FROM inserted));\n        DECLARE @id int, @old decimal(10, 2), @new decimal(10, 2);\n        SELECT @id = i.Id, @old = d.Price, @new = i.Price FROM inserted i JOIN deleted d ON d.Id = i.Id;\n        IF @old <> @new INSERT PriceAudit (ProductId, OldPrice, NewPrice) VALUES (@id, @old, @new);\n    END;\n    \"\"\");\nawait Exec(Db, \"UPDATE Products SET Price = Price * 1.1;\");\nawait Show(\"1) single-row trigger, 3 prices changed: audit rows\", \"SELECT COUNT(*) FROM PriceAudit\");\n\n// 2) Set-based: inserted holds the new version of every affected row, deleted the old one.\nawait Exec(Db, \"\"\"\n    ALTER TRIGGER trg_Products_Price ON Products AFTER UPDATE AS\n    BEGIN\n        SET NOCOUNT ON;\n        INSERT TriggerRuns VALUES ((SELECT COUNT(*) FROM inserted));\n        IF NOT EXISTS (SELECT 1 FROM inserted) RETURN;     -- the trigger fires even when no rows changed\n        INSERT PriceAudit (ProductId, OldPrice, NewPrice)\n        SELECT i.Id, d.Price, i.Price\n        FROM inserted i JOIN deleted d ON d.Id = i.Id\n        WHERE i.Price <> d.Price;\n    END;\n    \"\"\");\nawait Exec(Db, \"DELETE PriceAudit; UPDATE Products SET Price = Price * 1.1;\");\nawait Show(\"2a) set-based trigger, 3 prices changed: audit rows\", \"SELECT COUNT(*) FROM PriceAudit\");\nawait Exec(Db, \"UPDATE Products SET Name = Name WHERE Id = 1;\");\nawait Show(\"2b) name-only update: audit rows still\", \"SELECT COUNT(*) FROM PriceAudit\");\n\n// 3) The trigger fires once per statement, also when the statement touches no rows.\nawait Exec(Db, \"DELETE TriggerRuns; UPDATE Products SET Price = 1 WHERE Id = -1;\");\nawait Show(\"3) UPDATE matching 0 rows: trigger runs (rows in inserted)\", \"SELECT COUNT(*), MAX(Rows) FROM TriggerRuns\");\n\n// 4) A trigger can veto: THROW inside it rolls back the whole statement.\nawait Exec(Db, \"\"\"\n    CREATE TRIGGER trg_Products_NoBigDrops ON Products AFTER UPDATE AS\n    IF EXISTS (SELECT 1 FROM inserted i JOIN deleted d ON d.Id = i.Id WHERE i.Price < d.Price * 0.5)\n        THROW 50010, 'Price cuts of more than half need approval.', 1;\n    \"\"\");\nawait Exec(Db, \"UPDATE Products SET Price = Price * 0.4 WHERE Id IN (1, 2);\");\nawait Show(\"4) prices after the rejected update\", \"SELECT STRING_AGG(CONCAT(Name, ' ', Price), ', ') FROM Products WHERE Id IN (1, 2)\");\n\n// 5) Triggers change what @@IDENTITY returns, and break OUTPUT without INTO.\nawait Exec(Db, \"\"\"\n    CREATE TRIGGER trg_Products_Insert ON Products AFTER INSERT AS\n    INSERT PriceAudit (ProductId, OldPrice, NewPrice) SELECT Id, NULL, Price FROM inserted;\n    \"\"\");\nawait Show(\"5a) insert, then SCOPE_IDENTITY() and @@IDENTITY\", \"INSERT Products (Name, Price) VALUES ('Webcam', 60); SELECT SCOPE_IDENTITY(), @@IDENTITY;\");\nawait Show(\"5b) INSERT ... OUTPUT inserted.Id (what EF Core sends)\", \"INSERT Products (Name, Price) OUTPUT inserted.Id VALUES ('Dock', 90);\");\nawait Show(\"5c) INSERT ... OUTPUT inserted.Id INTO @ids\", \"DECLARE @ids TABLE (Id int); INSERT Products (Name, Price) OUTPUT inserted.Id INTO @ids VALUES ('Dock', 90); SELECT Id FROM @ids;\");\n\n// 6) INSTEAD OF replaces the statement: here a DELETE becomes a soft delete.\nawait Exec(Db, \"\"\"\n    CREATE TRIGGER trg_Products_SoftDelete ON Products INSTEAD OF DELETE AS\n    BEGIN\n        SET NOCOUNT ON;\n        UPDATE p SET IsDeleted = 1 FROM Products p JOIN deleted d ON d.Id = p.Id;\n    END;\n    \"\"\");\nawait Exec(Db, \"DELETE Products WHERE Name = 'Mouse';\");\nawait Show(\"6) after DELETE: Mouse rows, IsDeleted\", \"SELECT COUNT(*), MAX(CAST(IsDeleted AS int)) FROM Products WHERE Name = 'Mouse'\");\n\n// 7) The alternative for history: a system-versioned temporal table keeps every old version automatically.\nawait Exec(Db, \"\"\"\n    CREATE TABLE Prices (\n        ProductId int PRIMARY KEY, Price decimal(10, 2) NOT NULL,\n        ValidFrom datetime2 GENERATED ALWAYS AS ROW START, ValidTo datetime2 GENERATED ALWAYS AS ROW END,\n        PERIOD FOR SYSTEM_TIME (ValidFrom, ValidTo))\n    WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = dbo.PricesHistory));\n    INSERT Prices (ProductId, Price) VALUES (1, 40);\n    \"\"\");\nawait Exec(Db, \"UPDATE Prices SET Price = 44 WHERE ProductId = 1;\");\nawait Exec(Db, \"UPDATE Prices SET Price = 48 WHERE ProductId = 1;\");\nawait Show(\"7a) rows in PricesHistory\", \"SELECT COUNT(*) FROM PricesHistory\");\nawait Show(\"7b) FOR SYSTEM_TIME ALL\", \"SELECT STRING_AGG(CAST(Price AS nvarchar(10)), N' → ') WITHIN GROUP (ORDER BY ValidFrom) FROM Prices FOR SYSTEM_TIME ALL WHERE ProductId = 1\");\n\nstatic async Task Show(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    try\n    {\n        await using var r = await new SqlCommand(sql, c).ExecuteReaderAsync();\n        var rows = new List<string>();\n        do while (await r.ReadAsync())\n            rows.Add(string.Join(\" | \", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? \"NULL\" : Convert.ToString(r.GetValue(i)))));\n        while (await r.NextResultAsync());\n        Console.WriteLine($\"{label}: {string.Join(\"; \", rows)}\");\n    }\n    catch (SqlException ex) { Console.WriteLine($\"{label}: error {ex.Number}: {ex.Message.Split('\\n')[0]}\"); }\n}\n\nstatic async Task Exec(string cs, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    try { await new SqlCommand(sql, c).ExecuteNonQueryAsync(); }\n    catch (SqlException ex) { Console.WriteLine($\"   error {ex.Number}: {ex.Message.Split('\\n')[0]}\"); }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Writing triggers that assume one row and copy inserted into variables.",
+      "Doing slow work in a trigger, which every caller then waits for.",
+      "Using @@IDENTITY after inserting into a table with triggers.",
+      "Adding a trigger to a table EF Core writes to without configuring HasTrigger.",
+      "Forgetting that a trigger fires for statements that affect no rows.",
+      "Hiding business rules in triggers that application developers can't see.",
+      "Building audit trails with triggers where a temporal table would do."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What do the inserted and deleted tables contain in an UPDATE trigger?",
+      "options": [
+        "Only the first changed row",
+        "The new and old versions of every row the statement changed",
+        "The whole table before and after",
+        "Only changed columns"
+      ],
+      "answer": 1,
+      "explanation": "They can hold any number of rows."
+    },
+    {
+      "prompt": "Which returns the identity value generated by your own INSERT, even if a trigger inserts elsewhere?",
+      "options": [
+        "@@IDENTITY",
+        "SCOPE_IDENTITY()",
+        "IDENT_CURRENT('AnyTable')",
+        "@@ROWCOUNT"
+      ],
+      "answer": 1,
+      "explanation": "It's limited to the current scope."
+    },
+    {
+      "prompt": "Why does EF Core need `HasTrigger` for a table with a trigger?",
+      "options": [
+        "To fire the trigger",
+        "Its default INSERT uses OUTPUT without INTO, which SQL Server rejects on tables with triggers",
+        "To disable the trigger",
+        "For lazy loading"
+      ],
+      "answer": 1,
+      "explanation": "EF Core 7+ then uses a compatible statement shape."
+    },
+    {
+      "prompt": "What's a built-in alternative to audit triggers for keeping old row versions?",
+      "options": [
+        "Indexed views",
+        "Temporal tables",
+        "Columnstore indexes",
+        "Synonyms"
+      ],
+      "answer": 1,
+      "explanation": "System versioning keeps a history table."
+    }
+  ]
+}
