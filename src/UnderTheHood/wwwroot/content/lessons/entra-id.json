@@ -1,0 +1,515 @@
+{
+  "id": "entra-id",
+  "title": "Microsoft Entra ID",
+  "intro": "**Microsoft Entra ID** (formerly Azure AD) is Microsoft's identity provider: it signs in work and school accounts and issues OAuth and OIDC tokens for APIs. In .NET you use it through **Microsoft.Identity.Web**. This lesson protects an API with `AddMicrosoftIdentityWebApi` (Identity.Web 4) and sends it tokens shaped exactly like Entra's: v1 and v2 issuers, `tid`, `oid`, `scp` and `roles`. Entra itself isn't reachable from the lab, so its metadata and signing key are supplied in-process; everything else is the library's real behaviour.",
+  "caseStudy": {
+    "title": "The SaaS API that trusted every company",
+    "question": "A SaaS vendor makes its API multi-tenant by setting `TenantId` to `organizations`, so customers can sign in with their own Entra accounts. Months later, a security review finds that users from companies that never bought the product can call the API. How?",
+    "answer": "With `organizations` (or `common`), the issuer is a **template**, `https://login.microsoftonline.com/{tenantid}/v2.0`, so a token from **any** Entra tenant passes validation. We measured it: tokens from Contoso, Fabrikam and a third, unknown tenant all returned **200**. The single-tenant API rejected the Fabrikam token with **401** (IDX40001).\n\nMulti-tenant means 'any organization can sign in', not 'any organization is a customer'. Check the `tid` claim against your list of customer tenants (in a policy or an issuer validator), and use `oid` plus `tid` to identify users."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "Entra configuration"
+      },
+      {
+        "tone": "teal",
+        "label": "Identity.Web"
+      },
+      {
+        "tone": "blue",
+        "label": "authorization"
+      },
+      {
+        "tone": "amber",
+        "label": "tenants / caution"
+      },
+      {
+        "tone": "green",
+        "label": "works as intended"
+      },
+      {
+        "tone": "red",
+        "label": "gotcha"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Contoso tenant (Entra ID)",
+        "tone": "violet"
+      },
+      {
+        "id": "t-reg",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "app registration: orders-api",
+        "tone": "violet"
+      },
+      {
+        "id": "t-scope",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "exposes scope Orders.Read",
+        "tone": "violet"
+      },
+      {
+        "id": "t-roles",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "app roles Orders.Admin, Orders.Read.All",
+        "tone": "violet"
+      },
+      {
+        "id": "t-sp",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "service principal in each tenant",
+        "tone": "violet"
+      },
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "AddMicrosoftIdentityWebApi",
+        "tone": "teal"
+      },
+      {
+        "id": "a-auth",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Authority …/{tenant}/v2.0",
+        "tone": "teal"
+      },
+      {
+        "id": "a-aud",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "aud: client id (v2), api://… (v1)",
+        "tone": "teal"
+      },
+      {
+        "id": "a-map",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "oid, scp, tid renamed to long URIs",
+        "tone": "amber"
+      },
+      {
+        "id": "a-name",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "Identity.Name '' (name not mapped)",
+        "tone": "red"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Scopes and app roles",
+        "tone": "blue"
+      },
+      {
+        "id": "c-scp",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "scp Orders.Read: 200",
+        "tone": "green"
+      },
+      {
+        "id": "c-noscp",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "scp User.Read only: 403",
+        "tone": "blue"
+      },
+      {
+        "id": "c-app",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "app-only token, Orders.Read.All: 200",
+        "tone": "green"
+      },
+      {
+        "id": "c-admin",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "/admin: no role 403, Orders.Admin 200",
+        "tone": "blue"
+      },
+      {
+        "id": "zm",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Tenants",
+        "tone": "amber"
+      },
+      {
+        "id": "m-single",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "single tenant, Fabrikam token: 401",
+        "tone": "green"
+      },
+      {
+        "id": "m-multi",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "TenantId organizations: Fabrikam 200",
+        "tone": "amber"
+      },
+      {
+        "id": "m-any",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "any other tenant: also 200",
+        "tone": "red"
+      },
+      {
+        "id": "m-tid",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "so check tid against your customers",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "App registrations and service principals",
+      "kind": "setup",
+      "text": "Every app that uses Entra has an **app registration**: a global definition with a **client ID**, redirect URIs, credentials, and, for an API, what it exposes. Our API `orders-api` exposes a delegated **scope**, `Orders.Read`, for apps acting on behalf of a user, and **app roles**, `Orders.Admin` (assigned to users) and `Orders.Read.All` (granted to applications).\n\nEach tenant that uses the app gets a **service principal** (an 'enterprise application'): the local instance where consent, role assignments and policies live. One registration, one service principal per tenant.",
+      "show": [
+        "zt",
+        "t-reg",
+        "t-scope",
+        "t-roles",
+        "t-sp"
+      ],
+      "focus": [
+        "t-reg",
+        "t-scope",
+        "t-roles"
+      ],
+      "metrics": [
+        {
+          "label": "Delegated",
+          "value": "scopes (scp)"
+        },
+        {
+          "label": "Application",
+          "value": "app roles (roles)"
+        }
+      ]
+    },
+    {
+      "title": "What AddMicrosoftIdentityWebApi sets up",
+      "kind": "insight",
+      "text": "From an `AzureAd` section (`Instance`, `TenantId`, `ClientId`), `AddMicrosoftIdentityWebApi` configured JwtBearer with Authority **https://login.microsoftonline.com/{tenant}/v2.0**, an **audience validator** instead of a fixed `Audience`, and Entra's **issuer validator**, which understands tenant ids and the v1 and v2 issuer formats.\n\nThe audience rule depends on the token version: a **v2** token must be addressed to the **client ID**; a **v1** token to **api://{client id}**. We measured all four combinations: v2 with the client ID **200**, v2 with `api://` **401**, v1 with the client ID **401**, v1 with `api://` **200**. Set `requestedAccessTokenVersion` to 2 in the API's manifest to get v2 tokens.",
+      "show": [
+        "za",
+        "a-auth",
+        "a-aud"
+      ],
+      "focus": [
+        "a-auth",
+        "a-aud"
+      ],
+      "metrics": [
+        {
+          "label": "v2 token",
+          "value": "aud = client id"
+        },
+        {
+          "label": "v1 token",
+          "value": "aud = api://client id"
+        },
+        {
+          "label": "Wrong audience",
+          "value": "IDX10214",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Entra's claims, and a Name surprise",
+      "kind": "insight",
+      "text": "Our v2 user token was **894** characters, with `oid` (the user's object id), `tid` (tenant), `scp`, `azp` (the calling app), `name`, `preferred_username` and `ver`. Identity.Web keeps `MapInboundClaims` **on**, so the API saw `oid`, `scp` and `tid` renamed to long URIs (`…/objectidentifier`, `…/scope`, `…/tenantid`), which is why you read them with helpers: `GetObjectId()` and `GetTenantId()`.\n\nThe surprise: `User.Identity.Name` was **empty**, because the name claim type is the long `…/name` URI and v2 tokens only carry `name`. `GetDisplayName()` returned **ana@contoso.com** (from `preferred_username`). Set `NameClaimType = \"name\"` if you need it, and key users on **oid + tid**, never on email, which can change.",
+      "show": [
+        "a-map",
+        "a-name"
+      ],
+      "focus": [
+        "a-map",
+        "a-name"
+      ],
+      "metrics": [
+        {
+          "label": "Token",
+          "value": "894 chars"
+        },
+        {
+          "label": "Identity.Name",
+          "value": "empty",
+          "tone": "warn",
+          "icon": "alert"
+        },
+        {
+          "label": "User key",
+          "value": "oid + tid",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Which claims should identify an Entra user in your database?",
+        "options": [
+          "email",
+          "name",
+          "oid together with tid",
+          "preferred_username"
+        ],
+        "answer": 2,
+        "explanation": "oid is stable per user and tenant; emails and usernames can change."
+      }
+    },
+    {
+      "title": "Scopes for users, app roles for apps",
+      "kind": "insight",
+      "text": "A **delegated** token (an app acting for Ana) carries `scp`; an **application** token (client credentials, no user) carries `roles` and no `scp`. The policy `RequireScopeOrAppPermission([\"Orders.Read\"], [\"Orders.Read.All\"])` accepts either: Ana's token with `scp Orders.Read` got **200**, her token with only `User.Read` **403**, and the nightly job's app-only token with role `Orders.Read.All` **200**.\n\nApp roles assigned to **users** work like roles: `/admin` with `RequireRole(\"Orders.Admin\")` returned **403** without the role and **200** with it. Users get delegated scopes by **consent** (their own or an admin's); application permissions always need **admin consent**.",
+      "show": [
+        "zc",
+        "c-scp",
+        "c-noscp",
+        "c-app",
+        "c-admin"
+      ],
+      "focus": [
+        "c-scp",
+        "c-noscp",
+        "c-app"
+      ],
+      "metrics": [
+        {
+          "label": "scp Orders.Read",
+          "value": "200",
+          "tone": "ok"
+        },
+        {
+          "label": "User.Read only",
+          "value": "403"
+        },
+        {
+          "label": "App role",
+          "value": "200",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A daemon with no user calls your API using client credentials. Which claim carries its permission?",
+        "options": [
+          "scp",
+          "roles (app roles granted to the application)",
+          "groups",
+          "azp"
+        ],
+        "answer": 1,
+        "explanation": "Application permissions arrive as roles; there's no scp without a user."
+      }
+    },
+    {
+      "title": "Single-tenant and multi-tenant",
+      "kind": "insight",
+      "text": "With `TenantId` set to Contoso's GUID, the API accepted only Contoso's issuer: a token from **Fabrikam** got **401** (IDX40001, issuer doesn't match). With `TenantId` set to **organizations**, the authority became `…/organizations/v2.0` and the issuer a `{tenantid}` template, so Contoso, Fabrikam and an unknown tenant were all **200**.\n\nThat's what multi-tenant means: any Entra organization can sign in. Restrict access to your customers by checking `tid`, and have each customer's admin consent to create the service principal in their tenant.",
+      "show": [
+        "zm",
+        "m-single",
+        "m-multi",
+        "m-any",
+        "m-tid"
+      ],
+      "focus": [
+        "m-single",
+        "m-any"
+      ],
+      "metrics": [
+        {
+          "label": "Single tenant, foreign token",
+          "value": "401",
+          "tone": "ok"
+        },
+        {
+          "label": "organizations, any tenant",
+          "value": "200",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ]
+    },
+    {
+      "title": "Calling other APIs: on-behalf-of and Graph",
+      "kind": "insight",
+      "text": "When your API needs to call another protected API as the **same user**, it uses the **on-behalf-of** (OBO) flow: it sends the incoming access token to Entra and receives a new token for the downstream API. In Identity.Web: `.EnableTokenAcquisitionToCallDownstreamApi()` with a client secret or certificate, then `.AddMicrosoftGraph()` or `.AddDownstreamApi(...)`, plus a token cache (`AddInMemoryTokenCaches` or `AddDistributedTokenCaches`).\n\nWeb apps sign users in with `AddMicrosoftIdentityWebApp` (the OIDC code flow from the last lesson). For customer-facing apps (consumers signing up with email or social accounts) Microsoft's offering is **Entra External ID**, the successor to Azure AD B2C. (This step isn't measured: it needs a live tenant.)",
+      "show": [],
+      "focus": [
+        "t-sp"
+      ],
+      "metrics": [
+        {
+          "label": "API calls API as user",
+          "value": "on-behalf-of"
+        },
+        {
+          "label": "Consumers",
+          "value": "External ID",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Entra ID, in one picture",
+      "kind": "recap",
+      "text": "An **app registration** defines the API's **scopes** and **app roles**; each tenant gets a **service principal**. `AddMicrosoftIdentityWebApi` sets the authority, Entra's issuer validator and a version-aware audience check (client ID for v2, `api://` for v1). Scopes (`scp`) authorize delegated calls, app roles (`roles`) authorize applications: **200**, **403**, **200**.\n\nWatch the claim mapping (`Identity.Name` was empty) and identify users by **oid + tid**. Multi-tenant accepts every tenant, so check `tid` yourself.",
+      "focus": [
+        "t-scope",
+        "a-aud",
+        "a-name",
+        "c-app",
+        "m-any"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "scopes for users, roles for apps, check tid",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Microsoft Entra ID is Microsoft's cloud identity provider; it implements OAuth 2.0 and OpenID Connect. Each app has an **app registration** (client ID, redirect URIs, credentials, exposed scopes and app roles), and each tenant that uses it has a **service principal** where consent and assignments live. In ASP.NET Core I use Microsoft.Identity.Web: `AddMicrosoftIdentityWebApp` to sign users in, and `AddMicrosoftIdentityWebApi` to protect an API, configured from an `AzureAd` section.\n\nFor authorization, **delegated** tokens carry scopes in `scp` and **application** tokens (client credentials) carry app roles in `roles`; `RequireScopeOrAppPermission` handles both, and app roles assigned to users work with `RequireRole`. The API's audience is its client ID for v2 tokens or its `api://` URI for v1. I identify users by `oid` plus `tid`. A multi-tenant app (`organizations` or `common`) accepts tokens from any tenant, so I check `tid` against known customers. To call Graph or another API as the user, I use the on-behalf-of flow with `EnableTokenAcquisitionToCallDownstreamApi` and a token cache. For consumer sign-up I'd use Entra External ID.",
+    "codeCaption": "Microsoft.Identity.Web 4 protecting an API with AddMicrosoftIdentityWebApi, offline: Entra-shaped v1 and v2 tokens, the claim mapping, scopes vs app roles with RequireScopeOrAppPermission, audience rules by token version, and single- vs multi-tenant issuer validation (references the ASP.NET Core shared framework and the TestHost and Microsoft.Identity.Web packages)",
+    "code": "// Microsoft Entra ID with Microsoft.Identity.Web: protecting an API with AddMicrosoftIdentityWebApi,\n// Entra-shaped v1 and v2 tokens, scopes (delegated) vs app roles (application), single vs multi-tenant.\n// Entra isn't reachable here, so the provider's metadata and signing key are supplied in-process.\nusing System.Security.Claims;\nusing System.Security.Cryptography;\nusing Microsoft.AspNetCore.Authentication.JwtBearer;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Extensions.Configuration;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\nusing Microsoft.Extensions.Options;\nusing Microsoft.Identity.Web;\nusing Microsoft.IdentityModel.JsonWebTokens;\nusing Microsoft.IdentityModel.Protocols.OpenIdConnect;\nusing Microsoft.IdentityModel.Tokens;\n\nconst string Contoso = \"11111111-1111-1111-1111-111111111111\";   // our tenant\nconst string Fabrikam = \"22222222-2222-2222-2222-222222222222\";  // a customer's tenant\nconst string ApiClientId = \"aaaaaaaa-0000-0000-0000-00000000a91a\";\nvar key = new RsaSecurityKey(RSA.Create(2048)) { KeyId = \"entra-key-1\" };\nvar handler = new JsonWebTokenHandler();\nMicrosoft.IdentityModel.Logging.IdentityModelEventSource.ShowPII = true;\n\nstring Token(Dictionary<string, object> claims, string tenant = Contoso, string? aud = null, bool v1 = false)\n{\n    claims[\"tid\"] = tenant;\n    claims[\"ver\"] = v1 ? \"1.0\" : \"2.0\";\n    return handler.CreateToken(new SecurityTokenDescriptor\n    {\n        Issuer = v1 ? $\"https://sts.windows.net/{tenant}/\" : $\"https://login.microsoftonline.com/{tenant}/v2.0\",\n        Audience = aud ?? ApiClientId,\n        Claims = claims,\n        Expires = DateTime.UtcNow.AddMinutes(60),\n        SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.RsaSha256)\n    });\n}\nDictionary<string, object> User(string scp, params string[] roles)\n{\n    var c = new Dictionary<string, object> { [\"oid\"] = \"0d1e-ana\", [\"name\"] = \"Ana Silva\", [\"preferred_username\"] = \"ana@contoso.com\", [\"azp\"] = \"spa-client-id\", [\"scp\"] = scp };\n    if (roles.Length > 0) c[\"roles\"] = roles;\n    return c;\n}\nvar app = new Dictionary<string, object> { [\"oid\"] = \"5e7f-sp-nightly\", [\"azp\"] = \"nightly-job-id\", [\"idtyp\"] = \"app\", [\"roles\"] = new[] { \"Orders.Read.All\" } };\n\nasync Task<(WebApplication App, HttpClient Client, JwtBearerOptions Options)> BuildApi(string tenantSetting)\n{\n    var b = WebApplication.CreateBuilder();\n    b.WebHost.UseTestServer();\n    b.Logging.ClearProviders();\n    b.Configuration.AddInMemoryCollection(new Dictionary<string, string?>\n    {\n        [\"AzureAd:Instance\"] = \"https://login.microsoftonline.com/\",\n        [\"AzureAd:TenantId\"] = tenantSetting,\n        [\"AzureAd:ClientId\"] = ApiClientId,\n    });\n    b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)\n        .AddMicrosoftIdentityWebApi(b.Configuration.GetSection(\"AzureAd\"));\n    // Offline: hand the handler the metadata that it would download from Entra.\n    b.Services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>\n    {\n        // Entra's tenant-specific metadata names the tenant; /organizations and /common publish a {tenantid} template.\nvar t = Guid.TryParse(tenantSetting, out _) ? tenantSetting : \"{tenantid}\";\n        var cfg = new OpenIdConnectConfiguration { Issuer = $\"https://login.microsoftonline.com/{t}/v2.0\" };\n        // The AAD issuer validator would download the v1 and v2 metadata itself; give it the same issuers.\n        o.TokenValidationParameters.ValidIssuers = [$\"https://login.microsoftonline.com/{t}/v2.0\", $\"https://sts.windows.net/{t}/\"];\n        cfg.SigningKeys.Add(key);\n        o.Configuration = cfg;\n        o.ConfigurationManager = new Microsoft.IdentityModel.Protocols.StaticConfigurationManager<OpenIdConnectConfiguration>(cfg);\n        var previous = o.Events.OnAuthenticationFailed;\n        o.Events.OnAuthenticationFailed = async ctx => { Console.WriteLine(\"   ! \" + ctx.Exception.Message.Split(\". \")[0]); await previous(ctx); };\n    });\n    b.Services.AddAuthorizationBuilder()\n        .AddPolicy(\"ReadOrders\", p => p.RequireScopeOrAppPermission([\"Orders.Read\"], [\"Orders.Read.All\"]))\n        .AddPolicy(\"Admin\", p => p.RequireRole(\"Orders.Admin\"));\n    var a = b.Build();\n    a.UseAuthentication();\n    a.UseAuthorization();\n    a.MapGet(\"/me\", (ClaimsPrincipal u) => $\"Name '{u.Identity!.Name}', GetDisplayName '{u.GetDisplayName()}', oid {u.GetObjectId()}, tid {u.GetTenantId()[..8]}…\").RequireAuthorization();\n    a.MapGet(\"/claims\", (ClaimsPrincipal u) => string.Join(\", \", u.Claims.Select(c => c.Type.StartsWith(\"http\") ? \"…/\" + c.Type.Split('/').Last() : c.Type).Distinct())).RequireAuthorization();\n    a.MapGet(\"/orders\", () => \"orders\").RequireAuthorization(\"ReadOrders\");\n    a.MapGet(\"/admin\", () => \"admin\").RequireAuthorization(\"Admin\");\n    await a.StartAsync();\n    var opts = a.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>().Get(JwtBearerDefaults.AuthenticationScheme);\n    return (a, a.GetTestClient(), opts);\n}\n\nasync Task<string> Call(HttpClient c, string url, string token)\n{\n    var req = new HttpRequestMessage(HttpMethod.Get, url);\n    req.Headers.Authorization = new(\"Bearer\", token);\n    var res = await c.SendAsync(req);\n    var body = await res.Content.ReadAsStringAsync();\n    var why = res.Headers.WwwAuthenticate.FirstOrDefault()?.Parameter;\n    var desc = why != null && why.Contains(\"error_description=\\\"\") ? why[(why.IndexOf(\"error_description=\\\"\") + 19)..].Split('\"')[0] : null;\n    return $\"{(int)res.StatusCode}{(body.Length > 0 ? $\" \\\"{body}\\\"\" : \"\")}{(desc != null ? $\" [{(desc.Length > 70 ? desc[..70] + \"…\" : desc)}]\" : \"\")}\";\n}\n\nvar (single, client, o) = await BuildApi(Contoso);\n\n// 1) What AddMicrosoftIdentityWebApi configures\nConsole.WriteLine($\"1) Authority: {o.Authority}\");\nConsole.WriteLine($\"1) Audience option: {o.Audience ?? \"(none)\"}; audience validator delegate set: {o.TokenValidationParameters.AudienceValidator != null}; MapInboundClaims {o.MapInboundClaims}\");\nConsole.WriteLine($\"1) name claim: {o.TokenValidationParameters.NameClaimType}, role claim: {o.TokenValidationParameters.RoleClaimType}, issuer validator set: {o.TokenValidationParameters.IssuerValidator != null}\");\n\n// 2) A delegated (user) token\nvar anaToken = Token(User(\"Orders.Read User.Read\"));\nConsole.WriteLine($\"2) v2 user token: {anaToken.Length} chars, claims {string.Join(\",\", new JsonWebToken(anaToken).Claims.Select(c => c.Type).Distinct())}\");\nConsole.WriteLine($\"2) /me: {await Call(client, \"/me\", anaToken)}\");\nConsole.WriteLine($\"2) claim types the API sees: {await Call(client, \"/claims\", anaToken)}\");\n\n// 3) Scopes vs app roles\nConsole.WriteLine($\"3) /orders, scp Orders.Read: {await Call(client, \"/orders\", anaToken)}\");\nConsole.WriteLine($\"3) /orders, scp User.Read only: {await Call(client, \"/orders\", Token(User(\"User.Read\")))}\");\nConsole.WriteLine($\"3) /orders, app-only token with role Orders.Read.All: {await Call(client, \"/orders\", Token(app))}\");\nConsole.WriteLine($\"3) /admin, ana without app role: {await Call(client, \"/admin\", anaToken)}; with Orders.Admin: {await Call(client, \"/admin\", Token(User(\"User.Read\", \"Orders.Admin\")))}\");\n\n// 4) Audience and token versions\nConsole.WriteLine($\"4) aud api://{{client id}}: {await Call(client, \"/me\", Token(User(\"Orders.Read\"), aud: $\"api://{ApiClientId}\"))}\");\nConsole.WriteLine($\"4) aud another API: {await Call(client, \"/me\", Token(User(\"Orders.Read\"), aud: \"bbbbbbbb-0000-0000-0000-000000000b0b\"))}\");\nConsole.WriteLine($\"4) v1 token (sts.windows.net issuer), aud {{client id}}: {await Call(client, \"/me\", Token(User(\"Orders.Read\"), v1: true))}\");\nConsole.WriteLine($\"4) v1 token, aud api://{{client id}}: {await Call(client, \"/me\", Token(User(\"Orders.Read\"), aud: $\"api://{ApiClientId}\", v1: true))}\");\n\n// 5) Tenants\nvar fabrikamToken = Token(User(\"Orders.Read\"), tenant: Fabrikam);\nConsole.WriteLine($\"5) single-tenant API, token from another tenant: {await Call(client, \"/me\", fabrikamToken)}\");\nvar (multi, multiClient, mo) = await BuildApi(\"organizations\");\nConsole.WriteLine($\"5) multi-tenant API (TenantId organizations), authority {mo.Authority}\");\nConsole.WriteLine($\"5) multi-tenant API, Contoso token: {await Call(multiClient, \"/me\", anaToken)}\");\nConsole.WriteLine($\"5) multi-tenant API, Fabrikam token: {await Call(multiClient, \"/me\", fabrikamToken)}\");\nvar unknown = Token(User(\"Orders.Read\"), tenant: \"33333333-3333-3333-3333-333333333333\");\nConsole.WriteLine($\"5) multi-tenant API, any other tenant: {await Call(multiClient, \"/me\", unknown)}  (check tid against your customers)\");",
+    "codeStandalone": false,
+    "traps": [
+      "Making an API multi-tenant without checking tid against your customers.",
+      "Keying users on email or preferred_username instead of oid and tid.",
+      "Expecting User.Identity.Name to be set: map the name claim if you need it.",
+      "Checking only scp and rejecting app-only tokens, or only roles and rejecting user tokens.",
+      "Mixing up v1 and v2 audiences (api://client id vs client id).",
+      "Shipping client secrets that expire unnoticed; prefer certificates or managed identities.",
+      "Requesting application permissions when delegated ones would do.",
+      "Calling downstream APIs with the incoming token instead of the on-behalf-of flow."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What's the difference between an app registration and a service principal?",
+      "options": [
+        "None",
+        "The registration is the global definition; a service principal is its instance in each tenant",
+        "The service principal holds the code",
+        "Registrations are only for APIs"
+      ],
+      "answer": 1,
+      "explanation": "Consent and role assignments live on the service principal."
+    },
+    {
+      "prompt": "Which claim carries delegated permissions in an Entra access token?",
+      "options": [
+        "roles",
+        "scp",
+        "groups",
+        "aud"
+      ],
+      "answer": 1,
+      "explanation": "Application permissions arrive in roles instead."
+    },
+    {
+      "prompt": "An API is configured with TenantId = organizations. Which tokens pass issuer validation?",
+      "options": [
+        "Only the home tenant's",
+        "Tokens from any Entra organization",
+        "None",
+        "Only personal Microsoft accounts"
+      ],
+      "answer": 1,
+      "explanation": "All three tenants got 200."
+    },
+    {
+      "prompt": "Your API must call Microsoft Graph as the signed-in user. Which flow?",
+      "options": [
+        "Client credentials",
+        "On-behalf-of",
+        "Implicit",
+        "Device code"
+      ],
+      "answer": 1,
+      "explanation": "OBO exchanges the incoming token for a Graph token for the same user."
+    }
+  ]
+}
