@@ -146,6 +146,18 @@ All six lessons are written in the redesigned format, so modules 1–11 are comp
 
 Also: 21 glossary terms for module 11, a test that module 11 is complete, and the "planned lesson" tests now use module 12.
 
+## Module 12 complete: Testing and performance
+
+All five lessons are written in the redesigned format, so modules 1–12 are complete (65 of 75 lessons). Each sample was run in a scratch project and the numbers in the lessons come from those runs. The test and benchmark samples need packages, so they are marked `codeStandalone: false`; the profiling sample is a plain console app and is compiled by the code-sample test.
+
+- **Unit testing with xUnit:** `dotnet test` on a project from the `dotnet new xunit` template (xUnit 2.9): 17 tests from 13 facts and a 4-row theory, a new class instance per test (instances 1, 2 and 3), a class fixture created once for 3 tests, test classes running in parallel (about 1.0 s vs 1.5 s sequential), and a test that passed alone but failed alongside another because of a static list.
+- **Mocking and test doubles:** one checkout service tested with a fake repository, a stubbed payment gateway, a mocked email sender (NSubstitute) and `FakeTimeProvider`. A test verifying internal call counts failed after a behaviour-preserving refactor while an outcome-based test passed (7 passed, 1 failed), and setting up a non-virtual method silently applied the setup to the previous virtual call.
+- **Integration tests:** `WebApplicationFactory<Program>` against SQL Server 2022 started by Testcontainers (about 8 s once, then 82–279 ms per test) and against EF Core's in-memory provider, which accepted a duplicate SKU and an over-long SKU (201) where SQL Server returned 409. Also found and used as traps: EF Core 9 needing `IDbContextOptionsConfiguration<T>` removed when swapping providers, and an in-memory database name created per request.
+- **Benchmarking with BenchmarkDotNet:** a hand-timed first call (1,258 µs) against later calls (9.6–35.4 µs), BenchmarkDotNet refusing a Debug build, string building with `+=`, `StringBuilder` and `string.Join` (3,953 / 667 / 921 ns; 20,856 / 1,280 / 448 B), and `List` vs `HashSet` lookups that only differ beyond the noise at 1,000 items. The run used the .NET 10 runtime in the container and reported a multimodal-distribution warning, which the lesson discusses.
+- **Profiling:** dotnet-counters (allocation rate 3.65 vs 1.73 GB/s), dotnet-trace (39.5% of worker time in the `Regex` constructor; fixing it took throughput from 959,399 to 3,303,780 orders/s), and a leaking static cache found with dotnet-gcdump (2,462,421 `byte[]`) and dotnet-dump `gcroot`. The 4.7 GB full dump took 17.6 s to write and paused the process.
+
+Also: 18 glossary terms for module 12, a test that module 12 is complete, and the "planned lesson" tests now use module 13.
+
 ## Next
 
-- Module 12 (Testing and performance).
+- Module 13 (Advanced C#).
