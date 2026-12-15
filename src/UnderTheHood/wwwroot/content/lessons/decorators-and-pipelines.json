@@ -1,0 +1,628 @@
+{
+  "id": "decorators-and-pipelines",
+  "title": "Decorators and pipelines with DI",
+  "intro": "Logging, caching, validation, retries and transactions apply to many operations. Pasting them into every method makes each one harder to read and easy to forget. **Decorators** and **pipeline behaviors** keep each concern in one class and wrap it around the real work through DI. This lesson builds both, registers them by hand and with the Scrutor library, and measures what wrapping order and lifetimes change.",
+  "caseStudy": {
+    "title": "The cache that never hit",
+    "question": "A team adds a caching decorator around a product repository. In production, the database load doesn't drop at all, but in a unit test the cache works perfectly. What's a likely cause?",
+    "answer": "The cache lives in the **decorator's own field**, and the decorator is registered **scoped**, like the repository it wraps. Each HTTP request gets a new decorator with an empty dictionary, so every request misses. In the unit test, one instance served every call. We measured it: three requests for the same product made **3** database calls with the cache in a scoped field, and **1** call with the cache in a singleton `IMemoryCache` (or `HybridCache` in .NET 9).\n\nThe rule: state lives exactly as long as the object holding it. Keep shared caches in a singleton cache service, inject it into the decorator, and check the decorator's lifetime against what it wraps: a singleton decorator around a scoped `DbContext` would be a captive dependency."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "teal",
+        "label": "caching"
+      },
+      {
+        "tone": "amber",
+        "label": "logging"
+      },
+      {
+        "tone": "violet",
+        "label": "registration"
+      },
+      {
+        "tone": "blue",
+        "label": "pipeline"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "problem"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zo",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 200,
+        "label": "Decorator order",
+        "tone": "teal"
+      },
+      {
+        "id": "l1",
+        "kind": "box",
+        "x": 35,
+        "y": 52,
+        "w": 100,
+        "h": 40,
+        "label": "Logging",
+        "sub": "",
+        "tone": "amber"
+      },
+      {
+        "id": "c1",
+        "kind": "box",
+        "x": 150,
+        "y": 52,
+        "w": 100,
+        "h": 40,
+        "label": "Caching",
+        "sub": "",
+        "tone": "teal"
+      },
+      {
+        "id": "d1",
+        "kind": "box",
+        "x": 265,
+        "y": 52,
+        "w": 110,
+        "h": 40,
+        "label": "SqlProducts",
+        "sub": "",
+        "tone": "slate"
+      },
+      {
+        "id": "a11",
+        "kind": "arrow",
+        "from": "l1",
+        "to": "c1"
+      },
+      {
+        "id": "a12",
+        "kind": "arrow",
+        "from": "c1",
+        "to": "d1"
+      },
+      {
+        "id": "r1",
+        "kind": "chip",
+        "x": 35,
+        "y": 100,
+        "w": 340,
+        "h": 28,
+        "label": "5 calls: logged 5, database 1",
+        "tone": "amber"
+      },
+      {
+        "id": "c2",
+        "kind": "box",
+        "x": 35,
+        "y": 138,
+        "w": 100,
+        "h": 40,
+        "label": "Caching",
+        "sub": "",
+        "tone": "teal"
+      },
+      {
+        "id": "l2",
+        "kind": "box",
+        "x": 150,
+        "y": 138,
+        "w": 100,
+        "h": 40,
+        "label": "Logging",
+        "sub": "",
+        "tone": "amber"
+      },
+      {
+        "id": "d2",
+        "kind": "box",
+        "x": 265,
+        "y": 138,
+        "w": 110,
+        "h": 40,
+        "label": "SqlProducts",
+        "sub": "",
+        "tone": "slate"
+      },
+      {
+        "id": "a21",
+        "kind": "arrow",
+        "from": "c2",
+        "to": "l2"
+      },
+      {
+        "id": "a22",
+        "kind": "arrow",
+        "from": "l2",
+        "to": "d2"
+      },
+      {
+        "id": "r2",
+        "kind": "chip",
+        "x": 35,
+        "y": 186,
+        "w": 340,
+        "h": 28,
+        "label": "5 calls: logged 1, database 1",
+        "tone": "green"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 200,
+        "label": "Registering in DI",
+        "tone": "violet"
+      },
+      {
+        "id": "g-base",
+        "kind": "chip",
+        "x": 425,
+        "y": 56,
+        "w": 340,
+        "h": 28,
+        "label": "AddScoped<IProducts>(... SqlProducts)",
+        "tone": "violet"
+      },
+      {
+        "id": "g-c",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "Decorate<IProducts, CachingProducts>()",
+        "tone": "violet"
+      },
+      {
+        "id": "g-l",
+        "kind": "chip",
+        "x": 425,
+        "y": 128,
+        "w": 340,
+        "h": 28,
+        "label": "Decorate<IProducts, LoggingProducts>()",
+        "tone": "violet"
+      },
+      {
+        "id": "g-res",
+        "kind": "chip",
+        "x": 425,
+        "y": 172,
+        "w": 340,
+        "h": 28,
+        "label": "Logging > Caching > SqlProducts",
+        "tone": "green"
+      },
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Lifetimes, 3 requests",
+        "tone": "pink"
+      },
+      {
+        "id": "t-mem",
+        "kind": "chip",
+        "x": 35,
+        "y": 266,
+        "w": 340,
+        "h": 28,
+        "label": "cache in IMemoryCache: 1 database call",
+        "tone": "green"
+      },
+      {
+        "id": "t-field",
+        "kind": "chip",
+        "x": 35,
+        "y": 306,
+        "w": 340,
+        "h": 28,
+        "label": "cache in a scoped field: 3 calls",
+        "tone": "red"
+      },
+      {
+        "id": "t-rule",
+        "kind": "chip",
+        "x": 35,
+        "y": 346,
+        "w": 340,
+        "h": 28,
+        "label": "state lives as long as its owner",
+        "tone": "slate"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Pipeline behaviors",
+        "tone": "blue"
+      },
+      {
+        "id": "p-reg",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "IBehavior<,> open generic × 3",
+        "tone": "blue"
+      },
+      {
+        "id": "p-place",
+        "kind": "chip",
+        "x": 425,
+        "y": 294,
+        "w": 340,
+        "h": 28,
+        "label": "log > validate > begin > handler",
+        "tone": "blue"
+      },
+      {
+        "id": "p-back",
+        "kind": "chip",
+        "x": 425,
+        "y": 326,
+        "w": 340,
+        "h": 28,
+        "label": "handler > commit > log ok",
+        "tone": "green"
+      },
+      {
+        "id": "p-get",
+        "kind": "chip",
+        "x": 425,
+        "y": 358,
+        "w": 340,
+        "h": 28,
+        "label": "GetOrder: same 3 behaviors",
+        "tone": "blue"
+      },
+      {
+        "id": "p-bad",
+        "kind": "chip",
+        "x": 425,
+        "y": 390,
+        "w": 340,
+        "h": 28,
+        "label": "invalid: log > validate > log failed",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "A decorator adds one concern",
+      "kind": "setup",
+      "text": "A **decorator** implements the same interface as the object it wraps, does its one extra job, and delegates the rest. `LoggingProducts` records the call; `CachingProducts` checks `IMemoryCache` first; `SqlProducts` does the real work. The caller only sees `IProducts`.\n\nWrapping them as Logging around Caching around the database and asking for the same price 5 times: the log has **5** entries, the database was hit **once**. No class changed to get caching, which is the open/closed principle at work.",
+      "show": [
+        "zo",
+        "l1",
+        "c1",
+        "d1",
+        "a11",
+        "a12",
+        "r1"
+      ],
+      "focus": [
+        "l1",
+        "c1",
+        "d1",
+        "r1"
+      ],
+      "metrics": [
+        {
+          "label": "Calls",
+          "value": "5"
+        },
+        {
+          "label": "Logged",
+          "value": "5"
+        },
+        {
+          "label": "Database",
+          "value": "1",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Order changes behaviour",
+      "kind": "insight",
+      "text": "Swap the two decorators: Caching around Logging around the database. Now cache hits never reach the logger, so the same 5 calls logged only **1** entry, the miss. Both arrangements are valid; they answer different questions. Logging outside caching tells you about **every request**; logging inside tells you about **every database call**.\n\nThe same reasoning applies to retries and timeouts (is the timeout per attempt or for all attempts?) and to authorization (check before or after the cache?). Decide the order on purpose and write it down.",
+      "show": [
+        "c2",
+        "l2",
+        "d2",
+        "a21",
+        "a22",
+        "r2"
+      ],
+      "focus": [
+        "r1",
+        "r2"
+      ],
+      "metrics": [
+        {
+          "label": "Logging outside",
+          "value": "logged 5"
+        },
+        {
+          "label": "Logging inside",
+          "value": "logged 1",
+          "icon": "steps"
+        }
+      ],
+      "question": {
+        "prompt": "Caching wraps logging, which wraps the database. What gets logged?",
+        "options": [
+          "Every call",
+          "Only cache misses, which reach the database",
+          "Nothing",
+          "Only cache hits"
+        ],
+        "answer": 1,
+        "explanation": "Hits return from the outer cache and never reach the logger."
+      }
+    },
+    {
+      "title": "Registering decorators by hand",
+      "kind": "insight",
+      "text": "Microsoft's container has no built-in `Decorate` method. The plain way is a factory: register the real class as itself, then register the interface with a lambda that builds the chain, `sp => new LoggingProducts(new CachingProducts(sp.GetRequiredService<SqlProducts>(), cache), log)`.\n\nIt's explicit and has no dependencies, but every constructor change means editing the lambda. Since .NET 8, **keyed services** offer another option: register the inner implementation under a key and have the decorator take it with `[FromKeyedServices(\"inner\")]`.",
+      "show": [
+        "zr",
+        "g-base"
+      ],
+      "focus": [
+        "g-base"
+      ],
+      "metrics": [
+        {
+          "label": "Built-in Decorate",
+          "value": "none"
+        },
+        {
+          "label": "Options",
+          "value": "factory lambda, keyed services",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Scrutor's Decorate",
+      "kind": "insight",
+      "text": "The **Scrutor** package adds `services.Decorate<IProducts, CachingProducts>()`: it replaces the existing registration with one that constructs the decorator and passes the previous implementation as its `IProducts` constructor argument, keeping the lifetime. Each `Decorate` call wraps the result of the previous one, so **the last call is the outermost**.\n\nRegistering caching then logging resolved to **LoggingProducts > CachingProducts > SqlProducts**. Over three requests, the database was called **once**, because the cache was the singleton `IMemoryCache`.",
+      "show": [
+        "g-c",
+        "g-l",
+        "g-res"
+      ],
+      "focus": [
+        "g-c",
+        "g-l",
+        "g-res"
+      ],
+      "metrics": [
+        {
+          "label": "Resolved chain",
+          "value": "Logging > Caching > Sql",
+          "tone": "ok",
+          "icon": "steps"
+        },
+        {
+          "label": "Database",
+          "value": "1 call"
+        }
+      ],
+      "keyIdea": "With Scrutor, decorators wrap in registration order: the last Decorate call is the outermost layer.",
+      "question": {
+        "prompt": "You call Decorate<IX, A>() and then Decorate<IX, B>(). What does resolving IX return?",
+        "options": [
+          "A wrapping B wrapping the original",
+          "B wrapping A wrapping the original",
+          "Only B",
+          "The original"
+        ],
+        "answer": 1,
+        "explanation": "Each Decorate wraps what was registered before it."
+      }
+    },
+    {
+      "title": "Lifetimes and state",
+      "kind": "insight",
+      "text": "A decorator gets the lifetime of the registration it replaces. Our second version kept its cache in a **dictionary field** and was registered scoped. Three requests for the same product made **3** database calls: every request built a new decorator with an empty cache. With the cache in the singleton `IMemoryCache`, it was **1**.\n\nThe opposite mistake is just as real: a singleton decorator around a scoped service captures the first scope's instance forever. Turn on `ValidateScopes` in development (it's on by default in ASP.NET Core's Development environment) so the container reports it.",
+      "show": [
+        "zl",
+        "t-mem",
+        "t-field",
+        "t-rule"
+      ],
+      "focus": [
+        "t-mem",
+        "t-field"
+      ],
+      "metrics": [
+        {
+          "label": "IMemoryCache",
+          "value": "1 call",
+          "tone": "ok"
+        },
+        {
+          "label": "Scoped field",
+          "value": "3 calls",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Pipeline behaviors",
+      "kind": "insight",
+      "text": "When there are dozens of use cases, one decorator per interface doesn't scale. A **mediator** sends every request object to its handler, and **pipeline behaviors** wrap every handler. Register a behavior once as an **open generic**, `AddTransient(typeof(IBehavior<,>), typeof(LoggingBehavior<,>))`, and it applies to every request type.\n\nOur mediator wrapped behaviors in registration order: `PlaceOrder` ran **log > validate > begin > handler > commit > log ok**, and `GetOrder` got the same three behaviors with no extra registration. The library MediatR made this shape popular; it moved to a commercial licence in 2025, which is one reason teams write this small mediator themselves.",
+      "show": [
+        "zp",
+        "p-reg",
+        "p-place",
+        "p-back",
+        "p-get"
+      ],
+      "focus": [
+        "p-reg",
+        "p-place",
+        "p-back",
+        "p-get"
+      ],
+      "metrics": [
+        {
+          "label": "Registrations",
+          "value": "3 open generics"
+        },
+        {
+          "label": "Request types covered",
+          "value": "all",
+          "tone": "ok",
+          "icon": "steps"
+        }
+      ],
+      "question": {
+        "prompt": "Why register a pipeline behavior as an open generic?",
+        "options": [
+          "It's faster",
+          "One registration then applies to every request and response type",
+          "Closed generics aren't allowed",
+          "It makes it a singleton"
+        ],
+        "answer": 1,
+        "explanation": "The container closes the generic for each request type."
+      }
+    },
+    {
+      "title": "Ordering cross-cutting concerns",
+      "kind": "insight",
+      "text": "An invalid `PlaceOrder` (quantity 0) produced **log > validate > log failed**: validation threw before the transaction began, and the handler never ran, but the outer logging behavior still recorded the failure.\n\nA sensible order from the outside in: **logging and tracing** first (they see everything, including failures), then **validation** (reject early and cheaply), then **authorization**, then **transactions or unit of work** closest to the handler, so they're as short as possible. Put retries inside the transaction only if the whole unit is safe to repeat.",
+      "show": [
+        "p-bad"
+      ],
+      "focus": [
+        "p-bad"
+      ],
+      "metrics": [
+        {
+          "label": "Handler ran",
+          "value": "no"
+        },
+        {
+          "label": "Transaction began",
+          "value": "no",
+          "tone": "ok"
+        },
+        {
+          "label": "Failure logged",
+          "value": "yes",
+          "icon": "steps"
+        }
+      ],
+      "keyIdea": "Outermost sees the most: log first, validate early, and keep transactions closest to the handler."
+    },
+    {
+      "title": "Decorators and pipelines, in one picture",
+      "kind": "recap",
+      "text": "A decorator adds one concern behind the same interface; **order decides** what each layer sees (5 log lines against 1). Register decorators with a factory, keyed services, or Scrutor's `Decorate`, where the last call is outermost. Keep shared state in singleton services, not in scoped decorators (**3** database calls against 1).\n\nFor many request types, a mediator with **open generic pipeline behaviors** applies logging, validation and transactions everywhere from three registrations, in an order you choose.",
+      "focus": [
+        "r2",
+        "g-res",
+        "t-field",
+        "p-reg",
+        "p-bad"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "one concern per wrapper",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Cross-cutting concerns such as logging, caching, validation, retries and transactions belong in **decorators**: classes that implement the same interface as the service, add one behaviour and delegate to the inner instance. That keeps business classes focused and follows the open/closed principle. Order matters: logging outside a cache sees every call, inside it sees only misses.\n\nMicrosoft's DI container has no built-in decorator support, so you register with a factory lambda, use keyed services (.NET 8+) for the inner implementation, or use Scrutor's `Decorate`, where each call wraps the previous registration and keeps its lifetime. Watch lifetimes: state in a scoped decorator lasts one request, and a singleton decorator around a scoped service is a captive dependency. For applications with many use cases, a **mediator** with **pipeline behaviors** registered as open generics applies concerns to every request type; I'd order them logging, validation, authorization, then transaction closest to the handler.",
+    "codeCaption": "Two decorator orders compared, decorators registered with Scrutor's Decorate, a cache in a scoped field against IMemoryCache across three requests, and a minimal mediator with open generic logging, validation and transaction behaviors (needs the Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.Caching.Memory and Scrutor packages)",
+    "code": "using Microsoft.Extensions.Caching.Memory;\nusing Microsoft.Extensions.DependencyInjection;\n\n// 1) Decorators by hand: same interface, each wraps the next and adds one concern.\nvar db = new SqlProducts();\nvar log = new List<string>();\nIProducts loggingOutside = new LoggingProducts(new CachingProducts(db, new MemoryCache(new MemoryCacheOptions())), log);\nfor (var i = 0; i < 5; i++) loggingOutside.GetPrice(7);\nConsole.WriteLine($\"1) logging outside caching: 5 calls, logged {log.Count}, database {db.Calls}\");\ndb = new SqlProducts(); log.Clear();\nIProducts cachingOutside = new CachingProducts(new LoggingProducts(db, log), new MemoryCache(new MemoryCacheOptions()));\nfor (var i = 0; i < 5; i++) cachingOutside.GetPrice(7);\nConsole.WriteLine($\"1) caching outside logging: 5 calls, logged {log.Count}, database {db.Calls}\");\n\n// 2) Registering decorators in DI. By hand with a factory, or with Scrutor's Decorate (the last call is the outermost).\nvar services = new ServiceCollection();\nservices.AddSingleton<List<string>>();\nservices.AddSingleton<IMemoryCache>(new MemoryCache(new MemoryCacheOptions()));\nservices.AddSingleton<SqlProducts>();\nservices.AddScoped<IProducts>(sp => sp.GetRequiredService<SqlProducts>());\nservices.Decorate<IProducts, CachingProducts>();\nservices.Decorate<IProducts, LoggingProducts>();\nusing (var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true }))\n{\n    using var scope = provider.CreateScope();\n    Console.WriteLine($\"2) Scrutor chain: {Chain(scope.ServiceProvider.GetRequiredService<IProducts>())}\");\n    for (var r = 0; r < 3; r++)\n    {\n        using var request = provider.CreateScope();\n        request.ServiceProvider.GetRequiredService<IProducts>().GetPrice(7);\n    }\n    Console.WriteLine($\"2) 3 requests, cache in IMemoryCache (singleton): database {provider.GetRequiredService<SqlProducts>().Calls}\");\n}\n\n// 3) The same decorator keeping its cache in a field: scoped, so every request starts with an empty cache.\nvar s2 = new ServiceCollection();\ns2.AddSingleton<SqlProducts>();\ns2.AddScoped<IProducts>(sp => new FieldCachingProducts(sp.GetRequiredService<SqlProducts>()));\nusing (var provider = s2.BuildServiceProvider())\n{\n    for (var r = 0; r < 3; r++)\n    {\n        using var request = provider.CreateScope();\n        request.ServiceProvider.GetRequiredService<IProducts>().GetPrice(7);\n    }\n    Console.WriteLine($\"3) 3 requests, cache in a scoped decorator's field: database {provider.GetRequiredService<SqlProducts>().Calls}\");\n}\n\n// 4) Pipeline behaviors: open generic decorators around every request handler, in registration order.\nvar trace = new List<string>();\nvar p = new ServiceCollection();\np.AddSingleton(trace);\np.AddTransient<IHandler<PlaceOrder, int>, PlaceOrderHandler>();\np.AddTransient<IHandler<GetOrder, string>, GetOrderHandler>();\np.AddTransient(typeof(IBehavior<,>), typeof(LoggingBehavior<,>));      // outermost\np.AddTransient(typeof(IBehavior<,>), typeof(ValidationBehavior<,>));\np.AddTransient(typeof(IBehavior<,>), typeof(TransactionBehavior<,>));  // innermost\np.AddTransient<Mediator>();\nusing (var provider = p.BuildServiceProvider())\n{\n    var mediator = provider.GetRequiredService<Mediator>();\n    var id = await mediator.Send<PlaceOrder, int>(new PlaceOrder(\"ana@example.com\", 2));\n    Console.WriteLine($\"4) PlaceOrder -> {id}: {string.Join(\" > \", trace)}\");\n    trace.Clear();\n    await mediator.Send<GetOrder, string>(new GetOrder(id));\n    Console.WriteLine($\"4) GetOrder, same 3 registrations: {string.Join(\" > \", trace)}\");\n    trace.Clear();\n    try { await mediator.Send<PlaceOrder, int>(new PlaceOrder(\"ana@example.com\", 0)); }\n    catch (ArgumentException ex) { Console.WriteLine($\"4) invalid PlaceOrder: {ex.Message}; {string.Join(\" > \", trace)}\"); }\n}\n\nstatic string Chain(IProducts p) => p switch\n{\n    LoggingProducts l => \"LoggingProducts > \" + Chain(l.Inner),\n    CachingProducts c => \"CachingProducts > \" + Chain(c.Inner),\n    _ => p.GetType().Name\n};\n\ninterface IProducts { decimal GetPrice(int id); }\nclass SqlProducts : IProducts\n{\n    public int Calls;\n    public decimal GetPrice(int id) { Interlocked.Increment(ref Calls); return 9.99m; }\n}\nclass CachingProducts(IProducts inner, IMemoryCache cache) : IProducts\n{\n    public IProducts Inner => inner;\n    public decimal GetPrice(int id) => cache.GetOrCreate($\"price:{id}\", e => { e.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5); return inner.GetPrice(id); });\n}\nclass LoggingProducts(IProducts inner, List<string> log) : IProducts\n{\n    public IProducts Inner => inner;\n    public decimal GetPrice(int id) { log.Add($\"GetPrice({id})\"); return inner.GetPrice(id); }\n}\nclass FieldCachingProducts(IProducts inner) : IProducts\n{\n    private readonly Dictionary<int, decimal> _cache = [];\n    public decimal GetPrice(int id) => _cache.TryGetValue(id, out var p) ? p : _cache[id] = inner.GetPrice(id);\n}\n\n// A minimal mediator, the shape MediatR popularised.\ninterface IHandler<TRequest, TResponse> { Task<TResponse> Handle(TRequest request); }\ninterface IBehavior<TRequest, TResponse> { Task<TResponse> Handle(TRequest request, Func<Task<TResponse>> next); }\nclass Mediator(IServiceProvider sp)\n{\n    public Task<TResponse> Send<TRequest, TResponse>(TRequest request)\n    {\n        var handler = sp.GetRequiredService<IHandler<TRequest, TResponse>>();\n        Func<Task<TResponse>> next = () => handler.Handle(request);\n        foreach (var behavior in sp.GetServices<IBehavior<TRequest, TResponse>>().Reverse())   // first registered = outermost\n        {\n            var inner = next;\n            next = () => behavior.Handle(request, inner);\n        }\n        return next();\n    }\n}\nrecord PlaceOrder(string Email, int Quantity);\nrecord GetOrder(int Id);\nclass PlaceOrderHandler(List<string> trace) : IHandler<PlaceOrder, int> { public Task<int> Handle(PlaceOrder r) { trace.Add(\"handler\"); return Task.FromResult(42); } }\nclass GetOrderHandler(List<string> trace) : IHandler<GetOrder, string> { public Task<string> Handle(GetOrder r) { trace.Add(\"handler\"); return Task.FromResult($\"order {r.Id}\"); } }\nclass LoggingBehavior<TReq, TRes>(List<string> trace) : IBehavior<TReq, TRes>\n{\n    public async Task<TRes> Handle(TReq request, Func<Task<TRes>> next)\n    {\n        trace.Add($\"log {typeof(TReq).Name}\");\n        try { var result = await next(); trace.Add(\"log ok\"); return result; }\n        catch { trace.Add(\"log failed\"); throw; }\n    }\n}\nclass ValidationBehavior<TReq, TRes>(List<string> trace) : IBehavior<TReq, TRes>\n{\n    public Task<TRes> Handle(TReq request, Func<Task<TRes>> next)\n    {\n        trace.Add(\"validate\");\n        if (request is PlaceOrder { Quantity: <= 0 }) throw new ArgumentException(\"Quantity must be positive\");\n        return next();\n    }\n}\nclass TransactionBehavior<TReq, TRes>(List<string> trace) : IBehavior<TReq, TRes>\n{\n    public async Task<TRes> Handle(TReq request, Func<Task<TRes>> next)\n    {\n        trace.Add(\"begin\");                 // e.g. a database transaction around the handler\n        var result = await next();\n        trace.Add(\"commit\");\n        return result;\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Copying logging or caching code into every method instead of a decorator.",
+      "Not deciding the decorator order, so logs or metrics measure the wrong thing.",
+      "Forgetting that with Scrutor the last Decorate call is the outermost.",
+      "Keeping a cache in a scoped decorator's field.",
+      "Wrapping a scoped service in a singleton decorator.",
+      "Putting validation inside the transaction behavior, so invalid requests still open transactions.",
+      "Swallowing exceptions in a logging behavior instead of rethrowing them."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What makes a class a decorator?",
+      "options": [
+        "It has attributes",
+        "It implements the same interface as the object it wraps and adds behaviour around calls to it",
+        "It inherits from the concrete class",
+        "It is static"
+      ],
+      "answer": 1,
+      "explanation": "Callers can't tell it from the original."
+    },
+    {
+      "prompt": "Does Microsoft.Extensions.DependencyInjection have a built-in Decorate method?",
+      "options": [
+        "Yes, since .NET 6",
+        "No; use a factory, keyed services or a library such as Scrutor",
+        "Only for singletons",
+        "Only in ASP.NET Core"
+      ],
+      "answer": 1,
+      "explanation": "Scrutor's Decorate is the common add-on."
+    },
+    {
+      "prompt": "Three requests hit a scoped caching decorator that stores results in a field. How many database calls for the same key?",
+      "options": [
+        "1",
+        "3",
+        "0",
+        "It depends on the key"
+      ],
+      "answer": 1,
+      "explanation": "Each request gets a new decorator with an empty cache."
+    },
+    {
+      "prompt": "Where should a transaction behavior go in the pipeline?",
+      "options": [
+        "Outermost, before logging",
+        "Closest to the handler, after validation",
+        "Before validation",
+        "It doesn't matter"
+      ],
+      "answer": 1,
+      "explanation": "Short transactions, and none for invalid requests."
+    }
+  ]
+}
