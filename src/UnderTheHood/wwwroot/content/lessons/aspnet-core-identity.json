@@ -1,0 +1,543 @@
+{
+  "id": "aspnet-core-identity",
+  "title": "ASP.NET Core Identity",
+  "intro": "**ASP.NET Core Identity** is the built-in membership system: it stores users, hashes passwords, counts failed logins, handles two-factor authentication and confirmation tokens, and since .NET 8 exposes ready-made **API endpoints** for SPAs and mobile apps. This lesson runs Identity 9 on EF Core with an in-memory SQLite database and inspects what it actually stores and returns. Use it when your app owns its users; use an external identity provider (next module) when it shouldn't.",
+  "caseStudy": {
+    "title": "Two-factor turned on, but not enforced",
+    "question": "An app lets users switch on two-factor authentication with a toggle that sets `TwoFactorEnabled = true`. A security review finds that some of those users can still sign in with just their password. Identity's login normally returns `RequiresTwoFactor`. Why doesn't it for them?",
+    "answer": "Identity only demands a second factor when the user has a **usable two-factor provider**: an authenticator key, a confirmed email or a confirmed phone number. A user with `TwoFactorEnabled = true` but nothing set up has no way to receive a code, so `SignInManager` skips the second step. We measured it: with 2FA on and no provider, `/login` returned **200** and tokens without a code; after setting an authenticator key, the same login returned **401 RequiresTwoFactor**.\n\nOnly enable 2FA as the last step of a setup flow that has verified a code from the authenticator app (that's what Identity's templates do), and test the login path. Also note that `CheckPasswordSignInAsync` checks only the password and never asks for a second factor, by design."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "users and hashes"
+      },
+      {
+        "tone": "amber",
+        "label": "lockout"
+      },
+      {
+        "tone": "violet",
+        "label": "two-factor"
+      },
+      {
+        "tone": "teal",
+        "label": "API endpoints"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "watch out"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zu",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "UserManager and the password hash",
+        "tone": "blue"
+      },
+      {
+        "id": "u-weak",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "\"secret\": needs symbol, digit, upper",
+        "tone": "red"
+      },
+      {
+        "id": "u-ok",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "\"Corr3ct-Horse!\": user created",
+        "tone": "green"
+      },
+      {
+        "id": "u-hash",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "PBKDF2, HMACSHA512, 100,000 rounds",
+        "tone": "blue"
+      },
+      {
+        "id": "u-salt",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "16-byte salt · 89 ms per check",
+        "tone": "blue"
+      },
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "SignInManager: lockout",
+        "tone": "amber"
+      },
+      {
+        "id": "l-fail",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "wrong password × 4: Failed",
+        "tone": "amber"
+      },
+      {
+        "id": "l-fifth",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "5th wrong password: LockedOut",
+        "tone": "amber"
+      },
+      {
+        "id": "l-right",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "right password: still LockedOut",
+        "tone": "red"
+      },
+      {
+        "id": "l-time",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "locked for 5 minutes",
+        "tone": "amber"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Two-factor",
+        "tone": "violet"
+      },
+      {
+        "id": "t-code",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "6-digit code: right True, 000000 False",
+        "tone": "violet"
+      },
+      {
+        "id": "t-check",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "CheckPasswordSignIn ignores 2FA",
+        "tone": "amber"
+      },
+      {
+        "id": "t-none",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "2FA on, nothing set up: 200, no code",
+        "tone": "red"
+      },
+      {
+        "id": "t-key",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "authenticator set: 401 RequiresTwoFactor",
+        "tone": "green"
+      },
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Identity API endpoints",
+        "tone": "teal"
+      },
+      {
+        "id": "a-reg",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "POST /register 200, POST /login 200",
+        "tone": "teal"
+      },
+      {
+        "id": "a-token",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "Bearer, 710 chars, 0 dots: not a JWT",
+        "tone": "teal"
+      },
+      {
+        "id": "a-exp",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "expiresIn 3600, plus a refresh token",
+        "tone": "teal"
+      },
+      {
+        "id": "a-cookie",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "?useCookies=true: Identity cookie",
+        "tone": "teal"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Users and password rules",
+      "kind": "setup",
+      "text": "Identity's two main services are **UserManager<TUser>**, which creates, finds and updates users (passwords, emails, roles, claims, tokens), and **SignInManager<TUser>**, which checks credentials, applies lockout and two-factor rules, and signs users in. `AddEntityFrameworkStores` keeps everything in your database through `IdentityDbContext`.\n\n`CreateAsync` with the password **\"secret\"** failed with **PasswordRequiresNonAlphanumeric, PasswordRequiresDigit, PasswordRequiresUpper**, the default rules (at least 6 characters, one each of digit, lowercase, uppercase and symbol). **\"Corr3ct-Horse!\"** succeeded. All rules are configurable in `IdentityOptions.Password`.",
+      "show": [
+        "zu",
+        "u-weak",
+        "u-ok"
+      ],
+      "focus": [
+        "u-weak",
+        "u-ok"
+      ],
+      "metrics": [
+        {
+          "label": "\"secret\"",
+          "value": "3 rule errors",
+          "tone": "risk"
+        },
+        {
+          "label": "\"Corr3ct-Horse!\"",
+          "value": "created",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "What gets stored: a slow, salted hash",
+      "kind": "insight",
+      "text": "Identity never stores the password. `PasswordHash` decoded to **61 bytes**: a format marker **0x01** (version 3), the PRF **HMACSHA512**, **100,000** PBKDF2 iterations, a **16-byte** random salt, and the derived key. The salt makes two users with the same password get **different** hashes, which defeats precomputed tables.\n\nThe iterations make each check deliberately **slow**: **89 ms** per verification in this container. That's nothing for one login and painful for an attacker trying billions of guesses. The version marker lets Identity upgrade old hashes when users next sign in.",
+      "show": [
+        "u-hash",
+        "u-salt"
+      ],
+      "focus": [
+        "u-hash",
+        "u-salt"
+      ],
+      "metrics": [
+        {
+          "label": "Algorithm",
+          "value": "PBKDF2-HMACSHA512"
+        },
+        {
+          "label": "Iterations",
+          "value": "100,000"
+        },
+        {
+          "label": "Per check",
+          "value": "89 ms",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Passwords are stored as slow, salted hashes. Slowness is the point: it makes guessing expensive.",
+      "question": {
+        "prompt": "Why do two users with the same password get different Identity hashes?",
+        "options": [
+          "The username is part of the key",
+          "Each hash uses its own random salt",
+          "The iteration count differs",
+          "Hashes include a timestamp"
+        ],
+        "answer": 1,
+        "explanation": "A 16-byte random salt per hash."
+      }
+    },
+    {
+      "title": "Lockout",
+      "kind": "insight",
+      "text": "With `lockoutOnFailure: true`, every wrong password increments a counter. Four wrong passwords returned **Failed**; the **fifth** returned **LockedOut**, and then even the **right** password returned **LockedOut**, for **5 minutes** (the defaults: `MaxFailedAccessAttempts = 5`, `DefaultLockoutTimeSpan = 5 minutes`). A successful login resets the counter.\n\nLockout slows down online guessing for one account. It doesn't stop attackers trying one common password across many accounts, so add rate limiting per IP, breached-password checks and two-factor.",
+      "show": [
+        "zl",
+        "l-fail",
+        "l-fifth",
+        "l-right",
+        "l-time"
+      ],
+      "focus": [
+        "l-fifth",
+        "l-right"
+      ],
+      "metrics": [
+        {
+          "label": "Attempts",
+          "value": "5",
+          "icon": "alert"
+        },
+        {
+          "label": "Right password",
+          "value": "LockedOut",
+          "tone": "warn"
+        },
+        {
+          "label": "Duration",
+          "value": "5 minutes"
+        }
+      ],
+      "question": {
+        "prompt": "After 5 failed attempts with default settings, the user types the correct password. Result?",
+        "options": [
+          "Succeeded",
+          "LockedOut until the lockout ends",
+          "Failed",
+          "RequiresTwoFactor"
+        ],
+        "answer": 1,
+        "explanation": "Lockout applies to correct passwords too."
+      }
+    },
+    {
+      "title": "Two-factor codes",
+      "kind": "insight",
+      "text": "With `AddDefaultTokenProviders` (included in `AddIdentityApiEndpoints`), Identity issues short-lived codes. `GenerateTwoFactorTokenAsync` with the email provider gave a **6-digit** code; verifying it returned **True**, and `000000` returned **False**. Authenticator apps use **TOTP**: `ResetAuthenticatorKeyAsync` created a **32-character base32** key to show as a QR code, and the app derives a new code from it every 30 seconds.\n\nPrefer authenticator apps or passkeys over SMS. Note that `CheckPasswordSignInAsync` returned **Succeeded** for a user with 2FA on: it checks only the password, by design.",
+      "show": [
+        "zt",
+        "t-code",
+        "t-check"
+      ],
+      "focus": [
+        "t-code",
+        "t-check"
+      ],
+      "metrics": [
+        {
+          "label": "Code",
+          "value": "6 digits"
+        },
+        {
+          "label": "Authenticator key",
+          "value": "32 base32 chars",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "When two-factor actually applies",
+      "kind": "insight",
+      "text": "Setting `TwoFactorEnabled = true` isn't enough on its own. A user with 2FA on but **no provider set up** (no authenticator key, no confirmed email or phone) logged in through `/login` with just the password: **200**, tokens issued. After setting an authenticator key, the same request returned **401 RequiresTwoFactor**, and the client must send the code.\n\nIdentity skips the second step when the user has no way to receive a code. So enable 2FA only after the user has proved their authenticator works, and test the full login flow, not just the flag.",
+      "show": [
+        "t-none",
+        "t-key"
+      ],
+      "focus": [
+        "t-none",
+        "t-key"
+      ],
+      "metrics": [
+        {
+          "label": "No provider",
+          "value": "200 without code",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Authenticator set",
+          "value": "401 RequiresTwoFactor",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "The security stamp",
+      "kind": "insight",
+      "text": "Each user has a random **SecurityStamp**. Changing the password changed it (**True**), and so do removing a login, resetting 2FA and similar security events. Identity's cookie handler revalidates the stamp periodically (every 30 minutes by default, `SecurityStampValidatorOptions.ValidationInterval`), and signs out sessions whose stamp no longer matches.\n\nThat's how 'log out everywhere' works with stateless cookies: you can't delete cookies on other devices, but you can make them stop validating.",
+      "show": [],
+      "focus": [
+        "u-ok"
+      ],
+      "metrics": [
+        {
+          "label": "Stamp changed",
+          "value": "True",
+          "tone": "ok"
+        },
+        {
+          "label": "Revalidation",
+          "value": "every 30 minutes",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Identity API endpoints",
+      "kind": "insight",
+      "text": "`AddIdentityApiEndpoints` plus `MapIdentityApi` adds JSON endpoints for SPAs and mobile apps: `/register`, `/login`, `/refresh`, `/confirmEmail`, `/forgotPassword`, `/manage/2fa` and more. `/register` and `/login` returned **200**. The login response held a **Bearer** access token valid for **3600** seconds, plus a refresh token; the token opened `/orders` (**200**, and **401** without it).\n\nThat access token is **not a JWT**: **710** characters with **0** dots, protected with Data Protection like a cookie and readable only by this app. `?useCookies=true` signs in with the Identity cookie instead. External logins (Google, Microsoft, GitHub) plug in with `AddGoogle` and similar handlers and `UserManager.AddLoginAsync`.",
+      "show": [
+        "za",
+        "a-reg",
+        "a-token",
+        "a-exp",
+        "a-cookie"
+      ],
+      "focus": [
+        "a-reg",
+        "a-token",
+        "a-exp"
+      ],
+      "metrics": [
+        {
+          "label": "Access token",
+          "value": "opaque, 710 chars"
+        },
+        {
+          "label": "Lifetime",
+          "value": "3600 s",
+          "icon": "steps"
+        }
+      ],
+      "question": {
+        "prompt": "What kind of access token do the Identity API endpoints issue by default?",
+        "options": [
+          "A JWT any API can validate",
+          "An opaque token protected with Data Protection, readable by the issuing app",
+          "A SAML assertion",
+          "A session id"
+        ],
+        "answer": 1,
+        "explanation": "For tokens other services validate, use an identity provider issuing JWTs."
+      }
+    },
+    {
+      "title": "ASP.NET Core Identity, in one picture",
+      "kind": "recap",
+      "text": "**UserManager** manages users and enforces password rules; **SignInManager** checks passwords, lockout (**5** tries, **5** minutes) and two-factor. Passwords are stored as **PBKDF2-HMACSHA512** hashes with **100,000** iterations and a random salt, **89 ms** per check on purpose.\n\nTwo-factor applies only once a provider is set up (**200** without one, **401 RequiresTwoFactor** with one). The security stamp signs out other sessions after security changes. `MapIdentityApi` gives SPAs register, login and refresh endpoints with opaque bearer tokens or cookies.",
+      "focus": [
+        "u-hash",
+        "l-right",
+        "t-none",
+        "a-token"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "test the real login flow",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "ASP.NET Core Identity is the built-in user store and login system. `UserManager` creates and manages users, passwords, roles, claims and tokens; `SignInManager` checks credentials and applies lockout and two-factor rules, then signs the user in with a cookie or, with the Identity API endpoints, a bearer token. Data is stored through EF Core with `IdentityDbContext`, or a custom store.\n\nPasswords are hashed with **PBKDF2** (HMAC-SHA512, 100,000 iterations in current versions) and a per-user random salt, with a version marker so hashes can be upgraded; the slowness is deliberate. **Lockout** blocks an account after repeated failures (5 attempts, 5 minutes by default). **Two-factor** supports authenticator apps (TOTP), email and SMS codes, but is only enforced when the user has a usable provider. The **security stamp** changes on security events and invalidates other sessions on revalidation. Since .NET 8, `MapIdentityApi` adds register, login, refresh and account-management endpoints for SPAs, issuing opaque Data Protection tokens rather than JWTs. For multiple apps or single sign-on, I'd use an external identity provider instead.",
+    "codeCaption": "ASP.NET Core Identity 9 on EF Core with in-memory SQLite: password rules, the decoded password hash and its cost, lockout, two-factor codes, the security stamp, the Identity API endpoints, and two-factor enforcement with and without a provider (references the ASP.NET Core shared framework and the TestHost, Identity.EntityFrameworkCore and EntityFrameworkCore.Sqlite packages)",
+    "code": "using System.Diagnostics;\nusing System.Net.Http.Json;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Identity;\nusing Microsoft.AspNetCore.Identity.EntityFrameworkCore;\nusing Microsoft.AspNetCore.Routing;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Data.Sqlite;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\n\nusing var connection = new SqliteConnection(\"Data Source=:memory:\");\nconnection.Open();\nvar builder = WebApplication.CreateBuilder();\nbuilder.WebHost.UseTestServer();\nbuilder.Logging.ClearProviders();\nbuilder.Services.AddDbContext<AppDb>(o => o.UseSqlite(connection));\nbuilder.Services.AddAuthorization();\nbuilder.Services.AddIdentityApiEndpoints<IdentityUser>(o => o.Lockout.MaxFailedAccessAttempts = 5)   // 5 is also the default\n    .AddEntityFrameworkStores<AppDb>();\nawait using var app = builder.Build();\napp.MapIdentityApi<IdentityUser>();                   // /register, /login, /refresh, /manage/info, ...\napp.MapGet(\"/orders\", () => \"your orders\").RequireAuthorization();\nawait app.StartAsync();\nusing (var scope = app.Services.CreateScope()) scope.ServiceProvider.GetRequiredService<AppDb>().Database.EnsureCreated();\n\nusing (var scope = app.Services.CreateScope())\n{\n    var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();\n    var signIn = scope.ServiceProvider.GetRequiredService<SignInManager<IdentityUser>>();\n\n    // 1) UserManager enforces the password rules.\n    var weak = await users.CreateAsync(new IdentityUser(\"ana@example.com\") { Email = \"ana@example.com\" }, \"secret\");\n    Console.WriteLine($\"1) password \\\"secret\\\": {string.Join(\", \", weak.Errors.Select(e => e.Code))}\");\n    var ana = new IdentityUser(\"ana@example.com\") { Email = \"ana@example.com\" };\n    Console.WriteLine($\"1) password \\\"Corr3ct-Horse!\\\": succeeded {(await users.CreateAsync(ana, \"Corr3ct-Horse!\")).Succeeded}\");\n    var bo = new IdentityUser(\"bo@example.com\") { Email = \"bo@example.com\" };\n    await users.CreateAsync(bo, \"Corr3ct-Horse!\");\n\n    // 2) What's stored: a versioned, salted PBKDF2 hash, never the password.\n    var bytes = Convert.FromBase64String(ana.PasswordHash!);\n    int Read(int at) => bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3];\n    Console.WriteLine($\"2) hash: {bytes.Length} bytes; format marker 0x{bytes[0]:X2}, PRF {(KeyDerivationPrf)Read(1)}, iterations {Read(5):N0}, salt {Read(9)} bytes\");\n    Console.WriteLine($\"2) same password, two users: hashes equal {ana.PasswordHash == bo.PasswordHash}\");\n    var hasher = new PasswordHasher<IdentityUser>();\n    var sw = Stopwatch.StartNew();\n    for (var i = 0; i < 20; i++) hasher.VerifyHashedPassword(ana, ana.PasswordHash!, \"Corr3ct-Horse!\");\n    Console.WriteLine($\"2) one verification: {sw.Elapsed.TotalMilliseconds / 20:F1} ms\");\n\n    // 3) Lockout: failed attempts are counted; after the fifth, even the right password is refused for a while.\n    var results = new List<string>();\n    for (var i = 0; i < 5; i++) results.Add((await signIn.CheckPasswordSignInAsync(ana, \"wrong\", lockoutOnFailure: true)).ToString());\n    results.Add((await signIn.CheckPasswordSignInAsync(ana, \"Corr3ct-Horse!\", lockoutOnFailure: true)).ToString());\n    Console.WriteLine($\"3) 5 wrong, then right: {string.Join(\", \", results)}; locked out until +{(await users.GetLockoutEndDateAsync(ana))!.Value - DateTimeOffset.UtcNow:mm\\\\:ss}\");\n\n    // 4) Two-factor: a short-lived 6-digit code from a token provider (email or SMS); authenticator apps use TOTP.\n    await users.SetTwoFactorEnabledAsync(bo, true);\n    var code = await users.GenerateTwoFactorTokenAsync(bo, TokenOptions.DefaultEmailProvider);\n    Console.WriteLine($\"4) two-factor code: {code.Length} digits; valid {await users.VerifyTwoFactorTokenAsync(bo, TokenOptions.DefaultEmailProvider, code)}, wrong code valid {await users.VerifyTwoFactorTokenAsync(bo, TokenOptions.DefaultEmailProvider, \"000000\")}\");\n    Console.WriteLine($\"4) password check with 2FA on: {await signIn.CheckPasswordSignInAsync(bo, \"Corr3ct-Horse!\", false)}\");\n    await users.ResetAuthenticatorKeyAsync(bo);\n    Console.WriteLine($\"4) authenticator key: {(await users.GetAuthenticatorKeyAsync(bo))!.Length} base32 characters\");\n\n    // 5) The security stamp changes on password changes, so other sessions can be invalidated.\n    var before = bo.SecurityStamp;\n    await users.ChangePasswordAsync(bo, \"Corr3ct-Horse!\", \"N3w-Battery-Staple!\");\n    Console.WriteLine($\"5) security stamp changed after a password change: {before != bo.SecurityStamp}\");\n}\n\n// 6) The Identity API endpoints: register, log in, call an API with the bearer token.\nvar client = app.GetTestClient();\nvar register = await client.PostAsJsonAsync(\"/register\", new { email = \"cy@example.com\", password = \"Corr3ct-Horse!\" });\nvar login = await client.PostAsJsonAsync(\"/login\", new { email = \"cy@example.com\", password = \"Corr3ct-Horse!\" });\nvar tokens = await login.Content.ReadFromJsonAsync<Tokens>();\nConsole.WriteLine($\"6) /register {(int)register.StatusCode}, /login {(int)login.StatusCode}: tokenType {tokens!.TokenType}, expiresIn {tokens.ExpiresIn}, access token {tokens.AccessToken.Length} chars with {tokens.AccessToken.Count(c => c == '.')} dots, refresh token {tokens.RefreshToken.Length > 0}\");\nvar request = new HttpRequestMessage(HttpMethod.Get, \"/orders\");\nrequest.Headers.Authorization = new(\"Bearer\", tokens.AccessToken);\nConsole.WriteLine($\"6) GET /orders with it: {(int)(await client.SendAsync(request)).StatusCode}; without: {(int)(await client.GetAsync(\"/orders\")).StatusCode}\");\nvar cookieLogin = await client.PostAsJsonAsync(\"/login?useCookies=true\", new { email = \"cy@example.com\", password = \"Corr3ct-Horse!\" });\nConsole.WriteLine($\"6) /login?useCookies=true: {(int)cookieLogin.StatusCode}, cookie {cookieLogin.Headers.GetValues(\"Set-Cookie\").First().Split('=')[0]}\");\n\n// 7) Two-factor only applies once the user has a usable provider (an authenticator key, a confirmed email or phone).\nusing (var scope = app.Services.CreateScope())\n{\n    var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();\n    await users.SetTwoFactorEnabledAsync((await users.FindByEmailAsync(\"cy@example.com\"))!, true);\n}\nvar noProvider = await client.PostAsJsonAsync(\"/login\", new { email = \"cy@example.com\", password = \"Corr3ct-Horse!\" });\nConsole.WriteLine($\"7) 2FA on, no provider set up, no code: {(int)noProvider.StatusCode}\");\nusing (var scope = app.Services.CreateScope())\n{\n    var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();\n    await users.ResetAuthenticatorKeyAsync((await users.FindByEmailAsync(\"cy@example.com\"))!);\n}\nvar withProvider = await client.PostAsJsonAsync(\"/login\", new { email = \"cy@example.com\", password = \"Corr3ct-Horse!\" });\nConsole.WriteLine($\"7) 2FA on, authenticator key set, no code: {(int)withProvider.StatusCode} {(await withProvider.Content.ReadAsStringAsync()).Split(\"\\\"detail\\\":\")[^1].TrimEnd('}')}\");\n\nclass AppDb(DbContextOptions<AppDb> options) : IdentityDbContext<IdentityUser>(options);\nrecord Tokens(string TokenType, string AccessToken, long ExpiresIn, string RefreshToken);\nenum KeyDerivationPrf { HMACSHA1, HMACSHA256, HMACSHA512 }",
+    "codeStandalone": false,
+    "traps": [
+      "Storing passwords yourself, or hashing them with a fast hash such as SHA-256.",
+      "Calling sign-in without lockoutOnFailure: true.",
+      "Setting TwoFactorEnabled without the user having set up an authenticator, email or phone.",
+      "Using CheckPasswordSignInAsync as a full login and skipping two-factor.",
+      "Expecting the Identity API's access token to be a JWT other services can validate.",
+      "Not updating the security stamp, or not revalidating it, so 'log out everywhere' does nothing.",
+      "Relying on lockout alone against password spraying across many accounts."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "How does ASP.NET Core Identity store passwords?",
+      "options": [
+        "Encrypted with AES",
+        "As PBKDF2 hashes with a per-user salt and many iterations",
+        "As SHA-256 hashes",
+        "In plain text in a separate table"
+      ],
+      "answer": 1,
+      "explanation": "HMAC-SHA512 and 100,000 iterations in current versions."
+    },
+    {
+      "prompt": "What are the default lockout settings?",
+      "options": [
+        "3 attempts, 1 minute",
+        "5 attempts, 5 minutes",
+        "10 attempts, 1 hour",
+        "No lockout"
+      ],
+      "answer": 1,
+      "explanation": "And the correct password is refused during lockout."
+    },
+    {
+      "prompt": "A user has TwoFactorEnabled = true but no authenticator, confirmed email or phone. What happens at login?",
+      "options": [
+        "Login is blocked",
+        "Identity signs them in with just the password",
+        "An SMS is sent",
+        "The account is locked"
+      ],
+      "answer": 1,
+      "explanation": "There's no usable provider, so the second step is skipped."
+    },
+    {
+      "prompt": "What does the security stamp do?",
+      "options": [
+        "Signs JWTs",
+        "Changes on security events so other sessions fail revalidation and are signed out",
+        "Stores the salt",
+        "Counts failed logins"
+      ],
+      "answer": 1,
+      "explanation": "It powers 'log out everywhere'."
+    }
+  ]
+}
