@@ -1,0 +1,470 @@
+{
+  "id": "large-object-heap",
+  "title": "The large object heap",
+  "intro": "Copying a 4 KB object during compaction is cheap; copying a 40 MB array isn't. So .NET puts objects of **85,000 bytes or more** on a separate **large object heap** that is collected only with gen 2 and, by default, is **never compacted**. That trade-off explains a whole class of \"memory keeps growing\" bugs.",
+  "caseStudy": {
+    "title": "The export service that keeps growing",
+    "question": "A report service builds each PDF in a `MemoryStream` and then writes it to the response. Live data after a full GC is only about 200 MB, but the process's memory climbs over hours until the container is killed for exceeding its 2 GB limit. A heap snapshot shows lots of free space inside the large object heap. What's happening?",
+    "answer": "A `MemoryStream` grows by allocating a new, roughly **twice as large** `byte[]` and copying into it. Every report creates a series of differently sized arrays above 85,000 bytes, all on the **LOH**. The LOH isn't compacted by default, so when they die they leave **holes** of awkward sizes. A later request that needs a bigger buffer than any hole gets new memory, and the heap keeps growing: this is **fragmentation**.\n\nStream the PDF straight to the response or a file instead of buffering it, or reuse buffers with `ArrayPool<byte>.Shared` (or a pooled stream such as `Microsoft.IO.RecyclableMemoryStream`). Check `GC.GetGCMemoryInfo().FragmentedBytes` or a `dotnet-gcdump` before and after."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "large object (≥ 85,000 bytes)"
+      },
+      {
+        "tone": "slate",
+        "label": "free space (hole)"
+      },
+      {
+        "tone": "teal",
+        "label": "pooled and reused"
+      }
+    ],
+    "elements": [
+      {
+        "id": "soh",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 300,
+        "h": 400,
+        "label": "Small object heap (gen 0/1/2)",
+        "tone": "green",
+        "sprite": "gc"
+      },
+      {
+        "id": "loh",
+        "kind": "zone",
+        "x": 350,
+        "y": 20,
+        "w": 430,
+        "h": 260,
+        "label": "Large object heap",
+        "tone": "violet",
+        "sprite": "heap"
+      },
+      {
+        "id": "poh",
+        "kind": "zone",
+        "x": 350,
+        "y": 300,
+        "w": 430,
+        "h": 120,
+        "label": "Pinned object heap",
+        "tone": "amber"
+      },
+      {
+        "id": "small",
+        "kind": "box",
+        "x": 40,
+        "y": 70,
+        "w": 260,
+        "h": 52,
+        "label": "new byte[84_000]",
+        "sub": "84,024 bytes → gen 0",
+        "tone": "green"
+      },
+      {
+        "id": "big1",
+        "kind": "box",
+        "x": 370,
+        "y": 70,
+        "w": 120,
+        "h": 56,
+        "label": "byte[85,000]",
+        "sub": "85,024 bytes",
+        "tone": "violet"
+      },
+      {
+        "id": "a-size",
+        "kind": "arrow",
+        "from": "small",
+        "to": "big1",
+        "dashed": true,
+        "tone": "violet"
+      },
+      {
+        "id": "compacted",
+        "kind": "chip",
+        "x": 40,
+        "y": 140,
+        "w": 260,
+        "h": 30,
+        "label": "compacted and promoted",
+        "tone": "green"
+      },
+      {
+        "id": "gen2",
+        "kind": "chip",
+        "x": 570,
+        "y": 140,
+        "w": 190,
+        "h": 30,
+        "label": "reported as gen 2",
+        "tone": "violet"
+      },
+      {
+        "id": "big2",
+        "kind": "box",
+        "x": 500,
+        "y": 70,
+        "w": 130,
+        "h": 56,
+        "label": "byte[2 MB]",
+        "sub": "still in use",
+        "tone": "violet"
+      },
+      {
+        "id": "big3",
+        "kind": "box",
+        "x": 640,
+        "y": 70,
+        "w": 120,
+        "h": 56,
+        "label": "byte[500 KB]",
+        "sub": "report buffer",
+        "tone": "violet"
+      },
+      {
+        "id": "freelist",
+        "kind": "chip",
+        "x": 570,
+        "y": 180,
+        "w": 190,
+        "h": 28,
+        "label": "free list, no moving",
+        "tone": "amber"
+      },
+      {
+        "id": "req",
+        "kind": "box",
+        "x": 370,
+        "y": 200,
+        "w": 180,
+        "h": 56,
+        "label": "new byte[1_000_000]",
+        "sub": "fits no hole",
+        "tone": "red"
+      },
+      {
+        "id": "grow",
+        "kind": "chip",
+        "x": 580,
+        "y": 230,
+        "w": 180,
+        "h": 30,
+        "label": "heap grows instead",
+        "tone": "red"
+      },
+      {
+        "id": "a-grow",
+        "kind": "arrow",
+        "from": "req",
+        "to": "grow",
+        "tone": "red"
+      },
+      {
+        "id": "pool",
+        "kind": "box",
+        "x": 40,
+        "y": 220,
+        "w": 260,
+        "h": 56,
+        "label": "ArrayPool<byte>.Shared",
+        "sub": "Rent → use → Return",
+        "tone": "teal"
+      },
+      {
+        "id": "a-pool",
+        "kind": "arrow",
+        "from": "pool",
+        "to": "big2",
+        "label": "reuses",
+        "tone": "teal"
+      },
+      {
+        "id": "compact",
+        "kind": "chip",
+        "x": 40,
+        "y": 300,
+        "w": 260,
+        "h": 30,
+        "label": "LOH compaction: CompactOnce",
+        "tone": "violet"
+      },
+      {
+        "id": "pinned",
+        "kind": "box",
+        "x": 370,
+        "y": 345,
+        "w": 390,
+        "h": 56,
+        "label": "GC.AllocateArray<byte>(4096, pinned: true)",
+        "sub": "fixed address, never in the way",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Size decides which heap",
+      "kind": "setup",
+      "text": "The allocator checks an object's **total size**, header included. Below **85,000 bytes** it goes to gen 0 on the small object heap. At or above, it goes straight to the **large object heap** (LOH).\n\nA `byte[84_000]` is 84,024 bytes on 64-bit and lands in gen 0. A `byte[85_000]` crosses the line. In practice the LOH holds big arrays, plus the buffers behind large strings, `List<T>`s and `MemoryStream`s.",
+      "show": [
+        "soh",
+        "loh",
+        "poh",
+        "small",
+        "big1",
+        "a-size"
+      ],
+      "focus": [
+        "small",
+        "big1"
+      ],
+      "metrics": [
+        {
+          "label": "LOH objects",
+          "value": "1",
+          "icon": "heap"
+        },
+        {
+          "label": "LOH fragmentation",
+          "value": "none",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "The LOH is part of gen 2",
+      "kind": "insight",
+      "text": "Large objects skip the young generations. The LOH is collected only during a **gen 2 (full) collection**, and `GC.GetGeneration` reports a large object as generation **2** from the moment it's allocated.\n\nAllocating there also costs more. The memory has to be cleared, and LOH allocations have their own budget: churning through big temporary arrays **triggers gen 2 GCs**, the most expensive kind.",
+      "show": [
+        "compacted",
+        "gen2"
+      ],
+      "focus": [
+        "gen2",
+        "compacted"
+      ],
+      "question": {
+        "prompt": "`var a = new byte[100_000]; Console.WriteLine(GC.GetGeneration(a));` What is printed?",
+        "options": [
+          "0",
+          "1",
+          "2",
+          "It throws"
+        ],
+        "answer": 2,
+        "explanation": "100,000 bytes is over the threshold, so the array is on the LOH, which is logically part of gen 2."
+      }
+    },
+    {
+      "title": "Not compacted by default",
+      "kind": "insight",
+      "text": "Compacting means copying objects. For multi-megabyte arrays that's expensive, so a gen 2 GC normally **sweeps** the LOH instead: dead large objects become **free space** recorded in a **free list**, and live ones stay exactly where they are.\n\nHere the 2 MB array is still in use, while the 85 KB and 500 KB buffers have died. Their space becomes two separate holes on either side of it.",
+      "show": [
+        "big2",
+        "big3",
+        "freelist"
+      ],
+      "hide": [
+        "a-size"
+      ],
+      "change": [
+        {
+          "id": "big1",
+          "label": "free 85 KB",
+          "sub": "hole",
+          "tone": "slate"
+        },
+        {
+          "id": "big3",
+          "label": "free 500 KB",
+          "sub": "hole",
+          "tone": "slate"
+        }
+      ],
+      "focus": [
+        "big1",
+        "big3",
+        "freelist"
+      ],
+      "metrics": [
+        {
+          "label": "LOH objects",
+          "value": "1",
+          "icon": "heap"
+        },
+        {
+          "label": "LOH fragmentation",
+          "value": "585 KB",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Fragmentation",
+      "kind": "insight",
+      "text": "Now a request needs a **1 MB** buffer. There is 585 KB free, but no single hole is big enough, so the GC has to get **new memory** for it. Repeat that with varying sizes (exactly what growing `MemoryStream`s and `List<T>`s do) and the LOH fills with unusable gaps while the process's memory keeps rising.\n\nLive data stays small, yet the working set grows. That gap is the signature of LOH fragmentation.",
+      "show": [
+        "req",
+        "grow",
+        "a-grow"
+      ],
+      "focus": [
+        "req",
+        "grow"
+      ],
+      "metrics": [
+        {
+          "label": "LOH objects",
+          "value": "2",
+          "icon": "heap"
+        },
+        {
+          "label": "LOH fragmentation",
+          "value": "585 KB",
+          "tone": "risk"
+        }
+      ],
+      "keyIdea": "LOH trouble usually comes from churn: many short-lived large arrays of varying sizes. The fix is to stop allocating them, not to tune the GC."
+    },
+    {
+      "title": "Reuse instead of reallocating",
+      "kind": "insight",
+      "text": "`ArrayPool<byte>.Shared.Rent(size)` hands back an array **at least** that big, often a previously returned one, and `Return` gives it back. The same large buffers get reused, so there are **no new LOH allocations** and no extra gen 2 GCs.\n\nOther options: stream data instead of buffering it whole, give collections an initial capacity so they don't grow through several sizes, and use pooled streams for large in-memory payloads.",
+      "show": [
+        "pool",
+        "a-pool"
+      ],
+      "hide": [
+        "req",
+        "grow",
+        "a-grow"
+      ],
+      "change": [
+        {
+          "id": "big2",
+          "sub": "rented again",
+          "tone": "teal"
+        }
+      ],
+      "focus": [
+        "pool",
+        "big2"
+      ],
+      "flow": [
+        "a-pool"
+      ],
+      "metrics": [
+        {
+          "label": "LOH objects",
+          "value": "1",
+          "icon": "heap"
+        },
+        {
+          "label": "New LOH allocations",
+          "value": "0",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "After `var buf = ArrayPool<byte>.Shared.Rent(1000);`, what is true about `buf.Length`?",
+        "options": [
+          "It is exactly 1000",
+          "It is at least 1000 and may be larger",
+          "It is at most 1000",
+          "It is 0 until you write to it"
+        ],
+        "answer": 1,
+        "explanation": "Pools hand out arrays from size buckets, so always use the length you asked for, not `buf.Length`."
+      }
+    },
+    {
+      "title": "Compaction on request, and pinned buffers",
+      "kind": "insight",
+      "text": "If fragmentation has already happened, set `GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce`. The **next blocking full GC** then compacts the LOH once, and the setting resets to `Default`.\n\nSince .NET 5 there's also a **pinned object heap** (POH). Buffers that must not move while native code or the OS writes to them, such as socket and I/O buffers, can be allocated there with `GC.AllocateArray<T>(n, pinned: true)`. Pinning inside the normal heap would block compaction around the pinned object.",
+      "show": [
+        "compact",
+        "pinned"
+      ],
+      "focus": [
+        "compact",
+        "pinned"
+      ]
+    },
+    {
+      "title": "When it matters",
+      "kind": "recap",
+      "text": "Most apps never think about the LOH. It matters when a service handles **big payloads per request**: file uploads, exports, serialization into large buffers, images, or large `List<T>` and `Dictionary` resizes.\n\nWatch the LOH size, fragmentation and gen 2 counts with `dotnet-counters` or `GC.GetGCMemoryInfo()`. Fix churn with pooling and streaming first. The threshold can be raised with the `GCLOHThreshold` setting, but that only moves the problem.",
+      "focus": [
+        "loh",
+        "pool"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Objects of **85,000 bytes or more**, in practice large arrays, are allocated on the **large object heap**. The LOH is logically part of **gen 2**: it's collected only in full GCs, and by default it is **swept, not compacted**, because copying huge objects is expensive. Dead large objects leave holes on a free list, so allocating many short-lived large arrays of varying sizes causes **fragmentation** and growing memory. Those allocations also cost more (clearing the memory, the LOH budget) and trigger extra gen 2 GCs.\n\nThe fixes are to avoid LOH churn by **pooling** with `ArrayPool<T>`, **streaming** instead of buffering, and presizing collections. If needed, compact once via `GCSettings.LargeObjectHeapCompactionMode`. Since .NET 5, buffers that must stay pinned can go on the **pinned object heap** with `GC.AllocateArray(..., pinned: true)`, so they don't fragment the normal heap.",
+    "codeCaption": "Where big arrays land, and how to avoid allocating them",
+    "code": "using System.Buffers;\nusing System.Runtime;\n\nvar small = new byte[84_000];                  // 84,024 bytes with the header\nvar large = new byte[85_000];                  // over the 85,000-byte threshold\nConsole.WriteLine(GC.GetGeneration(small));   // 0\nConsole.WriteLine(GC.GetGeneration(large));   // 2: the LOH is part of gen 2\n\n// Reuse large buffers instead of allocating one per request.\nbyte[] buffer = ArrayPool<byte>.Shared.Rent(1_000_000);\ntry\n{\n    Span<byte> work = buffer.AsSpan(0, 1_000_000); // use only what you asked for\n    work.Fill(0xFF);\n    Console.WriteLine(buffer.Length >= 1_000_000);  // True, may be larger\n}\nfinally\n{\n    ArrayPool<byte>.Shared.Return(buffer);\n}\n\n// A buffer that native code writes into: allocate it pinned, on the POH.\nbyte[] ioBuffer = GC.AllocateArray<byte>(4096, pinned: true);\n\n// Compact the LOH once, during the next full blocking GC.\nGCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;\nGC.Collect();\nConsole.WriteLine(GCSettings.LargeObjectHeapCompactionMode); // Default again\n\nvar info = GC.GetGCMemoryInfo();\nConsole.WriteLine($\"LOH after GC: {info.GenerationInfo[3].SizeAfterBytes:N0} bytes\");\nConsole.WriteLine($\"fragmented: {info.FragmentedBytes:N0} bytes\");\n\nGC.KeepAlive(small);\nGC.KeepAlive(large);\nGC.KeepAlive(ioBuffer);",
+    "traps": [
+      "Thinking the threshold is 85 KB of *elements*: it's the object's total size in bytes, header included, so `new byte[85_000]` is over it.",
+      "Assuming the LOH is never collected: it is, in every gen 2 GC. It just isn't compacted by default.",
+      "Buffering whole uploads or exports in `MemoryStream`s that grow through a chain of ever-larger arrays.",
+      "Using `buffer.Length` after `ArrayPool.Rent`: the array may be larger than you asked for.",
+      "Forgetting to `Return` rented arrays, or using one after returning it.",
+      "Raising `GCLOHThreshold` or calling `GC.Collect` instead of removing the churn."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which object goes on the large object heap on 64-bit .NET?",
+      "options": [
+        "`new byte[80_000]`",
+        "`new byte[100_000]`",
+        "`new int[20_000]` (80,000 bytes of data)",
+        "`new object()`"
+      ],
+      "answer": 1,
+      "explanation": "Only `byte[100_000]` reaches 85,000 bytes. The `int[20_000]` is 80,024 bytes in total, still under the threshold."
+    },
+    {
+      "prompt": "Why isn't the LOH compacted by default?",
+      "options": [
+        "Large objects can't be moved",
+        "Copying very large objects is expensive",
+        "The LOH is never collected",
+        "Compaction is only for value types"
+      ],
+      "answer": 1,
+      "explanation": "They can be moved (and are, if you ask for compaction), but copying megabytes on every GC would cost more than it saves."
+    },
+    {
+      "prompt": "What does `GC.AllocateArray<byte>(4096, pinned: true)` do?",
+      "options": [
+        "Allocates on the stack",
+        "Allocates on the pinned object heap so the array never moves",
+        "Allocates on the LOH regardless of size",
+        "Allocates unmanaged memory you must free"
+      ],
+      "answer": 1,
+      "explanation": "The POH (.NET 5+) holds objects that must keep a fixed address, without blocking compaction of the normal heap."
+    },
+    {
+      "prompt": "A service's live data is small but memory keeps rising, and gen 2 GCs are frequent. What's the most likely LOH fix?",
+      "options": [
+        "Call `GC.Collect()` after each request",
+        "Pool or stream large buffers instead of allocating new ones",
+        "Switch to Workstation GC",
+        "Make the arrays `static`"
+      ],
+      "answer": 1,
+      "explanation": "Removing the large-allocation churn fixes both the fragmentation and the extra gen 2 GCs."
+    }
+  ]
+}
