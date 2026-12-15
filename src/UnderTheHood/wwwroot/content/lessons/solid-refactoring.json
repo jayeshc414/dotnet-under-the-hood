@@ -1,0 +1,593 @@
+{
+  "id": "solid-refactoring",
+  "title": "Refactoring with SOLID",
+  "intro": "Module 6 defined the five SOLID principles one by one. Interviewers more often hand you **one tangled class** and ask what you would change. This lesson takes a checkout service that validates, prices, saves, emails and logs, and refactors it one principle at a time. A small C# program runs both versions, so every claim about behaviour and testability is checked.",
+  "caseStudy": {
+    "title": "The Black Friday bug no test could catch",
+    "question": "A checkout service applies a 20% Black Friday discount by checking `DateTime.Now`. In production, the discount was skipped for customers in some time zones and applied twice in one code path. Nobody had a test for it, because tests ran on ordinary days. How would you make this testable, and what does it say about the design?",
+    "answer": "The class has a **hidden dependency** on the system clock, and on an SMTP server and a database it creates with `new`. Calling `Checkout` from a test threw *SMTP server not reachable*, so no one could test pricing at all.\n\nApply **dependency inversion**: depend on `TimeProvider` (built into .NET 8 and later) instead of `DateTime.Now`, and on interfaces for storage and notifications. Then pull pricing into its own class with one **discount rule per class**. With a `FixedTime` clock, the same cart cost **108.00** on 3 March and **86.40** on Black Friday, in a test that runs in milliseconds. For real tests, `FakeTimeProvider` from Microsoft.Extensions.TimeProvider.Testing does the same job. Using UTC (`GetUtcNow`) also removes the time-zone ambiguity."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "red",
+        "label": "god service"
+      },
+      {
+        "tone": "green",
+        "label": "refactored"
+      },
+      {
+        "tone": "violet",
+        "label": "pricing rules"
+      },
+      {
+        "tone": "teal",
+        "label": "abstractions"
+      },
+      {
+        "tone": "amber",
+        "label": "hidden dependency"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "Before",
+        "tone": "red"
+      },
+      {
+        "id": "god",
+        "kind": "box",
+        "x": 35,
+        "y": 58,
+        "w": 210,
+        "h": 56,
+        "label": "OrderServiceBefore",
+        "sub": "validate · price · save · mail · log",
+        "tone": "red"
+      },
+      {
+        "id": "b-smtp",
+        "kind": "chip",
+        "x": 35,
+        "y": 134,
+        "w": 210,
+        "h": 28,
+        "label": "new SmtpMailer()",
+        "tone": "amber"
+      },
+      {
+        "id": "b-sql",
+        "kind": "chip",
+        "x": 35,
+        "y": 170,
+        "w": 210,
+        "h": 28,
+        "label": "new SqlOrderTable()",
+        "tone": "amber"
+      },
+      {
+        "id": "b-now",
+        "kind": "chip",
+        "x": 35,
+        "y": 206,
+        "w": 210,
+        "h": 28,
+        "label": "DateTime.Now",
+        "tone": "amber"
+      },
+      {
+        "id": "b-switch",
+        "kind": "chip",
+        "x": 35,
+        "y": 242,
+        "w": 210,
+        "h": 28,
+        "label": "switch on customer type",
+        "tone": "amber"
+      },
+      {
+        "id": "b-test",
+        "kind": "chip",
+        "x": 35,
+        "y": 300,
+        "w": 210,
+        "h": 28,
+        "label": "test: SMTP not reachable",
+        "tone": "red"
+      },
+      {
+        "id": "b-price",
+        "kind": "chip",
+        "x": 35,
+        "y": 336,
+        "w": 210,
+        "h": 28,
+        "label": "gold price: 108.00 today",
+        "tone": "slate"
+      },
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 275,
+        "y": 20,
+        "w": 505,
+        "h": 400,
+        "label": "After",
+        "tone": "green"
+      },
+      {
+        "id": "svc",
+        "kind": "box",
+        "x": 420,
+        "y": 54,
+        "w": 220,
+        "h": 48,
+        "label": "CheckoutService",
+        "sub": "1 method · 4 constructor params",
+        "tone": "green"
+      },
+      {
+        "id": "val",
+        "kind": "box",
+        "x": 285,
+        "y": 140,
+        "w": 118,
+        "h": 48,
+        "label": "Validator",
+        "sub": "CartValidator",
+        "tone": "blue"
+      },
+      {
+        "id": "calc",
+        "kind": "box",
+        "x": 409,
+        "y": 140,
+        "w": 118,
+        "h": 48,
+        "label": "Prices",
+        "sub": "PriceCalculator",
+        "tone": "violet"
+      },
+      {
+        "id": "store",
+        "kind": "box",
+        "x": 533,
+        "y": 140,
+        "w": 118,
+        "h": 48,
+        "label": "IOrderStore",
+        "sub": "Add, Find",
+        "tone": "teal"
+      },
+      {
+        "id": "notify",
+        "kind": "box",
+        "x": 657,
+        "y": 140,
+        "w": 118,
+        "h": 48,
+        "label": "INotifier",
+        "sub": "OrderPlaced",
+        "tone": "teal"
+      },
+      {
+        "id": "a1",
+        "kind": "arrow",
+        "from": "svc",
+        "to": "val"
+      },
+      {
+        "id": "a2",
+        "kind": "arrow",
+        "from": "svc",
+        "to": "calc"
+      },
+      {
+        "id": "a3",
+        "kind": "arrow",
+        "from": "svc",
+        "to": "store"
+      },
+      {
+        "id": "a4",
+        "kind": "arrow",
+        "from": "svc",
+        "to": "notify"
+      },
+      {
+        "id": "r-type",
+        "kind": "chip",
+        "x": 285,
+        "y": 214,
+        "w": 242,
+        "h": 28,
+        "label": "CustomerTypeDiscount",
+        "tone": "violet"
+      },
+      {
+        "id": "r-bf",
+        "kind": "chip",
+        "x": 285,
+        "y": 250,
+        "w": 242,
+        "h": 28,
+        "label": "BlackFridayDiscount(time)",
+        "tone": "violet"
+      },
+      {
+        "id": "r-student",
+        "kind": "chip",
+        "x": 285,
+        "y": 286,
+        "w": 242,
+        "h": 28,
+        "label": "StudentDiscount: new class",
+        "tone": "green"
+      },
+      {
+        "id": "s-mem",
+        "kind": "chip",
+        "x": 533,
+        "y": 214,
+        "w": 242,
+        "h": 28,
+        "label": "InMemoryOrders",
+        "tone": "teal"
+      },
+      {
+        "id": "s-arch",
+        "kind": "chip",
+        "x": 533,
+        "y": 250,
+        "w": 242,
+        "h": 28,
+        "label": "ArchivedOrders: Add throws",
+        "tone": "red"
+      },
+      {
+        "id": "s-read",
+        "kind": "chip",
+        "x": 533,
+        "y": 286,
+        "w": 242,
+        "h": 28,
+        "label": "archive as IOrderReader",
+        "tone": "green"
+      },
+      {
+        "id": "d-time",
+        "kind": "chip",
+        "x": 285,
+        "y": 360,
+        "w": 242,
+        "h": 28,
+        "label": "FixedTime : TimeProvider",
+        "tone": "blue"
+      },
+      {
+        "id": "d-res",
+        "kind": "chip",
+        "x": 533,
+        "y": 360,
+        "w": 242,
+        "h": 28,
+        "label": "27 Nov 86.40 · 3 Mar 108.00",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "The god service",
+      "kind": "setup",
+      "text": "`OrderServiceBefore.Checkout` does everything: it validates the cart, computes the price, inserts the order, sends an email and writes a log line. It has **5 methods and no constructor parameters**: everything it needs, it creates or reaches for itself.\n\nThat looks simple, until you try to test it. Calling `Checkout` from a test threw **InvalidOperationException: SMTP server smtp.shop.local not reachable**. To test one discount you'd need a mail server and a database. A class with several unrelated reasons to change is the classic sign of a **single responsibility** problem.",
+      "show": [
+        "zb",
+        "god",
+        "b-test"
+      ],
+      "focus": [
+        "god",
+        "b-test"
+      ],
+      "metrics": [
+        {
+          "label": "Methods",
+          "value": "5"
+        },
+        {
+          "label": "Constructor params",
+          "value": "0"
+        },
+        {
+          "label": "Test",
+          "value": "SMTP exception",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ]
+    },
+    {
+      "title": "Spotting hidden dependencies",
+      "kind": "insight",
+      "text": "Read the class for things it **creates or reaches for** instead of receiving: `new SmtpMailer()`, `new SqlOrderTable()`, `DateTime.Now`, and Console logging. Each one is a dependency that callers can't see or replace.\n\nThe price is also driven by a **switch on customer type** and a date check. For a gold customer it returned **108.00** on the day we ran it; on Black Friday the same code returns a different number, and no test can choose the date. Every new customer type means editing the switch. These are the seams you'll cut along.",
+      "show": [
+        "b-smtp",
+        "b-sql",
+        "b-now",
+        "b-switch",
+        "b-price"
+      ],
+      "focus": [
+        "b-smtp",
+        "b-sql",
+        "b-now",
+        "b-switch"
+      ],
+      "metrics": [
+        {
+          "label": "Hidden dependencies",
+          "value": "4",
+          "tone": "warn",
+          "icon": "alert"
+        },
+        {
+          "label": "Gold price today",
+          "value": "108.00"
+        }
+      ],
+      "question": {
+        "prompt": "Which line makes the pricing impossible to unit test for Black Friday?",
+        "options": [
+          "`cart.Lines.Sum(...)`",
+          "`DateTime.Now`",
+          "`Math.Round(total, 2)`",
+          "`c.Email.Contains('@')`"
+        ],
+        "answer": 1,
+        "explanation": "The real clock is a hidden dependency the test can't control."
+      }
+    },
+    {
+      "title": "One reason to change per class (SRP)",
+      "kind": "insight",
+      "text": "Split along those reasons: **CartValidator** (validation rules), **PriceCalculator** (pricing), **IOrderStore** (persistence) and **INotifier** (telling the customer). What's left, **CheckoutService**, only orchestrates: validate, price, save, notify. It has **1 method and 4 constructor parameters**.\n\nThe parameters aren't a smell here; they make the dependencies **visible**. If a class needs seven or eight, that is often the sign it still does too much. The refactored checkout gave a Black Friday gold customer **86.40**, saved **1** order and sent **1** notification, all in memory.",
+      "show": [
+        "za",
+        "svc",
+        "val",
+        "calc",
+        "store",
+        "notify",
+        "a1",
+        "a2",
+        "a3",
+        "a4"
+      ],
+      "focus": [
+        "svc",
+        "val",
+        "calc",
+        "store",
+        "notify"
+      ],
+      "metrics": [
+        {
+          "label": "CheckoutService",
+          "value": "1 method, 4 params",
+          "tone": "ok"
+        },
+        {
+          "label": "Result",
+          "value": "86.40, 1 saved, 1 sent",
+          "icon": "steps"
+        }
+      ],
+      "keyIdea": "Group code by who asks for changes. A class that only orchestrates, with its dependencies in the constructor, is easy to read and test.",
+      "question": {
+        "prompt": "What is the strongest reason to split pricing out of the checkout service?",
+        "options": [
+          "Smaller files",
+          "Pricing changes for different reasons, and at a different rate, than saving or emailing",
+          "Interfaces are always better",
+          "It makes the code faster"
+        ],
+        "answer": 1,
+        "explanation": "SRP is about reasons to change."
+      }
+    },
+    {
+      "title": "New rules as new classes (OCP)",
+      "kind": "insight",
+      "text": "Replace the switch with **strategies**: `IDiscountRule` has one method, `Apply(cart, total)`, and `PriceCalculator` folds the rules it's given over the total. `CustomerTypeDiscount` and `BlackFridayDiscount` are two rules.\n\nTo add a student discount, write `StudentDiscount` and register it. `PriceCalculator` is **not edited**: it's open for extension, closed for modification. A student on Black Friday paid **81.60**. Don't apply OCP everywhere in advance; introduce the abstraction when a second or third variation actually appears.",
+      "show": [
+        "r-type",
+        "r-bf",
+        "r-student"
+      ],
+      "focus": [
+        "calc",
+        "r-type",
+        "r-bf",
+        "r-student"
+      ],
+      "metrics": [
+        {
+          "label": "Files edited",
+          "value": "0",
+          "tone": "ok"
+        },
+        {
+          "label": "Student total",
+          "value": "81.60",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Subtypes must keep the promise (LSP)",
+      "kind": "insight",
+      "text": "Someone adds `ArchivedOrders : IOrderStore` to read old orders. It can't store anything, so `Add` throws `NotSupportedException`. The compiler is happy; at run time, checkout with the archive failed with **ArchivedOrders is read-only**.\n\nThat's a **Liskov substitution** violation: code written against `IOrderStore` can't trust every implementation. `NotSupportedException` and empty overrides are the usual signs. The fix isn't a type check in the caller; it's a contract the type can honestly fulfil.",
+      "show": [
+        "s-mem",
+        "s-arch"
+      ],
+      "focus": [
+        "s-arch"
+      ],
+      "metrics": [
+        {
+          "label": "Checkout with archive",
+          "value": "NotSupportedException",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ],
+      "question": {
+        "prompt": "A subclass overrides a method with `throw new NotSupportedException()`. Which principle is likely broken?",
+        "options": [
+          "Single responsibility",
+          "Liskov substitution",
+          "Open/closed",
+          "Don't repeat yourself"
+        ],
+        "answer": 1,
+        "explanation": "Callers of the base type can no longer rely on it."
+      }
+    },
+    {
+      "title": "Narrow interfaces (ISP)",
+      "kind": "insight",
+      "text": "Split the role: `IOrderReader` has `Find`, and `IOrderStore` extends it with `Add`. Code that only reads, such as an order history page, depends on **IOrderReader**, which the archive implements honestly: `Find(7)` returned an order with total **42**.\n\nInterface segregation keeps clients from depending on methods they don't call, and it often fixes LSP problems for free. In .NET you see it in `IReadOnlyList<T>` against `IList<T>`, and in `IOptions<T>`, `IOptionsSnapshot<T>` and `IOptionsMonitor<T>` each offering only what its callers need.",
+      "show": [
+        "s-read"
+      ],
+      "focus": [
+        "s-arch",
+        "s-read"
+      ],
+      "metrics": [
+        {
+          "label": "Archive as reader",
+          "value": "order 7: 42",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Depend on abstractions you own (DIP)",
+      "kind": "insight",
+      "text": "`BlackFridayDiscount` takes a **TimeProvider** instead of reading `DateTime.Now`. In production, DI passes `TimeProvider.System`; in a test, a five-line `FixedTime` subclass. The same cart cost **108.00** on 3 March and **86.40** on Black Friday, with no other change.\n\nDependency inversion means high-level policy (pricing, checkout) defines the interfaces it needs, and low-level details (SMTP, SQL, the clock) implement them. The composition root, usually `Program.cs`, is the one place that knows both.",
+      "show": [
+        "d-time",
+        "d-res"
+      ],
+      "focus": [
+        "r-bf",
+        "d-time",
+        "d-res"
+      ],
+      "metrics": [
+        {
+          "label": "3 March",
+          "value": "108.00"
+        },
+        {
+          "label": "Black Friday",
+          "value": "86.40",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Inject what varies or touches the outside world: clocks, storage, messaging. Then tests can choose its behaviour."
+    },
+    {
+      "title": "Refactoring with SOLID, in one picture",
+      "kind": "recap",
+      "text": "The god service mixed five jobs and four hidden dependencies, so a test couldn't even run it. Splitting it by **reason to change** (SRP) left a one-method orchestrator. Discounts became **one class per rule** (OCP), the read-only archive stopped pretending to be a store (LSP and ISP), and the clock arrived through **TimeProvider** (DIP).\n\nIn an interview, walk through it in that order: find the reasons to change, find hidden dependencies, extract, then invert. Stop when the next abstraction has no second implementation in sight.",
+      "focus": [
+        "god",
+        "svc",
+        "r-student",
+        "s-read",
+        "d-time"
+      ],
+      "metrics": [
+        {
+          "label": "Order",
+          "value": "SRP, OCP, LSP/ISP, DIP",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I'd start by listing the class's **reasons to change** and its **hidden dependencies**: anything it creates with `new`, static calls such as `DateTime.Now`, and I/O. In the checkout example, one class validated, priced, saved, emailed and logged, so a unit test failed on an unreachable SMTP server.\n\nThen refactor in small, tested steps. **SRP**: extract validation, pricing, persistence and notification, leaving an orchestrator whose constructor lists its dependencies. **OCP**: replace the switch on customer type with discount-rule strategies, so a new rule is a new class. **LSP**: make sure every implementation honours the whole contract; a read-only archive that throws from `Add` shouldn't implement a store interface. **ISP**: split reader and writer roles so clients depend only on what they use. **DIP**: depend on abstractions owned by the business code, including `TimeProvider` for time, and wire real implementations in the composition root. I'd also say where I'd stop: no interfaces for things with a single implementation and no test need.",
+    "codeCaption": "A god checkout service that a test can't run, refactored step by step: extracted responsibilities, discount rules as strategies, a read-only store that breaks LSP, split reader and store interfaces, and TimeProvider for the clock",
+    "code": "using System.Reflection;\n\n// ---------- Before: one service that validates, prices, saves, emails and logs ----------\nvar cart = new Cart(\"ana@example.com\", \"gold\", [new(\"Keyboard\", 80m, 1), new(\"Mouse\", 20m, 2)]);\nvar before = new OrderServiceBefore();\ntry { before.Checkout(cart); }\ncatch (Exception ex) { Console.WriteLine($\"1) before, Checkout in a test: {ex.GetType().Name}: {ex.Message}\"); }\nConsole.WriteLine($\"1) before: {Describe(typeof(OrderServiceBefore))}\");\nConsole.WriteLine($\"1) before, price for gold today: {before.PriceOnly(cart)} (depends on DateTime.Now)\");\n\n// ---------- After: each class has one reason to change; dependencies come in through constructors ----------\nvar clock = new FixedTime(new DateTimeOffset(2026, 11, 27, 10, 0, 0, TimeSpan.Zero));   // Black Friday\nvar rules = new List<IDiscountRule> { new CustomerTypeDiscount(), new BlackFridayDiscount(clock) };\nvar orders = new InMemoryOrders();\nvar notifier = new RecordingNotifier();\nvar service = new CheckoutService(new CartValidator(), new PriceCalculator(rules), orders, notifier);\nvar order = service.Checkout(cart);\nConsole.WriteLine($\"2) after, Black Friday gold: total {order.Total}, saved {orders.Count}, emails {notifier.Sent.Count}\");\nforeach (var t in new[] { typeof(CheckoutService), typeof(PriceCalculator), typeof(CartValidator), typeof(InMemoryOrders) })\n    Console.WriteLine($\"2) after: {Describe(t)}\");\n\n// OCP: a new rule is a new class; PriceCalculator is not edited.\nrules.Add(new StudentDiscount());\nvar student = cart with { CustomerType = \"student\" };\nConsole.WriteLine($\"3) student, with a new rule class: total {new PriceCalculator(rules).Total(student)}\");\n\n// LSP: a subtype that throws for part of the contract breaks callers that trust the interface.\nIOrderStore readOnly = new ArchivedOrders();\ntry { new CheckoutService(new CartValidator(), new PriceCalculator(rules), readOnly, notifier).Checkout(cart); }\ncatch (NotSupportedException ex) { Console.WriteLine($\"4) LSP break: {ex.Message}\"); }\n// ISP: callers that only read depend on IOrderReader, which the archive can honestly implement.\nIOrderReader reader = new ArchivedOrders();\nConsole.WriteLine($\"5) ISP: archive as IOrderReader, order 7 total {reader.Find(7)?.Total}\");\n\n// DIP: the same rules with a different clock, no other change.\nvar normalDay = new PriceCalculator([new CustomerTypeDiscount(), new BlackFridayDiscount(new FixedTime(new(2026, 3, 3, 10, 0, 0, TimeSpan.Zero)))]);\nConsole.WriteLine($\"6) DIP: same cart on 3 March: {normalDay.Total(cart)}; on Black Friday: {new PriceCalculator([new CustomerTypeDiscount(), new BlackFridayDiscount(clock)]).Total(cart)}\");\n\nstatic string Describe(Type t)\n{\n    var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;\n    var methods = t.GetMethods(flags).Count(m => !m.IsSpecialName && !m.Name.StartsWith('<'));\n    var ctorParams = t.GetConstructors().Max(c => c.GetParameters().Length);\n    return $\"{t.Name}: methods {methods}, constructor parameters {ctorParams}\";\n}\n\nrecord Line(string Product, decimal Price, int Qty);\nrecord Cart(string Email, string CustomerType, List<Line> Lines);\nrecord Order(int Id, string Email, decimal Total);\n\nclass SmtpMailer { public void Send(string to, string body) => throw new InvalidOperationException(\"SMTP server smtp.shop.local not reachable\"); }\nclass SqlOrderTable { public int Insert(string email, decimal total) => 1; }\n\nclass OrderServiceBefore\n{\n    private readonly SmtpMailer _mail = new();\n    private readonly SqlOrderTable _db = new();\n    public void Checkout(Cart cart)\n    {\n        if (!IsValid(cart)) throw new ArgumentException(\"invalid cart\");\n        var total = PriceOnly(cart);\n        var id = _db.Insert(cart.Email, total);\n        _mail.Send(cart.Email, FormatEmail(id, total));\n        Log($\"order {id}: {total}\");\n    }\n    public decimal PriceOnly(Cart cart)\n    {\n        var total = cart.Lines.Sum(l => l.Price * l.Qty);\n        switch (cart.CustomerType)                   // every new customer type edits this method\n        {\n            case \"gold\": total *= 0.90m; break;\n            case \"staff\": total *= 0.70m; break;\n        }\n        var now = DateTime.Now;                     // hidden dependency on the real clock\n        if (now.Month == 11 && now.DayOfWeek == DayOfWeek.Friday && now.Day > 21) total *= 0.80m;\n        return Math.Round(total, 2);\n    }\n    private bool IsValid(Cart c) => c.Lines.Count > 0 && c.Email.Contains('@');\n    private string FormatEmail(int id, decimal total) => $\"Order {id}: {total:C}\";\n    private void Log(string message) => Console.WriteLine(message);\n}\n\n// SRP: one class per reason to change.\nclass CartValidator\n{\n    public void Validate(Cart c)\n    {\n        if (c.Lines.Count == 0) throw new ArgumentException(\"empty cart\");\n        if (!c.Email.Contains('@')) throw new ArgumentException(\"invalid email\");\n    }\n}\n\n// OCP: pricing is open for new rules, closed for modification.\ninterface IDiscountRule { decimal Apply(Cart cart, decimal total); }\nclass CustomerTypeDiscount : IDiscountRule\n{\n    public decimal Apply(Cart c, decimal t) => c.CustomerType switch { \"gold\" => t * 0.90m, \"staff\" => t * 0.70m, _ => t };\n}\nclass StudentDiscount : IDiscountRule { public decimal Apply(Cart c, decimal t) => c.CustomerType == \"student\" ? t * 0.85m : t; }\nclass BlackFridayDiscount(TimeProvider time) : IDiscountRule\n{\n    public decimal Apply(Cart c, decimal t)\n    {\n        var now = time.GetUtcNow();\n        return now.Month == 11 && now.DayOfWeek == DayOfWeek.Friday && now.Day > 21 ? t * 0.80m : t;\n    }\n}\nclass PriceCalculator(IEnumerable<IDiscountRule> rules)\n{\n    public decimal Total(Cart cart) => Math.Round(rules.Aggregate(cart.Lines.Sum(l => l.Price * l.Qty), (t, r) => r.Apply(cart, t)), 2);\n}\n\n// ISP: readers and writers are separate roles.\ninterface IOrderReader { Order? Find(int id); }\ninterface IOrderStore : IOrderReader { int Add(string email, decimal total); }\nclass InMemoryOrders : IOrderStore\n{\n    private readonly List<Order> _orders = [];\n    public int Count => _orders.Count;\n    public int Add(string email, decimal total) { _orders.Add(new(_orders.Count + 1, email, total)); return _orders.Count; }\n    public Order? Find(int id) => _orders.FirstOrDefault(o => o.Id == id);\n}\nclass ArchivedOrders : IOrderStore     // claims to be a store, but can only read\n{\n    public Order? Find(int id) => new(id, \"old@example.com\", 42m);\n    public int Add(string email, decimal total) => throw new NotSupportedException(\"ArchivedOrders is read-only\");\n}\n\n// DIP: high-level policy depends on abstractions it owns.\ninterface INotifier { void OrderPlaced(Order order); }\nclass RecordingNotifier : INotifier { public List<Order> Sent { get; } = []; public void OrderPlaced(Order o) => Sent.Add(o); }\nclass FixedTime(DateTimeOffset now) : TimeProvider { public override DateTimeOffset GetUtcNow() => now; }\n\nclass CheckoutService(CartValidator validator, PriceCalculator prices, IOrderStore orders, INotifier notifier)\n{\n    public Order Checkout(Cart cart)\n    {\n        validator.Validate(cart);\n        var total = prices.Total(cart);\n        var order = new Order(orders.Add(cart.Email, total), cart.Email, total);\n        notifier.OrderPlaced(order);\n        return order;\n    }\n}",
+    "traps": [
+      "Splitting classes by technical layer instead of by reason to change.",
+      "Treating a long constructor parameter list as the problem, rather than a symptom of too many responsibilities.",
+      "Adding an interface for every class 'for testability' before there is a second implementation or a test that needs it.",
+      "Implementing an interface and throwing NotSupportedException for half of it.",
+      "Fixing LSP violations with type checks in the caller.",
+      "Reading DateTime.Now or DateTime.UtcNow directly in business rules.",
+      "Refactoring without tests that pin the current behaviour first."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What is a hidden dependency?",
+      "options": [
+        "A private method",
+        "Something a class creates or reaches for itself, such as new SmtpClient() or DateTime.Now, instead of receiving it",
+        "An unused using directive",
+        "A NuGet package"
+      ],
+      "answer": 1,
+      "explanation": "Callers and tests can't see or replace it."
+    },
+    {
+      "prompt": "How does the open/closed principle show up in the refactored pricing?",
+      "options": [
+        "PriceCalculator is sealed",
+        "New discounts are new IDiscountRule classes, without editing PriceCalculator",
+        "Prices are read-only",
+        "Discounts live in a switch"
+      ],
+      "answer": 1,
+      "explanation": "Extension by adding code, not changing it."
+    },
+    {
+      "prompt": "Which built-in .NET type lets you control time in tests?",
+      "options": [
+        "Stopwatch",
+        "TimeProvider",
+        "DateTimeKind",
+        "TimeSpan"
+      ],
+      "answer": 1,
+      "explanation": "Available since .NET 8; FakeTimeProvider is in a testing package."
+    },
+    {
+      "prompt": "A read-only class implements an interface with Add and Find. What's the cleanest fix?",
+      "options": [
+        "Make Add do nothing",
+        "Split the interface so the class implements only a reader role",
+        "Check the type before calling Add",
+        "Catch the exception everywhere"
+      ],
+      "answer": 1,
+      "explanation": "Interface segregation also restores substitutability."
+    }
+  ]
+}
