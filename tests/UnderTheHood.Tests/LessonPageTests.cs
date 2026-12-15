@@ -195,4 +195,27 @@ public class LessonPageTests : BunitTestBase
         RenderLesson("clr-basics", 1);
         JSInterop.VerifyInvoke("uth.registerKeys");
     }
+
+    [Fact]
+    public void Lesson_header_has_breadcrumb_chips_lede_and_outline_link()
+    {
+        var cut = RenderLesson("clr-basics", 1);
+
+        var crumbs = cut.Find(".lesson-head .crumbs").TextContent;
+        Assert.Contains("01. The .NET platform", crumbs);
+        Assert.Contains("Lesson 1 of 5", crumbs);
+        Assert.Equal("The CLR: what runs your code", cut.Find(".lesson-head h1").TextContent);
+
+        var chips = cut.FindAll(".meta-chips .chip");
+        Assert.Equal(3, chips.Count);
+        Assert.Contains("12 min", chips[0].TextContent);
+        Assert.Contains("Beginner", chips[1].TextContent);
+        Assert.Contains("9 steps", chips[2].TextContent);
+
+        Assert.NotNull(cut.Find(".lesson-head .lede code")); // inline code in the summary renders as code
+        Assert.NotNull(cut.Find("#curriculum"));
+
+        cut.InvokeAsync(() => cut.Find(".outline-link").Click());
+        cut.WaitForAssertion(() => JSInterop.VerifyInvoke("uth.showOutline"));
+    }
 }

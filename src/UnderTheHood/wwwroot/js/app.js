@@ -24,6 +24,18 @@ window.uth = (function () {
             if (replace) { location.replace(location.pathname + location.search + hash); }
             else if (location.hash !== hash) { location.hash = hash; }
         },
+        // "Course outline": scroll to the outline when it is on screen, otherwise open the course drawer.
+        showOutline: function () {
+            var outline = document.getElementById('curriculum');
+            if (outline && outline.offsetParent !== null) {
+                outline.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+                var current = outline.querySelector('[aria-current="page"]') || outline.querySelector('button, a');
+                if (current) { current.scrollIntoView({ block: 'nearest' }); current.focus({ preventScroll: true }); }
+                return;
+            }
+            var menu = document.querySelector('.menu-btn');
+            if (menu) { menu.click(); }
+        },
         scrollTop: function () { window.scrollTo({ top: 0, behavior: 'instant' }); },
         focus: function (selector) {
             var el = document.querySelector(selector);
