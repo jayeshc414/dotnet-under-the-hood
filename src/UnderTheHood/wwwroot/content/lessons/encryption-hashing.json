@@ -1,0 +1,533 @@
+{
+  "id": "encryption-hashing",
+  "title": "Encryption and hashing",
+  "intro": "**Encoding** changes the format, **hashing** makes a one-way fingerprint, and **encryption** hides data from anyone without the key. Mixing them up is one of the most common security mistakes. This lesson uses .NET's `System.Security.Cryptography` and ASP.NET Core **Data Protection** to measure each: how fast hashes are, why passwords need slow ones, what AES-GCM gives you and what nonce reuse costs, why RSA wraps keys instead of data, HMAC versus signatures, and where Data Protection keeps its keys.",
+  "caseStudy": {
+    "title": "The leaked table of SHA-256 passwords",
+    "question": "A database backup leaks. Passwords were stored as `SHA-256(password)`: 'hashed, not plain text', the team says. How bad is it?",
+    "answer": "Very bad. SHA-256 is designed to be **fast**: one core computed **884,473** hashes per second here, and a GPU does billions. Every 8-letter lowercase password (**2.1 × 10¹¹** of them) falls in about **66 hours** on one core. Without a salt, identical passwords have **identical** hashes, so one guess cracks every user who chose it, and precomputed tables work.\n\nWith **PBKDF2-SHA256** at **600,000** iterations (the OWASP recommendation) and a random salt per user, each guess took **401 ms**: the same search would take about **2,654 years** on one core. Use a password hashing function (ASP.NET Core Identity's `PasswordHasher`, PBKDF2, bcrypt or Argon2id), never a plain hash, and rehash on next login."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "hashing"
+      },
+      {
+        "tone": "teal",
+        "label": "symmetric"
+      },
+      {
+        "tone": "violet",
+        "label": "asymmetric / MAC"
+      },
+      {
+        "tone": "amber",
+        "label": "Data Protection"
+      },
+      {
+        "tone": "green",
+        "label": "protection works"
+      },
+      {
+        "tone": "red",
+        "label": "danger"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zh",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Encoding and hashing",
+        "tone": "blue"
+      },
+      {
+        "id": "h-b64",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Base64: decoded by anyone",
+        "tone": "red"
+      },
+      {
+        "id": "h-sha",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "SHA-256: 32 bytes, 126 of 256 bits flip",
+        "tone": "blue"
+      },
+      {
+        "id": "h-fast",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "SHA-256: 884,473 guesses/s, one core",
+        "tone": "amber"
+      },
+      {
+        "id": "h-slow",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "PBKDF2 600,000 rounds: 401 ms a guess",
+        "tone": "green"
+      },
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "AES-GCM (symmetric)",
+        "tone": "teal"
+      },
+      {
+        "id": "a-size",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "1,000 bytes + 12-byte nonce + 16-byte tag",
+        "tone": "teal"
+      },
+      {
+        "id": "a-tamper",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "one bit flipped: tag mismatch",
+        "tone": "green"
+      },
+      {
+        "id": "a-speed",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "760 MB/s",
+        "tone": "teal"
+      },
+      {
+        "id": "a-nonce",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "nonce reused: message 2 recovered",
+        "tone": "red"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "RSA, HMAC and signatures",
+        "tone": "violet"
+      },
+      {
+        "id": "r-max",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "RSA-2048 OAEP: at most 190 bytes in",
+        "tone": "violet"
+      },
+      {
+        "id": "r-hybrid",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "hybrid: RSA wraps the AES key, 0.69 ms",
+        "tone": "violet"
+      },
+      {
+        "id": "r-hmac",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "HMAC-SHA256: 32-byte tag, 2.8 µs",
+        "tone": "violet"
+      },
+      {
+        "id": "r-sig",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "ECDSA: 64-byte signature, 32 µs",
+        "tone": "violet"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Data Protection API",
+        "tone": "amber"
+      },
+      {
+        "id": "d-protect",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "Protect(\"user:42\"): 134 chars",
+        "tone": "amber"
+      },
+      {
+        "id": "d-purpose",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "other purpose: CryptographicException",
+        "tone": "green"
+      },
+      {
+        "id": "d-time",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "time-limited: rejected after expiry",
+        "tone": "green"
+      },
+      {
+        "id": "d-keys",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "key ring: XML, 90 days, plain on disk",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Encoding, hashing, encryption",
+      "kind": "setup",
+      "text": "**Encoding** (Base64, hex, URL encoding) is for transport, not secrecy: `Y2FyZCA0MTEx…` decoded straight back to **card 4111-1111-1111-1111**. **Hashing** maps any input to a fixed-size digest and can't be reversed: SHA-256 gave **32** bytes for a short string and for a 1 MB file, and changing one character flipped **126 of 256** bits (the avalanche effect).\n\n**Encryption** is reversible, but only with the key. Use hashes for integrity and passwords, encryption for data you must read back, and never call Base64 'encrypted'.",
+      "show": [
+        "zh",
+        "h-b64",
+        "h-sha"
+      ],
+      "focus": [
+        "h-b64",
+        "h-sha"
+      ],
+      "metrics": [
+        {
+          "label": "Base64",
+          "value": "anyone decodes",
+          "tone": "risk"
+        },
+        {
+          "label": "SHA-256",
+          "value": "32 bytes"
+        },
+        {
+          "label": "1 char changed",
+          "value": "126/256 bits"
+        }
+      ]
+    },
+    {
+      "title": "Passwords need slow, salted hashes",
+      "kind": "insight",
+      "text": "A fast hash helps attackers. SHA-256 ran at **884,473** guesses per second on one core, so all 8-letter lowercase passwords take **65.6 hours**. **PBKDF2-SHA256** with **600,000** iterations took **401 ms** per guess, about **2,654 years** for the same search.\n\nThe **salt** (16 random bytes per user, stored next to the hash) makes identical passwords hash differently: unsalted, both users had `A5C95E887DBF1C0A`; salted, they differed. `Rfc2898DeriveBytes.Pbkdf2` is built in; Identity's `PasswordHasher` wraps it, and bcrypt or Argon2id (memory-hard) are good alternatives.",
+      "show": [
+        "h-fast",
+        "h-slow"
+      ],
+      "focus": [
+        "h-fast",
+        "h-slow"
+      ],
+      "metrics": [
+        {
+          "label": "SHA-256",
+          "value": "65.6 h to search",
+          "tone": "risk"
+        },
+        {
+          "label": "PBKDF2 600k",
+          "value": "2,654 years",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Password hashes must be slow and salted. Fast general-purpose hashes are the wrong tool.",
+      "question": {
+        "prompt": "Why is SHA-256 a poor choice for storing passwords?",
+        "options": [
+          "It's reversible",
+          "It's fast, so attackers can test billions of guesses",
+          "It produces collisions easily",
+          "It's too long to store"
+        ],
+        "answer": 1,
+        "explanation": "Use PBKDF2, bcrypt or Argon2id with a salt."
+      }
+    },
+    {
+      "title": "AES-GCM: encrypt and authenticate",
+      "kind": "insight",
+      "text": "For data, use **authenticated encryption**: `AesGcm` with a 256-bit key. 1,000 bytes became **1,000** bytes of ciphertext plus a **12-byte nonce** and a **16-byte tag**. The tag protects integrity: flipping **one bit** of ciphertext made decryption throw `AuthenticationTagMismatchException` instead of returning garbage. It's fast: **760 MB/s** on one core here.\n\nOlder modes like AES-CBC without a MAC give confidentiality only, and padding-oracle attacks have broken many systems that used them. Store the nonce and tag with the ciphertext; keep the key elsewhere (Key Vault, a KMS).",
+      "show": [
+        "za",
+        "a-size",
+        "a-tamper",
+        "a-speed"
+      ],
+      "focus": [
+        "a-size",
+        "a-tamper"
+      ],
+      "metrics": [
+        {
+          "label": "Overhead",
+          "value": "12 + 16 bytes"
+        },
+        {
+          "label": "Tampered",
+          "value": "exception",
+          "tone": "ok"
+        },
+        {
+          "label": "Speed",
+          "value": "760 MB/s",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Never reuse a nonce",
+      "kind": "insight",
+      "text": "GCM's one hard rule: **a nonce must never repeat under the same key**. We encrypted two payments with the same key and nonce. XORing the two ciphertexts cancels the keystream, so an attacker who knows (or guesses) message 1, `PAY ana 100 EUR`, recovered message 2 exactly: **\"PAY ben 999 EUR\"**. Nonce reuse also lets attackers forge tags.\n\nGenerate a random 12-byte nonce for every message (`RandomNumberGenerator.GetBytes(12)`), and rotate keys well before 2³² messages per key. Or let a higher-level API (Data Protection, Key Vault) handle it.",
+      "show": [
+        "a-nonce"
+      ],
+      "focus": [
+        "a-nonce"
+      ],
+      "metrics": [
+        {
+          "label": "Nonce reused",
+          "value": "plaintext recovered",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ],
+      "question": {
+        "prompt": "Two messages are encrypted with AES-GCM using the same key and nonce. What can an attacker who knows one message do?",
+        "options": [
+          "Nothing",
+          "Recover the other message",
+          "Recover the key directly",
+          "Only see the lengths"
+        ],
+        "answer": 1,
+        "explanation": "XOR of ciphertexts equals XOR of plaintexts."
+      }
+    },
+    {
+      "title": "RSA and hybrid encryption",
+      "kind": "insight",
+      "text": "Asymmetric encryption lets anyone encrypt with a **public** key and only the key's owner decrypt. But RSA-2048 with OAEP-SHA256 accepts at most **190** bytes (the ciphertext is always **256**); **1,000** bytes threw `CryptographicException`. It's also slow.\n\nSo real systems use **hybrid encryption**: generate a random AES key, encrypt the data with AES-GCM, and encrypt (**wrap**) only the 32-byte key with RSA: **0.69 ms** per wrap and unwrap. TLS, PGP, Key Vault's wrap-key operation and envelope encryption in cloud KMSs all work this way.",
+      "show": [
+        "zr",
+        "r-max",
+        "r-hybrid"
+      ],
+      "focus": [
+        "r-max",
+        "r-hybrid"
+      ],
+      "metrics": [
+        {
+          "label": "RSA-2048 max",
+          "value": "190 bytes"
+        },
+        {
+          "label": "Wrap + unwrap",
+          "value": "0.69 ms",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "HMAC versus digital signatures",
+      "kind": "insight",
+      "text": "Both prove a message wasn't changed. An **HMAC** uses a **shared secret**: HMAC-SHA256 gave a **32**-byte tag in **2.8 µs**, and the edited body (`amount` 100 to 900) failed verification. Compare tags with `CryptographicOperations.FixedTimeEquals` to avoid timing leaks. Webhooks (Stripe, GitHub) use HMACs.\n\nA **digital signature** uses a **private key** to sign and a **public key** to verify: ECDSA P-256 gave **64** bytes in **32 µs**; the public key verified it (**True**) and rejected the edit (**False**). Anyone can verify but only the key holder can sign, which is why JWTs from identity providers use signatures.",
+      "show": [
+        "r-hmac",
+        "r-sig"
+      ],
+      "focus": [
+        "r-hmac",
+        "r-sig"
+      ],
+      "metrics": [
+        {
+          "label": "HMAC",
+          "value": "2.8 µs, shared key"
+        },
+        {
+          "label": "ECDSA sign",
+          "value": "32 µs, private key"
+        }
+      ]
+    },
+    {
+      "title": "The Data Protection API",
+      "kind": "insight",
+      "text": "For app-level secrets (reset links, cookies, temp tokens), ASP.NET Core's **Data Protection** handles algorithms, nonces and key rotation for you. `CreateProtector(\"password-reset\").Protect(\"user:42\")` gave **134** characters. The **purpose** string isolates uses: the same payload under `unsubscribe` threw `CryptographicException`. `ToTimeLimitedDataProtector` adds expiry: rejected after it passed.\n\nThe catch is **key storage**. Keys live in a **key ring** (one XML file here, each key valid **90** days), and on Linux they're stored as **plain XML** by default. Share one key ring across all instances (file share, Redis, blob storage) and protect it with `ProtectKeysWithCertificate` or Azure Key Vault.",
+      "show": [
+        "zd",
+        "d-protect",
+        "d-purpose",
+        "d-time",
+        "d-keys"
+      ],
+      "focus": [
+        "d-purpose",
+        "d-keys"
+      ],
+      "metrics": [
+        {
+          "label": "Other purpose",
+          "value": "rejected",
+          "tone": "ok"
+        },
+        {
+          "label": "Key lifetime",
+          "value": "90 days"
+        },
+        {
+          "label": "Keys at rest",
+          "value": "plain XML",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ]
+    },
+    {
+      "title": "Encryption and hashing, in one picture",
+      "kind": "recap",
+      "text": "Base64 hides nothing. Hashes are one-way fingerprints, and passwords need **slow, salted** ones (**401 ms** vs **884,473**/s). Encrypt data with **AES-GCM**: tampering is detected, but a repeated nonce leaked a whole message. RSA handles only **190** bytes, so wrap keys and encrypt data with AES. HMACs need a shared secret; signatures let anyone verify.\n\nFor app secrets, use **Data Protection** with purposes, and protect and share its key ring.",
+      "focus": [
+        "h-slow",
+        "a-nonce",
+        "r-hybrid",
+        "r-sig",
+        "d-keys"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "use high-level, authenticated primitives",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "**Encoding** (Base64) is a reversible format change with no secret; **hashing** is a one-way, fixed-size fingerprint (SHA-256) used for integrity; **encryption** is reversible with a key. Passwords must use a slow, salted **password hash** (PBKDF2 with hundreds of thousands of iterations, bcrypt or Argon2id), never a fast hash, because attackers can test billions of fast hashes per second.\n\nFor data I use **authenticated encryption**, AES-256-GCM, with a random 12-byte nonce per message: the tag detects tampering, and a reused nonce breaks confidentiality. RSA (or ECC) encrypts only small payloads, so I use **hybrid encryption**, wrapping a random AES key with the public key, as TLS and KMS envelope encryption do. An **HMAC** proves integrity with a shared secret (webhooks), while a **digital signature** (RSA or ECDSA) can be verified by anyone with the public key (JWTs, code signing); I compare MACs in constant time. In ASP.NET Core I use the **Data Protection API** for app secrets: purpose strings, time-limited payloads and automatic key rotation, with the key ring shared across instances and protected by a certificate or Key Vault. And I keep keys out of code and config, in Key Vault or a KMS.",
+    "codeCaption": "System.Security.Cryptography and ASP.NET Core Data Protection: Base64 vs SHA-256, SHA-256 vs PBKDF2 speed and salts, AES-GCM with tampering and nonce reuse, RSA limits and key wrapping, HMAC vs ECDSA, and purpose-bound, time-limited Data Protection with its key ring on disk (references the ASP.NET Core shared framework)",
+    "code": "// Encryption and hashing in .NET: encoding vs hashing vs encryption, fast vs slow password hashes,\n// AES-GCM (and nonce reuse), RSA limits and hybrid encryption, HMAC vs signatures, and Data Protection.\nusing System.Diagnostics;\nusing System.Security.Cryptography;\nusing System.Text;\nusing Microsoft.AspNetCore.DataProtection;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\n\nbyte[] U(string s) => Encoding.UTF8.GetBytes(s);\nint BitsDiffer(byte[] a, byte[] b) => a.Zip(b, (x, y) => System.Numerics.BitOperations.PopCount((uint)(x ^ y))).Sum();\n\n// 1) Encoding is not encryption; hashing is one-way\nvar secret = \"card 4111-1111-1111-1111\";\nvar b64 = Convert.ToBase64String(U(secret));\nConsole.WriteLine($\"1) Base64: {b64} -> decoded by anyone: {Encoding.UTF8.GetString(Convert.FromBase64String(b64))}\");\nvar h1 = SHA256.HashData(U(\"transfer 100 to ana\"));\nvar h2 = SHA256.HashData(U(\"transfer 900 to ana\"));\nConsole.WriteLine($\"1) SHA-256: always {h1.Length} bytes; one character changed flips {BitsDiffer(h1, h2)} of 256 bits\");\nConsole.WriteLine($\"1) SHA-256 of a 1 MB file: {SHA256.HashData(new byte[1_000_000]).Length} bytes too\");\n\n// 2) Password hashing: fast hashes are the wrong tool\nvar sw = Stopwatch.StartNew();\nint n = 0;\nwhile (sw.ElapsedMilliseconds < 500) { SHA256.HashData(U(\"Summer2026!\" + n)); n++; }\nvar shaPerSec = n / sw.Elapsed.TotalSeconds;\nvar salt = RandomNumberGenerator.GetBytes(16);\nsw.Restart();\nvar pbkdf2 = Rfc2898DeriveBytes.Pbkdf2(U(\"Summer2026!\"), salt, 600_000, HashAlgorithmName.SHA256, 32);\nvar pbkdf2Ms = sw.Elapsed.TotalMilliseconds;\nConsole.WriteLine($\"2) SHA-256: {shaPerSec:N0} hashes/s on one core; PBKDF2-SHA256 with 600,000 iterations: {pbkdf2Ms:F0} ms each\");\nvar space = Math.Pow(26, 8);   // 8 lowercase letters\nConsole.WriteLine($\"2) all 8-letter lowercase passwords ({space:E1}): {space / shaPerSec / 3600:N1} h with SHA-256, {space * pbkdf2Ms / 1000 / 3600 / 24 / 365:N0} years with PBKDF2 (one core)\");\nvar unsaltedA = Convert.ToHexString(SHA256.HashData(U(\"Summer2026!\")))[..16];\nvar unsaltedB = Convert.ToHexString(SHA256.HashData(U(\"Summer2026!\")))[..16];\nvar saltedB = Convert.ToHexString(Rfc2898DeriveBytes.Pbkdf2(U(\"Summer2026!\"), RandomNumberGenerator.GetBytes(16), 600_000, HashAlgorithmName.SHA256, 32))[..16];\nConsole.WriteLine($\"2) same password, two users: unsalted {unsaltedA} vs {unsaltedB} (equal); salted {Convert.ToHexString(pbkdf2)[..16]} vs {saltedB}\");\n\n// 3) AES-GCM: confidentiality plus integrity\nvar key = RandomNumberGenerator.GetBytes(32);\nusing var aes = new AesGcm(key, 16);\nvar plain = U(new string('x', 1000));\nvar nonce = RandomNumberGenerator.GetBytes(12);\nvar cipher = new byte[plain.Length];\nvar tag = new byte[16];\naes.Encrypt(nonce, plain, cipher, tag);\nConsole.WriteLine($\"3) AES-256-GCM: {plain.Length} bytes -> {cipher.Length} bytes ciphertext + {nonce.Length}-byte nonce + {tag.Length}-byte tag\");\ncipher[10] ^= 1;\ntry { aes.Decrypt(nonce, cipher, tag, new byte[cipher.Length]); Console.WriteLine(\"3) one bit flipped: decrypted\"); }\ncatch (CryptographicException e) { Console.WriteLine($\"3) one bit flipped: {e.GetType().Name}\"); }\ncipher[10] ^= 1;\nvar big = new byte[64 * 1024 * 1024];\nvar bigOut = new byte[big.Length];\nsw.Restart();\naes.Encrypt(nonce, big, bigOut, tag);\nConsole.WriteLine($\"3) throughput: {big.Length / 1024 / 1024 / sw.Elapsed.TotalSeconds:N0} MB/s\");\n// Nonce reuse: two messages under the same key and nonce\nvar m1 = U(\"PAY ana 100 EUR\"); var m2 = U(\"PAY ben 999 EUR\");\nvar c1 = new byte[m1.Length]; var c2 = new byte[m2.Length];\naes.Encrypt(nonce, m1, c1, new byte[16]);\naes.Encrypt(nonce, m2, c2, new byte[16]);\nvar recovered = c1.Zip(c2, (a, b) => (byte)(a ^ b)).Zip(m1, (x, p) => (byte)(x ^ p)).ToArray();   // attacker knows m1\nConsole.WriteLine($\"3) nonce reused: attacker who knows message 1 recovers message 2 = \\\"{Encoding.UTF8.GetString(recovered)}\\\"\");\n\n// 4) RSA: small payloads only, so wrap a symmetric key\nusing var rsa = RSA.Create(2048);\nvar max = 2048 / 8 - 2 * 32 - 2;\nConsole.WriteLine($\"4) RSA-2048 OAEP-SHA256: largest plaintext {max} bytes; ciphertext {rsa.Encrypt(new byte[max], RSAEncryptionPadding.OaepSHA256).Length} bytes\");\ntry { rsa.Encrypt(new byte[1000], RSAEncryptionPadding.OaepSHA256); }\ncatch (CryptographicException e) { Console.WriteLine($\"4) 1,000 bytes: {e.GetType().Name}\"); }\nsw.Restart();\nfor (int i = 0; i < 200; i++) rsa.Decrypt(rsa.Encrypt(key, RSAEncryptionPadding.OaepSHA256), RSAEncryptionPadding.OaepSHA256);\nConsole.WriteLine($\"4) hybrid: wrap the 32-byte AES key with RSA ({sw.Elapsed.TotalMilliseconds / 200:F2} ms per wrap+unwrap), encrypt the data with AES\");\n\n// 5) HMAC (shared secret) vs digital signature (private/public key)\nvar macKey = RandomNumberGenerator.GetBytes(32);\nvar msg = U(\"{\\\"orderId\\\":42,\\\"amount\\\":100}\");\nvar mac = HMACSHA256.HashData(macKey, msg);\nvar forged = HMACSHA256.HashData(macKey, U(\"{\\\"orderId\\\":42,\\\"amount\\\":900}\"));\nConsole.WriteLine($\"5) HMAC-SHA256 tag: {mac.Length} bytes; edited body verifies: {CryptographicOperations.FixedTimeEquals(mac, forged)}\");\nusing var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);\nvar sig = ecdsa.SignData(msg, HashAlgorithmName.SHA256);\nusing var verifier = ECDsa.Create(ecdsa.ExportParameters(false));   // public key only\nConsole.WriteLine($\"5) ECDSA P-256 signature: {sig.Length} bytes; verified with the public key: {verifier.VerifyData(msg, sig, HashAlgorithmName.SHA256)}; edited body: {verifier.VerifyData(U(\"{\\\"orderId\\\":42,\\\"amount\\\":900}\"), sig, HashAlgorithmName.SHA256)}\");\nsw.Restart();\nfor (int i = 0; i < 1000; i++) HMACSHA256.HashData(macKey, msg);\nvar macUs = sw.Elapsed.TotalMicroseconds / 1000;\nsw.Restart();\nfor (int i = 0; i < 1000; i++) ecdsa.SignData(msg, HashAlgorithmName.SHA256);\nConsole.WriteLine($\"5) cost: HMAC {macUs:F1} µs, ECDSA sign {sw.Elapsed.TotalMicroseconds / 1000:F0} µs\");\n\n// 6) ASP.NET Core Data Protection\nvar keyDir = Directory.CreateTempSubdirectory(\"dp-keys\");\nvar services = new ServiceCollection().AddLogging(b => b.ClearProviders());\nservices.AddDataProtection().SetApplicationName(\"shop\").PersistKeysToFileSystem(keyDir);\nvar sp = services.BuildServiceProvider();\nvar provider = sp.GetRequiredService<IDataProtectionProvider>();\nvar resetLinks = provider.CreateProtector(\"password-reset\");\nvar token = resetLinks.Protect(\"user:42\");\nConsole.WriteLine($\"6) Protect(\\\"user:42\\\"): {token.Length} chars, round-trip {resetLinks.Unprotect(token)}\");\ntry { provider.CreateProtector(\"unsubscribe\").Unprotect(token); }\ncatch (CryptographicException e) { Console.WriteLine($\"6) same payload, other purpose: {e.GetType().Name}\"); }\nvar timed = resetLinks.ToTimeLimitedDataProtector();\nvar shortLived = timed.Protect(\"user:42\", TimeSpan.FromMilliseconds(50));\nThread.Sleep(100);\ntry { timed.Unprotect(shortLived); }\ncatch (CryptographicException e) { Console.WriteLine($\"6) time-limited payload after expiry: {e.GetType().Name}\"); }\nvar keyFile = keyDir.GetFiles().Single();\nvar xml = File.ReadAllText(keyFile.FullName);\nConsole.WriteLine($\"6) key ring: {keyDir.GetFiles().Length} file ({keyFile.Name[..4]}…xml), lifetime {(DateTime.Parse(System.Xml.Linq.XElement.Parse(xml).Element(\"expirationDate\")!.Value) - DateTime.Parse(System.Xml.Linq.XElement.Parse(xml).Element(\"activationDate\")!.Value)).TotalDays:F0} days\");\nConsole.WriteLine($\"6) key stored as plain XML <masterKey>: {xml.Contains(\"<value>\")}; protected with a certificate or KMS: {xml.Contains(\"encryptedSecret\")}\");",
+    "codeStandalone": false,
+    "traps": [
+      "Calling Base64 or hex 'encryption'.",
+      "Storing passwords with SHA-256, MD5 or any fast hash, or without a salt.",
+      "Reusing an AES-GCM nonce with the same key.",
+      "Using AES-CBC or ECB without authentication.",
+      "Encrypting large data directly with RSA instead of wrapping an AES key.",
+      "Comparing MACs with == instead of FixedTimeEquals.",
+      "Leaving the Data Protection key ring unprotected, or not shared across instances.",
+      "Hard-coding keys in source code or appsettings.json."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which is reversible without any key?",
+      "options": [
+        "SHA-256",
+        "Base64",
+        "AES-GCM",
+        "PBKDF2"
+      ],
+      "answer": 1,
+      "explanation": "Encoding is not encryption."
+    },
+    {
+      "prompt": "What does the 16-byte GCM tag provide?",
+      "options": [
+        "Compression",
+        "Integrity: tampering makes decryption fail",
+        "The nonce",
+        "Key rotation"
+      ],
+      "answer": 1,
+      "explanation": "One flipped bit threw AuthenticationTagMismatchException."
+    },
+    {
+      "prompt": "How do you encrypt a 10 MB file for someone with an RSA public key?",
+      "options": [
+        "RSA in 190-byte chunks",
+        "Encrypt with a random AES key and wrap that key with RSA",
+        "Hash it",
+        "Base64 it first"
+      ],
+      "answer": 1,
+      "explanation": "That's hybrid encryption."
+    },
+    {
+      "prompt": "Data Protection Unprotect fails with CryptographicException for a payload protected under a different purpose. Why is that useful?",
+      "options": [
+        "It isn't",
+        "A token made for one feature can't be replayed in another",
+        "It speeds up decryption",
+        "It rotates keys"
+      ],
+      "answer": 1,
+      "explanation": "Purposes isolate uses of the same key ring."
+    }
+  ]
+}
