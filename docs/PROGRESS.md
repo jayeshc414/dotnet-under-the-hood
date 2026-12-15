@@ -248,6 +248,18 @@ All six lessons are written in the same format, so modules 1–17 are complete (
 
 Also: 17 glossary terms for module 17 (257 in total), the existing JWT and authorization policy terms linked to the new lessons, and a test that module 17 is complete.
 
+## Module 18 complete: OAuth, identity providers and encryption
+
+All five lessons are written in the same format, so modules 1–18 are complete (98 of 156 lessons). The samples run the real ASP.NET Core handlers (OpenIdConnect, JwtBearer, Microsoft.Identity.Web 4) on TestServer. Entra ID, Auth0 and Keycloak can't be reached from the build environment, so their metadata and signing keys are simulated in-process with the same issuer formats and claim shapes; everything the handlers do with them is measured.
+
+- **OAuth 2.0 and OpenID Connect:** a minimal authorization server, a web app and an API in one process, with a simulated browser. The challenge carries PKCE (a 43-character S256 challenge), a 115-character nonce and a 390-character state with `form_post`; the code is redeemed on the back channel; the ID token (aud shop-web) gets 401 at the API while the access token gets 200; a stolen code, a reused code and a tampered state are all rejected; client credentials work for a job; discovery and JWKS are cached.
+- **Microsoft Entra ID:** `AddMicrosoftIdentityWebApi` with Entra-shaped tokens. The audience is the client ID for v2 tokens and `api://` for v1, `Identity.Name` is empty because `name` isn't mapped, `RequireScopeOrAppPermission` accepts `scp` and app-only `roles` (200, 403, 200), and a single-tenant API rejects another tenant (IDX40001) while `organizations` accepts any tenant.
+- **Auth0 and other identity providers:** an `aud` array (API plus /userinfo), permissions as repeated claims, a namespaced role from an Action, the missing-audience mistake (opaque token or /userinfo-only audience, both 401), a hand-typed issuer without the trailing slash (401), and one API serving Auth0 and Keycloak tokens through a claims transformation (Keycloak's nested `realm_access` gives 403 when read naively).
+- **Encryption and hashing:** Base64 vs SHA-256 (126 of 256 bits flip), 884,473 SHA-256 hashes per second vs 401 ms per PBKDF2 guess at 600,000 iterations, AES-GCM tamper detection at 760 MB/s, a reused nonce revealing a second message, RSA-2048's 190-byte limit and key wrapping, HMAC vs ECDSA, and Data Protection purposes, expiry and its plain-XML key ring.
+- **Web security essentials:** a 307 to HTTPS and a 30-day HSTS header, CORS preflights from allowed and hostile origins, a hostile form POST that still executes, AllowAnyOrigin with credentials throwing, XSS with concatenated vs encoded HTML, SQL injection leaking every row and dropping a table vs parameters, and a rate limiter returning 429 (the default is 503).
+
+Also: 19 glossary terms for module 18 (276 in total), the SQL injection term linked to the new lesson, and a test that module 18 is complete.
+
 ## Next
 
-- Module 18 (OAuth, identity providers and encryption), when asked.
+- Module 19 (Caching and Redis), when asked.
