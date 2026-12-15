@@ -197,6 +197,18 @@ Thirteen planned modules now sit between module 13 and the interview drills, whi
 
 SQL and identity are split across two modules each to keep the 4 to 8 lessons-per-module rule.
 
+## Module 14 complete: SQL queries in depth
+
+All five lessons are written in the same format, so modules 1–14 are complete (75 of 156 lessons). Every query ran against SQL Server 2022 in a local container through Microsoft.Data.SqlClient, and every row count, value and error number in the lessons comes from those runs. The first four lessons share one small shop database (5 customers, 8 orders including a guest order with a NULL customer, 11 order lines, 6 employees); the samples need a server, so they are marked `codeStandalone: false`.
+
+- **Joins and set operations:** inner (7 rows) vs left (8, with NULLs for the customer with no orders), the anti-join, a status filter in WHERE (3 rows) vs ON (5), full, cross (40) and self joins, revenue of 645 turning into 1,165 after joining order lines, and UNION ALL (7) vs UNION (4), INTERSECT and EXCEPT.
+- **Grouping and aggregates:** COUNT(*), COUNT(column) and COUNT(DISTINCT) giving 8, 7 and 4, NULL keys forming one group, error 8120, WHERE vs HAVING changing which customers pass, error 207 for an alias in WHERE, `AVG` of an int returning 1 instead of 1.36, `SUM` over no rows returning NULL, ROLLUP subtotals and GROUPING SETS.
+- **Window functions:** ROW_NUMBER, RANK and DENSE_RANK on tied totals, per-customer shares with PARTITION BY, running totals, the default RANGE frame giving 400 and 400 where ROWS gave 200 and 400, LAG and FIRST_VALUE, error 4108 and the top-N-per-group CTE, and OFFSET/FETCH paging with `COUNT(*) OVER ()`.
+- **Subqueries and CTEs:** scalar and correlated subqueries, IN and EXISTS agreeing, `NOT IN` returning 0 rows because of one NULL while `NOT EXISTS` found the customer, CROSS and OUTER APPLY, a CTE referenced twice, a recursive org chart four levels deep, and error 530 at the default recursion limit.
+- **Keys, constraints and normalization:** errors 2627, 547, 2601 and 515 produced on purpose, identity ids 3, 6 and 7 after failed and rolled-back inserts, a UNIQUE constraint allowing one NULL vs a filtered unique index, CHECK accepting NULL, `= NULL` vs `IS NULL` vs `IS DISTINCT FROM`, and an update anomaly giving one customer two cities.
+
+Also: 13 glossary terms for module 14 (208 in total) and a test that module 14 is complete.
+
 ## Next
 
-- Module 14 (SQL queries in depth), when asked.
+- Module 15 (SQL Server programming and tuning), when asked.
