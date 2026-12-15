@@ -29,6 +29,25 @@ window.uth = (function () {
             var el = document.querySelector(selector);
             if (el) { el.focus({ preventScroll: true }); }
         },
+        // Keep Tab inside an open dialog (the course drawer) and move focus into it.
+        trapFocus: function (selector, focusSelector) {
+            var root = document.querySelector(selector);
+            if (!root) { return; }
+            if (root.__trap) { root.removeEventListener('keydown', root.__trap); }
+            root.__trap = function (e) {
+                if (e.key !== 'Tab') { return; }
+                var items = Array.prototype.filter.call(
+                    root.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+                    function (el) { return el.offsetParent !== null; });
+                if (!items.length) { return; }
+                var first = items[0], last = items[items.length - 1];
+                if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+                else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+            };
+            root.addEventListener('keydown', root.__trap);
+            var target = root.querySelector(focusSelector);
+            if (target) { target.focus({ preventScroll: true }); }
+        },
         prefersReducedMotion: function () {
             return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
         },

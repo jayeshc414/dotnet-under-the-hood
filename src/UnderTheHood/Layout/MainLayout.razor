@@ -1,40 +1,51 @@
 @implements IDisposable
 @inject ThemeService Theme
+@inject ContentService Content
 
 <a class="skip-link" href="#/" @onclick="SkipToContent" @onclick:preventDefault>Skip to content</a>
 
 <header class="site-header">
     <div class="header-inner">
+        <button type="button" class="icon-btn menu-btn" @onclick="OpenDrawerAsync"
+                aria-expanded="@(_drawerOpen ? "true" : "false")" aria-controls="course-drawer" aria-label="Open the course menu">
+            <Icon Name="menu" />
+        </button>
         <a class="brand" href="#/" aria-label="Under the Hood .NET, home">
             <Logo />
             <span>Under the Hood <span class="dot">.NET</span></span>
         </a>
         <nav class="site-nav" aria-label="Main">
-            @foreach (var link in Links)
-            {
-                <a href="@link.Href" class="@(IsActive(link.Kind) ? "active" : null)" aria-current="@(IsActive(link.Kind) ? "page" : null)">@link.Text</a>
-            }
+            <NavPills Route="Route" />
         </nav>
         <div class="header-tools">
-        <a class="icon-btn search-btn" href="#/search" aria-label="Search lessons" title="Search"><Icon Name="search" /></a>
-        <button type="button" class="icon-btn theme-toggle" @onclick="Theme.ToggleAsync"
-                aria-label="@(Theme.Current == "dark" ? "Switch to light theme" : "Switch to dark theme")"
-                title="Toggle theme">
-            <Icon Name="@(Theme.Current == "dark" ? "sun" : "moon")" />
-        </button>
-        <button type="button" class="icon-btn menu-btn" @onclick="() => _menuOpen = !_menuOpen"
-                aria-expanded="@(_menuOpen ? "true" : "false")" aria-controls="mobile-nav" aria-label="Menu">
-            <Icon Name="@(_menuOpen ? "close" : "menu")" />
-        </button>
+            <a class="icon-btn search-btn" href="#/search" aria-label="Search lessons" title="Search"><Icon Name="search" /></a>
+            <button type="button" class="icon-btn theme-toggle" @onclick="Theme.ToggleAsync"
+                    aria-label="@(Theme.Current == "dark" ? "Switch to light theme" : "Switch to dark theme")"
+                    title="Toggle theme">
+                <Icon Name="@(Theme.Current == "dark" ? "sun" : "moon")" />
+            </button>
         </div>
     </div>
 </header>
-<nav id="mobile-nav" class="mobile-nav @(_menuOpen ? "open" : null)" aria-label="Main (mobile)">
-    @foreach (var link in Links)
-    {
-        <a href="@link.Href" class="@(IsActive(link.Kind) ? "active" : null)" @onclick="() => _menuOpen = false">@link.Text</a>
-    }
-</nav>
+
+@if (_drawerOpen)
+{
+    <div class="drawer-scrim" @onclick="CloseDrawerAsync"></div>
+}
+<div id="course-drawer" class="drawer @(_drawerOpen ? "open" : null)" role="dialog" aria-modal="true" aria-label="Course menu"
+     inert="@(!_drawerOpen)" @onkeydown="OnDrawerKey">
+    <div class="drawer-head">
+        <nav class="drawer-nav" aria-label="Main (menu)">
+            <NavPills Route="Route" OnNavigate="CloseDrawerAsync" />
+        </nav>
+        <button type="button" class="icon-btn drawer-close" @onclick="CloseDrawerAsync" aria-label="Close the course menu">
+            <Icon Name="close" />
+        </button>
+    </div>
+    <div class="drawer-body">
+        <CourseNav IdPrefix="drawer" Course="_course" CurrentLessonId="@(Route.Kind == RouteKind.Lesson ? Route.Id : null)" />
+    </div>
+</div>
 
 <main id="main" tabindex="-1" class="@(InShell ? "shell-route" : null)">
     @ChildContent
@@ -52,37 +63,69 @@
     [Parameter] public HashRoute Route { get; set; } = new(RouteKind.Home);
     [Inject] private IJSRuntime JS { get; set; } = default!;
 
-    private bool _menuOpen;
+    private bool _drawerOpen;
+    private bool _focusDrawer;
+    private Course? _course;
+    private HashRoute? _lastRoute;
 
     /// <summary>A lesson step uses the full-height app shell on wide screens.</summary>
     private bool InShell => Route.Kind == RouteKind.Lesson && !Route.Recap;
 
-    private static readonly (string Text, string Href, RouteKind Kind)[] Links =
-    [
-        ("Course", "#/", RouteKind.Home),
-        ("Search", "#/search", RouteKind.Search),
-        ("Glossary", "#/glossary", RouteKind.Glossary),
-        ("Progress", "#/progress", RouteKind.Progress),
-        ("About", "#/about", RouteKind.About),
-    ];
-
-    private bool IsActive(RouteKind kind) =>
-        Route.Kind == kind || (kind == RouteKind.Home && Route.Kind is RouteKind.Module or RouteKind.Lesson);
-
     protected override void OnInitialized() => Theme.Changed += OnThemeChanged;
 
-    protected override void OnParametersSet() => _menuOpen = false;
+    protected override async Task OnParametersSetAsync()
+    {
+        // Following a link closes the drawer.
+        if (_lastRoute is not null && _lastRoute != Route) _drawerOpen = false;
+        _lastRoute = Route;
+        _course ??= await Content.GetCourseAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusDrawer)
+        {
+            _focusDrawer = false;
+            await TryJs("uth.trapFocus", "#course-drawer", ".drawer-close");
+        }
+    }
+
+    private Task OpenDrawerAsync()
+    {
+        _drawerOpen = true;
+        _focusDrawer = true;
+        return Task.CompletedTask;
+    }
+
+    private async Task CloseDrawerAsync()
+    {
+        if (!_drawerOpen) return;
+        _drawerOpen = false;
+        StateHasChanged();
+        await TryJs("uth.focus", ".menu-btn");
+    }
+
+    private async Task OnDrawerKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") await CloseDrawerAsync();
+    }
 
     private void OnThemeChanged() => InvokeAsync(StateHasChanged);
 
-    private async Task SkipToContent()
+    private Task SkipToContent() => TryJs("uth.focus", "#main");
+
+    private async Task TryJs(string fn, params object[] args)
     {
         try
         {
-            await JS.InvokeVoidAsync("uth.focus", "#main");
+            await JS.InvokeVoidAsync(fn, args);
         }
         catch (JSException)
         {
+        }
+        catch (InvalidOperationException)
+        {
+            // Prerendering or tests without a JS runtime.
         }
     }
 
