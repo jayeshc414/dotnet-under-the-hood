@@ -1,0 +1,723 @@
+{
+  "id": "sql-views-functions",
+  "title": "Views and user-defined functions",
+  "intro": "Views and functions let you name and reuse SQL. Some kinds are expanded into the calling query and cost nothing extra; others run row by row and can turn a fast query into a slow one, sometimes without showing up in the usual statistics. This lesson measures each kind on **100,000 orders in SQL Server 2022**: logical reads, CPU time, how often a function ran, and what the optimizer estimated.",
+  "caseStudy": {
+    "title": "The tax function that cost 13 seconds",
+    "question": "A revenue report summed `Total * (1 + Rate)` with a join to a tax table and ran in a fraction of a second. A developer moved the tax logic into a scalar function, `dbo.Gross(Total, Country)`, so other queries could reuse it. On the production server, which runs at an older compatibility level, the report now burns over ten seconds of CPU. `SET STATISTICS IO` shows **fewer** reads than before. What's going on?",
+    "answer": "A scalar UDF that isn't **inlined** runs once per row, in its own context, and its reads aren't reported in the calling query's `STATISTICS IO`. It also forces a serial plan. We forced that behaviour with `DISABLE_TSQL_SCALAR_UDF_INLINING`: the function ran **200,002 times** for 100,001 rows (twice per row in that plan), CPU rose from about **0.25 s to about 13 s**, and the TaxRates reads vanished from the statistics.\n\nOn SQL Server 2019 and later at compatibility level 150+, simple scalar UDFs are **inlined** into the query, which removes most of the cost; check `sys.sql_modules.is_inlineable`. Where that isn't available, rewrite the logic as an **inline table-valued function** used with `CROSS APPLY`, or as a join, so the optimizer can see it."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "views"
+      },
+      {
+        "tone": "teal",
+        "label": "indexed view"
+      },
+      {
+        "tone": "violet",
+        "label": "scalar UDF"
+      },
+      {
+        "tone": "pink",
+        "label": "table-valued functions"
+      },
+      {
+        "tone": "green",
+        "label": "cheap / correct"
+      },
+      {
+        "tone": "red",
+        "label": "costly / error"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zv",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 250,
+        "h": 190,
+        "label": "Views",
+        "tone": "blue"
+      },
+      {
+        "id": "vdef",
+        "kind": "box",
+        "x": 35,
+        "y": 54,
+        "w": 220,
+        "h": 52,
+        "label": "vCustomers",
+        "sub": "SELECT * FROM Customers",
+        "tone": "blue"
+      },
+      {
+        "id": "v-star",
+        "kind": "chip",
+        "x": 35,
+        "y": 114,
+        "w": 220,
+        "h": 28,
+        "label": "Email added: still 3 columns",
+        "tone": "amber"
+      },
+      {
+        "id": "v-1033",
+        "kind": "chip",
+        "x": 35,
+        "y": 146,
+        "w": 220,
+        "h": 28,
+        "label": "ORDER BY: error 1033",
+        "tone": "red"
+      },
+      {
+        "id": "v-550",
+        "kind": "chip",
+        "x": 35,
+        "y": 178,
+        "w": 220,
+        "h": 28,
+        "label": "CHECK OPTION: error 550",
+        "tone": "green"
+      },
+      {
+        "id": "zi",
+        "kind": "zone",
+        "x": 290,
+        "y": 20,
+        "w": 220,
+        "h": 190,
+        "label": "Indexed view",
+        "tone": "teal"
+      },
+      {
+        "id": "iv",
+        "kind": "box",
+        "x": 305,
+        "y": 54,
+        "w": 190,
+        "h": 52,
+        "label": "vRevenue",
+        "sub": "SCHEMABINDING + index",
+        "tone": "teal"
+      },
+      {
+        "id": "i-base",
+        "kind": "chip",
+        "x": 305,
+        "y": 114,
+        "w": 190,
+        "h": 28,
+        "label": "base tables: 508 reads",
+        "tone": "amber"
+      },
+      {
+        "id": "i-view",
+        "kind": "chip",
+        "x": 305,
+        "y": 146,
+        "w": 190,
+        "h": 28,
+        "label": "indexed view: 2 reads",
+        "tone": "green"
+      },
+      {
+        "id": "i-ins",
+        "kind": "chip",
+        "x": 305,
+        "y": 178,
+        "w": 190,
+        "h": 28,
+        "label": "every insert updates it",
+        "tone": "amber"
+      },
+      {
+        "id": "zf",
+        "kind": "zone",
+        "x": 530,
+        "y": 20,
+        "w": 250,
+        "h": 190,
+        "label": "Scalar UDF dbo.Gross",
+        "tone": "violet"
+      },
+      {
+        "id": "fn",
+        "kind": "box",
+        "x": 545,
+        "y": 54,
+        "w": 220,
+        "h": 52,
+        "label": "Gross(Total, Country)",
+        "sub": "reads TaxRates",
+        "tone": "violet"
+      },
+      {
+        "id": "f-off",
+        "kind": "chip",
+        "x": 545,
+        "y": 114,
+        "w": 220,
+        "h": 28,
+        "label": "not inlined: ~13 s CPU",
+        "tone": "red"
+      },
+      {
+        "id": "f-calls",
+        "kind": "chip",
+        "x": 545,
+        "y": 146,
+        "w": 220,
+        "h": 28,
+        "label": "called 200,002 times",
+        "tone": "red"
+      },
+      {
+        "id": "f-on",
+        "kind": "chip",
+        "x": 545,
+        "y": 178,
+        "w": 220,
+        "h": 28,
+        "label": "inlined: ~0.25 s CPU",
+        "tone": "green"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 20,
+        "y": 226,
+        "w": 470,
+        "h": 198,
+        "label": "Table-valued functions",
+        "tone": "pink"
+      },
+      {
+        "id": "t-in",
+        "kind": "box",
+        "x": 35,
+        "y": 262,
+        "w": 210,
+        "h": 56,
+        "label": "Inline TVF",
+        "sub": "expanded into the query",
+        "tone": "pink"
+      },
+      {
+        "id": "t-ms",
+        "kind": "box",
+        "x": 265,
+        "y": 262,
+        "w": 210,
+        "h": 56,
+        "label": "Multi-statement TVF",
+        "sub": "fills a table variable",
+        "tone": "pink"
+      },
+      {
+        "id": "a-tv",
+        "kind": "arrow",
+        "from": "t-in",
+        "to": "t-ms"
+      },
+      {
+        "id": "t-in-all",
+        "kind": "chip",
+        "x": 35,
+        "y": 330,
+        "w": 210,
+        "h": 28,
+        "label": "all customers: 288 reads",
+        "tone": "green"
+      },
+      {
+        "id": "t-ms-all",
+        "kind": "chip",
+        "x": 265,
+        "y": 330,
+        "w": 210,
+        "h": 28,
+        "label": "1,000 executions",
+        "tone": "red"
+      },
+      {
+        "id": "t-160",
+        "kind": "chip",
+        "x": 35,
+        "y": 372,
+        "w": 210,
+        "h": 28,
+        "label": "level 160: est 90,001",
+        "tone": "green"
+      },
+      {
+        "id": "t-130",
+        "kind": "chip",
+        "x": 265,
+        "y": 372,
+        "w": 210,
+        "h": 28,
+        "label": "level 130: est 100",
+        "tone": "red"
+      },
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 510,
+        "y": 226,
+        "w": 270,
+        "h": 198,
+        "label": "Built-in functions",
+        "tone": "slate"
+      },
+      {
+        "id": "b-dd",
+        "kind": "chip",
+        "x": 525,
+        "y": 262,
+        "w": 240,
+        "h": 28,
+        "label": "DATEDIFF(year, 31 Dec, 1 Jan) = 1",
+        "tone": "amber"
+      },
+      {
+        "id": "b-cast",
+        "kind": "chip",
+        "x": 525,
+        "y": 302,
+        "w": 240,
+        "h": 28,
+        "label": "TRY_CAST('12x') = NULL",
+        "tone": "green"
+      },
+      {
+        "id": "b-str",
+        "kind": "chip",
+        "x": 525,
+        "y": 342,
+        "w": 240,
+        "h": 28,
+        "label": "STRING_AGG · CONCAT_WS",
+        "tone": "slate"
+      },
+      {
+        "id": "b-json",
+        "kind": "chip",
+        "x": 525,
+        "y": 382,
+        "w": 240,
+        "h": 28,
+        "label": "JSON_VALUE · OPENJSON",
+        "tone": "slate"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "A view is a stored SELECT",
+      "kind": "setup",
+      "text": "A **view** is a named query. It stores no data: SQL Server expands its definition into each query that uses it, so a simple view adds no cost. Views give a stable name to a join, hide columns from some users, and keep an old shape when tables change.\n\nOne catch: `SELECT *` in a view is bound to the columns that exist **when the view is created**. After we added an `Email` column to Customers, `vCustomers` still had **3 columns**; it got 4 only after `sp_refreshview`. List columns explicitly, and use `WITH SCHEMABINDING` to stop the underlying tables from changing underneath the view.",
+      "show": [
+        "zv",
+        "vdef",
+        "v-star"
+      ],
+      "focus": [
+        "vdef",
+        "v-star"
+      ],
+      "metrics": [
+        {
+          "label": "Columns after ALTER TABLE",
+          "value": "3",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "After sp_refreshview",
+          "value": "4"
+        }
+      ]
+    },
+    {
+      "title": "View rules: ORDER BY and CHECK OPTION",
+      "kind": "insight",
+      "text": "A view is a set, not a sorted list, so `ORDER BY` inside it failed with **error 1033** (unless TOP or OFFSET is used, and even then the outer query's order isn't guaranteed). Sort in the query that reads the view.\n\nYou can insert, update and delete through a simple view over one table. By default a change can make a row leave the view: updating a shipped order to `'Cancelled'` through `vShipped` would make it vanish from it. `WITH CHECK OPTION` forbids that, and the update failed with **error 550**.",
+      "show": [
+        "v-1033",
+        "v-550"
+      ],
+      "focus": [
+        "v-1033",
+        "v-550"
+      ],
+      "metrics": [
+        {
+          "label": "ORDER BY in a view",
+          "value": "error 1033",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Row leaving the view",
+          "value": "error 550",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What does WITH CHECK OPTION on a view prevent?",
+        "options": [
+          "Reading the view",
+          "Inserts or updates through the view that produce rows the view wouldn't show",
+          "Changes to the base table",
+          "SELECT * in the view"
+        ],
+        "answer": 1,
+        "explanation": "Changes made through the view must still satisfy its WHERE clause."
+      }
+    },
+    {
+      "title": "Indexed views store the result",
+      "kind": "insight",
+      "text": "Give a view `WITH SCHEMABINDING` and a **unique clustered index**, and SQL Server stores its result and keeps it up to date. Revenue per country over 100,000 orders took **508 reads** and about 0.2 s of CPU from the base tables; with the indexed view in place, the **same query** (not even naming the view) read **2 pages**.\n\nThe price is paid on writes: a single insert into Orders also updated the view. Indexed views need deterministic expressions, `COUNT_BIG(*)` with GROUP BY, and two-part names. Enterprise and Developer editions (and Azure SQL) match them automatically; other editions need `WITH (NOEXPAND)` in the query.",
+      "show": [
+        "zi",
+        "iv",
+        "i-base",
+        "i-view",
+        "i-ins"
+      ],
+      "focus": [
+        "iv",
+        "i-base",
+        "i-view"
+      ],
+      "metrics": [
+        {
+          "label": "Base tables",
+          "value": "508 reads",
+          "tone": "warn"
+        },
+        {
+          "label": "Indexed view",
+          "value": "2 reads",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "An indexed view is a precomputed, always-current result: big savings on reads, paid for on every write to its tables.",
+      "question": {
+        "prompt": "What's the main cost of an indexed view?",
+        "options": [
+          "Reads become slower",
+          "Every insert, update and delete on the base tables must also update the view",
+          "It can't be queried directly",
+          "It must be refreshed manually"
+        ],
+        "answer": 1,
+        "explanation": "SQL Server maintains it synchronously."
+      }
+    },
+    {
+      "title": "Scalar functions run per row",
+      "kind": "insight",
+      "text": "`dbo.Gross(Total, Country)` looks up a tax rate and returns a number. With inlining turned off (as on SQL Server 2017 and earlier), summing it over 100,001 orders took about **13 s of CPU** instead of 0.25 s. `sys.dm_exec_function_stats` showed the body ran **200,002 times**: twice per row in that plan.\n\nTwo more things go wrong. The function's reads of TaxRates **didn't appear** in `STATISTICS IO` at all, so the query looked cheap. And a non-inlined scalar UDF forces a **serial plan**: the inlined version ran in parallel; this one couldn't.",
+      "show": [
+        "zf",
+        "fn",
+        "f-off",
+        "f-calls"
+      ],
+      "focus": [
+        "fn",
+        "f-off",
+        "f-calls"
+      ],
+      "metrics": [
+        {
+          "label": "CPU, not inlined",
+          "value": "~13 s",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Function calls",
+          "value": "200,002",
+          "tone": "risk"
+        },
+        {
+          "label": "Its reads in STATISTICS IO",
+          "value": "hidden",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "Why can a non-inlined scalar UDF in a SELECT list be so slow?",
+        "options": [
+          "Functions can't use indexes",
+          "It runs once per row in its own context and forces a serial plan",
+          "It recompiles the query every time",
+          "It locks the table"
+        ],
+        "answer": 1,
+        "explanation": "Row-by-row execution, hidden I/O and no parallelism."
+      }
+    },
+    {
+      "title": "Scalar UDF inlining",
+      "kind": "insight",
+      "text": "SQL Server 2019 introduced **scalar UDF inlining**: at compatibility level 150 or higher, a function that meets the rules is rewritten into the calling query as an expression or subquery. Our function was inlineable (`is_inlineable = 1`), and the inlined query took about **0.25 s of CPU**, with a parallel plan and the TaxRates reads visible.\n\nInlining is blocked by things such as time-dependent functions like `GETDATE()`, table variables and `EXECUTE AS`. Check `sys.sql_modules.is_inlineable`, and compare plans: an inlined function leaves no trace of the call in the plan.",
+      "show": [
+        "f-on"
+      ],
+      "focus": [
+        "fn",
+        "f-on"
+      ],
+      "change": [
+        {
+          "id": "fn",
+          "sub": "inlined at level 150+"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "CPU, inlined",
+          "value": "~0.25 s",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "is_inlineable",
+          "value": "1"
+        }
+      ],
+      "question": {
+        "prompt": "What does scalar UDF inlining (SQL Server 2019+) do?",
+        "options": [
+          "Caches function results",
+          "Rewrites the function body into the calling query so it isn't called per row",
+          "Compiles the function to native code",
+          "Runs functions in parallel threads"
+        ],
+        "answer": 1,
+        "explanation": "The optimizer then plans the whole thing as one query."
+      }
+    },
+    {
+      "title": "Inline vs multi-statement TVFs",
+      "kind": "insight",
+      "text": "An **inline table-valued function** is a parameterized view: `RETURNS TABLE AS RETURN SELECT ...`. It's expanded into the caller. One customer's orders took an **Index Seek and 2 reads**; applied to all 1,000 customers with `CROSS APPLY`, the optimizer turned it into one scan: **288 reads** and about 27 ms of CPU.\n\nA **multi-statement TVF** (`RETURNS @r TABLE ... BEGIN ... END`) runs as separate code that fills a table variable. Applied to every customer, it **executed 1,000 times**, filling and reading a table variable each time: about 540 ms of CPU. Prefer inline TVFs; use multi-statement ones only when the logic truly needs several statements.",
+      "show": [
+        "zt",
+        "t-in",
+        "t-ms",
+        "a-tv",
+        "t-in-all",
+        "t-ms-all"
+      ],
+      "focus": [
+        "t-in",
+        "t-ms",
+        "t-in-all",
+        "t-ms-all"
+      ],
+      "metrics": [
+        {
+          "label": "Inline, all customers",
+          "value": "288 reads",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Multi-statement",
+          "value": "1,000 runs",
+          "tone": "risk"
+        }
+      ],
+      "keyIdea": "Inline TVFs are expanded like views and optimized with the query; multi-statement TVFs run separately and fill a table variable.",
+      "question": {
+        "prompt": "Which kind of function does the optimizer expand into the calling query?",
+        "options": [
+          "Multi-statement table-valued function",
+          "Inline table-valued function",
+          "Both",
+          "Neither"
+        ],
+        "answer": 1,
+        "explanation": "An inline TVF is a single SELECT, like a parameterized view."
+      }
+    },
+    {
+      "title": "Estimates for multi-statement TVFs",
+      "kind": "insight",
+      "text": "The optimizer can't see inside a multi-statement TVF, so it has to guess its row count, and the guess decides the plan. `OrdersByStatus('Shipped')` returns **90,001** rows, joined back to Orders:\n\nAt compatibility level **160**, **interleaved execution** (SQL Server 2017+) ran the function first and used the real count: estimate **90,001**, a merge join, **500 reads** of Orders. At level **130**, the fixed guess was **100**, so it chose nested loops and did **185,636 reads**. At level **110**, the guess was **1**. The database's compatibility level changes plans, not just syntax.",
+      "show": [
+        "t-160",
+        "t-130"
+      ],
+      "focus": [
+        "t-ms",
+        "t-160",
+        "t-130"
+      ],
+      "metrics": [
+        {
+          "label": "Level 160",
+          "value": "500 reads",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Level 130",
+          "value": "185,636 reads",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "At compatibility level 130, how many rows does SQL Server assume a multi-statement TVF returns?",
+        "options": [
+          "1",
+          "100",
+          "The real count",
+          "10,000"
+        ],
+        "answer": 1,
+        "explanation": "A fixed guess of 100; level 140+ can use interleaved execution."
+      }
+    },
+    {
+      "title": "Built-in functions worth knowing",
+      "kind": "insight",
+      "text": "**DATEDIFF counts boundaries crossed**, not elapsed time: from 31 December 2025 to 1 January 2026 it returned **1 year** and 1 day. For ages and durations, compare full dates instead.\n\n`CAST('12x' AS int)` failed with **error 245**; `TRY_CAST` returned **NULL**. `STRING_AGG` joins rows into one string, `CONCAT_WS` skips NULLs (`'a | b'`), `DATETRUNC` (2022) and `EOMONTH` handle month boundaries, and `JSON_VALUE` and `OPENJSON` read JSON (**Ana**, **2 lines**). Remember that any function wrapped around a column in WHERE stops an index seek.",
+      "show": [
+        "zb",
+        "b-dd",
+        "b-cast",
+        "b-str",
+        "b-json"
+      ],
+      "focus": [
+        "b-dd",
+        "b-cast"
+      ],
+      "metrics": [
+        {
+          "label": "DATEDIFF(year, 31 Dec, 1 Jan)",
+          "value": "1",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "CAST('12x')",
+          "value": "error 245",
+          "tone": "risk"
+        },
+        {
+          "label": "TRY_CAST",
+          "value": "NULL",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What does `DATEDIFF(year, '2025-12-31', '2026-01-01')` return?",
+        "options": [
+          "0",
+          "1",
+          "0.003",
+          "An error"
+        ],
+        "answer": 1,
+        "explanation": "It counts year boundaries crossed."
+      }
+    },
+    {
+      "title": "Views and functions in one picture",
+      "kind": "recap",
+      "text": "**Views** are stored SELECTs expanded into the query; avoid `SELECT *` in them (still **3** columns), they can't sort (**1033**), and `WITH CHECK OPTION` guards updates (**550**). **Indexed views** store results: **508 → 2** reads, paid for on writes.\n\n**Scalar UDFs** that aren't inlined run per row (**200,002** calls, ~**13 s** vs ~0.25 s CPU), hide their reads and block parallelism; SQL Server 2019+ inlines many of them. **Inline TVFs** are expanded like views; **multi-statement TVFs** run separately and their estimates depend on the compatibility level (**500 vs 185,636** reads). Know `DATEDIFF`'s boundary counting and `TRY_CAST`.",
+      "focus": [
+        "iv",
+        "f-off",
+        "f-on",
+        "t-in",
+        "t-130"
+      ],
+      "metrics": [
+        {
+          "label": "Prefer",
+          "value": "views, inline TVFs, inlined UDFs",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A **view** is a named SELECT that's expanded into the queries that use it, so it adds no cost by itself; it's used for reuse, security and stable interfaces. Avoid `SELECT *` in views (the column list is fixed at creation), don't rely on ORDER BY in them, and use `WITH CHECK OPTION` for updatable views. An **indexed view** (`WITH SCHEMABINDING` plus a unique clustered index) materializes the result and keeps it in sync, making aggregates very cheap to read at the cost of slower writes.\n\nFunctions differ a lot in cost. A **scalar UDF** that isn't inlined runs once per row, hides its I/O from `STATISTICS IO` and forces a serial plan; SQL Server 2019+ (compatibility level 150) can inline eligible scalar UDFs, which you check with `sys.sql_modules.is_inlineable`. An **inline table-valued function** is a parameterized view and is optimized with the outer query. A **multi-statement TVF** fills a table variable in separate code; the optimizer guesses its row count (1 or 100 rows at older compatibility levels, the real count with interleaved execution from 2017), which can produce bad plans. Prefer inline TVFs and joins, and test functions with real row counts.",
+    "codeCaption": "Views, an indexed view, a scalar UDF with and without inlining, inline vs multi-statement TVFs at three compatibility levels, and built-in function traps, measured on 100,000 orders in SQL Server 2022 (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using System.Text.RegularExpressions;\nusing Microsoft.Data.SqlClient;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Exec(Server, \"DROP DATABASE IF EXISTS Shop; CREATE DATABASE Shop;\");\nawait Exec(Db, \"\"\"\n    CREATE TABLE Customers (Id int PRIMARY KEY, Name nvarchar(50) NOT NULL, Country char(2) NOT NULL);\n    CREATE TABLE Orders (Id int PRIMARY KEY, CustomerId int NOT NULL REFERENCES Customers (Id),\n                         Total decimal(10, 2) NOT NULL, Status varchar(10) NOT NULL, CreatedAt date NOT NULL);\n    WITH n AS (SELECT TOP (100000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b)\n    INSERT Customers SELECT i, CONCAT('Customer ', i), CASE i % 4 WHEN 0 THEN 'PT' WHEN 1 THEN 'DE' WHEN 2 THEN 'FR' ELSE 'US' END FROM n WHERE i <= 1000;\n    WITH n AS (SELECT TOP (100000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b)\n    INSERT Orders SELECT i, 1 + i % 1000, 10 + i % 490, CASE WHEN i % 10 = 0 THEN 'Cancelled' ELSE 'Shipped' END, DATEADD(day, i % 365, '2026-01-01') FROM n;\n    \"\"\");\n\n// 1) A view is a stored SELECT, expanded into the query that uses it. SELECT * is bound when the view is created.\nawait Exec(Db, \"CREATE VIEW dbo.vCustomers AS SELECT * FROM dbo.Customers;\");\nawait Exec(Db, \"ALTER TABLE Customers ADD Email nvarchar(100) NULL;\");\nawait Show(\"1a) columns in vCustomers after adding Email\", \"SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('dbo.vCustomers')\");\nawait Exec(Db, \"EXEC sp_refreshview 'dbo.vCustomers';\");\nawait Show(\"1b) after sp_refreshview\", \"SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('dbo.vCustomers')\");\n\n// 2) ORDER BY isn't allowed in a view (a view is a set, not a sorted list).\nawait Exec(Db, \"CREATE VIEW dbo.vSorted AS SELECT Id FROM dbo.Orders ORDER BY Total;\");\n\n// 3) Updating through a view; WITH CHECK OPTION stops changes that would move a row out of the view.\nawait Exec(Db, \"CREATE VIEW dbo.vShipped AS SELECT Id, Status FROM dbo.Orders WHERE Status = 'Shipped' WITH CHECK OPTION;\");\nawait Exec(Db, \"UPDATE dbo.vShipped SET Status = 'Cancelled' WHERE Id = 1;\");\n\n// 4) An indexed view stores its result. Revenue per country, before and after indexing the view.\nconst string Revenue = \"SELECT c.Country, SUM(o.Total) AS Revenue, COUNT_BIG(*) AS Orders FROM dbo.Orders o JOIN dbo.Customers c ON c.Id = o.CustomerId GROUP BY c.Country\";\nawait Measure(\"4a) revenue per country, base tables\", Revenue);\nawait Exec(Db, $\"CREATE VIEW dbo.vRevenue WITH SCHEMABINDING AS {Revenue};\");\nawait Exec(Db, \"CREATE UNIQUE CLUSTERED INDEX IX_vRevenue ON dbo.vRevenue (Country);\");\nawait Measure(\"4b) same query, indexed view exists\", Revenue);\nawait Measure(\"4c) one insert, with the indexed view to maintain\", \"INSERT dbo.Orders VALUES (100001, 1, 50, 'Shipped', '2026-06-01')\");\n\n// 5) A scalar UDF. SQL Server 2019+ can inline simple ones; this one reads a table, which also inlines, so turn inlining off to compare.\nawait Exec(Db, \"\"\"\n    CREATE TABLE TaxRates (Country char(2) PRIMARY KEY, Rate decimal(4, 2) NOT NULL);\n    INSERT TaxRates VALUES ('PT', 0.23), ('DE', 0.19), ('FR', 0.20), ('US', 0.00);\n    \"\"\");\nawait Exec(Db, \"\"\"\n    CREATE FUNCTION dbo.Gross(@total decimal(10, 2), @country char(2)) RETURNS decimal(12, 2)\n    AS BEGIN RETURN @total * (1 + (SELECT Rate FROM dbo.TaxRates WHERE Country = @country)); END;\n    \"\"\");\nawait Show(\"5a) is the function inlineable?\", \"SELECT is_inlineable FROM sys.sql_modules WHERE object_id = OBJECT_ID('dbo.Gross')\");\nconst string GrossSum = \"SELECT SUM(dbo.Gross(o.Total, c.Country)) FROM dbo.Orders o JOIN dbo.Customers c ON c.Id = o.CustomerId\";\nawait Measure(\"5b) SUM of dbo.Gross, inlined\", GrossSum);\nawait Measure(\"5c) SUM of dbo.Gross, inlining off\", GrossSum + \" OPTION (USE HINT('DISABLE_TSQL_SCALAR_UDF_INLINING'))\");\nawait Show(\"5d) times the function body ran\", \"SELECT execution_count FROM sys.dm_exec_function_stats WHERE object_id = OBJECT_ID('dbo.Gross')\");\n\n// 6) Inline vs multi-statement table-valued functions: estimates and filtering.\nawait Exec(Db, \"\"\"\n    CREATE FUNCTION dbo.OrdersOfInline(@customerId int) RETURNS TABLE\n    AS RETURN SELECT Id, Total FROM dbo.Orders WHERE CustomerId = @customerId;\n    \"\"\");\nawait Exec(Db, \"\"\"\n    CREATE FUNCTION dbo.OrdersOfMulti(@customerId int) RETURNS @r TABLE (Id int, Total decimal(10, 2))\n    AS BEGIN INSERT @r SELECT Id, Total FROM dbo.Orders WHERE CustomerId = @customerId; RETURN; END;\n    \"\"\");\nawait Exec(Db, \"CREATE INDEX IX_Orders_CustomerId ON dbo.Orders (CustomerId) INCLUDE (Total);\");\nawait Measure(\"6a) inline TVF, one customer\", \"SELECT * FROM dbo.OrdersOfInline(42)\");\n// A multi-statement TVF's row estimate depends on the compatibility level: 1 (before 2014), 100 (2014+), the real count with interleaved execution (2017+).\nawait Exec(Db, \"\"\"\n    CREATE FUNCTION dbo.OrdersByStatus(@status varchar(10)) RETURNS @r TABLE (Id int, Total decimal(10, 2))\n    AS BEGIN INSERT @r SELECT Id, Total FROM dbo.Orders WHERE Status = @status; RETURN; END;\n    \"\"\");\nforeach (var level in new[] { 160, 130, 110 })\n{\n    await Exec(Db, $\"ALTER DATABASE Shop SET COMPATIBILITY_LEVEL = {level};\");\n    await Measure($\"6b) multi-statement TVF at compatibility level {level}\", \"SELECT COUNT(*) FROM dbo.OrdersByStatus('Shipped') t JOIN dbo.Orders o ON o.Id = t.Id\", tvfEstimate: true);\n}\nawait Exec(Db, \"ALTER DATABASE Shop SET COMPATIBILITY_LEVEL = 160;\");\nawait Measure(\"6c) inline TVF, every customer (CROSS APPLY)\", \"SELECT SUM(t.Total) FROM dbo.Customers c CROSS APPLY dbo.OrdersOfInline(c.Id) t\");\nawait Measure(\"6d) multi-statement TVF, every customer (CROSS APPLY)\", \"SELECT SUM(t.Total) FROM dbo.Customers c CROSS APPLY dbo.OrdersOfMulti(c.Id) t\");\n\n// 7) Built-in functions and their surprises.\nawait Show(\"7a) DATEDIFF counts boundaries\", \"SELECT DATEDIFF(year, '2025-12-31', '2026-01-01') AS Years, DATEDIFF(day, '2025-12-31', '2026-01-01') AS Days\");\nawait Show(\"7b) CAST vs TRY_CAST\", \"SELECT TRY_CAST('12x' AS int) AS TryCast\");\nawait Exec(Db, \"SELECT CAST('12x' AS int);\");\nawait Show(\"7c) STRING_AGG, CONCAT_WS, DATETRUNC, EOMONTH\", \"SELECT STRING_AGG(Country, ',') WITHIN GROUP (ORDER BY Country) AS Countries, CONCAT_WS(' | ', 'a', NULL, 'b') AS Joined, DATETRUNC(month, CAST('2026-03-17' AS date)) AS MonthStart, EOMONTH('2026-02-10') AS MonthEnd FROM TaxRates\");\nawait Show(\"7d) JSON\", \"\"\"SELECT JSON_VALUE(j, '$.customer.name') AS Name, (SELECT COUNT(*) FROM OPENJSON(j, '$.lines')) AS Lines FROM (VALUES (N'{\"customer\":{\"name\":\"Ana\"},\"lines\":[{\"sku\":\"KB-1\"},{\"sku\":\"MS-2\"}]}')) v(j)\"\"\");\n\n// Runs a query with STATISTICS IO, TIME and the actual plan; prints rows, logical reads, CPU time, operators and estimated vs actual rows of the top operator.\nstatic async Task Measure(string label, string sql, bool tvfEstimate = false)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    var reads = new Dictionary<string, long>();\n    long cpu = 0;\n    c.InfoMessage += (_, e) =>\n    {\n        foreach (Match m in Regex.Matches(e.Message, @\"Table '([#@\\w]+)'.*?logical reads (\\d+)\"))\n            reads[m.Groups[1].Value] = reads.GetValueOrDefault(m.Groups[1].Value) + long.Parse(m.Groups[2].Value);\n        foreach (Match m in Regex.Matches(e.Message, @\"CPU time = (\\d+) ms\")) cpu += long.Parse(m.Groups[1].Value);\n    };\n    await new SqlCommand(\"SET STATISTICS IO ON; SET STATISTICS TIME ON; SET STATISTICS XML ON;\", c).ExecuteNonQueryAsync();\n    await using var r = await new SqlCommand(sql, c).ExecuteReaderAsync();\n    int rows = 0;\n    while (await r.ReadAsync()) rows++;\n    string plan = \"\";\n    while (await r.NextResultAsync()) while (await r.ReadAsync()) plan += r.GetString(0);\n    rows = Math.Max(rows, r.RecordsAffected);\n    await r.CloseAsync();\n    var ops = Regex.Matches(plan, @\"PhysicalOp=\"\"([^\"\"]+)\"\"\").Select(m => m.Groups[1].Value).Distinct();\n    var est = Regex.Match(plan, @\"EstimateRows=\"\"([^\"\"]+)\"\"\").Groups[1].Value;\n    if (tvfEstimate) // the estimate for the scan of the function's table variable, and the join chosen from it\n    {\n        var m = Regex.Match(plan, @\"<RelOp[^>]*EstimateRows=\"\"([^\"\"]+)\"\"[^>]*PhysicalOp=\"\"Table Scan\"\"\");\n        if (!m.Success) m = Regex.Match(plan, @\"<RelOp[^>]*PhysicalOp=\"\"Table Scan\"\"[^>]*EstimateRows=\"\"([^\"\"]+)\"\"\");\n        est = m.Groups[1].Value;\n    }\n    var act = Regex.Match(plan, @\"ActualRows=\"\"(\\d+)\"\"\").Groups[1].Value;\n    Console.WriteLine($\"{label}: {rows} rows; reads [{string.Join(\", \", reads.Select(kv => $\"{kv.Key} {kv.Value}\"))}]; cpu {cpu} ms; est {est} vs actual {act}; plan: {string.Join(\" + \", ops)}\");\n}\n\nstatic async Task Show(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    await using var r = await new SqlCommand(sql, c).ExecuteReaderAsync();\n    var rows = new List<string>();\n    while (await r.ReadAsync())\n        rows.Add(string.Join(\" | \", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? \"NULL\" : Convert.ToString(r.GetValue(i)))));\n    Console.WriteLine($\"{label}: {string.Join(\"; \", rows)}\");\n}\n\n// Executes a statement and prints the error number and message if it fails.\nstatic async Task Exec(string cs, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    try { await new SqlCommand(sql, c) { CommandTimeout = 120 }.ExecuteNonQueryAsync(); }\n    catch (SqlException ex) { Console.WriteLine($\"   error {ex.Number}: {ex.Message.Split('\\n')[0]}\"); }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Using SELECT * in a view and expecting new table columns to appear.",
+      "Expecting ORDER BY inside a view to sort results.",
+      "Hiding per-row lookups in a scalar UDF and trusting STATISTICS IO to show them.",
+      "Assuming scalar UDF inlining is available on every server and compatibility level.",
+      "Using a multi-statement TVF where an inline TVF would do.",
+      "Adding indexed views to write-heavy tables without measuring the write cost.",
+      "Using DATEDIFF(year, ...) to compute ages."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Does a plain (non-indexed) view store data?",
+      "options": [
+        "Yes, it's refreshed nightly",
+        "No, its query is expanded into the calling query",
+        "Only the first 100 rows",
+        "Only when it has ORDER BY"
+      ],
+      "answer": 1,
+      "explanation": "Only indexed views store their result."
+    },
+    {
+      "prompt": "Which is usually fastest when used across many rows?",
+      "options": [
+        "A non-inlined scalar UDF",
+        "A multi-statement TVF",
+        "An inline TVF with CROSS APPLY",
+        "A cursor"
+      ],
+      "answer": 2,
+      "explanation": "It's optimized together with the outer query."
+    },
+    {
+      "prompt": "What does an indexed view require?",
+      "options": [
+        "WITH SCHEMABINDING and a unique clustered index",
+        "A nonclustered index only",
+        "ORDER BY",
+        "A trigger"
+      ],
+      "answer": 0,
+      "explanation": "Plus deterministic expressions and COUNT_BIG(*) with GROUP BY."
+    },
+    {
+      "prompt": "Why might `STATISTICS IO` understate the cost of a query that calls a scalar UDF?",
+      "options": [
+        "It only counts writes",
+        "Reads made inside a non-inlined UDF aren't reported for the calling query",
+        "UDFs read from memory only",
+        "It doesn't; it's always accurate"
+      ],
+      "answer": 1,
+      "explanation": "Use function stats, Query Store or extended events to see them."
+    }
+  ]
+}
