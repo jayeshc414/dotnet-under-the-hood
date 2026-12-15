@@ -12,7 +12,7 @@
                 {
                     <li class="@($"metric{(string.IsNullOrEmpty(m.Tone) ? "" : " metric-" + m.Tone)}")">
                         <span class="metric-label">@if (!string.IsNullOrEmpty(m.Icon)) { <Icon Name="@m.Icon" /> }@m.Label</span>
-                        <span class="metric-value">@m.Value</span>
+                        <span class="metric-value"><span class="mv-final">@m.Value</span><span class="mv-scramble" aria-hidden="true"></span></span>
                     </li>
                 }
             </ul>
@@ -244,6 +244,9 @@
 
     // Which elements became visible in the current frame, and in what order (for the stagger).
     private DiagramFrame? _lastFrame;
+    private SceneState? _prevScene;
+    private StageDiff _pending = StageDiff.None;
+    private IJSObjectReference? _stage;
     private SceneState _scene = SceneState.Build(new Diagram(), new DiagramFrame([]));
 
     private string AriaLabel => string.IsNullOrEmpty(LessonTitle) ? Caption : $"{LessonTitle} — {Caption}";
@@ -257,7 +260,9 @@
         {
             return;
         }
-        _scene = SceneState.Build(Diagram, Frame);
+        _scene = SceneState.Build(Diagram, Frame) with { Metrics = Metrics };
+        _pending = Instant ? StageDiff.None : StagePlayer.Diff(_prevScene, _scene);
+        _prevScene = _scene;
 
         var before = _lastFrame?.Elements.Where(e => Shown(_lastFrame, e)).Select(e => e.Element.Id).ToHashSet()
                      ?? new HashSet<string>();
@@ -282,7 +287,46 @@
     private async Task TogglePauseAsync()
     {
         _paused = !_paused;
-        await TryJs("uth.pauseScene", "#" + Uid, _paused);
+        if (_stage is not null)
+        {
+            try { await _stage.InvokeVoidAsync("setPaused", _paused); }
+            catch (JSException) { }
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                _stage = await JS.InvokeAsync<IJSObjectReference>("import", "./js/stage.js");
+                if (_stage is not null && await _stage.InvokeAsync<bool>("isPaused"))
+                {
+                    _paused = true;
+                    await _stage.InvokeVoidAsync("applyPause", true);
+                    StateHasChanged();
+                }
+            }
+            if (_stage is not null && !_pending.IsEmpty)
+            {
+                var diff = _pending;
+                _pending = StageDiff.None;
+                await _stage.InvokeVoidAsync("play", "#" + Uid, new
+                {
+                    exits = diff.Exits,
+                    moves = diff.Moves,
+                    enters = diff.Enters,
+                    metrics = diff.ChangedMetrics.Where(i => i < Metrics.Count).Select(i => new { index = i, value = Metrics[i].Value }),
+                });
+            }
+            else if (Instant && _stage is not null)
+            {
+                await _stage.InvokeVoidAsync("cancel", "#" + Uid);
+            }
+        }
+        catch (JSException) { }
+        catch (InvalidOperationException) { }
     }
 
     private Task FullScreenAsync() => TryJs("uth.fullScreen", "#" + Uid, null);

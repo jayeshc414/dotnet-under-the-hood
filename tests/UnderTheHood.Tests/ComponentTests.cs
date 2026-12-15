@@ -163,7 +163,7 @@ public class ComponentTests : BunitTestBase
         Assert.Equal(2, metrics.Count);
         Assert.Contains("metric-risk", metrics[0].ClassName);
         Assert.DoesNotContain("metric-", metrics[1].ClassName);
-        Assert.Equal("1", metrics[0].QuerySelector(".metric-value")!.TextContent);
+        Assert.Equal("1", metrics[0].QuerySelector(".mv-final")!.TextContent);
 
         Assert.Equal(2, cut.FindAll(".stage-legend li").Count);
         Assert.NotNull(cut.Find(".stage-legend .lg-swatch.tone-blue"));
@@ -176,7 +176,6 @@ public class ComponentTests : BunitTestBase
         cut.FindAll(".stage-tools .tool").Single(b => b.TextContent.Contains("Pause")).Click();
         Assert.Contains("paused", cut.Find("figure.stage").ClassName);
         Assert.Equal("true", cut.FindAll(".stage-tools .tool").Single(b => b.TextContent.Contains("Play")).GetAttribute("aria-pressed"));
-        JSInterop.VerifyInvoke("uth.pauseScene");
         Assert.NotNull(cut.Find("[aria-label='Show the diagram full screen']"));
     }
 
