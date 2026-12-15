@@ -209,6 +209,19 @@ All five lessons are written in the same format, so modules 1–14 are complete 
 
 Also: 13 glossary terms for module 14 (208 in total) and a test that module 14 is complete.
 
+## Module 15 complete: SQL Server programming and tuning
+
+All six lessons are written in the same format, so modules 1–15 are complete (81 of 156 lessons). As in module 14, every number, plan operator and error in the lessons comes from runs against SQL Server 2022 in a local container through Microsoft.Data.SqlClient; the samples need a server, so they are marked `codeStandalone: false`. The indexing and plan lessons use a million-row Orders table.
+
+- **Views and functions:** a `SELECT *` view keeping 3 columns until `sp_refreshview`, errors 1033 and 550, an indexed view taking a query from 508 reads to 2, scalar UDF inlining (about 0.25 s vs 13 s CPU with inlining disabled), inline vs multi-statement TVFs and their row estimates at compatibility levels 110, 130 and 160, and `TRY_CAST` vs `CAST`.
+- **Stored procedures:** return codes vs result sets, a failed procedure committing half an order without `XACT_ABORT`, TRY/CATCH with THROW, concatenated dynamic SQL leaking 3 rows where `sp_executesql` returned 0, QUOTENAME with an allow-list, and 3 cached plans vs 1.
+- **Triggers:** a single-row trigger auditing 1 of 3 rows, a trigger firing for a 0-row UPDATE, THROW rolling back a price cut, `SCOPE_IDENTITY` 4 vs `@@IDENTITY` 1006, error 334 for OUTPUT without INTO (and EF Core's `HasTrigger`), an INSTEAD OF soft delete, and a temporal table's history.
+- **Indexes in depth:** heap forwarding (55 reads to 10,131), clustered keys over 200,000 inserts (IDENTITY 2,817 pages; NEWID and .NET 9 `Guid.CreateVersion7()` both about 4,520 pages, 68% full), the key-lookup tipping point at about 0.5% of rows, a datetime/datetime2 mismatch (2,049 reads vs 3), column order (1,439 vs 4), a filtered index with a literal vs a parameter, columnstore, and an index with 0 reads and 50 writes.
+- **Execution plans and query tuning:** nested loops, hash and merge joins, an estimated plan vs an actual one, stale statistics (91,955 reads vs 19,054 after an update), parameter sniffing on skewed data (325 reads vs 1,578,010) at levels 150 and 160, where parameter-sensitive plan optimization fixed it, RECOMPILE, OPTIMIZE FOR UNKNOWN and plan forcing in Query Store.
+- **ADO.NET and Dapper:** reader basics, 200 opens taking 166 ms pooled vs 2,447 ms unpooled (2 server logins vs 201), pool exhaustion, injection (100,000 rows vs 0), `AddWithValue` and Dapper strings scanning a varchar index (349 reads vs 3, 4 cached plans vs 1), multi-mapping and `QueryMultiple`, and reading 10,000 rows: reader 12.1 ms, Dapper 12.2, EF Core 20.9 without tracking and 39.4 with it.
+
+Also: 16 glossary terms for module 15 (224 in total) and a test that module 15 is complete.
+
 ## Next
 
-- Module 15 (SQL Server programming and tuning), when asked.
+- Module 16 (SOLID and patterns in practice), when asked.
