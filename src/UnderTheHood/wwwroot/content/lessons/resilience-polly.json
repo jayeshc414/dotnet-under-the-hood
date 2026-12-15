@@ -1,0 +1,493 @@
+{
+  "id": "resilience-polly",
+  "title": "Resilience with Polly",
+  "intro": "Calls across a network fail in small, temporary ways all the time: a 503 during a deployment, a dropped connection, a slow replica. **Resilience** means handling those **transient faults** on purpose instead of passing every blip to the user, without making real outages worse. In .NET that's **Polly v8**, and for `HttpClient` the **Microsoft.Extensions.Http.Resilience** package built on it. This lesson runs each strategy against a fake service whose failures we control.",
+  "caseStudy": {
+    "title": "Retries that took the site down",
+    "question": "A team adds \"retry 5 times\" to every outgoing HTTP call after a few transient errors. A month later, the payment provider slows down for ten minutes. The team's own API runs out of threads and connections, its error rate climbs far above the provider's, and some customers are charged twice. What went wrong, and what should they have built?",
+    "answer": "Retries alone **multiply load** on a struggling service and make callers wait through every attempt. They needed:\n\n- **Timeouts**, so a slow call can't hold resources; our 2-second call was abandoned after **221 ms**.\n- A **circuit breaker**, so that once most calls fail, further calls fail fast without touching the service. In our run, 10 calls to a dead service made **4** real calls and **6** were rejected at once, all in about **16 ms**.\n- **Backoff with jitter**, so retries spread out instead of arriving together.\n- **No blind retries of non-idempotent calls.** The standard handler retried a POST whose reply was lost, and the service received **2 orders**. Use idempotency keys, or turn retries off for unsafe methods."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "teal",
+        "label": "retry"
+      },
+      {
+        "tone": "violet",
+        "label": "timeout"
+      },
+      {
+        "tone": "amber",
+        "label": "circuit breaker"
+      },
+      {
+        "tone": "red",
+        "label": "failure"
+      },
+      {
+        "tone": "green",
+        "label": "recovered"
+      }
+    ],
+    "elements": [
+      {
+        "id": "caller",
+        "kind": "box",
+        "x": 20,
+        "y": 56,
+        "w": 150,
+        "h": 56,
+        "label": "Your code",
+        "sub": "HttpClient",
+        "tone": "blue"
+      },
+      {
+        "id": "pipe",
+        "kind": "zone",
+        "x": 190,
+        "y": 20,
+        "w": 390,
+        "h": 300,
+        "label": "Resilience pipeline",
+        "tone": "blue"
+      },
+      {
+        "id": "retry",
+        "kind": "box",
+        "x": 210,
+        "y": 56,
+        "w": 350,
+        "h": 56,
+        "label": "Retry",
+        "sub": "3 retries, exponential backoff + jitter",
+        "tone": "teal"
+      },
+      {
+        "id": "cb",
+        "kind": "box",
+        "x": 210,
+        "y": 128,
+        "w": 350,
+        "h": 56,
+        "label": "Circuit breaker",
+        "sub": "fail fast while open",
+        "tone": "amber"
+      },
+      {
+        "id": "to",
+        "kind": "box",
+        "x": 210,
+        "y": 200,
+        "w": 350,
+        "h": 56,
+        "label": "Timeout",
+        "sub": "per attempt",
+        "tone": "violet"
+      },
+      {
+        "id": "order",
+        "kind": "chip",
+        "x": 210,
+        "y": 276,
+        "w": 350,
+        "h": 28,
+        "label": "outer to inner: order matters",
+        "tone": "slate"
+      },
+      {
+        "id": "svc",
+        "kind": "box",
+        "x": 600,
+        "y": 56,
+        "w": 180,
+        "h": 56,
+        "label": "Stock service",
+        "sub": "fails on demand",
+        "tone": "slate"
+      },
+      {
+        "id": "c503",
+        "kind": "chip",
+        "x": 600,
+        "y": 128,
+        "w": 180,
+        "h": 28,
+        "label": "503 after 1 call",
+        "tone": "red"
+      },
+      {
+        "id": "c200",
+        "kind": "chip",
+        "x": 600,
+        "y": 164,
+        "w": 180,
+        "h": 28,
+        "label": "200 after 3 calls",
+        "tone": "green"
+      },
+      {
+        "id": "c400",
+        "kind": "chip",
+        "x": 600,
+        "y": 200,
+        "w": 180,
+        "h": 28,
+        "label": "400: 1 call",
+        "tone": "slate"
+      },
+      {
+        "id": "ctime",
+        "kind": "chip",
+        "x": 600,
+        "y": 236,
+        "w": 180,
+        "h": 28,
+        "label": "gave up at 221 ms",
+        "tone": "violet"
+      },
+      {
+        "id": "cbrk",
+        "kind": "chip",
+        "x": 600,
+        "y": 272,
+        "w": 180,
+        "h": 28,
+        "label": "4 failed, 6 rejected",
+        "tone": "amber"
+      },
+      {
+        "id": "cstate",
+        "kind": "chip",
+        "x": 600,
+        "y": 308,
+        "w": 180,
+        "h": 28,
+        "label": "open, half-open, closed",
+        "tone": "green"
+      },
+      {
+        "id": "std",
+        "kind": "zone",
+        "x": 20,
+        "y": 340,
+        "w": 560,
+        "h": 84,
+        "label": "AddStandardResilienceHandler()",
+        "tone": "teal"
+      },
+      {
+        "id": "stdc",
+        "kind": "chip",
+        "x": 35,
+        "y": 380,
+        "w": 530,
+        "h": 28,
+        "label": "rate limit, total timeout, retry, breaker, attempt timeout",
+        "tone": "teal"
+      },
+      {
+        "id": "post",
+        "kind": "chip",
+        "x": 600,
+        "y": 356,
+        "w": 180,
+        "h": 28,
+        "label": "POST retried: 2 orders",
+        "tone": "red"
+      },
+      {
+        "id": "safe",
+        "kind": "chip",
+        "x": 600,
+        "y": 392,
+        "w": 180,
+        "h": 28,
+        "label": "opted out: 1 order",
+        "tone": "green"
+      },
+      {
+        "id": "a-c-r",
+        "kind": "arrow",
+        "from": "caller",
+        "to": "retry"
+      },
+      {
+        "id": "a-r-s",
+        "kind": "arrow",
+        "from": "retry",
+        "to": "svc"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Transient faults",
+      "kind": "setup",
+      "text": "Remote calls fail briefly: a 503 while an instance restarts, a connection reset, a 408. Retrying a moment later usually succeeds.\n\nWithout any handling, our service's first 503 went straight back to the caller: **503 after 1 call**, though the next call would have worked. The goal is to absorb blips like that, but **only** blips: real outages and bad requests need different treatment.",
+      "show": [
+        "caller",
+        "svc",
+        "c503"
+      ],
+      "focus": [
+        "c503"
+      ],
+      "metrics": [
+        {
+          "label": "Result",
+          "value": "503",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Calls",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "title": "Retry with backoff and jitter",
+      "kind": "insight",
+      "text": "Polly v8 builds a **`ResiliencePipeline`** from strategies. `AddRetry` with `MaxRetryAttempts = 3`, `BackoffType = Exponential` and `UseJitter = true` turned two 503s into a **200 after 3 calls**.\n\n**Backoff** waits longer each time; **jitter** randomizes the waits (116 ms and 35 ms in one run) so that many clients don't retry in lockstep. `ShouldHandle` decides what's transient: 5xx, 408 and `HttpRequestException` here. A **400** is the caller's mistake, so it got **1 call** and no retry.",
+      "show": [
+        "pipe",
+        "retry",
+        "a-c-r",
+        "a-r-s",
+        "c200",
+        "c400"
+      ],
+      "focus": [
+        "retry",
+        "c200",
+        "c400"
+      ],
+      "metrics": [
+        {
+          "label": "Result",
+          "value": "200",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Calls",
+          "value": "3"
+        }
+      ],
+      "question": {
+        "prompt": "Why add jitter to retry delays?",
+        "options": [
+          "To make retries faster",
+          "So many clients don't retry at the same moment and hit the service together",
+          "To retry forever",
+          "It's required by HTTP"
+        ],
+        "answer": 1,
+        "explanation": "Randomized delays spread out the retry load."
+      }
+    },
+    {
+      "title": "Timeouts",
+      "kind": "insight",
+      "text": "A slow call is often worse than a failed one: it holds a thread, a connection and the user's patience. `AddTimeout(200 ms)` cancelled a call to a service that hung for 2 seconds after **221 ms**, throwing `TimeoutRejectedException`.\n\nThe timeout works through the `CancellationToken` Polly passes to your callback, so pass it on (`GetAsync(url, ct)`); code that ignores the token keeps running in the background.",
+      "show": [
+        "to",
+        "ctime"
+      ],
+      "focus": [
+        "to",
+        "ctime"
+      ],
+      "metrics": [
+        {
+          "label": "Gave up after",
+          "value": "221 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Circuit breakers",
+      "kind": "insight",
+      "text": "When a service is really down, retrying just adds load. A **circuit breaker** watches the failure ratio: ours opened once at least 4 calls in the window had failed 50% or more of the time. While **open**, calls fail at once with `BrokenCircuitException`, without touching the service.\n\nOf 10 calls to a dead service, **4** reached it and **6** were rejected, **16 ms** in total. After the break (500 ms) it went **half-open**, let a trial call through, and that call's 200 **closed** it again.",
+      "show": [
+        "cb",
+        "cbrk",
+        "cstate"
+      ],
+      "focus": [
+        "cb",
+        "cbrk",
+        "cstate"
+      ],
+      "metrics": [
+        {
+          "label": "Reached service",
+          "value": "4",
+          "icon": "gauge"
+        },
+        {
+          "label": "Rejected at once",
+          "value": "6",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Retries handle brief faults; a circuit breaker stops you from hammering a service that is really down.",
+      "question": {
+        "prompt": "What happens to a call while the circuit is open?",
+        "options": [
+          "It is retried",
+          "It fails immediately without calling the service",
+          "It waits until the circuit closes",
+          "It goes to another server"
+        ],
+        "answer": 1,
+        "explanation": "Failing fast protects both sides."
+      }
+    },
+    {
+      "title": "Order matters",
+      "kind": "insight",
+      "text": "Strategies wrap each other in the order you add them; the first is outermost. A typical order is **total timeout, retry, circuit breaker, attempt timeout**.\n\nWith the retry outside the timeout, each attempt gets its own time limit and a timed-out attempt can be retried. With the breaker inside the retry, every attempt counts towards the breaker, and once it's open the retry stops wasting attempts. Swap them and the behaviour changes, for example one timeout covering all retries.",
+      "show": [
+        "order"
+      ],
+      "focus": [
+        "order",
+        "retry",
+        "cb",
+        "to"
+      ],
+      "metrics": [
+        {
+          "label": "Outermost",
+          "value": "first added",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "The standard handler and idempotency",
+      "kind": "insight",
+      "text": "For `HttpClient` via `IHttpClientFactory`, **`AddStandardResilienceHandler()`** (Microsoft.Extensions.Http.Resilience) adds a ready-made pipeline: rate limiter, total timeout, retry, circuit breaker and attempt timeout. Our flaky GET returned **200 after 3 calls**.\n\nBut it retries POSTs too. Our service saved an order and then its reply failed: the retry sent it again, and the service received **2 orders**. With `o.Retry.DisableForUnsafeHttpMethods()` only **1** order arrived and the caller saw the 503. Make writes idempotent (an idempotency key) before you let them be retried.",
+      "show": [
+        "std",
+        "stdc",
+        "post",
+        "safe"
+      ],
+      "focus": [
+        "stdc",
+        "post",
+        "safe"
+      ],
+      "metrics": [
+        {
+          "label": "POST retried",
+          "value": "2 orders",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Opted out",
+          "value": "1 order",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why is retrying a POST risky?",
+        "options": [
+          "POSTs are slow",
+          "The first request may have succeeded with only the reply lost, so a retry repeats the action",
+          "POST bodies can't be resent",
+          "HTTP forbids it"
+        ],
+        "answer": 1,
+        "explanation": "Retry only idempotent operations, or make them idempotent."
+      }
+    },
+    {
+      "title": "Resilience in one picture",
+      "kind": "recap",
+      "text": "**Retry** transient faults with exponential backoff and jitter; **time out** every call; **break the circuit** when a dependency is down; order the strategies deliberately. For HTTP, start with `AddStandardResilienceHandler()` and tune it.\n\nAnd keep the limits: never retry non-transient errors, be careful with non-idempotent calls, and have a **fallback** (cached data, a default, a clear error) for when everything fails.",
+      "focus": [
+        "retry",
+        "to",
+        "cb",
+        "stdc"
+      ],
+      "metrics": [
+        {
+          "label": "Retry",
+          "value": "only transient + idempotent",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Network calls hit **transient faults**, so I handle them deliberately with Polly v8 resilience pipelines, or for `HttpClient` with `AddStandardResilienceHandler()` from Microsoft.Extensions.Http.Resilience, which replaces the older Microsoft.Extensions.Http.Polly. **Retries** use exponential backoff with jitter and only handle transient results: 5xx, 408, 429 and connection errors, not 4xx client errors. **Timeouts** bound how long a call can hold resources, and they rely on passing the cancellation token through. A **circuit breaker** opens when the failure ratio crosses a threshold, fails calls fast while open, then lets a trial call through when half-open.\n\nOrder matters: the standard handler runs rate limiter, total timeout, retry, circuit breaker and per-attempt timeout, from outside in. I'm careful with **non-idempotent** operations: a retried POST can repeat an action whose reply was lost, so I use idempotency keys or disable retries for unsafe methods. I add a fallback for when everything fails, and I monitor retries and breaker state, since they hide problems as well as absorb them.",
+    "codeCaption": "Retry, timeout and circuit breaker pipelines, then the standard HTTP handler, against a fake service (needs the Microsoft.Extensions.Http.Resilience package, which brings Polly v8)",
+    "code": "using System.Diagnostics;\nusing System.Net;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Http.Resilience;\nusing Polly;\nusing Polly.CircuitBreaker;\nusing Polly.Retry;\nusing Polly.Timeout;\n\n// A fake downstream service whose behaviour we control.\nvar service = new FakeService();\nvar http = new HttpClient(service) { BaseAddress = new Uri(\"http://stock/\") };\n\n// 1) No resilience: one transient 503 fails the whole request.\nservice.FailNext = 2;\nvar plain = await http.GetAsync(\"items/1\");\nConsole.WriteLine($\"1) no resilience: {(int)plain.StatusCode} after {service.Calls} call\");\n\n// 2) Retry with exponential backoff and jitter.\nservice.Reset(failNext: 2);\nvar delays = new List<TimeSpan>();\nvar retry = new ResiliencePipelineBuilder<HttpResponseMessage>()\n    .AddRetry(new RetryStrategyOptions<HttpResponseMessage>\n    {\n        MaxRetryAttempts = 3,\n        Delay = TimeSpan.FromMilliseconds(100),\n        BackoffType = DelayBackoffType.Exponential,\n        UseJitter = true,\n        ShouldHandle = new PredicateBuilder<HttpResponseMessage>()\n            .Handle<HttpRequestException>()\n            .HandleResult(r => (int)r.StatusCode >= 500 || r.StatusCode == HttpStatusCode.RequestTimeout),\n        OnRetry = args => { delays.Add(args.RetryDelay); return default; }\n    })\n    .Build();\nvar retried = await retry.ExecuteAsync(async ct => await http.GetAsync(\"items/1\", ct));\nConsole.WriteLine($\"2) retry: {(int)retried.StatusCode} after {service.Calls} calls; waited {string.Join(\", \", delays.Select(d => $\"{d.TotalMilliseconds:0} ms\"))}\");\n\n// 3) A 400 is not transient: retrying it would only repeat the same answer.\nservice.Reset(failNext: 0, status: HttpStatusCode.BadRequest);\nvar bad = await retry.ExecuteAsync(async ct => await http.GetAsync(\"items/1\", ct));\nConsole.WriteLine($\"3) 400 Bad Request: {service.Calls} call, no retry\");\n\n// 4) Timeout: the service hangs for 2 s; give up after 200 ms.\nservice.Reset(failNext: 0, delay: TimeSpan.FromSeconds(2));\nvar timeout = new ResiliencePipelineBuilder<HttpResponseMessage>()\n    .AddTimeout(TimeSpan.FromMilliseconds(200))\n    .Build();\nvar sw = Stopwatch.StartNew();\ntry { await timeout.ExecuteAsync(async ct => await http.GetAsync(\"items/1\", ct)); }\ncatch (TimeoutRejectedException) { Console.WriteLine($\"4) timeout: gave up after {sw.ElapsedMilliseconds} ms ({nameof(TimeoutRejectedException)})\"); }\n\n// 5) Circuit breaker: the service is down.\nservice.Reset(failNext: int.MaxValue);\nvar states = new List<string>();\nvar breaker = new ResiliencePipelineBuilder<HttpResponseMessage>()\n    .AddCircuitBreaker(new CircuitBreakerStrategyOptions<HttpResponseMessage>\n    {\n        FailureRatio = 0.5,\n        MinimumThroughput = 4,\n        SamplingDuration = TimeSpan.FromSeconds(10),\n        BreakDuration = TimeSpan.FromMilliseconds(500),\n        ShouldHandle = new PredicateBuilder<HttpResponseMessage>()\n            .HandleResult(r => (int)r.StatusCode >= 500),\n        OnOpened = _ => { states.Add(\"open\"); return default; },\n        OnHalfOpened = _ => { states.Add(\"half-open\"); return default; },\n        OnClosed = _ => { states.Add(\"closed\"); return default; }\n    })\n    .Build();\nint failed = 0, rejected = 0;\nsw.Restart();\nfor (var i = 0; i < 10; i++)\n{\n    try\n    {\n        var r = await breaker.ExecuteAsync(async ct => await http.GetAsync(\"items/1\", ct));\n        if (!r.IsSuccessStatusCode) failed++;\n    }\n    catch (BrokenCircuitException) { rejected++; }\n}\nConsole.WriteLine($\"5) circuit breaker, 10 calls to a dead service: {failed} reached it and failed, {rejected} rejected at once; service saw {service.Calls} calls; {sw.ElapsedMilliseconds} ms in total\");\nservice.Reset(failNext: 0);\nawait Task.Delay(600);\nvar probe = await breaker.ExecuteAsync(async ct => await http.GetAsync(\"items/1\", ct));\nConsole.WriteLine($\"   600 ms later, the service is back: trial call {(int)probe.StatusCode}; states: {string.Join(\" -> \", states)}\");\n\n// 6) The standard handler with IHttpClientFactory: rate limiter, total timeout,\n// retry, circuit breaker and attempt timeout, in that order.\nvar services = new ServiceCollection();\nvar flaky = new FakeService { FailNext = 2 };\nservices.AddHttpClient(\"stock\", c => c.BaseAddress = new Uri(\"http://stock/\"))\n    .ConfigurePrimaryHttpMessageHandler(() => flaky)\n    .AddStandardResilienceHandler(o => o.Retry.Delay = TimeSpan.FromMilliseconds(50));\nvar client = services.BuildServiceProvider()\n    .GetRequiredService<IHttpClientFactory>().CreateClient(\"stock\");\nvar std = await client.GetAsync(\"items/1\");\nConsole.WriteLine($\"6) standard handler GET: {(int)std.StatusCode} after {flaky.Calls} calls\");\n\n// 7) POST is retried by the standard handler too, unless you opt out.\nflaky.Reset(failNext: 1);\nawait client.PostAsync(\"orders\", new StringContent(\"{}\"));\nConsole.WriteLine($\"7) standard handler POST: service received {flaky.Posts} orders\");\n\nvar safe = new FakeService { FailNext = 1 };\nservices.AddHttpClient(\"orders\", c => c.BaseAddress = new Uri(\"http://orders/\"))\n    .ConfigurePrimaryHttpMessageHandler(() => safe)\n    .AddStandardResilienceHandler(o => o.Retry.DisableForUnsafeHttpMethods());\nvar orders = services.BuildServiceProvider()\n    .GetRequiredService<IHttpClientFactory>().CreateClient(\"orders\");\nvar once = await orders.PostAsync(\"orders\", new StringContent(\"{}\"));\nConsole.WriteLine($\"   with DisableForUnsafeHttpMethods: {safe.Posts} order, caller sees {(int)once.StatusCode} and must check before resending\");\n\nclass FakeService : HttpMessageHandler\n{\n    public int FailNext, Calls, Posts;\n    public HttpStatusCode Status = HttpStatusCode.OK;\n    public TimeSpan Delay = TimeSpan.Zero;\n    public void Reset(int failNext, HttpStatusCode status = HttpStatusCode.OK, TimeSpan delay = default)\n        => (FailNext, Status, Delay, Calls, Posts) = (failNext, status, delay, 0, 0);\n\n    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)\n    {\n        Interlocked.Increment(ref Calls);\n        if (request.Method == HttpMethod.Post) Interlocked.Increment(ref Posts); // the order is saved...\n        if (Delay > TimeSpan.Zero) await Task.Delay(Delay, ct);\n        if (FailNext > 0) { FailNext--; return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable); } // ...but the reply is lost\n        return new HttpResponseMessage(Status);\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Retrying without backoff or jitter, so clients retry in lockstep.",
+      "Retrying 4xx errors such as 400 or 401, which will never succeed.",
+      "Retrying non-idempotent calls like POST without an idempotency key.",
+      "Not passing Polly's cancellation token on, so timeouts can't cancel the work.",
+      "Stacking retries at every layer, multiplying attempts (3 x 3 x 3).",
+      "Putting the timeout outside the retry when you meant one per attempt.",
+      "No circuit breaker, so a dead dependency is hammered and callers wait on every request."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which response is a good candidate for a retry?",
+      "options": [
+        "400 Bad Request",
+        "503 Service Unavailable",
+        "401 Unauthorized",
+        "404 Not Found"
+      ],
+      "answer": 1,
+      "explanation": "503 is usually transient; the others will repeat."
+    },
+    {
+      "prompt": "What does a half-open circuit breaker do?",
+      "options": [
+        "Rejects everything",
+        "Lets a trial call through; success closes it, failure opens it again",
+        "Retries every call",
+        "Halves the timeout"
+      ],
+      "answer": 1,
+      "explanation": "It tests whether the dependency has recovered."
+    },
+    {
+      "prompt": "In a Polly v8 pipeline, which strategy is outermost?",
+      "options": [
+        "The last one added",
+        "The first one added",
+        "The retry, always",
+        "The timeout, always"
+      ],
+      "answer": 1,
+      "explanation": "Strategies wrap each other in the order they're added."
+    },
+    {
+      "prompt": "What does AddStandardResilienceHandler() give an HttpClient?",
+      "options": [
+        "Only retries",
+        "A rate limiter, total timeout, retry, circuit breaker and attempt timeout",
+        "Caching",
+        "Authentication"
+      ],
+      "answer": 1,
+      "explanation": "A pre-configured pipeline you can tune."
+    }
+  ]
+}
