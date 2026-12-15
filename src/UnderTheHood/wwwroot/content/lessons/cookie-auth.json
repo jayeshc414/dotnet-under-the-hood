@@ -1,0 +1,533 @@
+{
+  "id": "cookie-auth",
+  "title": "Cookies and user login",
+  "intro": "Server-rendered apps (MVC, Razor Pages, Blazor Server) and many single-page apps on the same domain keep users signed in with an **authentication cookie**. ASP.NET Core packs the user's claims into that cookie, **encrypts and signs** it, and reads it back on every request; no session store is needed. This lesson signs a user in through a real pipeline, then decrypts, tampers with, expires and signs out the cookie, and finally blocks a forged form post.",
+  "caseStudy": {
+    "title": "Everyone logged out after every deploy",
+    "question": "An app runs in two containers behind a load balancer. Users complain that they're randomly logged out, and after every deployment everyone has to sign in again. Cookies are set correctly and the expiry is 14 days. What's wrong?",
+    "answer": "The cookie is protected with **ASP.NET Core Data Protection** keys. By default, each container generates its own key ring and keeps it inside the container, so a cookie issued by container A **can't be read by container B**, and a new deployment starts with new keys that can't read any existing cookie. We measured it: an app instance with a different key ring answered **302 to /login** for a valid cookie; an instance sharing the key ring answered **200 hello ana**.\n\nPersist the key ring somewhere all instances share, such as Azure Blob Storage (protected with Key Vault), Redis, a database or a shared volume, and set the same `SetApplicationName` everywhere. Azure App Service does this automatically; containers and Kubernetes don't."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "sign-in"
+      },
+      {
+        "tone": "violet",
+        "label": "Data Protection"
+      },
+      {
+        "tone": "teal",
+        "label": "lifetime"
+      },
+      {
+        "tone": "pink",
+        "label": "sign-out / CSRF"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "rejected"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Sign-in",
+        "tone": "blue"
+      },
+      {
+        "id": "s-sign",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "SignInAsync(principal) sets a cookie",
+        "tone": "blue"
+      },
+      {
+        "id": "s-size",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "411-character encrypted value",
+        "tone": "blue"
+      },
+      {
+        "id": "s-flags",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "secure; samesite=lax; httponly",
+        "tone": "green"
+      },
+      {
+        "id": "s-me",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "GET /me with the cookie: 200 hello ana",
+        "tone": "green"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Data Protection",
+        "tone": "violet"
+      },
+      {
+        "id": "d-read",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "server decrypts: ana, 2 claims, 09:20",
+        "tone": "violet"
+      },
+      {
+        "id": "d-tamper",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "one character changed: 302 to /login",
+        "tone": "amber"
+      },
+      {
+        "id": "d-other",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "other key ring: 302 to /login",
+        "tone": "red"
+      },
+      {
+        "id": "d-shared",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "shared key ring: 200 hello ana",
+        "tone": "green"
+      },
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Lifetime: 20 minutes, sliding",
+        "tone": "teal"
+      },
+      {
+        "id": "l-5",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "after 5 minutes: 200, no new cookie",
+        "tone": "teal"
+      },
+      {
+        "id": "l-12",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "after 12 minutes: renewed to 09:32",
+        "tone": "green"
+      },
+      {
+        "id": "l-idle",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "then 25 idle minutes: 302 to /login",
+        "tone": "amber"
+      },
+      {
+        "id": "l-remember",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "remember me: cookie has expires=",
+        "tone": "teal"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Sign-out and CSRF",
+        "tone": "pink"
+      },
+      {
+        "id": "c-out",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "sign-out: expires 1 Jan 1970",
+        "tone": "pink"
+      },
+      {
+        "id": "c-no",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "form POST without token: 400",
+        "tone": "red"
+      },
+      {
+        "id": "c-yes",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "with antiforgery token: 200",
+        "tone": "green"
+      },
+      {
+        "id": "c-same",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "SameSite=Lax: no cross-site POST cookie",
+        "tone": "pink"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Signing in",
+      "kind": "setup",
+      "text": "After checking a password (usually with ASP.NET Core Identity, next lesson), the login endpoint builds a `ClaimsPrincipal` and calls `HttpContext.SignInAsync`. The cookie handler serializes the claims into an **authentication ticket**, protects it, and sets it as `.AspNetCore.Cookies`: here a **411-character** value.\n\nOn the next request, the handler reads the cookie, unprotects it and rebuilds the principal: `GET /me` returned **200 hello ana**. Nothing was stored on the server; the cookie *is* the session. That's why large claim sets make cookies big (browsers limit a cookie to about 4 KB; ASP.NET Core splits large ones into chunks).",
+      "show": [
+        "zs",
+        "s-sign",
+        "s-size",
+        "s-me"
+      ],
+      "focus": [
+        "s-sign",
+        "s-size",
+        "s-me"
+      ],
+      "metrics": [
+        {
+          "label": "Cookie value",
+          "value": "411 characters"
+        },
+        {
+          "label": "Server-side state",
+          "value": "none",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "The cookie's attributes",
+      "kind": "insight",
+      "text": "The `Set-Cookie` header carried **path=/; secure; samesite=lax; httponly**. **HttpOnly** keeps JavaScript from reading the cookie, so an XSS bug can't steal it. **Secure** (with `CookieSecurePolicy.Always`) sends it only over HTTPS. **SameSite=Lax**, the default, makes the browser leave the cookie off cross-site POSTs and embedded requests, while normal links from other sites still work.\n\n`SameSite=None` is needed only when another site must send your cookie, such as an embedded iframe or some external login flows, and it requires `Secure`.",
+      "show": [
+        "s-flags"
+      ],
+      "focus": [
+        "s-flags"
+      ],
+      "metrics": [
+        {
+          "label": "HttpOnly",
+          "value": "no JS access",
+          "tone": "ok"
+        },
+        {
+          "label": "SameSite",
+          "value": "Lax",
+          "icon": "steps"
+        }
+      ],
+      "question": {
+        "prompt": "Which cookie attribute stops JavaScript (for example from an XSS bug) from reading the authentication cookie?",
+        "options": [
+          "Secure",
+          "HttpOnly",
+          "SameSite=Lax",
+          "Path=/"
+        ],
+        "answer": 1,
+        "explanation": "Secure is about HTTPS; SameSite about cross-site requests."
+      }
+    },
+    {
+      "title": "Encrypted and signed",
+      "kind": "insight",
+      "text": "The ticket is protected with **ASP.NET Core Data Protection**: authenticated encryption, so the browser can neither read nor change it. On the server, `TicketDataFormat.Unprotect` gave back **ana, 2 claims, expiring at 09:20**.\n\nChanging a single character made the cookie fail validation, and `/me` returned **302 to /login**, exactly as if there were no cookie. Don't put secrets in claims anyway: anything you add travels with every request.",
+      "show": [
+        "zd",
+        "d-read",
+        "d-tamper"
+      ],
+      "focus": [
+        "d-read",
+        "d-tamper"
+      ],
+      "metrics": [
+        {
+          "label": "Server can read",
+          "value": "ana, 2 claims"
+        },
+        {
+          "label": "One char changed",
+          "value": "302 to /login",
+          "tone": "ok",
+          "icon": "alert"
+        }
+      ]
+    },
+    {
+      "title": "The key ring",
+      "kind": "insight",
+      "text": "Data Protection keys live in a **key ring**, which rotates every 90 days by default and keeps old keys for decrypting. An app instance with **its own** key ring rejected our valid cookie: **302 to /login**. A second instance pointing at the **same** key directory with the same application name accepted it: **200 hello ana**.\n\nEvery instance behind a load balancer, and every new deployment, must share the key ring. The same keys also protect antiforgery tokens and TempData, so they break together.",
+      "show": [
+        "d-other",
+        "d-shared"
+      ],
+      "focus": [
+        "d-other",
+        "d-shared"
+      ],
+      "metrics": [
+        {
+          "label": "Different keys",
+          "value": "302, logged out",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Shared keys",
+          "value": "200",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Cookies are only as durable as the Data Protection key ring. Persist and share it across instances and deployments.",
+      "question": {
+        "prompt": "Users are logged out after every container deployment. What's the most likely cause?",
+        "options": [
+          "SameSite is Lax",
+          "Data Protection keys aren't persisted or shared, so new instances can't decrypt old cookies",
+          "The cookie is HttpOnly",
+          "Sliding expiration is on"
+        ],
+        "answer": 1,
+        "explanation": "Persist the key ring outside the container."
+      }
+    },
+    {
+      "title": "Sliding expiration",
+      "kind": "insight",
+      "text": "With `ExpireTimeSpan = 20 minutes` and `SlidingExpiration = true`, the ticket expires 20 minutes after it was issued, and a request in the **second half** of that window gets a renewed cookie. Using a controllable `TimeProvider`: after **5 minutes**, the request succeeded with **no new cookie**; after **12 minutes**, the response carried a **renewed cookie expiring at 09:32**.\n\nAfter **25 idle minutes**, the renewed cookie had expired, and `/me` returned **302 to /login**. Sliding expiration means an idle timeout, not an absolute one. For a hard maximum session length, check the issue time yourself in `OnValidatePrincipal`.",
+      "show": [
+        "zl",
+        "l-5",
+        "l-12",
+        "l-idle"
+      ],
+      "focus": [
+        "l-5",
+        "l-12",
+        "l-idle"
+      ],
+      "metrics": [
+        {
+          "label": "5 minutes",
+          "value": "no renewal"
+        },
+        {
+          "label": "12 minutes",
+          "value": "renewed",
+          "tone": "ok"
+        },
+        {
+          "label": "25 idle",
+          "value": "signed out",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Remember me and sign-out",
+      "kind": "insight",
+      "text": "`AuthenticationProperties.IsPersistent = true` (a 'remember me' checkbox) made the `Set-Cookie` include an **expires=** date, so the browser keeps it across restarts. Without it, it's a **session cookie** with no expiry date, which the browser drops when it closes. The ticket inside expires either way.\n\n`SignOutAsync` replaced the cookie with an empty one dated **1 January 1970**, so the browser deletes it. The old cookie value stays valid until it expires if someone copied it; to revoke sessions server-side, store a security stamp or session id and check it in `OnValidatePrincipal` (ASP.NET Core Identity does this).",
+      "show": [
+        "l-remember",
+        "zc",
+        "c-out"
+      ],
+      "focus": [
+        "l-remember",
+        "c-out"
+      ],
+      "metrics": [
+        {
+          "label": "Persistent",
+          "value": "has expires="
+        },
+        {
+          "label": "Sign-out",
+          "value": "expired cookie",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Cross-site request forgery",
+      "kind": "insight",
+      "text": "Browsers attach cookies automatically, so a malicious site could submit a form to your app using the victim's login: **CSRF**. SameSite=Lax already keeps the cookie off cross-site POSTs in modern browsers; **antiforgery tokens** are the second, explicit defence.\n\nWith `UseAntiforgery()`, a form POST to `/transfer` **without** the token was rejected with **400**, even with a valid login cookie. With the token from `IAntiforgery.GetAndStoreTokens` (Razor forms add it automatically) it returned **200 transferred 100**. APIs that use bearer tokens in a header aren't exposed to CSRF, because browsers don't attach those automatically.",
+      "show": [
+        "c-no",
+        "c-yes",
+        "c-same"
+      ],
+      "focus": [
+        "c-no",
+        "c-yes",
+        "c-same"
+      ],
+      "metrics": [
+        {
+          "label": "No token",
+          "value": "400",
+          "tone": "ok",
+          "icon": "alert"
+        },
+        {
+          "label": "With token",
+          "value": "200"
+        }
+      ]
+    },
+    {
+      "title": "Cookies and login, in one picture",
+      "kind": "recap",
+      "text": "`SignInAsync` turns a principal into an encrypted, signed cookie (**411** characters, no server state) marked **HttpOnly, Secure, SameSite=Lax**. Data Protection rejects tampering, and also rejects cookies from **another key ring**, so share keys across instances and deployments.\n\nSliding expiration renews in the second half of the window and logs out idle users; 'remember me' adds an expiry date; sign-out sends an expired cookie. Forms need antiforgery tokens: **400** without, **200** with.",
+      "focus": [
+        "s-flags",
+        "d-other",
+        "l-12",
+        "c-no"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "share the key ring",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "With cookie authentication, the login endpoint validates credentials, builds a `ClaimsPrincipal` and calls `SignInAsync`. The cookie handler serializes the claims into a ticket, protects it with **Data Protection** (authenticated encryption), and sets it as a cookie; on each request it decrypts it and rebuilds `HttpContext.User`, so no server-side session store is needed. Tampered cookies fail validation. Because the keys protect every cookie, the key ring must be persisted and shared across instances and deployments, or users get logged out.\n\nThe cookie should be **HttpOnly** (no JavaScript access), **Secure** (HTTPS only) and **SameSite=Lax** or Strict. `ExpireTimeSpan` with **sliding expiration** gives an idle timeout, renewing the cookie in the second half of its lifetime; `IsPersistent` makes it survive browser restarts. `SignOutAsync` sends an expired cookie, but copied values stay valid until expiry unless you validate a security stamp. Because browsers send cookies automatically, cookie-authenticated forms need **antiforgery tokens** to prevent CSRF.",
+    "codeCaption": "Cookie sign-in through an in-memory pipeline: the cookie's attributes, decrypting and tampering with the ticket, two app instances with different and shared key rings, sliding expiration with a controllable TimeProvider, persistent cookies, sign-out, and antiforgery on a form post (references the ASP.NET Core shared framework and the TestHost package)",
+    "code": "using System.Security.Claims;\nusing Microsoft.AspNetCore.Antiforgery;\nusing Microsoft.AspNetCore.Authentication;\nusing Microsoft.AspNetCore.Authentication.Cookies;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.DataProtection;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.AspNetCore.Mvc;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\nusing Microsoft.Extensions.Options;\n\nvar clock = new ManualClock(new DateTimeOffset(2026, 3, 2, 9, 0, 0, TimeSpan.Zero));\nvar keys = Directory.CreateTempSubdirectory(\"keys\").FullName;\n\nawait using var app = Build(clock, keys);\nawait app.StartAsync();\nvar client = Client(app);\n\n// 1) Login: SignInAsync turns a principal into an encrypted cookie.\nvar login = await client.PostAsync(\"/login?user=ana\", null);\nvar setCookie = login.Headers.GetValues(\"Set-Cookie\").First();\nvar cookie = setCookie.Split(';')[0];\nConsole.WriteLine($\"1) Set-Cookie attributes: {string.Join(\"; \", setCookie.Split(\"; \").Skip(1))}; value {cookie.Length - \".AspNetCore.Cookies=\".Length} characters\");\nConsole.WriteLine($\"1) GET /me with the cookie: {await Get(client, \"/me\", cookie)}\");\n\n// 2) The cookie is encrypted and signed with Data Protection: the server can read it, the browser can't change it.\nvar options = app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);\nvar ticket = options.TicketDataFormat.Unprotect(cookie.Split('=', 2)[1]);\nConsole.WriteLine($\"2) decrypted on the server: name {ticket!.Principal.Identity!.Name}, claims {ticket.Principal.Claims.Count()}, expires {ticket.Properties.ExpiresUtc:HH:mm}\");\nvar tampered = cookie[..^5] + (cookie[^5] == 'A' ? 'B' : 'A') + cookie[^4..];\nConsole.WriteLine($\"2) one character changed: {await Get(client, \"/me\", tampered)}\");\n\n// 3) A second app instance with its own key ring can't read the cookie; one sharing the keys can.\nawait using (var other = Build(clock, Directory.CreateTempSubdirectory(\"other\").FullName)) { await other.StartAsync(); Console.WriteLine($\"3) instance with different keys: {await Get(Client(other), \"/me\", cookie)}\"); }\nawait using (var twin = Build(clock, keys)) { await twin.StartAsync(); Console.WriteLine($\"3) instance sharing the key ring: {await Get(Client(twin), \"/me\", cookie)}\"); }\n\n// 4) Sliding expiration (20 minutes): a request after half the time renews the cookie; 25 idle minutes end the session.\nclock.Advance(TimeSpan.FromMinutes(5));\nvar early = await Send(client, \"/me\", cookie);\nConsole.WriteLine($\"4) after 5 minutes: {(int)early.StatusCode}, new cookie issued {early.Headers.Contains(\"Set-Cookie\")}\");\nclock.Advance(TimeSpan.FromMinutes(7));\nvar late = await Send(client, \"/me\", cookie);\nvar renewed = late.Headers.GetValues(\"Set-Cookie\").First().Split(';')[0];\nConsole.WriteLine($\"4) after 12 minutes: {(int)late.StatusCode}, new cookie issued {late.Headers.Contains(\"Set-Cookie\")}, expires {options.TicketDataFormat.Unprotect(renewed.Split('=', 2)[1])!.Properties.ExpiresUtc:HH:mm}\");\nclock.Advance(TimeSpan.FromMinutes(25));\nConsole.WriteLine($\"4) then 25 idle minutes: {await Get(client, \"/me\", renewed)}\");\n\n// 5) Persistent (\"remember me\") cookies carry an expiry date; session cookies don't and vanish when the browser closes.\nvar remember = await client.PostAsync(\"/login?user=ana&remember=true\", null);\nConsole.WriteLine($\"5) remember me: expires attribute present {remember.Headers.GetValues(\"Set-Cookie\").First().Contains(\"expires=\")}; without it: {setCookie.Contains(\"expires=\")}\");\n\n// 6) Sign-out replaces the cookie with an expired one.\nvar signout = await Send(client, \"/logout\", cookie, HttpMethod.Post);\nConsole.WriteLine($\"6) sign-out Set-Cookie: {signout.Headers.GetValues(\"Set-Cookie\").First().Split(\"; \")[1]}\");\n\n// 7) Antiforgery: a form post without the token is rejected, even with a valid login cookie.\ncookie = (await client.PostAsync(\"/login?user=ana\", null)).Headers.GetValues(\"Set-Cookie\").First().Split(';')[0];\nvar form = new FormUrlEncodedContent(new Dictionary<string, string> { [\"amount\"] = \"100\" });\nvar noToken = await Send(client, \"/transfer\", cookie, HttpMethod.Post, form);\nConsole.WriteLine($\"7) POST /transfer without an antiforgery token: {(int)noToken.StatusCode}\");\nvar tokenPage = await Send(client, \"/form\", cookie);\nvar antiforgeryCookie = tokenPage.Headers.GetValues(\"Set-Cookie\").First(c => c.StartsWith(\".AspNetCore.Antiforgery\")).Split(';')[0];\nvar requestToken = await tokenPage.Content.ReadAsStringAsync();\nvar withToken = await Send(client, \"/transfer\", $\"{cookie}; {antiforgeryCookie}\", HttpMethod.Post,\n    new FormUrlEncodedContent(new Dictionary<string, string> { [\"amount\"] = \"100\", [\"__RequestVerificationToken\"] = requestToken }));\nConsole.WriteLine($\"7) POST /transfer with the token: {(int)withToken.StatusCode} {await withToken.Content.ReadAsStringAsync()}\");\n\nstatic WebApplication Build(TimeProvider clock, string keyDirectory)\n{\n    var builder = WebApplication.CreateBuilder();\n    builder.WebHost.UseTestServer();\n    builder.Logging.ClearProviders();\n    builder.Services.AddSingleton(clock);\n    builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keyDirectory)).SetApplicationName(\"shop\");\n    builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(o =>\n    {\n        o.ExpireTimeSpan = TimeSpan.FromMinutes(20);\n        o.SlidingExpiration = true;\n        o.Cookie.HttpOnly = true;                                  // the default: no JavaScript access\n        o.Cookie.SecurePolicy = CookieSecurePolicy.Always;\n        o.Cookie.SameSite = SameSiteMode.Lax;                      // the default\n        o.LoginPath = \"/login\";\n        o.TimeProvider = clock;\n    });\n    builder.Services.AddAuthorization();\n    builder.Services.AddAntiforgery();\n    var app = builder.Build();\n    app.UseAuthentication();\n    app.UseAuthorization();\n    app.UseAntiforgery();\n    app.MapPost(\"/login\", async (HttpContext ctx, string user, bool remember = false) =>\n    {\n        var identity = new ClaimsIdentity([new(ClaimTypes.Name, user), new(ClaimTypes.Role, \"customer\")], CookieAuthenticationDefaults.AuthenticationScheme);\n        await ctx.SignInAsync(new ClaimsPrincipal(identity), new AuthenticationProperties { IsPersistent = remember });\n    }).DisableAntiforgery();\n    app.MapPost(\"/logout\", (HttpContext ctx) => ctx.SignOutAsync()).DisableAntiforgery();\n    app.MapGet(\"/me\", (ClaimsPrincipal user) => $\"hello {user.Identity!.Name}\").RequireAuthorization();\n    app.MapGet(\"/form\", (HttpContext ctx, IAntiforgery af) => af.GetAndStoreTokens(ctx).RequestToken!).RequireAuthorization();\n    app.MapPost(\"/transfer\", ([FromForm] int amount) => $\"transferred {amount}\").RequireAuthorization();\n    return app;\n}\n\nstatic HttpClient Client(WebApplication app)\n{\n    var client = app.GetTestServer().CreateClient();\n    client.BaseAddress = new Uri(\"https://shop.local\");\n    return client;\n}\n\nstatic async Task<HttpResponseMessage> Send(HttpClient client, string path, string cookie, HttpMethod? method = null, HttpContent? content = null)\n{\n    var request = new HttpRequestMessage(method ?? HttpMethod.Get, path) { Content = content };\n    request.Headers.Add(\"Cookie\", cookie);\n    return await client.SendAsync(request);\n}\n\nstatic async Task<string> Get(HttpClient client, string path, string cookie)\n{\n    var response = await Send(client, path, cookie);\n    return response.Headers.Location is { } location ? $\"{(int)response.StatusCode} to {location.AbsolutePath}\" : $\"{(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}\";\n}\n\nclass ManualClock(DateTimeOffset now) : TimeProvider\n{\n    public override DateTimeOffset GetUtcNow() => now;\n    public void Advance(TimeSpan by) => now += by;\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Not persisting or sharing the Data Protection key ring across instances and deployments.",
+      "Turning off HttpOnly or Secure on the authentication cookie.",
+      "Using SameSite=None without a real cross-site need.",
+      "Treating sliding expiration as an absolute session limit.",
+      "Assuming SignOutAsync invalidates copies of the cookie everywhere.",
+      "Putting large or sensitive data into claims that travel in the cookie.",
+      "Disabling antiforgery on cookie-authenticated form endpoints."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Where does a standard ASP.NET Core authentication cookie keep the user's claims?",
+      "options": [
+        "In a server-side session store",
+        "Inside the cookie, encrypted with Data Protection",
+        "In localStorage",
+        "In the database"
+      ],
+      "answer": 1,
+      "explanation": "The cookie is the session."
+    },
+    {
+      "prompt": "With a 20-minute sliding expiration, when is a renewed cookie issued?",
+      "options": [
+        "On every request",
+        "On a request in the second half of the lifetime",
+        "Only at login",
+        "Never"
+      ],
+      "answer": 1,
+      "explanation": "After 5 minutes: none; after 12: renewed."
+    },
+    {
+      "prompt": "What does IsPersistent = true change?",
+      "options": [
+        "The cookie is encrypted",
+        "The cookie gets an expires date and survives browser restarts",
+        "The cookie becomes HttpOnly",
+        "Sign-out is disabled"
+      ],
+      "answer": 1,
+      "explanation": "Without it, it's a session cookie."
+    },
+    {
+      "prompt": "Why do cookie-authenticated forms need antiforgery tokens?",
+      "options": [
+        "To encrypt the form",
+        "Because browsers send cookies automatically, so another site could submit a form as the user",
+        "To speed up posts",
+        "For SEO"
+      ],
+      "answer": 1,
+      "explanation": "That's cross-site request forgery."
+    }
+  ]
+}
