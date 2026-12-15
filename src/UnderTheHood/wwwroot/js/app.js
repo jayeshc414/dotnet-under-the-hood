@@ -14,7 +14,7 @@ window.uth = (function () {
         setTheme: function (theme) {
             document.documentElement.setAttribute('data-theme', theme);
             var meta = document.querySelector('meta[name="theme-color"]');
-            if (meta) { meta.setAttribute('content', theme === 'dark' ? '#0b1220' : '#0f766e'); }
+            if (meta) { meta.setAttribute('content', theme === 'dark' ? '#1c1a17' : '#f5f0e6'); }
         },
         // Change the hash route. A real hash change fires popstate, which Blazor turns into LocationChanged.
         go: function (hash, replace) {

@@ -21,6 +21,15 @@ Notes:
 - Every lesson's C# sample is now compiled with Roslyn in the tests, so samples can't drift into code that doesn't build (`codeStandalone: false` opts out for fragments).
 - Glossary: 67 terms. Tests: 205.
 
+## Restyle (between M2 and M3)
+
+- Calm, paper-like look: warm cream pages, muted ink and tones, serif headings, generous spacing, and a matching warm dark mode.
+- Diagrams are flat with thin strokes and soft fills; outlines are slightly irregular paths (`Services/Sketch.cs`, seeded by element id) with a faint second pencil line, so they look hand-drawn without an SVG filter.
+- On each step, newly shown parts fade and slide in one after another, and arrows draw themselves along their path (an SVG mask whose stroke grows from start to end, so dashed arrows draw too). Moving parts glide to their new position.
+- Replay rewinds instantly to the previous step and plays the current step again. Everything respects `prefers-reduced-motion`.
+- Lesson layout: the diagram leads at full width with the step text underneath like a page, without boxes; the recap reads as one column with hairline separators.
+- Screenshots in `docs/screenshots` were retaken.
+
 ## Next
 
 - M3: modules 4 (generics, collections and LINQ) and 5 (memory and GC).

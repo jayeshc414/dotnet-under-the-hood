@@ -1,33 +1,28 @@
-@* Draws a lesson diagram for one frame. Elements stay in the DOM and change through CSS transitions,
-   so moving forward, back or replaying animates instead of jumping. *@
+@* Draws a lesson diagram for one frame. Elements stay in the DOM and change through CSS, so moving forward,
+   back or replaying animates instead of jumping. Parts that appear in this frame get an "enter" class
+   (fade and slide in, staggered), and new arrows draw themselves along their path through a mask. *@
 @using System.Globalization
 
-<figure class="card diagram-card">
-    <div class="diagram-toolbar">
-        <span class="grow">@Caption</span>
-        <button type="button" class="icon-btn" @onclick="ZoomOut" disabled="@(_zoomIndex == 0)" aria-label="Zoom out" title="Zoom out"><Icon Name="zoom-out" /></button>
-        <span class="zoom-val" aria-live="polite">@($"{Zoom * 100:0}%")</span>
-        <button type="button" class="icon-btn" @onclick="ZoomIn" disabled="@(_zoomIndex == ZoomLevels.Length - 1)" aria-label="Zoom in" title="Zoom in"><Icon Name="zoom-in" /></button>
-        <button type="button" class="icon-btn" @onclick="ResetZoom" aria-label="Reset zoom" title="Reset zoom"><Icon Name="fit" /></button>
-    </div>
+<figure class="diagram-card">
     <div class="diagram-scroll">
         <svg viewBox="@($"0 0 {N(Diagram.Width)} {N(Diagram.Height)}")"
+             class="@(Instant ? "instant" : null)"
              style="@($"width: {(Zoom * 100).ToString(CultureInfo.InvariantCulture)}%;")"
              role="img" aria-labelledby="@($"{Uid}-title {Uid}-desc")">
             <title id="@($"{Uid}-title")">@Caption</title>
             <desc id="@($"{Uid}-desc")">@Description</desc>
             <defs>
-                <pattern id="@($"{Uid}-grid")" width="20" height="20" patternUnits="userSpaceOnUse">
-                    <path d="M 20 0 L 0 0 0 20" fill="none" class="dg-grid" />
+                <pattern id="@($"{Uid}-dots")" width="24" height="24" patternUnits="userSpaceOnUse">
+                    <circle cx="12" cy="12" r="0.9" class="dg-dot" />
                 </pattern>
                 @foreach (var tone in DiagramElement.Tones)
                 {
-                    <marker id="@MarkerId(tone)" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                        <path d="M 0 0 L 10 5 L 0 10 z" class="dg-marker tone-@tone" />
+                    <marker id="@MarkerId(tone)" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                        <path d="M 1 1.2 L 8.6 5 L 1 8.8" class="dg-marker tone-@tone" />
                     </marker>
                 }
             </defs>
-            <rect width="100%" height="100%" fill="@($"url(#{Uid}-grid)")" />
+            <rect width="100%" height="100%" fill="@($"url(#{Uid}-dots)")" />
 
             @foreach (var el in Frame.Elements)
             {
@@ -38,9 +33,11 @@
                         if (geo is not null)
                         {
                             var on = el.Visible && EndpointsVisible(el);
-                            <g @key="el.Element.Id" class="tone-@el.Tone" data-id="@el.Element.Id">
+                            var maskId = $"{Uid}-m-{el.Element.Id}";
+                            <g @key="el.Element.Id" class="@($"dg-link tone-{el.Tone}{(on && IsEntering(el) ? " enter" : "")}")"
+                               style="@Delay(el)" data-id="@el.Element.Id">
                                 <path class="@ArrowClass(el, on)" d="@geo.Path" style="@($"d: path('{geo.Path}');")"
-                                      pathLength="@(el.Element.Dashed ? null : "1")"
+                                      mask="@($"url(#{maskId})")"
                                       marker-end="@($"url(#{MarkerId(el.Tone)})")" />
                                 @if (!string.IsNullOrEmpty(el.Label))
                                 {
@@ -48,16 +45,19 @@
                                 }
                                 @if (on && el.Flowing)
                                 {
-                                    <circle class="dg-packet" r="6">
-                                        <animateMotion dur="1.5s" repeatCount="indefinite" path="@geo.Path" />
+                                    <circle class="dg-packet" r="4.5">
+                                        <animateMotion dur="2.2s" repeatCount="indefinite" path="@geo.Path" />
                                     </circle>
                                 }
+                                <mask id="@maskId" maskUnits="userSpaceOnUse" x="-40" y="-40" width="@N(Diagram.Width + 80)" height="@N(Diagram.Height + 80)">
+                                    <path class="dg-reveal" d="@geo.Path" pathLength="1" />
+                                </mask>
                             </g>
                         }
                         break;
 
                     case "text":
-                        <g @key="el.Element.Id" class="@ElementClass(el)" style="@Translate(el)" data-id="@el.Element.Id">
+                        <g @key="el.Element.Id" class="@ElementClass(el)" style="@(Translate(el) + Delay(el))" data-id="@el.Element.Id">
                             <text class="dg-text" text-anchor="middle">
                                 @{ var lines = Lines(el.Label); }
                                 @for (var i = 0; i < lines.Length; i++)
@@ -69,12 +69,12 @@
                         break;
 
                     case "zone":
-                        <g @key="el.Element.Id" class="@ElementClass(el)" style="@Translate(el)" data-id="@el.Element.Id">
-                            <rect class="dg-shape" width="@N(el.Element.W)" height="@N(el.Element.H)" rx="14" />
-                            <text class="dg-zone-label dg-ink" x="14" y="24">@el.Label</text>
+                        <g @key="el.Element.Id" class="@ElementClass(el)" style="@(Translate(el) + Delay(el))" data-id="@el.Element.Id">
+                            <path class="dg-shape" d="@Sketch.Rect(el.Element.W, el.Element.H, 16, el.Element.Id)" />
+                            <text class="dg-zone-label dg-ink" x="16" y="26">@el.Label</text>
                             @if (!string.IsNullOrEmpty(el.Sub))
                             {
-                                <g><text class="dg-sub dg-ink" x="14" y="42">@el.Sub</text></g>
+                                <g><text class="dg-sub dg-ink" x="16" y="44">@el.Sub</text></g>
                             }
                         </g>
                         break;
@@ -86,8 +86,10 @@
                         var lineH = chip ? 15.0 : 18.0;
                         var block = labelLines.Length * lineH + (hasSub ? 16 : 0);
                         var top = el.Element.H / 2 - block / 2 + lineH * 0.78;
-                        <g @key="el.Element.Id" class="@ElementClass(el)" style="@Translate(el)" data-id="@el.Element.Id">
-                            <rect class="dg-shape" width="@N(el.Element.W)" height="@N(el.Element.H)" rx="@(chip ? N(el.Element.H / 2) : "10")" />
+                        var radius = chip ? el.Element.H / 2 : 10;
+                        <g @key="el.Element.Id" class="@ElementClass(el)" style="@(Translate(el) + Delay(el))" data-id="@el.Element.Id">
+                            <path class="dg-shape" d="@Sketch.Rect(el.Element.W, el.Element.H, radius, el.Element.Id)" />
+                            <path class="dg-pencil" d="@Sketch.Rect(el.Element.W, el.Element.H, radius, el.Element.Id + "~", 1.6)" />
                             <text class="dg-label dg-ink" text-anchor="middle" style="@(chip ? "font-size:13px" : null)">
                                 @for (var i = 0; i < labelLines.Length; i++)
                                 {
@@ -104,6 +106,13 @@
             }
         </svg>
     </div>
+    <figcaption class="diagram-toolbar">
+        <span class="grow">@Caption</span>
+        <button type="button" class="icon-btn" @onclick="ZoomOut" disabled="@(_zoomIndex == 0)" aria-label="Zoom out" title="Zoom out"><Icon Name="zoom-out" /></button>
+        <span class="zoom-val" aria-live="polite">@($"{Zoom * 100:0}%")</span>
+        <button type="button" class="icon-btn" @onclick="ZoomIn" disabled="@(_zoomIndex == ZoomLevels.Length - 1)" aria-label="Zoom in" title="Zoom in"><Icon Name="zoom-in" /></button>
+        <button type="button" class="icon-btn" @onclick="ResetZoom" aria-label="Reset zoom" title="Reset zoom"><Icon Name="fit" /></button>
+    </figcaption>
 </figure>
 
 @code {
@@ -111,11 +120,43 @@
     [Parameter, EditorRequired] public DiagramFrame Frame { get; set; } = new([]);
     [Parameter] public string Caption { get; set; } = "";
 
+    /// <summary>When true, the frame is applied without transitions (used to rewind before a replay).</summary>
+    [Parameter] public bool Instant { get; set; }
+
     internal static readonly double[] ZoomLevels = [0.75, 1, 1.25, 1.5, 2];
     private int _zoomIndex = 1;
     private readonly string Uid = "dg" + Guid.NewGuid().ToString("N")[..8];
 
+    // Which elements became visible in the current frame, and in what order (for the stagger).
+    private DiagramFrame? _lastFrame;
+    private Dictionary<string, int> _entering = [];
+
     internal double Zoom => ZoomLevels[_zoomIndex];
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Frame, _lastFrame))
+        {
+            return;
+        }
+
+        var before = _lastFrame?.Elements.Where(e => Shown(_lastFrame, e)).Select(e => e.Element.Id).ToHashSet()
+                     ?? new HashSet<string>();
+        _entering = [];
+        var order = 0;
+        // Shapes first, then arrows, so arrows draw once their ends are in place.
+        foreach (var el in Frame.Elements.Where(e => Shown(Frame, e) && !before.Contains(e.Element.Id))
+                                         .OrderBy(e => e.Element.Kind == "arrow" ? 1 : 0))
+        {
+            _entering[el.Element.Id] = order++;
+        }
+        _lastFrame = Frame;
+    }
+
+    // An arrow only counts as shown when both of its ends are shown too.
+    private static bool Shown(DiagramFrame frame, ElementState el) =>
+        el.Visible && (el.Element.Kind != "arrow"
+                       || ((frame[el.Element.From]?.Visible ?? false) && (frame[el.Element.To]?.Visible ?? false)));
 
     private void ZoomIn() => _zoomIndex = Math.Min(_zoomIndex + 1, ZoomLevels.Length - 1);
     private void ZoomOut() => _zoomIndex = Math.Max(_zoomIndex - 1, 0);
@@ -134,6 +175,11 @@
 
     private static string[] Lines(string text) => text.Split('\n');
 
+    private bool IsEntering(ElementState el) => _entering.ContainsKey(el.Element.Id);
+
+    private string Delay(ElementState el) =>
+        _entering.TryGetValue(el.Element.Id, out var i) ? $" --d: {Math.Min(i, 10) * 90}ms;" : "";
+
     private static string Translate(ElementState el) =>
         string.Create(CultureInfo.InvariantCulture, $"transform: translate({el.X:0.#}px, {el.Y:0.#}px);");
 
@@ -143,8 +189,9 @@
     private string ElementClass(ElementState el)
     {
         var css = $"dg-el dg-{el.Element.Kind} tone-{el.Tone}";
-        if (!el.Visible) css += " hidden";
-        else if (el.Focused) css += " focus";
+        if (!el.Visible) return css + " hidden";
+        if (IsEntering(el)) css += " enter";
+        if (el.Focused) css += " focus";
         else if (AnyFocus && el.Element.Kind != "zone") css += " dim";
         return css;
     }

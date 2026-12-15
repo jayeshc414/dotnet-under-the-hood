@@ -173,6 +173,51 @@ public class ComponentTests : BunitTestBase
     }
 
     [Fact]
+    public void DiagramView_marks_newly_shown_parts_as_entering_and_staggers_arrows_after_shapes()
+    {
+        var lesson = new Lesson
+        {
+            Diagram = new Diagram
+            {
+                Elements =
+                [
+                    new DiagramElement { Id = "a", Visible = true },
+                    new DiagramElement { Id = "b", X = 300 },
+                    new DiagramElement { Id = "ab", Kind = "arrow", From = "a", To = "b", Visible = true },
+                ],
+            },
+            Steps = [new LessonStep { Show = ["b"] }, new LessonStep()],
+        };
+        var cut = RenderComponent<DiagramView>(p => p
+            .Add(x => x.Diagram, lesson.Diagram)
+            .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0)));
+
+        // Step 1: "b" appears, and the arrow appears with it because both ends are now shown.
+        cut.SetParametersAndRender(p => p.Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 1)));
+        Assert.Contains("enter", cut.Find("[data-id=b]").ClassName);
+        Assert.DoesNotContain("enter", cut.Find("[data-id=a]").ClassName);
+        Assert.Contains("enter", cut.Find("[data-id=ab]").ClassName);
+        Assert.Contains("--d: 0ms", cut.Find("[data-id=b]").GetAttribute("style"));
+        Assert.Contains("--d: 90ms", cut.Find("[data-id=ab]").GetAttribute("style"));
+        Assert.NotNull(cut.Find("[data-id=ab] mask .dg-reveal"));
+
+        // Step 2 changes nothing, so nothing enters again.
+        cut.SetParametersAndRender(p => p.Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 2)));
+        Assert.Empty(cut.FindAll(".enter"));
+    }
+
+    [Fact]
+    public async Task DiagramView_can_rewind_without_transitions()
+    {
+        var lesson = (await TestContent.CreateService().GetLessonAsync("clr-basics"))!;
+        var cut = RenderComponent<DiagramView>(p => p
+            .Add(x => x.Diagram, lesson.Diagram)
+            .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 1))
+            .Add(x => x.Instant, true));
+        Assert.Contains("instant", cut.Find("svg[role=img]").ClassName);
+    }
+
+    [Fact]
     public void HomePage_lists_all_modules_and_marks_planned_ones()
     {
         var cut = RenderComponent<HomePage>();
