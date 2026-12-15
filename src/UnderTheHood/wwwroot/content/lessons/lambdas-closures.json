@@ -1,0 +1,528 @@
+{
+  "id": "lambdas-closures",
+  "title": "Lambdas and closures",
+  "intro": "A lambda that uses a local variable doesn't copy it. The compiler **moves the variable into a hidden class** so the method and the lambda share it. That one trick explains closure surprises in loops, lambdas that keep objects alive, and allocations in code that never even runs the lambda.",
+  "caseStudy": {
+    "title": "The hot path that allocated on every call",
+    "question": "A profiler shows a validation method `IsAllowed(int userId)` allocating 24 bytes on **every** call, millions of times a minute. The method normally just does a dictionary lookup and returns. Its only lambda is in a rare error branch: `log.Warn(string.Join(\",\", _rules.Where(r => r.UserId == userId)));`. That branch never runs in the profile. Where does the allocation come from?",
+    "answer": "`userId` is captured by the lambda, so the compiler moves it into a **closure object**, a compiler-generated class. That object is created where the captured variable's scope begins, here at **method entry**, whether or not the lambda ever runs. Every call pays for it.\n\nMove the rare branch into its own method (for example `LogDenied(userId)`), so the capture, and its allocation, only happen when that method is called. In our run the same pattern cost 24 bytes per call with the lambda in the method, and 0 without."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "compiler-generated"
+      },
+      {
+        "tone": "blue",
+        "label": "heap object"
+      },
+      {
+        "tone": "red",
+        "label": "pitfall"
+      },
+      {
+        "tone": "green",
+        "label": "the fix"
+      }
+    ],
+    "elements": [
+      {
+        "id": "mz",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "What you write",
+        "tone": "slate",
+        "sprite": "stack"
+      },
+      {
+        "id": "cz",
+        "kind": "zone",
+        "x": 280,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "What the compiler makes",
+        "tone": "violet"
+      },
+      {
+        "id": "hz",
+        "kind": "zone",
+        "x": 540,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "Heap at run time",
+        "tone": "blue",
+        "sprite": "heap"
+      },
+      {
+        "id": "decl",
+        "kind": "chip",
+        "x": 35,
+        "y": 70,
+        "w": 210,
+        "h": 28,
+        "label": "int count = 0;",
+        "tone": "slate"
+      },
+      {
+        "id": "lam",
+        "kind": "chip",
+        "x": 35,
+        "y": 108,
+        "w": 210,
+        "h": 28,
+        "label": "Action inc = () => count++;",
+        "tone": "slate"
+      },
+      {
+        "id": "use",
+        "kind": "chip",
+        "x": 35,
+        "y": 146,
+        "w": 210,
+        "h": 28,
+        "label": "inc(); inc(); → count is 2",
+        "tone": "slate"
+      },
+      {
+        "id": "dc",
+        "kind": "box",
+        "x": 295,
+        "y": 70,
+        "w": 210,
+        "h": 56,
+        "label": "<>c__DisplayClass0_0",
+        "sub": "field: int count + the lambda body",
+        "tone": "violet"
+      },
+      {
+        "id": "cached",
+        "kind": "box",
+        "x": 295,
+        "y": 160,
+        "w": 210,
+        "h": 56,
+        "label": "<>c (one per class)",
+        "sub": "non-capturing lambdas, cached",
+        "tone": "violet"
+      },
+      {
+        "id": "clo",
+        "kind": "box",
+        "x": 555,
+        "y": 70,
+        "w": 210,
+        "h": 56,
+        "label": "closure object",
+        "sub": "count = 2",
+        "tone": "blue"
+      },
+      {
+        "id": "del",
+        "kind": "box",
+        "x": 555,
+        "y": 150,
+        "w": 210,
+        "h": 56,
+        "label": "Action delegate",
+        "sub": "Target: the closure",
+        "tone": "blue"
+      },
+      {
+        "id": "a-dc",
+        "kind": "arrow",
+        "from": "dc",
+        "to": "clo",
+        "label": "new"
+      },
+      {
+        "id": "a-del",
+        "kind": "arrow",
+        "from": "del",
+        "to": "clo"
+      },
+      {
+        "id": "cost",
+        "kind": "chip",
+        "x": 555,
+        "y": 225,
+        "w": 210,
+        "h": 28,
+        "label": "capturing: 88 B per call",
+        "tone": "amber"
+      },
+      {
+        "id": "forl",
+        "kind": "chip",
+        "x": 35,
+        "y": 215,
+        "w": 210,
+        "h": 28,
+        "label": "for (int i…) → 3, 3, 3",
+        "tone": "red"
+      },
+      {
+        "id": "forel",
+        "kind": "chip",
+        "x": 35,
+        "y": 253,
+        "w": 210,
+        "h": 28,
+        "label": "foreach (int n…) → 0, 1, 2",
+        "tone": "green"
+      },
+      {
+        "id": "shared",
+        "kind": "chip",
+        "x": 555,
+        "y": 270,
+        "w": 210,
+        "h": 28,
+        "label": "for: one closure, i = 3",
+        "tone": "red"
+      },
+      {
+        "id": "entry",
+        "kind": "chip",
+        "x": 35,
+        "y": 310,
+        "w": 210,
+        "h": 28,
+        "label": "rare branch captures userId",
+        "tone": "slate"
+      },
+      {
+        "id": "hidden",
+        "kind": "chip",
+        "x": 555,
+        "y": 310,
+        "w": 210,
+        "h": 28,
+        "label": "closure at entry: 24 B/call",
+        "tone": "red"
+      },
+      {
+        "id": "stat",
+        "kind": "chip",
+        "x": 35,
+        "y": 365,
+        "w": 210,
+        "h": 28,
+        "label": "static x => x * factor",
+        "tone": "green"
+      },
+      {
+        "id": "cs8820",
+        "kind": "chip",
+        "x": 295,
+        "y": 365,
+        "w": 210,
+        "h": 28,
+        "label": "capture → error CS8820",
+        "tone": "violet"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "A lambda captures the variable",
+      "kind": "setup",
+      "text": "`int count = 0; Action inc = () => count++;` Call `inc()` twice and `count` is **2** in the method too. The lambda didn't get a copy of 0; it shares the **variable itself**.\n\nA lambda that uses outer variables is called a **closure**. But a local normally lives in the method's stack frame, which vanishes when the method returns. So where does `count` live?",
+      "show": [
+        "mz",
+        "decl",
+        "lam",
+        "use"
+      ],
+      "focus": [
+        "lam",
+        "use"
+      ],
+      "metrics": [
+        {
+          "label": "count",
+          "value": "2",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "The display class",
+      "kind": "insight",
+      "text": "The compiler rewrites your method. It generates a class (in our run, named `<>c__DisplayClass0_0`) with `count` as a **public field** and the lambda body as a method. Your method creates one **closure object** of that class, and every use of `count`, in the method and in the lambda, becomes `closure.count`.\n\nThe delegate's `Target` is that closure object. That's why they share the value, and why the variable lives on **the heap** as long as any delegate that captured it is reachable.",
+      "show": [
+        "cz",
+        "hz",
+        "dc",
+        "clo",
+        "del",
+        "a-dc",
+        "a-del"
+      ],
+      "focus": [
+        "dc",
+        "clo"
+      ],
+      "metrics": [
+        {
+          "label": "count",
+          "value": "2",
+          "icon": "gauge"
+        },
+        {
+          "label": "Lives on",
+          "value": "heap",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "`int x = 1; Func<int> f = () => x; x = 5;` What does `f()` return?",
+        "options": [
+          "1, the value when the lambda was created",
+          "5, because the lambda captured the variable",
+          "0",
+          "It doesn't compile"
+        ],
+        "answer": 1,
+        "explanation": "Both the method and the lambda read the same field on the closure object."
+      }
+    },
+    {
+      "title": "What capturing costs",
+      "kind": "insight",
+      "text": "A lambda that captures **nothing** is compiled into a method on a shared `<>c` singleton, and its delegate is **cached** in a static field after first use, so later calls allocate nothing.\n\nA lambda that captures a parameter or local needs a **new closure and a new delegate** each time the method runs. In our run that was **88 bytes per call** (a 24-byte closure plus a 64-byte delegate), against **0** for the non-capturing version.",
+      "show": [
+        "cached",
+        "cost"
+      ],
+      "focus": [
+        "cached",
+        "cost"
+      ],
+      "metrics": [
+        {
+          "label": "Non-capturing",
+          "value": "0 B/call",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Capturing",
+          "value": "88 B/call",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Closures in loops",
+      "kind": "insight",
+      "text": "`for (int i = 0; i < 3; i++) list.Add(() => i);` gives **3, 3, 3**. A `for` loop declares `i` **once**, so all three lambdas share one closure, and they run after the loop has left `i` at 3.\n\n`foreach` is different: since C# 5, each iteration gets a **fresh** variable, so `foreach (int n in ...)` gives **0, 1, 2**. In a `for` loop, copy into a local inside the body (`int copy = i;`) and capture that.",
+      "hide": [
+        "cached",
+        "cost"
+      ],
+      "show": [
+        "forl",
+        "forel",
+        "shared"
+      ],
+      "focus": [
+        "forl",
+        "forel",
+        "shared"
+      ],
+      "metrics": [
+        {
+          "label": "for",
+          "value": "3, 3, 3",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "foreach",
+          "value": "0, 1, 2",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Which loop gives each lambda its own copy of the loop variable?",
+        "options": [
+          "`for (int i = 0; ...; i++)`",
+          "`foreach (var item in items)` (C# 5 and later)",
+          "`while` with a counter declared before the loop",
+          "Neither: lambdas never get their own copy"
+        ],
+        "answer": 1,
+        "explanation": "`foreach` declares the iteration variable inside each iteration; `for` declares it once for the whole loop."
+      }
+    },
+    {
+      "title": "Allocations in code that never runs",
+      "kind": "insight",
+      "text": "The closure is created where the **captured variable's scope begins**. For a captured parameter, that's **method entry**, even if the lambda sits in a branch that almost never runs.\n\nIn our run, a lookup method with an unused lambda in an error branch allocated **24 bytes per call**; the same method without it allocated **0**. Move the rare branch into its own method so the capture happens only there.",
+      "hide": [
+        "forl",
+        "forel",
+        "shared"
+      ],
+      "show": [
+        "entry",
+        "hidden"
+      ],
+      "focus": [
+        "entry",
+        "hidden"
+      ],
+      "metrics": [
+        {
+          "label": "With lambda",
+          "value": "24 B/call",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Without",
+          "value": "0 B/call",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Capturing a variable moves it into a heap object, created when its scope starts, not when the lambda runs."
+    },
+    {
+      "title": "static lambdas",
+      "kind": "insight",
+      "text": "C# 9 lets you mark a lambda **`static`**: `static x => x * 2`. It **can't capture** anything, and the compiler enforces it: `static x => x * factor` is error **CS8820**. It's a cheap guarantee that a hot-path lambda won't allocate a closure.\n\nMany APIs take a separate **state argument** for exactly this reason, for example `dict.GetOrAdd(key, static (k, arg) => Create(k, arg), arg)`, so the lambda gets its data without capturing it.",
+      "hide": [
+        "entry",
+        "hidden"
+      ],
+      "show": [
+        "stat",
+        "cs8820"
+      ],
+      "focus": [
+        "stat",
+        "cs8820"
+      ],
+      "question": {
+        "prompt": "What does marking a lambda `static` do?",
+        "options": [
+          "Makes it run on a static thread",
+          "Stops it from capturing locals, parameters or `this`, which the compiler enforces",
+          "Makes it run only once",
+          "Makes it faster to compile"
+        ],
+        "answer": 1,
+        "explanation": "Any capture inside a `static` lambda is error CS8820."
+      },
+      "metrics": [
+        {
+          "label": "Can capture",
+          "value": "nothing",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Closure",
+          "value": "none",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Closures, summed up",
+      "kind": "recap",
+      "text": "Captured variables become **fields of a compiler-generated class**. The method and the lambda share them, the closure is created where the variable's scope starts, and it lives as long as any delegate that holds it. So a lambda that captures `this` and sits in an event keeps `this` alive.\n\n`for` shares one variable across iterations and `foreach` doesn't. Non-capturing lambdas are cached; capturing ones allocate. Use `static` lambdas and state arguments on hot paths.",
+      "show": [
+        "cached",
+        "cost",
+        "forl",
+        "forel",
+        "hidden"
+      ],
+      "focus": [
+        "dc",
+        "clo"
+      ],
+      "metrics": [
+        {
+          "label": "Non-capturing",
+          "value": "0 B/call",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Capturing",
+          "value": "88 B/call",
+          "tone": "warn"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A **closure** is a lambda that uses variables from its enclosing scope. The compiler captures the **variable, not its value**: it generates a **display class** with the captured locals as fields, creates an instance where their scope starts, and rewrites both the method and the lambda to use those fields. The delegate's `Target` is that object, so captured variables live on the heap as long as the delegate does.\n\nConsequences: a `for` loop variable is shared by all lambdas created in the loop, while `foreach` gives a fresh variable per iteration (since C# 5). Capturing lambdas allocate a closure and a delegate, while non-capturing lambdas are cached in a static field. A closure is allocated at scope entry even if the lambda is never invoked, which can add allocations to hot paths. C# 9 `static` lambdas forbid capture, and APIs with a state parameter let you avoid it.",
+    "codeCaption": "Shared variables, loop capture and what closures allocate",
+    "code": "// 1) A captured local becomes a field on a compiler-generated class, shared by reference.\nint count = 0;\nAction increment = () => count++;\nincrement(); increment();\nConsole.WriteLine($\"count = {count}\");                                   // 2: the lambda changed our local\nConsole.WriteLine($\"Target: {increment.Target!.GetType().Name}\");       // <>c__DisplayClass0_0\n\n// 2) for shares one variable across iterations; foreach gets a fresh one each time.\nvar fromFor = new List<Func<int>>();\nfor (int i = 0; i < 3; i++) fromFor.Add(() => i);\nvar fromForeach = new List<Func<int>>();\nforeach (int n in new[] { 0, 1, 2 }) fromForeach.Add(() => n);\nConsole.WriteLine($\"for: {string.Join(\",\", fromFor.Select(f => f()))}  foreach: {string.Join(\",\", fromForeach.Select(f => f()))}\");\n\n// 3) A lambda that captures nothing is cached; one that captures a parameter allocates per call.\nMeasure(\"non-capturing\", () => Double());\nMeasure(\"capturing\", () => Scale(3));\n\n// 4) The closure is created where the captured variable's scope starts, even if the lambda never runs.\nint[] items = [1, 2, 3];\nMeasure(\"Find, no lambda\", () => FindPlain(items, 2));\nMeasure(\"Find, unused lambda\", () => Find(items, 2, logMisses: false));\n\nstatic void Measure(string name, Action body)\n{\n    body();                                                              // warm up\n    long before = GC.GetAllocatedBytesForCurrentThread();\n    for (int i = 0; i < 1_000; i++) body();\n    Console.WriteLine($\"{name,-22}: {GC.GetAllocatedBytesForCurrentThread() - before:N0} bytes for 1,000 calls\");\n}\n\nstatic int Run(Func<int, int> f) => f(21);\nstatic int Double() => Run(x => x * 2);\nstatic int Scale(int factor) => Run(x => x * factor);\nstatic int FindPlain(int[] items, int target) => Array.IndexOf(items, target);\n\nstatic int Find(int[] items, int target, bool logMisses)\n{\n    int index = Array.IndexOf(items, target);\n    if (index < 0 && logMisses)\n    {\n        Console.WriteLine(string.Join(\",\", items.Where(x => x > target)));   // captures target\n    }\n    return index;\n}",
+    "traps": [
+      "Thinking a lambda captures a variable's value at creation time.",
+      "Capturing a `for` loop variable and getting the final value in every lambda.",
+      "Adding a capturing lambda to a hot method and allocating on every call, even when the lambda doesn't run.",
+      "Capturing `this` in a long-lived delegate or event handler and keeping the object alive.",
+      "Capturing a large object just to read one field from it, which keeps the whole object alive.",
+      "Assuming the closure class name (`<>c__DisplayClass…`) is stable: it's a compiler detail."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Where does a captured local variable live?",
+      "options": [
+        "On the stack, copied into the lambda",
+        "In a field of a compiler-generated class on the heap",
+        "In thread-local storage",
+        "In a static field"
+      ],
+      "answer": 1,
+      "explanation": "The method and the lambda both access it through the closure object."
+    },
+    {
+      "prompt": "What does `for (int i = 0; i < 3; i++) fs.Add(() => i);` produce when each `f` runs after the loop?",
+      "options": [
+        "0, 1, 2",
+        "3, 3, 3",
+        "2, 2, 2",
+        "It doesn't compile"
+      ],
+      "answer": 1,
+      "explanation": "One `i` is shared by every lambda, and it ends at 3."
+    },
+    {
+      "prompt": "Which lambda allocates nothing on repeated calls?",
+      "options": [
+        "`x => x * factor` where `factor` is a local",
+        "`x => x * 2`",
+        "`() => this.Name`",
+        "`() => count++`"
+      ],
+      "answer": 1,
+      "explanation": "Non-capturing lambdas are cached in a static field."
+    },
+    {
+      "prompt": "When is a closure object for a captured parameter created?",
+      "options": [
+        "When the lambda first runs",
+        "When the method is entered, where the parameter's scope begins",
+        "When the GC runs",
+        "At compile time"
+      ],
+      "answer": 1,
+      "explanation": "That's why an unused lambda in a rare branch can still allocate on every call."
+    }
+  ]
+}
