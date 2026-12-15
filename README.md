@@ -10,7 +10,7 @@ interview, a C# sample, common traps and a short quiz.
 - **Linkable steps:** hash routing, so any step has its own URL, e.g. `#/clr-basics/3` or `#/clr-basics/recap`.
 - **Data-driven:** lessons are JSON files. Adding one needs no UI code.
 
-Curriculum: 14 modules from the .NET platform and C# basics to architecture, performance and interview drills.
+Curriculum: 26 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, observability, Docker and Kubernetes, Azure and AI, ending with interview drills.
 See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
 
 ## Screenshots
@@ -88,7 +88,7 @@ src/UnderTheHood/            Blazor WebAssembly app
                              CSharpHighlighter, InlineText, ThemeService, INavigator
   Models/                    Course, Lesson, Diagram, ProgressData (+ source-generated JSON context)
   wwwroot/content/
-    course.json              the outline: 14 modules and every planned lesson
+    course.json              the outline: 26 modules and every planned lesson
     glossary.json            glossary terms
     lessons/<id>.json        one file per lesson
 tests/UnderTheHood.Tests/    xUnit + bUnit tests, including content validation

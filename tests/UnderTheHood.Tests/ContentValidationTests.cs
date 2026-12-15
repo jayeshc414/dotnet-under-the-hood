@@ -22,12 +22,12 @@ public class ContentValidationTests
     }
 
     [Fact]
-    public async Task Course_has_fourteen_numbered_modules()
+    public async Task Course_has_twenty_six_numbered_modules()
     {
         var course = await Content.GetCourseAsync();
         Assert.Equal("Under the Hood .NET", course.Title);
-        Assert.Equal(14, course.Modules.Count);
-        Assert.Equal(Enumerable.Range(1, 14), course.Modules.Select(m => m.Number));
+        Assert.Equal(26, course.Modules.Count);
+        Assert.Equal(Enumerable.Range(1, 26), course.Modules.Select(m => m.Number));
         Assert.All(course.Modules, m =>
         {
             Assert.False(string.IsNullOrWhiteSpace(m.Title));

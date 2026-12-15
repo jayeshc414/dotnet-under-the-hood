@@ -170,6 +170,24 @@ All five lessons are written in the redesigned format, so modules 1–13 are com
 
 Also: 13 glossary terms for module 13, a test that module 13 is complete, and the "planned lesson" tests now use module 14.
 
+## Outline expanded: 26 modules
+
+An audit of modules 1 to 13 against the topics requested next found them missing or too thin: SQL went only as deep as EF Core needs; JWT was one lesson with no OAuth, OpenID Connect, Entra ID, Auth0, cookies or encryption; Redis and the message broker were in-memory stand-ins; and there was nothing on Azure, logging and monitoring, Docker and Kubernetes, or AI. Twelve planned modules now sit between module 13 and the interview drills, which moved from 14 to 26. Every new lesson is planned, not yet written: 79 new lessons, 149 in total, 70 live.
+
+- 14 SQL queries in depth (5 lessons)
+- 15 SQL Server programming and tuning (5)
+- 16 SOLID and patterns in practice (6)
+- 17 Authentication and authorization (6)
+- 18 OAuth, identity providers and encryption (5)
+- 19 Caching and Redis (6)
+- 20 Messaging and event-driven systems (7)
+- 21 Architecture in depth (6)
+- 22 Logging and observability (7)
+- 23 Docker and Kubernetes (7)
+- 24 Azure for .NET developers (6)
+- 25 AI and agents in .NET (8)
+- 26 Interview drills (5)
+
 ## Next
 
-- Module 14 (Interview drills).
+- Module 14 (SQL queries in depth), when asked.

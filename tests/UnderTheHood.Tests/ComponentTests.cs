@@ -268,7 +268,7 @@ public class ComponentTests : BunitTestBase
         var cut = RenderComponent<HomePage>();
         cut.WaitForState(() => cut.FindAll(".module-card").Count > 0);
 
-        Assert.Equal(14, cut.FindAll(".module-card").Count);
+        Assert.Equal(26, cut.FindAll(".module-card").Count);
         Assert.Contains("Under the Hood .NET", cut.Markup);
         Assert.DoesNotContain("Coming soon", cut.FindAll(".module-card")[0].TextContent);
         Assert.Contains("Coming soon", cut.FindAll(".module-card")[13].TextContent);
