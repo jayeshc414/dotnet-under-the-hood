@@ -1,0 +1,476 @@
+{
+  "id": "cqrs",
+  "title": "CQRS",
+  "intro": "**CQRS** (Command Query Responsibility Segregation) splits an application's operations in two: **commands** change state through the domain model, and **queries** read data shaped for the screen, without touching that model. It can stop there, with one database, or go further with a separate read store updated from events. This lesson runs both versions and shows what each one costs.",
+  "caseStudy": {
+    "title": "The dashboard that fought the checkout",
+    "question": "An e-commerce app uses the same rich `Order` entities for checkout and for an account dashboard. The dashboard loads every order with lines, payments and shipments, then computes totals in C#. It's slow, and every change to `Order` for checkout risks breaking the dashboard. Someone proposes CQRS with a separate read database and a message bus. Is that the right first step?",
+    "answer": "Start smaller. CQRS's core idea is **separate paths**: commands go through the domain model, and queries return **DTOs projected for the screen**. With the same database, our query became one SQL statement that counted lines and summed totals in the database and returned `2 lines, 117.00`, with no tracking and no entities.\n\nA **separate read model** (a denormalised `CustomerSummaries` table fed by `OrderPlaced` events) makes reads trivial, but it's **eventually consistent**: right after an order, our summary said \"not there yet\", and 400 ms later it said 1 order, 49.00. Add it only when reads need it, and with reliable event delivery."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "amber",
+        "label": "write side"
+      },
+      {
+        "tone": "blue",
+        "label": "read side"
+      },
+      {
+        "tone": "violet",
+        "label": "event"
+      },
+      {
+        "tone": "green",
+        "label": "result"
+      },
+      {
+        "tone": "red",
+        "label": "rejected"
+      }
+    ],
+    "elements": [
+      {
+        "id": "w",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 320,
+        "h": 400,
+        "label": "Write side: commands",
+        "tone": "amber"
+      },
+      {
+        "id": "cmd",
+        "kind": "chip",
+        "x": 35,
+        "y": 62,
+        "w": 290,
+        "h": 28,
+        "label": "PlaceOrder(email, lines)",
+        "tone": "amber"
+      },
+      {
+        "id": "wh",
+        "kind": "box",
+        "x": 35,
+        "y": 102,
+        "w": 290,
+        "h": 50,
+        "label": "PlaceOrderHandler",
+        "sub": "builds and saves the aggregate",
+        "tone": "amber"
+      },
+      {
+        "id": "dom",
+        "kind": "box",
+        "x": 35,
+        "y": 164,
+        "w": 290,
+        "h": 50,
+        "label": "Order.Place()",
+        "sub": "rule: needs at least one line",
+        "tone": "amber"
+      },
+      {
+        "id": "rej",
+        "kind": "chip",
+        "x": 35,
+        "y": 226,
+        "w": 290,
+        "h": 28,
+        "label": "empty order: rejected",
+        "tone": "red"
+      },
+      {
+        "id": "wdb",
+        "kind": "box",
+        "x": 35,
+        "y": 266,
+        "w": 290,
+        "h": 50,
+        "label": "Orders + OrderLine",
+        "sub": "normalised, SaveChanges",
+        "tone": "slate"
+      },
+      {
+        "id": "ret",
+        "kind": "chip",
+        "x": 35,
+        "y": 328,
+        "w": 290,
+        "h": 28,
+        "label": "returns only the new id",
+        "tone": "green"
+      },
+      {
+        "id": "ev",
+        "kind": "chip",
+        "x": 345,
+        "y": 252,
+        "w": 110,
+        "h": 28,
+        "label": "OrderPlaced",
+        "tone": "violet"
+      },
+      {
+        "id": "r",
+        "kind": "zone",
+        "x": 460,
+        "y": 20,
+        "w": 320,
+        "h": 400,
+        "label": "Read side: queries",
+        "tone": "blue"
+      },
+      {
+        "id": "q",
+        "kind": "chip",
+        "x": 475,
+        "y": 62,
+        "w": 290,
+        "h": 28,
+        "label": "CustomerOrdersQuery(email)",
+        "tone": "blue"
+      },
+      {
+        "id": "proj",
+        "kind": "box",
+        "x": 475,
+        "y": 102,
+        "w": 290,
+        "h": 50,
+        "label": "AsNoTracking + Select",
+        "sub": "DTO: 2 lines, 117.00",
+        "tone": "blue"
+      },
+      {
+        "id": "qsql",
+        "kind": "chip",
+        "x": 475,
+        "y": 164,
+        "w": 290,
+        "h": 28,
+        "label": "one SQL: COUNT and SUM in the DB",
+        "tone": "green"
+      },
+      {
+        "id": "rm",
+        "kind": "box",
+        "x": 475,
+        "y": 214,
+        "w": 290,
+        "h": 50,
+        "label": "CustomerSummaries",
+        "sub": "denormalised read model",
+        "tone": "blue"
+      },
+      {
+        "id": "stale",
+        "kind": "chip",
+        "x": 475,
+        "y": 278,
+        "w": 290,
+        "h": 28,
+        "label": "right after: not there yet",
+        "tone": "amber"
+      },
+      {
+        "id": "fresh",
+        "kind": "chip",
+        "x": 475,
+        "y": 316,
+        "w": 290,
+        "h": 28,
+        "label": "400 ms later: 1 order, 49.00",
+        "tone": "green"
+      },
+      {
+        "id": "simple",
+        "kind": "chip",
+        "x": 475,
+        "y": 354,
+        "w": 290,
+        "h": 28,
+        "label": "read: one row, no joins",
+        "tone": "green"
+      },
+      {
+        "id": "a-w",
+        "kind": "arrow",
+        "from": "wdb",
+        "to": "ev"
+      },
+      {
+        "id": "a-ev",
+        "kind": "arrow",
+        "from": "ev",
+        "to": "rm"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Commands and queries",
+      "kind": "setup",
+      "text": "**Command–query separation** says a method should either change state or return data, not both. **CQRS** applies it to the whole application: a **command** (`PlaceOrder`) expresses an intent to change something; a **query** (`CustomerOrdersQuery`) asks a question and changes nothing.\n\nEach side gets the model that suits it: a rich domain model for writing, and plain DTOs shaped for each screen for reading.",
+      "show": [
+        "w",
+        "r",
+        "cmd",
+        "q"
+      ],
+      "focus": [
+        "cmd",
+        "q"
+      ],
+      "metrics": [
+        {
+          "label": "Paths",
+          "value": "2",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "The write side protects the rules",
+      "kind": "insight",
+      "text": "`PlaceOrderHandler` builds an `Order`, calls `Place()` and saves it with `SaveChanges`. The domain rule lives on the write model: an order with no lines was rejected with **\"An order needs at least one line.\"**\n\nThe command returned **only the new id**. Commands don't return view data, so the write model never has to bend to what screens want to show.",
+      "show": [
+        "wh",
+        "dom",
+        "rej",
+        "wdb",
+        "ret"
+      ],
+      "focus": [
+        "dom",
+        "rej",
+        "ret"
+      ],
+      "metrics": [
+        {
+          "label": "Command returns",
+          "value": "an id",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "What should a CQRS command handler return?",
+        "options": [
+          "The full updated entity graph",
+          "Little or nothing: an id or a success result",
+          "A view model for the next screen",
+          "An IQueryable"
+        ],
+        "answer": 1,
+        "explanation": "Clients read the result through a query."
+      }
+    },
+    {
+      "title": "The read side: projections, same database",
+      "kind": "insight",
+      "text": "The query skips the domain model entirely: `AsNoTracking().Where(...).Select(o => new OrderListItem(o.Id, o.Lines.Count, o.Lines.Sum(...)))`. EF Core sent **one SQL statement** with subqueries that count and sum in the database, and returned `2 lines, 117.00`: no entities loaded, nothing tracked.\n\nThis is CQRS with **one database**, and it's where most teams should start: no new infrastructure, immediate consistency, and reads that are free to be optimised per screen.",
+      "show": [
+        "proj",
+        "qsql"
+      ],
+      "focus": [
+        "proj",
+        "qsql"
+      ],
+      "metrics": [
+        {
+          "label": "Query",
+          "value": "1 SQL, DTOs",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "CQRS doesn't require two databases: separate command and query paths over one store already decouple writes from reads.",
+      "question": {
+        "prompt": "Does CQRS require a separate read database?",
+        "options": [
+          "Yes, always",
+          "No; separate command and query models over one database is valid CQRS",
+          "Only with event sourcing",
+          "Only in microservices"
+        ],
+        "answer": 1,
+        "explanation": "Separate stores are an optional step for read-heavy or differently-shaped reads."
+      }
+    },
+    {
+      "title": "A separate read model",
+      "kind": "insight",
+      "text": "Next we added a **denormalised** `CustomerSummaries` table: one row per customer with an order count and the amount spent. After saving, the command publishes an **`OrderPlaced`** event, and a **projector** updates the summary with an upsert.\n\nReading it is now a single-row lookup with **no joins**. Read models can live in another database, a cache or a search index, each shaped for one use, and can be rebuilt by replaying events.",
+      "show": [
+        "ev",
+        "rm",
+        "simple",
+        "a-w",
+        "a-ev"
+      ],
+      "focus": [
+        "ev",
+        "rm",
+        "simple"
+      ],
+      "metrics": [
+        {
+          "label": "Read",
+          "value": "1 row, no joins",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Eventual consistency",
+      "kind": "insight",
+      "text": "The projector runs after the event arrives (here with a 200 ms delay, as a message broker would add). Querying Ben's summary **right after** the command returned **\"not there yet\"**; **400 ms later** it showed **1 order, 49.00**, and after a second order, **2 orders, 106.00**.\n\nThat window is the price of a separate read model. UIs handle it by showing the command's own result, polling, or pushing updates; some screens must read from the write side instead.",
+      "show": [
+        "stale",
+        "fresh"
+      ],
+      "focus": [
+        "stale",
+        "fresh"
+      ],
+      "metrics": [
+        {
+          "label": "Right after",
+          "value": "not there yet",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "400 ms later",
+          "value": "1 order, 49.00",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A user places an order and is redirected to a list built from a separate read model. The new order is missing. What's the likely cause?",
+        "options": [
+          "The command failed",
+          "Eventual consistency: the projection hasn't processed the event yet",
+          "A caching bug in EF Core",
+          "The query has a typo"
+        ],
+        "answer": 1,
+        "explanation": "Separate read models lag behind the write side."
+      }
+    },
+    {
+      "title": "Costs and reliability",
+      "kind": "insight",
+      "text": "Our sample publishes the event **after** `SaveChanges` through an in-memory channel. If the process crashed between the two, the order would exist but the summary would never update. Real systems use a **transactional outbox** (next lesson) so the event is saved in the same transaction as the order.\n\nCQRS doesn't need MediatR or any library; a handler class per command and query is enough. Full CQRS with separate stores adds moving parts, so use it where reads and writes really differ in shape or scale.",
+      "show": [],
+      "focus": [
+        "ev",
+        "wdb"
+      ],
+      "metrics": [
+        {
+          "label": "Event lost on crash?",
+          "value": "yes, without an outbox",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why is \"save, then publish the event\" unreliable?",
+        "options": [
+          "Events are slow",
+          "A crash between the two leaves the database changed but the event never sent",
+          "SaveChanges can't run before publishing",
+          "Events can't carry ids"
+        ],
+        "answer": 1,
+        "explanation": "The outbox pattern makes both happen together."
+      }
+    },
+    {
+      "title": "CQRS in one picture",
+      "kind": "recap",
+      "text": "**Commands** go through the domain model, enforce rules and return little. **Queries** skip it and project DTOs for each screen. With **one database** that's already useful and stays consistent.\n\nA **separate read model** fed by events gives the simplest, fastest reads, at the cost of **eventual consistency**, more infrastructure, and the need for reliable event delivery.",
+      "focus": [
+        "dom",
+        "proj",
+        "rm",
+        "stale"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "separate paths first, stores later",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "CQRS separates the write side, commands that change state through a domain model and enforce invariants, from the read side, queries that return data shaped for a use case without loading the domain model. Commands return little (an id or a result); queries never change state. In its simplest form both sides use the same database: commands go through EF Core entities and `SaveChanges`, and queries use `AsNoTracking` projections into DTOs, or raw SQL.\n\nIt can go further with separate read models, denormalised tables, caches or search indexes, updated by projecting domain events. That gives fast, simple reads and independent scaling, but introduces eventual consistency, more infrastructure and the need for reliable event publishing (a transactional outbox). CQRS is often paired with event sourcing but doesn't require it, and it doesn't require MediatR. Use it where read and write needs diverge, not by default for simple CRUD.",
+    "codeCaption": "Commands through a domain model, queries as projections over the same database, then a separate read model updated from events, showing the eventual-consistency window (needs the Microsoft.EntityFrameworkCore.Sqlite package)",
+    "code": "using System.Threading.Channels;\nusing Microsoft.Data.Sqlite;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.EntityFrameworkCore.Diagnostics;\n\nusing var connection = new SqliteConnection(\"Data Source=:memory:\");\nconnection.Open();\nvar sqlLog = new List<string>();\nvar options = new DbContextOptionsBuilder<ShopContext>()\n    .UseSqlite(connection)\n    .LogTo(log => sqlLog.Add(string.Join(\" \", log.Split('\\n').Skip(2).Select(l => l.Trim()))), [RelationalEventId.CommandExecuted])\n    .Options;\nusing (var setup = new ShopContext(options)) setup.Database.EnsureCreated();\n\nvar events = Channel.CreateUnbounded<OrderPlaced>();\nvar placeOrder = new PlaceOrderHandler(options, events.Writer);\nvar getOrders = new CustomerOrdersQuery(options);\n\n// --- Part 1: one database, separate command and query paths. ---\nGuid first = await placeOrder.HandleAsync(new PlaceOrder(\"ana@example.com\", [new(\"KB-1\", 49m, 2), new(\"MS-2\", 19m, 1)]));\nConsole.WriteLine($\"1) command returned only an id: {first.ToString()[..8]}…\");\n\nsqlLog.Clear();\nvar list = await getOrders.HandleAsync(\"ana@example.com\");\nConsole.WriteLine($\"2) query returned DTOs: {string.Join(\", \", list.Select(o => $\"{o.LineCount} lines, {o.Total:0.00}\"))}\");\nConsole.WriteLine($\"   SQL: {sqlLog.Single()}\");\n\ntry { await placeOrder.HandleAsync(new PlaceOrder(\"ana@example.com\", [])); }\ncatch (InvalidOperationException ex) { Console.WriteLine($\"3) command rejected by the domain: {ex.Message}\"); }\n\n// --- Part 2: a separate, denormalised read model, updated from events. ---\nusing (var db = new ShopContext(options)) db.Database.ExecuteSql($\"CREATE TABLE CustomerSummaries (Email TEXT PRIMARY KEY, Orders INTEGER, Spent REAL)\");\nvar projector = Task.Run(async () =>\n{\n    await foreach (var e in events.Reader.ReadAllAsync())\n    {\n        await Task.Delay(200); // the projection runs a little later, as it would after a message broker\n        using var db = new ShopContext(options);\n        await db.Database.ExecuteSqlAsync($\"\"\"\n            INSERT INTO CustomerSummaries (Email, Orders, Spent) VALUES ({e.Email}, 1, {(double)e.Total})\n            ON CONFLICT(Email) DO UPDATE SET Orders = Orders + 1, Spent = Spent + excluded.Spent\n            \"\"\");\n    }\n});\n\nawait placeOrder.HandleAsync(new PlaceOrder(\"ben@example.com\", [new(\"KB-1\", 49m, 1)]));\nConsole.WriteLine($\"4) right after the command, summary: {await Summary(\"ben@example.com\")}\");\nawait Task.Delay(400);\nConsole.WriteLine($\"   400 ms later, summary: {await Summary(\"ben@example.com\")}\");\nawait placeOrder.HandleAsync(new PlaceOrder(\"ben@example.com\", [new(\"MS-2\", 19m, 3)]));\nawait Task.Delay(400);\nsqlLog.Clear();\nConsole.WriteLine($\"5) after a second order: {await Summary(\"ben@example.com\")}\");\nConsole.WriteLine($\"   SQL: {sqlLog.Single()}\");\n\nevents.Writer.Complete();\nawait projector;\n\nasync Task<string> Summary(string email)\n{\n    using var db = new ShopContext(options);\n    var row = await db.Database.SqlQuery<CustomerSummary>($\"SELECT Email, Orders, Spent FROM CustomerSummaries WHERE Email = {email}\").SingleOrDefaultAsync();\n    return row is null ? \"not there yet\" : $\"{row.Orders} orders, {row.Spent:0.00} spent\";\n}\n\n// ===== Write side: commands go through the domain model and change state. =====\npublic record PlaceOrder(string Email, List<LineInput> Lines);\npublic record LineInput(string Sku, decimal Price, int Quantity);\npublic record OrderPlaced(Guid OrderId, string Email, decimal Total);\n\npublic class PlaceOrderHandler(DbContextOptions<ShopContext> options, ChannelWriter<OrderPlaced> events)\n{\n    public async Task<Guid> HandleAsync(PlaceOrder command)\n    {\n        var order = new Order { Email = command.Email };\n        foreach (var line in command.Lines) order.Lines.Add(new OrderLine { Sku = line.Sku, Price = line.Price, Quantity = line.Quantity });\n        order.Place(); // business rules live on the write model\n        using var db = new ShopContext(options);\n        db.Orders.Add(order);\n        await db.SaveChangesAsync();\n        await events.WriteAsync(new OrderPlaced(order.Id, order.Email, order.Lines.Sum(l => l.Price * l.Quantity)));\n        return order.Id; // commands return little or nothing\n    }\n}\n\n// ===== Read side: queries never change state and return exactly what the screen needs. =====\npublic record OrderListItem(Guid Id, int LineCount, decimal Total);\npublic record CustomerSummary(string Email, int Orders, double Spent);\n\npublic class CustomerOrdersQuery(DbContextOptions<ShopContext> options)\n{\n    public async Task<List<OrderListItem>> HandleAsync(string email)\n    {\n        using var db = new ShopContext(options);\n        return await db.Orders.AsNoTracking()\n            .Where(o => o.Email == email)\n            .Select(o => new OrderListItem(o.Id, o.Lines.Count, o.Lines.Sum(l => l.Price * l.Quantity)))\n            .ToListAsync();\n    }\n}\n\npublic class Order\n{\n    public Guid Id { get; set; } = Guid.NewGuid();\n    public string Email { get; set; } = \"\";\n    public bool Placed { get; private set; }\n    public List<OrderLine> Lines { get; set; } = [];\n    public void Place()\n    {\n        if (Lines.Count == 0) throw new InvalidOperationException(\"An order needs at least one line.\");\n        Placed = true;\n    }\n}\n\npublic class OrderLine\n{\n    public int Id { get; set; }\n    public string Sku { get; set; } = \"\";\n    public decimal Price { get; set; }\n    public int Quantity { get; set; }\n}\n\npublic class ShopContext(DbContextOptions<ShopContext> options) : DbContext(options)\n{\n    public DbSet<Order> Orders => Set<Order>();\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Assuming CQRS means two databases and a message bus from day one.",
+      "Returning view models from command handlers.",
+      "Loading full aggregates with tracking to build read screens.",
+      "Ignoring eventual consistency in the UI after a command.",
+      "Publishing events after `SaveChanges` without an outbox, losing them on a crash.",
+      "Adopting CQRS for simple CRUD where reads and writes look the same."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What's the core idea of CQRS?",
+      "options": [
+        "Two databases",
+        "Separate models and paths for changing state and for reading it",
+        "Using MediatR",
+        "Event sourcing"
+      ],
+      "answer": 1,
+      "explanation": "Everything else is optional."
+    },
+    {
+      "prompt": "How should queries load data in an EF Core CQRS read side?",
+      "options": [
+        "Tracked entities with Include",
+        "No-tracking projections into DTOs",
+        "Through the command handler",
+        "Lazy loading"
+      ],
+      "answer": 1,
+      "explanation": "Only what the screen needs, untracked."
+    },
+    {
+      "prompt": "What does a separate, event-fed read model introduce?",
+      "options": [
+        "Strong consistency",
+        "Eventual consistency",
+        "Fewer moving parts",
+        "Slower reads"
+      ],
+      "answer": 1,
+      "explanation": "Reads lag behind writes until projections catch up."
+    },
+    {
+      "prompt": "Which pattern ensures events are published if and only if the write commits?",
+      "options": [
+        "Retry",
+        "Transactional outbox",
+        "Circuit breaker",
+        "Lazy loading"
+      ],
+      "answer": 1,
+      "explanation": "The event is saved in the same transaction and sent later."
+    }
+  ]
+}
