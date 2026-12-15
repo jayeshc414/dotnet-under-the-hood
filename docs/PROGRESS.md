@@ -106,6 +106,20 @@ All five lessons are written in the redesigned format, so modules 1–8 are comp
 
 Also: 11 glossary terms for module 8, a test that module 8 is complete, and the "planned lesson" tests now use module 9 (which has 7 lessons, so the badge count changed to 7).
 
+## Module 9 complete: ASP.NET Core
+
+All seven lessons are written in the redesigned format, so modules 1–9 are complete (48 of 75 lessons). Every sample runs a real ASP.NET Core app in memory with `Microsoft.AspNetCore.TestHost`, so they are marked `codeStandalone: false`; each was built and run in a scratch project, and the outputs the lessons quote come from those runs.
+
+- **Middleware pipeline:** in/out order, a `/health` branch placed before an API-key check, a 401 short-circuit, the "response has already started" exception from a late header, and conventional middleware constructed once for three requests. Case study: a header added after the response started.
+- **Dependency injection lifetimes:** numbered instances across two requests (singleton #1 shared, scoped #2 per request, transient #3 and #4 per resolve), a singleton capturing scoped Cart #5, Development's scope validation rejecting it at `Build()` while Production ran it, and `IServiceScopeFactory` for background work. Case study: one DbContext shared by every request.
+- **Routing:** `GetEndpoint()` null before `UseRouting` and set after it, precedence over registration order (`/orders/latest`, `{id:int}`, `{slug}`), a catch-all, a failed constraint giving 404, `AmbiguousMatchException` on the first request to a duplicate route, and `LinkGenerator`. Case study: order numbers that started returning 404.
+- **Filters:** five requests logging every filter kind: nesting order across global, controller and action scopes, a 401 from an authorization filter, a resource-filter cache hit skipping the action and result filters, an exception filter handling an action error, and a result-stage exception reaching middleware instead. Case study: errors an exception filter let through.
+- **Model binding and validation:** four sources in one request, data-annotation errors and conversion errors in ModelState, the automatic 400 from `[ApiController]`, a cross-field `IValidatableObject` rule, and an over-posting attempt ignored by an input DTO. Found while writing it: `[FromQuery]` on a property inside a body model is ignored, so the lesson lists it as a trap.
+- **JWT authentication:** decoded header and payload, a forged payload, an expired token and a wrong audience all rejected with 401, a policy returning 403 then 200, and the default 5-minute clock skew (checked: a token that expired 2 minutes earlier got a 200 with the default and a 401 with 30 seconds). Case study: tokens that outlived a disabled account.
+- **Minimal APIs vs controllers:** both styles in one routing table, typed results, a route group with an endpoint filter that ran only for minimal calls, and different 404 bodies (empty vs ProblemDetails; checked that `AddProblemDetails()` with `UseStatusCodePages()` makes them match). Case study: a migration that changed error responses.
+
+Also: 14 glossary terms for module 9 and a test that module 9 is complete.
+
 ## Next
 
-- Module 9 (ASP.NET Core).
+- Module 10 (EF Core and SQL).
