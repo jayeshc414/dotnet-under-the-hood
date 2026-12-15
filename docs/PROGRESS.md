@@ -158,6 +158,18 @@ All five lessons are written in the redesigned format, so modules 1–12 are com
 
 Also: 18 glossary terms for module 12, a test that module 12 is complete, and the "planned lesson" tests now use module 13.
 
+## Module 13 complete: Advanced C#
+
+All five lessons are written in the redesigned format, so modules 1–13 are complete (70 of 75 lessons). Each sample was run in a scratch project and the numbers in the lessons come from those runs. The records and pattern-matching samples are plain console apps compiled by the code-sample test; the others need packages, several projects or publish settings, so they are marked `codeStandalone: false`.
+
+- **Records:** value equality against a class, the generated members listed by reflection (copy constructor, `<Clone>$`, `EqualityContract`, `PrintMembers` and more), `with` making a shallow copy that shared a list with the original, equal-looking records with separate lists not being equal, a base record never equal to a derived one, a mutated record lost in a `HashSet`, and `readonly record struct`.
+- **Pattern matching:** shipping rules as a switch expression with property, extended property, relational, logical and list patterns, where arm order sent a customer with no address to the "no lines" arm; type patterns with `when`; `is null` ignoring an overloaded `==`; and the compiler's CS8509 warning, CS8510 error and run-time `SwitchExpressionException`.
+- **Source generators:** an incremental enum-names generator using `ForAttributeWithMetadataName`, the System.Text.Json and `[GeneratedRegex]` generators (with reflection-based JSON disabled and failing), and a `GeneratorDriver` harness showing cached steps for unrelated edits and comment-only changes, against a model holding an `ISymbol` that was regenerated every time.
+- **System.IO.Pipelines:** 100,000 messages read in chunks of up to 1 KB: naive per-read parsing produced 2,394 broken fragments and a wrong total, `StreamReader` allocated 25.7 MB, and `PipeReader` 11 KB. A `Pipe` with a 64 KB pause threshold paused the writer 49 times, and a second `ReadAsync` without `AdvanceTo` threw.
+- **Native AOT in practice:** one .NET 9 app published self-contained JIT (79.7 MB, 94 ms median startup, 35 MB peak memory), trimmed (23.5 MB, but 171 ms because ReadyToRun code was stripped; 56 ms with ReadyToRun) and Native AOT (2.7 MB, 4 ms, 13 MB). The IL2026, IL3050 and IL2057 warnings matched the run-time failures: reflection JSON threw and a type loaded by name was trimmed.
+
+Also: 13 glossary terms for module 13, a test that module 13 is complete, and the "planned lesson" tests now use module 14.
+
 ## Next
 
-- Module 13 (Advanced C#).
+- Module 14 (Interview drills).
