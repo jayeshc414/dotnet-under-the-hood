@@ -235,6 +235,19 @@ All six lessons are written in the same format, so modules 1–16 are complete (
 
 Also: 16 glossary terms for module 16 (240 in total) and a test that module 16 is complete.
 
+## Module 17 complete: Authentication and authorization
+
+All six lessons are written in the same format, so modules 1–17 are complete (93 of 156 lessons). Each lesson's sample is a runnable ASP.NET Core 9 program on TestServer (Identity uses EF Core with in-memory SQLite), and every status code, size, timing and error code in the lessons comes from running it. All six samples are marked `codeStandalone: false`.
+
+- **Authentication vs authorization:** no token 401 with `WWW-Authenticate: Bearer`, a user on an admin endpoint 403, a wrong signing key 401 `invalid_token`, a bad token on a public endpoint still 200 (anonymous), a cookie app redirecting with 302 to `/login` and `/denied`, and reversed middleware order turning a valid token into a 401.
+- **Claims and principals:** `IsAuthenticated` depending only on the authentication type, short claim names leaving `Name` null and `IsInRole` false until the claim types are configured, two identities in one principal, `MapInboundClaims` renaming `sub` and `role` to long URIs, and claims transformation running twice in one request.
+- **Cookies and user login:** a 411-character cookie with `secure; samesite=lax; httponly`, a tampered cookie and a different key ring both redirecting to login while a shared key ring works, sliding expiration (no renewal at 5 minutes, renewed at 12, expired after 25 idle), remember me, sign-out, and antiforgery (400 without the token, 200 with it).
+- **ASP.NET Core Identity:** default password rules, a 61-byte PBKDF2-HMACSHA512 hash with 100,000 iterations and a 16-byte salt (89 ms per check), lockout after 5 failures for 5 minutes, 6-digit codes and a 32-character authenticator key, two-factor enforced only once a provider is set up (200 without one, 401 `RequiresTwoFactor` with one), the security stamp, and `MapIdentityApi` issuing a 710-character opaque bearer token or a cookie.
+- **JWT in depth:** a 293-character HS256 token decoded, tampering (IDX10511), `alg: none` (IDX10504) and a 16-byte key (IDX10720) rejected, RS256 at 601 characters (724 µs to issue, 56 µs to validate), algorithm confusion accepted by a validator that trusts the public key as an HMAC secret and stopped by `ValidAlgorithms`, JWKS rotation (IDX10503 once the old key is gone), the 5-minute default clock skew, issuer and audience checks, and refresh-token rotation revoking the family on reuse.
+- **Authorization policies:** a fallback policy turning a forgotten attribute into a 401, roles versus claim policies, requirements combined with AND and handlers with OR, `Fail()` as a veto (3 handlers per request), resource-based checks with `IAuthorizationService` (own order 200, someone else's 403), a policy scheme choosing between user and API-key handlers, per-policy schemes (401 for a user from the wrong scheme), and route-group authorization.
+
+Also: 17 glossary terms for module 17 (257 in total), the existing JWT and authorization policy terms linked to the new lessons, and a test that module 17 is complete.
+
 ## Next
 
-- Module 17 (Authentication and authorization), when asked.
+- Module 18 (OAuth, identity providers and encryption), when asked.
