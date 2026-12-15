@@ -367,4 +367,50 @@ public class ComponentTests : BunitTestBase
         Assert.Single(active);
         Assert.Equal("Glossary", active[0].TextContent);
     }
+
+    [Fact]
+    public void DiagramView_draws_the_scene_in_layers_on_a_fixed_stage()
+    {
+        var lesson = new Lesson
+        {
+            Title = "Boxing",
+            Diagram = new Diagram
+            {
+                Width = 500, Height = 310,
+                Elements =
+                [
+                    new DiagramElement { Id = "z", Kind = "zone", W = 400, H = 200, Label = "Heap", Visible = true, Sprite = "heap" },
+                    new DiagramElement { Id = "a", Label = "A", Visible = true, Sprite = "jit" },
+                    new DiagramElement { Id = "b", X = 300, Label = "B", Visible = true },
+                    new DiagramElement { Id = "ab", Kind = "arrow", From = "a", To = "b", Visible = true },
+                    new DiagramElement { Id = "t", Kind = "chip", W = 60, H = 26, Label = "a very long tag label", Visible = true },
+                ],
+            },
+        };
+        var cut = RenderComponent<DiagramView>(p => p
+            .Add(x => x.Diagram, lesson.Diagram)
+            .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0))
+            .Add(x => x.LessonTitle, "Boxing")
+            .Add(x => x.Caption, "1. Start"));
+
+        var svg = cut.Find("svg[role=img]");
+        Assert.Equal("0 0 1000 620", svg.GetAttribute("viewBox"));
+        Assert.Equal("Boxing — 1. Start", svg.GetAttribute("aria-label"));
+        // 500×310 fits 960×580 at scale 580/310 = 1.871 (height limits), then is centred horizontally.
+        Assert.Equal("translate(32.3 20) scale(1.871)", cut.Find("g.camera").GetAttribute("transform"));
+        Assert.NotNull(cut.Find("g.camera > g.grid [data-id=z]"));
+        Assert.NotNull(cut.Find("g.camera > g.links [data-id=ab]"));
+        Assert.NotNull(cut.Find("g.camera > g.nodes [data-id=a]"));
+        Assert.NotNull(cut.Find("g.camera > g.tags [data-id=t]"));
+        Assert.NotNull(cut.Find("g.camera > g.callouts"));
+
+        var tag = cut.Find("[data-id=t]");
+        Assert.Equal(2, tag.QuerySelectorAll("rect").Length); // body and hard shadow
+        Assert.Equal("spacingAndGlyphs", tag.QuerySelector("text")!.GetAttribute("lengthAdjust"));
+        Assert.Equal("a very long tag label", tag.QuerySelector("text")!.TextContent);
+
+        Assert.NotNull(cut.Find("[data-id=a] use.sp-jit"));
+        Assert.NotNull(cut.Find("[data-id=z] use.sp-heap"));
+        Assert.Equal(Sprites.All.Count, cut.FindAll("defs symbol").Count);
+    }
 }

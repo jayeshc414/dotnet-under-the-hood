@@ -119,6 +119,7 @@ public class ContentValidationTests
         {
             Assert.False(string.IsNullOrWhiteSpace(e.Id));
             Assert.Contains(e.Kind, DiagramElement.Kinds);
+            Assert.True(e.Sprite.Length == 0 || Sprites.Names.Contains(e.Sprite), $"{id}/{e.Id}: unknown sprite '{e.Sprite}'");
             foreach (var l in lesson.Diagram.Legend)
             {
                 Assert.True(DiagramElement.Tones.Contains(l.Tone), $"{id}: legend tone '{l.Tone}'");

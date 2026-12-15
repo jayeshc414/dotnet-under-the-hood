@@ -36,10 +36,10 @@
         </div>
     </div>
     <div class="diagram-scroll">
-        <svg viewBox="@($"0 0 {N(Diagram.Width)} {N(Diagram.Height)}")"
+        <svg viewBox="0 0 1000 620"
              class="@(Instant ? "instant" : null)"
              style="@($"width: {(Zoom * 100).ToString(CultureInfo.InvariantCulture)}%;")"
-             role="img" aria-labelledby="@($"{Uid}-title {Uid}-desc")">
+             role="img" aria-label="@AriaLabel" aria-describedby="@($"{Uid}-desc")">
             <title id="@($"{Uid}-title")">@Caption</title>
             <desc id="@($"{Uid}-desc")">@Description</desc>
             <defs>
@@ -47,6 +47,16 @@
                 <pattern id="@($"{Uid}-iso")" width="48" height="27.713" patternUnits="userSpaceOnUse">
                     <path class="dg-iso" d="M0 13.856 L24 0 L48 13.856 L24 27.713 Z M0 13.856 L-24 27.713 M48 13.856 L72 0" />
                 </pattern>
+                <filter id="@($"{Uid}-soft")" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3" /></filter>
+                @foreach (var sprite in Sprites.All)
+                {
+                    <symbol id="@($"{Uid}-sp-{sprite.Name}")" viewBox="0 0 40 40">
+                        @foreach (var part in sprite.Parts)
+                        {
+                            <path class="@part.Class" d="@part.D" />
+                        }
+                    </symbol>
+                }
                 @foreach (var tone in DiagramElement.Tones)
                 {
                     <marker id="@MarkerId(tone)" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
@@ -54,10 +64,18 @@
                     </marker>
                 }
             </defs>
-            <g class="grid"><rect width="100%" height="100%" fill="@($"url(#{Uid}-iso)")" /></g>
 
-            @foreach (var el in Frame.Elements)
-            {
+            @{
+                void DrawSprite(ElementState el, double x, double y)
+                {
+                    <g class="dg-sprite-wrap">
+                        <ellipse class="dg-ground" cx="@N(x + 17)" cy="@N(y + 33)" rx="15" ry="5" filter="@($"url(#{Uid}-soft)")" />
+                        <use class="@($"dg-sprite sp-{el.Element.Sprite}")" href="@($"#{Uid}-sp-{el.Element.Sprite}")" x="@N(x)" y="@N(y)" width="34" height="34" />
+                    </g>
+                }
+
+                void Draw(ElementState el)
+                {
                 switch (el.Element.Kind)
                 {
                     case "arrow":
@@ -87,7 +105,7 @@
                             </g>
                         }
                         break;
-
+    
                     case "text":
                         <g @key="el.Element.Id" class="@ElementClass(el)" style="@(Translate(el) + Delay(el))" data-id="@el.Element.Id">
                             <text class="dg-text" text-anchor="middle">
@@ -99,20 +117,33 @@
                             </text>
                         </g>
                         break;
-
+    
                     case "zone":
                         <g @key="el.Element.Id" class="@ElementClass(el)" style="@(Translate(el) + Delay(el))" data-id="@el.Element.Id">
                             <path class="dg-shape" d="@Sketch.Rect(el.Element.W, el.Element.H, 16, el.Element.Id)" />
                             <text class="dg-zone-label dg-ink" x="16" y="26">@el.Label</text>
+                            @if (HasSprite(el)) { DrawSprite(el, el.Element.W - 26, -20); }
                             @if (!string.IsNullOrEmpty(el.Sub))
                             {
                                 <g><text class="dg-sub dg-ink" x="16" y="44">@el.Sub</text></g>
                             }
                         </g>
                         break;
+    
+                    case "chip":
+                        var tagW = el.Element.W;
+                        var tagH = el.Element.H;
+                        var fit = TagFits(el.Label, tagW);
+                        <g @key="el.Element.Id" class="@(ElementClass(el) + " dg-tag")" style="@(Translate(el) + Delay(el))" data-id="@el.Element.Id">
+                            <rect class="tag-shadow" x="2" y="2" width="@N(tagW)" height="@N(tagH)" rx="8" />
+                            <rect class="tag-body" width="@N(tagW)" height="@N(tagH)" rx="8" />
+                            <text class="tag-text" text-anchor="middle" x="@N(tagW / 2)" y="@N(tagH / 2 + 4.2)"
+                                  textLength="@(fit ? null : N(tagW - 14))" lengthAdjust="@(fit ? null : "spacingAndGlyphs")">@el.Label</text>
+                        </g>
+                        break;
 
                     default:
-                        var chip = el.Element.Kind == "chip";
+                        var chip = false;
                         var labelLines = Lines(el.Label);
                         var hasSub = !string.IsNullOrEmpty(el.Sub);
                         var lineH = chip ? 15.0 : 18.0;
@@ -120,8 +151,10 @@
                         var top = el.Element.H / 2 - block / 2 + lineH * 0.78;
                         var radius = chip ? el.Element.H / 2 : 10;
                         <g @key="el.Element.Id" class="@ElementClass(el)" style="@(Translate(el) + Delay(el))" data-id="@el.Element.Id">
+                            <rect class="dg-footprint" x="5" y="7" width="@N(el.Element.W)" height="@N(el.Element.H)" rx="12" />
                             <path class="dg-shape" d="@Sketch.Rect(el.Element.W, el.Element.H, radius, el.Element.Id)" />
                             <path class="dg-pencil" d="@Sketch.Rect(el.Element.W, el.Element.H, radius, el.Element.Id + "~", 1.6)" />
+                            @if (HasSprite(el)) { DrawSprite(el, el.Element.W - 22, -20); }
                             <text class="dg-label dg-ink" text-anchor="middle" style="@(chip ? "font-size:13px" : null)">
                                 @for (var i = 0; i < labelLines.Length; i++)
                                 {
@@ -135,7 +168,24 @@
                         </g>
                         break;
                 }
+                }
             }
+            <g class="camera" transform="@_scene.Camera.Transform">
+                <g class="grid">
+                    <rect x="@N(-_scene.Camera.OffsetX / _scene.Camera.Scale)" y="@N(-_scene.Camera.OffsetY / _scene.Camera.Scale)"
+                          width="@N(Camera.StageWidth / _scene.Camera.Scale)" height="@N(Camera.StageHeight / _scene.Camera.Scale)" fill="@($"url(#{Uid}-iso)")" />
+                    @foreach (var el in _scene.Areas) { Draw(el); }
+                </g>
+                <g class="links">@foreach (var el in _scene.Links) { Draw(el); }</g>
+                <g class="nodes">@foreach (var el in _scene.Nodes) { Draw(el); }</g>
+                <g class="tags">@foreach (var el in _scene.Tags) { Draw(el); }</g>
+                <g class="callouts">
+                    @if (_scene.Callout is not null)
+                    {
+                        <g><text class="dg-callout" x="0" y="0">@_scene.Callout</text></g>
+                    }
+                </g>
+            </g>
         </svg>
     </div>
     <figcaption class="stage-legend">
@@ -173,6 +223,9 @@
     [Parameter, EditorRequired] public Diagram Diagram { get; set; } = new();
     [Parameter, EditorRequired] public DiagramFrame Frame { get; set; } = new([]);
     [Parameter] public string Caption { get; set; } = "";
+
+    /// <summary>The lesson title, for the scene's accessible name "{Lesson} — {Step}".</summary>
+    [Parameter] public string LessonTitle { get; set; } = "";
     [Parameter] public IReadOnlyList<StageMetric> Metrics { get; set; } = [];
     [Parameter] public IReadOnlyList<LegendItem> Legend { get; set; } = [];
 
@@ -191,6 +244,9 @@
 
     // Which elements became visible in the current frame, and in what order (for the stagger).
     private DiagramFrame? _lastFrame;
+    private SceneState _scene = SceneState.Build(new Diagram(), new DiagramFrame([]));
+
+    private string AriaLabel => string.IsNullOrEmpty(LessonTitle) ? Caption : $"{LessonTitle} — {Caption}";
     private Dictionary<string, int> _entering = [];
 
     internal double Zoom => _zoomed ? ZoomedScale : 1;
@@ -201,6 +257,7 @@
         {
             return;
         }
+        _scene = SceneState.Build(Diagram, Frame);
 
         var before = _lastFrame?.Elements.Where(e => Shown(_lastFrame, e)).Select(e => e.Element.Id).ToHashSet()
                      ?? new HashSet<string>();
@@ -253,6 +310,11 @@
     private static string N(double v) => DiagramEngine.F(v);
 
     private static string[] Lines(string text) => text.Split('\n');
+
+    private static bool HasSprite(ElementState el) => !string.IsNullOrEmpty(el.Element.Sprite);
+
+    // JetBrains Mono 700 at 12px is about 7.2 units per character; squeeze only when the label would overflow.
+    private static bool TagFits(string label, double width) => label.Length * 7.25 + 14 <= width;
 
     private bool IsEntering(ElementState el) => _entering.ContainsKey(el.Element.Id);
 

@@ -41,6 +41,9 @@ public sealed record DiagramElement
     public string To { get; set; } = "";
     public bool Dashed { get; set; }
 
+    /// <summary>An isometric sprite drawn on the element's corner (see <c>Sprites.Names</c>), or empty.</summary>
+    public string Sprite { get; set; } = "";
+
     /// <summary>Bends an arrow sideways by this many units (0 = straight).</summary>
     public double Curve { get; set; }
 
