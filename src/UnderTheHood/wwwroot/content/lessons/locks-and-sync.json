@@ -1,0 +1,493 @@
+{
+  "id": "locks-and-sync",
+  "title": "Locks and synchronization",
+  "intro": "Two threads touching the same field can **lose updates** without any error. .NET gives you a small toolkit to prevent that: `Interlocked` for single values, `lock` for a few statements that must happen together, and `SemaphoreSlim` when the protected code needs to `await`. Here's which to reach for, and why.",
+  "caseStudy": {
+    "title": "The hit counter that undercounted",
+    "question": "A service keeps `private static int _hits;` and does `_hits++` in every request. Load tests send exactly 1,000,000 requests, but the dashboard shows about 600,000. Nothing throws. What's happening, and what's the smallest correct fix?",
+    "answer": "`_hits++` is **three steps**: read the value, add one, write it back. When two threads read the same value before either writes, both write the same result and one increment is lost. Under load that happens constantly.\n\nThe smallest fix is `Interlocked.Increment(ref _hits);`, a single atomic CPU instruction with no lock. If the counter had to change together with other fields, you'd use a `lock` instead."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "red",
+        "label": "race / lost update"
+      },
+      {
+        "tone": "teal",
+        "label": "atomic"
+      },
+      {
+        "tone": "violet",
+        "label": "mutual exclusion"
+      },
+      {
+        "tone": "amber",
+        "label": "async gate"
+      }
+    ],
+    "elements": [
+      {
+        "id": "threads",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 190,
+        "h": 400,
+        "label": "Threads",
+        "tone": "slate",
+        "sprite": "threads"
+      },
+      {
+        "id": "shared",
+        "kind": "zone",
+        "x": 230,
+        "y": 20,
+        "w": 300,
+        "h": 400,
+        "label": "Shared state",
+        "tone": "slate",
+        "sprite": "heap"
+      },
+      {
+        "id": "tools",
+        "kind": "zone",
+        "x": 550,
+        "y": 20,
+        "w": 230,
+        "h": 400,
+        "label": "Synchronization",
+        "tone": "blue"
+      },
+      {
+        "id": "ta",
+        "kind": "chip",
+        "x": 35,
+        "y": 70,
+        "w": 160,
+        "h": 30,
+        "label": "Thread A",
+        "tone": "slate"
+      },
+      {
+        "id": "tb",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 160,
+        "h": 30,
+        "label": "Thread B",
+        "tone": "slate"
+      },
+      {
+        "id": "counter",
+        "kind": "box",
+        "x": 255,
+        "y": 62,
+        "w": 250,
+        "h": 56,
+        "label": "counter",
+        "sub": "41",
+        "tone": "slate"
+      },
+      {
+        "id": "a-a",
+        "kind": "arrow",
+        "from": "ta",
+        "to": "counter"
+      },
+      {
+        "id": "a-b",
+        "kind": "arrow",
+        "from": "tb",
+        "to": "counter"
+      },
+      {
+        "id": "r1",
+        "kind": "chip",
+        "x": 255,
+        "y": 145,
+        "w": 250,
+        "h": 28,
+        "label": "A reads 41 · B reads 41",
+        "tone": "slate"
+      },
+      {
+        "id": "r2",
+        "kind": "chip",
+        "x": 255,
+        "y": 182,
+        "w": 250,
+        "h": 28,
+        "label": "A writes 42 · B writes 42",
+        "tone": "slate"
+      },
+      {
+        "id": "lost",
+        "kind": "chip",
+        "x": 255,
+        "y": 219,
+        "w": 250,
+        "h": 28,
+        "label": "one increment lost",
+        "tone": "red"
+      },
+      {
+        "id": "inv",
+        "kind": "box",
+        "x": 255,
+        "y": 150,
+        "w": 250,
+        "h": 56,
+        "label": "total and count",
+        "sub": "must change together",
+        "tone": "slate"
+      },
+      {
+        "id": "il",
+        "kind": "box",
+        "x": 565,
+        "y": 62,
+        "w": 200,
+        "h": 56,
+        "label": "Interlocked.Increment",
+        "sub": "one atomic instruction",
+        "tone": "teal"
+      },
+      {
+        "id": "a-il",
+        "kind": "arrow",
+        "from": "il",
+        "to": "counter",
+        "label": "atomic",
+        "tone": "teal"
+      },
+      {
+        "id": "lk",
+        "kind": "box",
+        "x": 565,
+        "y": 150,
+        "w": 200,
+        "h": 56,
+        "label": "lock (gate) { … }",
+        "sub": "one thread at a time",
+        "tone": "violet"
+      },
+      {
+        "id": "lktype",
+        "kind": "chip",
+        "x": 565,
+        "y": 215,
+        "w": 200,
+        "h": 28,
+        "label": "Lock type (.NET 9)",
+        "tone": "violet"
+      },
+      {
+        "id": "a-lk",
+        "kind": "arrow",
+        "from": "lk",
+        "to": "inv",
+        "label": "guards",
+        "tone": "violet"
+      },
+      {
+        "id": "sem",
+        "kind": "box",
+        "x": 565,
+        "y": 285,
+        "w": 200,
+        "h": 56,
+        "label": "SemaphoreSlim(3)",
+        "sub": "WaitAsync · Release",
+        "tone": "amber"
+      },
+      {
+        "id": "noawait",
+        "kind": "chip",
+        "x": 565,
+        "y": 355,
+        "w": 200,
+        "h": 28,
+        "label": "no await inside lock",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Shared state, two threads",
+      "kind": "setup",
+      "text": "Two threads run `counter++` on the same field. It looks like one operation, but the CPU does **three**: read the current value into a register, add one, write it back.\n\nNothing stops another thread from running between those steps. That gap is where a **data race** lives.",
+      "show": [
+        "threads",
+        "shared",
+        "ta",
+        "tb",
+        "counter",
+        "a-a",
+        "a-b"
+      ],
+      "focus": [
+        "counter"
+      ],
+      "metrics": [
+        {
+          "label": "Counter",
+          "value": "41",
+          "icon": "gauge"
+        },
+        {
+          "label": "Threads inside",
+          "value": "2 at once",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "A lost update",
+      "kind": "insight",
+      "text": "Thread A reads 41. Before it writes, thread B also reads 41. Both add one and both write **42**. Two increments happened, but the counter moved by one.\n\nNo exception, no warning. In our run, 1,000,000 parallel `counter++` calls left the counter at **552,492**, and the number changes every run.",
+      "show": [
+        "r1",
+        "r2",
+        "lost"
+      ],
+      "focus": [
+        "r1",
+        "r2",
+        "lost"
+      ],
+      "change": [
+        {
+          "id": "counter",
+          "sub": "552,492 of 1,000,000",
+          "tone": "red"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Counter",
+          "value": "552,492",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Threads inside",
+          "value": "2 at once",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "1,000,000 tasks each run `counter++` on a shared `int` in parallel. What does the counter end at?",
+        "options": [
+          "Exactly 1,000,000",
+          "Usually less than 1,000,000, and it varies",
+          "More than 1,000,000",
+          "It throws a `ThreadStateException`"
+        ],
+        "answer": 1,
+        "explanation": "Interleaved read-add-write loses increments; how many depends on timing."
+      }
+    },
+    {
+      "title": "Interlocked: atomic single values",
+      "kind": "insight",
+      "text": "`Interlocked.Increment(ref counter)` does the read, add and write as **one atomic CPU instruction**. No thread can slip in between, and no lock is taken.\n\nThe `Interlocked` class also has `Add`, `Exchange` and `CompareExchange` (\"set it only if it still equals what I read\"), the building block of lock-free code. It works for **one variable**; it can't keep two fields in step.",
+      "hide": [
+        "r1",
+        "r2",
+        "lost"
+      ],
+      "show": [
+        "tools",
+        "il",
+        "a-il"
+      ],
+      "focus": [
+        "il",
+        "counter"
+      ],
+      "change": [
+        {
+          "id": "counter",
+          "sub": "1,000,000",
+          "tone": "teal"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Counter",
+          "value": "1,000,000",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Threads inside",
+          "value": "atomic",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "`x++` on shared data isn't thread-safe. For one number, use `Interlocked`."
+    },
+    {
+      "title": "lock: several statements as one",
+      "kind": "insight",
+      "text": "When `total` and `count` must change **together**, no single atomic instruction covers both. `lock (gate) { total += x; count++; }` lets **one thread at a time** into the block; others wait at the door.\n\nOn an ordinary object, `lock` compiles to `Monitor.Enter` and `Monitor.Exit` in a `try/finally`, so the lock is released even if the block throws. Lock on a **private** object you own, never on `this`, a `Type` or a string, which other code can lock too.",
+      "show": [
+        "inv",
+        "lk",
+        "a-lk"
+      ],
+      "focus": [
+        "lk",
+        "inv"
+      ],
+      "metrics": [
+        {
+          "label": "Counter",
+          "value": "1,000,000",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Threads inside",
+          "value": "1",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "The Lock type in .NET 9",
+      "kind": "insight",
+      "text": "`.NET 9` added **`System.Threading.Lock`**, a type made only for mutual exclusion. With C# 13, `lock (gate)` on a `Lock` field compiles to `gate.EnterScope()` instead of `Monitor`, which is a little faster and makes the intent clear.\n\nDeclare it as `private readonly Lock _gate = new();`. If you upcast it to `object`, the compiler warns, because `lock` would then fall back to `Monitor`.",
+      "show": [
+        "lktype"
+      ],
+      "focus": [
+        "lktype",
+        "lk"
+      ],
+      "question": {
+        "prompt": "In C# 13 on .NET 9, what does `lock (_gate)` compile to when `_gate` is a `System.Threading.Lock`?",
+        "options": [
+          "`Monitor.Enter(_gate)` / `Monitor.Exit(_gate)`",
+          "`_gate.EnterScope()` disposed at the end of the block",
+          "`Interlocked.CompareExchange` on a hidden field",
+          "A `SemaphoreSlim(1)`"
+        ],
+        "answer": 1,
+        "explanation": "The compiler recognises the `Lock` type and uses its scope-based API."
+      }
+    },
+    {
+      "title": "SemaphoreSlim: when you need to await",
+      "kind": "insight",
+      "text": "You **can't `await` inside a `lock`**; the compiler rejects it (CS1996), because a lock belongs to a thread and the code after an `await` may resume on another.\n\n`SemaphoreSlim` has no thread ownership. `await sem.WaitAsync()` then `try { … } finally { sem.Release(); }` guards async code. Give it a count above one to **throttle**: `new SemaphoreSlim(3)` lets three callers in at once. In our run, 20 tasks never had more than 3 inside.",
+      "show": [
+        "sem",
+        "noawait"
+      ],
+      "focus": [
+        "sem",
+        "noawait"
+      ],
+      "metrics": [
+        {
+          "label": "Counter",
+          "value": "1,000,000",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Threads inside",
+          "value": "up to 3",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "You need to make sure only one request at a time refreshes a token, and the refresh calls `await http.PostAsync(...)`. What should guard it?",
+        "options": [
+          "`lock (_gate)` around the await",
+          "`SemaphoreSlim(1)` with `WaitAsync` and `Release` in `finally`",
+          "`Interlocked.Increment`",
+          "`[MethodImpl(MethodImplOptions.Synchronized)]`"
+        ],
+        "answer": 1,
+        "explanation": "`await` can't appear inside `lock`; `SemaphoreSlim` is the async-friendly gate."
+      }
+    },
+    {
+      "title": "Picking the right tool",
+      "kind": "recap",
+      "text": "**One number:** `Interlocked`. **Several fields that change together, no awaits:** `lock`, on a `Lock` field in .NET 9 or a private object before it. **Async code, or N at a time:** `SemaphoreSlim`.\n\nKeep locked sections short, never call unknown code while holding a lock, and when you need two locks, always take them **in the same order**. Two threads taking them in opposite orders can deadlock. Often the simplest fix is not to share: immutable data or a concurrent collection.",
+      "focus": [
+        "il",
+        "lk",
+        "sem"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A **data race** happens when threads read and write shared state without synchronization. `x++` is a read, an add and a write, so concurrent increments get lost. For a single value, use **`Interlocked`** (`Increment`, `Add`, `Exchange`, `CompareExchange`), which is atomic and lock-free. For several statements that must happen as one unit, use **`lock`**. On an object it compiles to `Monitor.Enter`/`Exit` in a `try/finally`; in .NET 9 with C# 13 you can lock a **`System.Threading.Lock`**, which compiles to `EnterScope()`. Lock on a private, readonly object, never on `this`, a type or a string.\n\nYou can't `await` inside a `lock`, so async code uses **`SemaphoreSlim`** with `WaitAsync` and `Release` in a `finally`, and a count above one throttles concurrency. Keep critical sections short and take multiple locks in a consistent order to avoid deadlocks.",
+    "codeCaption": "A race, then three ways to fix it",
+    "code": "// 1) A data race: counter++ is read, add, write — three steps another thread can interleave.\nint racy = 0;\nParallel.For(0, 1_000_000, _ => racy++);\nConsole.WriteLine($\"counter++      : {racy:N0} (expected 1,000,000)\");\n\n// 2) Interlocked: one atomic CPU instruction, no lock.\nint atomic = 0;\nParallel.For(0, 1_000_000, _ => Interlocked.Increment(ref atomic));\nConsole.WriteLine($\"Interlocked    : {atomic:N0}\");\n\n// 3) lock on a System.Threading.Lock (.NET 9): guards several statements as one unit.\nvar gate = new Lock();\nint total = 0, count = 0;\nParallel.For(0, 1_000_000, i =>\n{\n    lock (gate)               // C# 13 compiles this to gate.EnterScope(), not Monitor.Enter\n    {\n        total += i % 10;\n        count++;\n    }\n});\nConsole.WriteLine($\"lock (Lock)    : count {count:N0}, total {total:N0}\");\n\n// 4) SemaphoreSlim: an async-friendly gate that lets N callers in at once.\nvar throttle = new SemaphoreSlim(3);\nint inside = 0, peak = 0;\nawait Task.WhenAll(Enumerable.Range(0, 20).Select(async _ =>\n{\n    await throttle.WaitAsync();          // you can't await inside a lock block; this is the async way\n    try\n    {\n        int now = Interlocked.Increment(ref inside);\n        InterlockedMax(ref peak, now);\n        await Task.Delay(20);\n        Interlocked.Decrement(ref inside);\n    }\n    finally\n    {\n        throttle.Release();\n    }\n}));\nConsole.WriteLine($\"SemaphoreSlim(3): at most {peak} inside at once\");\n\nstatic void InterlockedMax(ref int target, int value)\n{\n    int seen;\n    while ((seen = Volatile.Read(ref target)) < value &&\n           Interlocked.CompareExchange(ref target, value, seen) != seen) { }\n}",
+    "traps": [
+      "Assuming `x++` or `x += n` on a shared field is atomic.",
+      "Locking on `this`, `typeof(T)` or a string literal, which other code can lock too.",
+      "Trying to `await` inside a `lock` (CS1996), or using `Monitor` across an await.",
+      "Forgetting `Release()` in a `finally`, so one exception leaks a semaphore slot forever.",
+      "Taking two locks in different orders on different paths: a classic deadlock.",
+      "Upcasting a `Lock` to `object` and silently getting `Monitor` instead.",
+      "Using `Interlocked` on two fields and expecting them to stay consistent with each other."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why can `counter++` lose updates across threads?",
+      "options": [
+        "`int` isn't thread-safe to read",
+        "It's a read, an add and a write, and another thread can run in between",
+        "The JIT removes it",
+        "Threads have separate copies of static fields"
+      ],
+      "answer": 1,
+      "explanation": "Two threads can read the same value and both write the same result."
+    },
+    {
+      "prompt": "What does `lock (obj)` compile to when `obj` is a plain `object`?",
+      "options": [
+        "`Interlocked.Exchange`",
+        "`Monitor.Enter` and `Monitor.Exit` in a try/finally",
+        "A `SemaphoreSlim`",
+        "A `Mutex`"
+      ],
+      "answer": 1,
+      "explanation": "The `finally` guarantees the lock is released."
+    },
+    {
+      "prompt": "Which is the async-friendly way to allow at most 5 concurrent downloads?",
+      "options": [
+        "`lock` with a counter",
+        "`new SemaphoreSlim(5)` with `await WaitAsync()`",
+        "`Interlocked.Increment` and spin",
+        "`Thread.Sleep` between downloads"
+      ],
+      "answer": 1,
+      "explanation": "`SemaphoreSlim` counts permits and supports `WaitAsync`."
+    },
+    {
+      "prompt": "What's a reliable way to avoid deadlocks when code needs two locks?",
+      "options": [
+        "Use `lock (this)`",
+        "Always acquire them in the same order",
+        "Hold them as long as possible",
+        "Use `Thread.Abort`"
+      ],
+      "answer": 1,
+      "explanation": "A consistent order means no two threads can each hold one lock while waiting for the other."
+    }
+  ]
+}
