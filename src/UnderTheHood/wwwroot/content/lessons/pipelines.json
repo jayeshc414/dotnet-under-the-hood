@@ -1,0 +1,477 @@
+{
+  "id": "pipelines",
+  "title": "System.IO.Pipelines",
+  "intro": "Parsing a protocol from a socket sounds simple: read bytes, split them into messages. In practice a read returns **whatever has arrived**, so messages get split across reads, buffers need managing, and a fast sender can swamp a slow parser. **System.IO.Pipelines**, the library under Kestrel, handles all of that: **pooled buffers**, keeping **partial data** for the next read, and **back pressure**. Every number here comes from parsing the same 100,000 newline-delimited messages, delivered in reads of up to 1 KB.",
+  "caseStudy": {
+    "title": "Orders that went missing in transit",
+    "question": "A TCP service receives lines like `ORDER,17,49`. It reads into a 4 KB buffer and splits each read on newlines. In testing on localhost it's perfect; in production, totals are slightly off and the logs fill with \"malformed message\" warnings. Later, under a burst, memory spikes because data is read faster than it's processed. What's wrong?",
+    "answer": "**TCP is a stream, not a sequence of messages.** A read can end in the middle of a message, and the next read starts with the rest. Treating each read as whole messages broke them: our naive parser produced **2,394 broken fragments**, and some truncated amounts still parsed, so the total was **4,888,430** instead of **4,950,000**.\n\n`PipeReader` keeps unconsumed bytes: you tell it with **`AdvanceTo(consumed, examined)`** how far you got, and the incomplete tail comes back, joined with new data, on the next `ReadAsync`. The result was all **100,000** messages and the right total, with **11 KB** allocated. And a `Pipe` with a **pause threshold** stops the writer when the reader falls behind: in our run the writer paused **49 times** and never more than **64 KB** was waiting."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "slate",
+        "label": "source"
+      },
+      {
+        "tone": "violet",
+        "label": "pipe"
+      },
+      {
+        "tone": "red",
+        "label": "broken"
+      },
+      {
+        "tone": "amber",
+        "label": "allocates"
+      },
+      {
+        "tone": "green",
+        "label": "correct and lean"
+      }
+    ],
+    "elements": [
+      {
+        "id": "src",
+        "kind": "box",
+        "x": 20,
+        "y": 40,
+        "w": 180,
+        "h": 56,
+        "label": "Socket or Stream",
+        "sub": "up to 1 KB per read",
+        "tone": "slate"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 230,
+        "y": 20,
+        "w": 340,
+        "h": 196,
+        "label": "Pipe",
+        "tone": "violet"
+      },
+      {
+        "id": "pw",
+        "kind": "chip",
+        "x": 245,
+        "y": 56,
+        "w": 310,
+        "h": 28,
+        "label": "PipeWriter: GetMemory, Advance, Flush",
+        "tone": "violet"
+      },
+      {
+        "id": "seg",
+        "kind": "chip",
+        "x": 245,
+        "y": 90,
+        "w": 310,
+        "h": 28,
+        "label": "pooled buffer segments",
+        "tone": "violet"
+      },
+      {
+        "id": "pr",
+        "kind": "chip",
+        "x": 245,
+        "y": 124,
+        "w": 310,
+        "h": 28,
+        "label": "PipeReader: ReadAsync, AdvanceTo",
+        "tone": "violet"
+      },
+      {
+        "id": "thr",
+        "kind": "chip",
+        "x": 245,
+        "y": 158,
+        "w": 310,
+        "h": 28,
+        "label": "pause at 64 KB, resume at 32 KB",
+        "tone": "violet"
+      },
+      {
+        "id": "parse",
+        "kind": "box",
+        "x": 600,
+        "y": 110,
+        "w": 180,
+        "h": 56,
+        "label": "Your parser",
+        "sub": "spans, no strings",
+        "tone": "green"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 20,
+        "y": 236,
+        "w": 400,
+        "h": 184,
+        "label": "Same 100,000 messages",
+        "tone": "slate"
+      },
+      {
+        "id": "n1",
+        "kind": "chip",
+        "x": 35,
+        "y": 274,
+        "w": 370,
+        "h": 28,
+        "label": "naive Read: 2,394 broken fragments",
+        "tone": "red"
+      },
+      {
+        "id": "n2",
+        "kind": "chip",
+        "x": 35,
+        "y": 308,
+        "w": 370,
+        "h": 28,
+        "label": "total 4,888,430, not 4,950,000",
+        "tone": "red"
+      },
+      {
+        "id": "srd",
+        "kind": "chip",
+        "x": 35,
+        "y": 342,
+        "w": 370,
+        "h": 28,
+        "label": "StreamReader: correct, 25.7 MB allocated",
+        "tone": "amber"
+      },
+      {
+        "id": "prd",
+        "kind": "chip",
+        "x": 35,
+        "y": 376,
+        "w": 370,
+        "h": 28,
+        "label": "PipeReader: correct, 11 KB allocated",
+        "tone": "green"
+      },
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 440,
+        "y": 236,
+        "w": 340,
+        "h": 184,
+        "label": "Back pressure and the rules",
+        "tone": "violet"
+      },
+      {
+        "id": "b1",
+        "kind": "chip",
+        "x": 455,
+        "y": 274,
+        "w": 310,
+        "h": 28,
+        "label": "2,000 KB written, writer paused 49 times",
+        "tone": "violet"
+      },
+      {
+        "id": "b2",
+        "kind": "chip",
+        "x": 455,
+        "y": 308,
+        "w": 310,
+        "h": 28,
+        "label": "never more than 64 KB waiting",
+        "tone": "green"
+      },
+      {
+        "id": "b3",
+        "kind": "chip",
+        "x": 455,
+        "y": 342,
+        "w": 310,
+        "h": 28,
+        "label": "AdvanceTo(consumed, examined)",
+        "tone": "slate"
+      },
+      {
+        "id": "b4",
+        "kind": "chip",
+        "x": 455,
+        "y": 376,
+        "w": 310,
+        "h": 28,
+        "label": "no AdvanceTo: reading already in progress",
+        "tone": "red"
+      },
+      {
+        "id": "a-in",
+        "kind": "arrow",
+        "from": "src",
+        "to": "pw"
+      },
+      {
+        "id": "a-out",
+        "kind": "arrow",
+        "from": "pr",
+        "to": "parse"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Streams don't have messages",
+      "kind": "setup",
+      "text": "Our input is **100,000** lines like `ORDER,17,49`, **1,478,890 bytes**, and a stream that returns **at most 1 KB per read**, as a socket returns whatever has arrived. The correct total of the amounts is **4,950,000**.\n\nThe naive approach treats each read as complete messages: decode it, split on `\\n`, parse each piece. Reads end in the middle of messages, so pieces are cut in half: **2,394 broken fragments**, and truncated amounts like `3` from `34` still parsed, making the total **4,888,430**. Silent corruption is worse than a crash.",
+      "show": [
+        "src",
+        "zr",
+        "n1",
+        "n2"
+      ],
+      "focus": [
+        "n1",
+        "n2"
+      ],
+      "metrics": [
+        {
+          "label": "Broken fragments",
+          "value": "2,394",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Total",
+          "value": "4,888,430",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "The usual fix allocates",
+      "kind": "insight",
+      "text": "`StreamReader.ReadLineAsync()` handles split lines correctly: **100,000** messages, total **4,950,000**. But each line becomes a new `string`, and `Split(',')` makes an array and three more strings: **25.7 MB** allocated to parse 1.4 MB of data.\n\nThat's fine for a config file. For a server parsing millions of messages per second, it's constant work for the GC, which is why Kestrel doesn't parse HTTP this way.",
+      "show": [
+        "srd"
+      ],
+      "focus": [
+        "srd"
+      ],
+      "metrics": [
+        {
+          "label": "Allocated",
+          "value": "25.7 MB",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Correct",
+          "value": "yes"
+        }
+      ]
+    },
+    {
+      "title": "Pipe, PipeWriter, PipeReader",
+      "kind": "insight",
+      "text": "A **`Pipe`** has two ends. The producer writes into memory it borrows with **`GetMemory`**, marks it with **`Advance`**, and publishes it with **`FlushAsync`**. The consumer calls **`ReadAsync`** and gets a **`ReadOnlySequence<byte>`**, a view over one or more **pooled buffer segments**, without copying.\n\n`PipeReader.Create(stream)` wraps an existing `Stream`; Kestrel exposes requests and connections as pipes directly.",
+      "show": [
+        "zp",
+        "pw",
+        "seg",
+        "pr",
+        "parse",
+        "a-in",
+        "a-out"
+      ],
+      "focus": [
+        "pw",
+        "seg",
+        "pr"
+      ],
+      "metrics": [
+        {
+          "label": "Buffers",
+          "value": "pooled",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Consumed and examined",
+      "kind": "insight",
+      "text": "The core loop: `ReadAsync`, take as many **complete** lines as the buffer holds (`PositionOf((byte)'\\n')`, then `Slice`), and call **`AdvanceTo(buffer.Start, buffer.End)`**. The first argument says what you **consumed**, which the pipe can free; the second, what you **examined**, so the next `ReadAsync` waits for **new** data instead of returning the same partial line.\n\nAmounts were parsed straight from bytes with `Utf8Parser`, with a `stackalloc` copy only when a line spans two segments. Result: **100,000** messages, total **4,950,000**, **11 KB** allocated, in **1,446** reads.",
+      "show": [
+        "prd",
+        "b3"
+      ],
+      "focus": [
+        "prd",
+        "b3"
+      ],
+      "metrics": [
+        {
+          "label": "Allocated",
+          "value": "11 KB",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Total",
+          "value": "4,950,000",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "AdvanceTo(consumed, examined) tells the pipe what it can free and that a partial message needs more data.",
+      "question": {
+        "prompt": "A read ends halfway through a message. What should the parser pass to AdvanceTo?",
+        "options": [
+          "buffer.End as consumed",
+          "The start of the incomplete message as consumed, and buffer.End as examined",
+          "Nothing; skip AdvanceTo",
+          "buffer.Start for both"
+        ],
+        "answer": 1,
+        "explanation": "The partial message comes back with the next read."
+      }
+    },
+    {
+      "title": "Back pressure",
+      "kind": "insight",
+      "text": "If the producer is faster than the consumer, unread data piles up. A `Pipe` created with `pauseWriterThreshold: 64 KB` and `resumeWriterThreshold: 32 KB` makes **`FlushAsync` wait** once 64 KB is unread, until the reader brings it below 32 KB.\n\nWe wrote **2,000 KB** in 1 KB chunks to a reader that took 8 KB at a time with a short delay: the writer **paused 49 times**, and **never more than 64 KB** was waiting. Memory stays bounded however fast the sender is, and on a socket the waiting propagates back to the client through TCP flow control.",
+      "show": [
+        "thr",
+        "zb",
+        "b1",
+        "b2"
+      ],
+      "focus": [
+        "thr",
+        "b1",
+        "b2"
+      ],
+      "metrics": [
+        {
+          "label": "Writer paused",
+          "value": "49 times",
+          "icon": "gauge"
+        },
+        {
+          "label": "Max waiting",
+          "value": "64 KB",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What does pauseWriterThreshold do?",
+        "options": [
+          "Limits message size",
+          "Makes FlushAsync wait when that much data is unread, bounding memory",
+          "Pauses the reader",
+          "Sets the buffer pool size"
+        ],
+        "answer": 1,
+        "explanation": "It applies back pressure to the writer."
+      }
+    },
+    {
+      "title": "The rules of the API",
+      "kind": "insight",
+      "text": "Pipelines is fast because it hands you pooled memory directly, and that comes with rules:\n\n- Call **`AdvanceTo` after every `ReadAsync`**. A second `ReadAsync` without it threw **InvalidOperationException: \"Reading is already in progress.\"**\n- Don't use a `ReadOnlySequence` or its spans **after** `AdvanceTo`: the memory may already be reused.\n- Handle **multi-segment** sequences; a message can span buffers.\n- Check `result.IsCompleted`, and call **`CompleteAsync`** on both ends when done.",
+      "show": [
+        "b4"
+      ],
+      "focus": [
+        "b3",
+        "b4"
+      ],
+      "metrics": [
+        {
+          "label": "Missing AdvanceTo",
+          "value": "exception",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Pipelines in one picture",
+      "kind": "recap",
+      "text": "Streams deliver **bytes, not messages**. `PipeReader` keeps partial data, gives you **pooled, zero-copy** buffers as `ReadOnlySequence<byte>`, and `AdvanceTo(consumed, examined)` drives the loop. `Pipe` thresholds add **back pressure**.\n\nUse it for high-throughput protocol parsing (it's what Kestrel is built on); for ordinary file and text work, `StreamReader` remains simpler.",
+      "focus": [
+        "n1",
+        "srd",
+        "prd",
+        "b2"
+      ],
+      "metrics": [
+        {
+          "label": "Best for",
+          "value": "high-throughput parsing",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "**System.IO.Pipelines** is a library for high-performance I/O, the foundation of Kestrel. Its value is in the details stream code gets wrong. A socket read returns arbitrary chunks, so messages are split across reads: you need to keep partial data, avoid copying, and avoid allocating per message. A **`Pipe`** has a `PipeWriter`, where the producer gets memory with `GetMemory`, `Advance`s and `FlushAsync`es, and a `PipeReader`, where the consumer `ReadAsync`s a **`ReadOnlySequence<byte>`** over **pooled** segments.\n\nAfter parsing complete messages, the consumer calls **`AdvanceTo(consumed, examined)`**: consumed data can be freed, and marking the rest examined means the next read waits for more data instead of spinning on a partial message. **Back pressure** comes from `pauseWriterThreshold` and `resumeWriterThreshold`, which make `FlushAsync` wait while too much data is unread. The rules are to call `AdvanceTo` after every read, never touch the buffer afterwards, handle multi-segment sequences (`SequenceReader<T>` helps), and complete both ends. I'd use it for protocol parsing at scale, not for simple file reading.",
+    "codeCaption": "The same 100,000 messages parsed by naive reads, StreamReader and PipeReader, plus a back-pressure demo and the AdvanceTo rule (needs the System.IO.Pipelines package in a console app)",
+    "code": "using System.Buffers;\nusing System.Buffers.Text;\nusing System.IO.Pipelines;\nusing System.Text;\n\n// 100,000 messages like \"ORDER,17,49\\n\", delivered by a stream in reads of up to 1 KB,\n// the way a network socket hands you whatever has arrived.\nconst int Count = 100_000;\nvar payload = new StringBuilder();\nlong expected = 0;\nfor (var i = 0; i < Count; i++) { payload.Append($\"ORDER,{i},{i % 100}\\n\"); expected += i % 100; }\nvar bytes = Encoding.ASCII.GetBytes(payload.ToString());\nConsole.WriteLine($\"input: {Count:N0} messages, {bytes.Length:N0} bytes, expected total {expected:N0}\");\n\n// 1) Naive: treat each Read() as whole messages.\n{\n    var stream = new ChunkedStream(bytes, 1024);\n    var buffer = new byte[4096];\n    int read, ok = 0, broken = 0;\n    long total = 0;\n    while ((read = stream.Read(buffer)) > 0)\n        foreach (var part in Encoding.ASCII.GetString(buffer, 0, read).Split('\\n', StringSplitOptions.RemoveEmptyEntries))\n            if (part.Split(',') is [\"ORDER\", _, var amount] && long.TryParse(amount, out var value)) { ok++; total += value; }\n            else broken++;\n    Console.WriteLine($\"1) naive Read: {ok:N0} parsed, {broken:N0} broken fragments, total {total:N0}\");\n}\n\n// 2) StreamReader: correct, but every line becomes a string (and Split makes more).\n{\n    var before = GC.GetTotalAllocatedBytes(true);\n    using var reader = new StreamReader(new ChunkedStream(bytes, 1024), Encoding.ASCII);\n    long total = 0; int n = 0;\n    while (await reader.ReadLineAsync() is { } line) { total += long.Parse(line.Split(',')[2]); n++; }\n    Console.WriteLine($\"2) StreamReader: {n:N0} messages, total {total:N0}, allocated {(GC.GetTotalAllocatedBytes(true) - before) / 1024.0 / 1024:0.0} MB\");\n}\n\n// 3) PipeReader: parse straight from pooled buffers, keep partial messages for the next read.\n{\n    var before = GC.GetTotalAllocatedBytes(true);\n    var reader = PipeReader.Create(new ChunkedStream(bytes, 1024));\n    long total = 0; int n = 0, reads = 0;\n    while (true)\n    {\n        var result = await reader.ReadAsync();\n        reads++;\n        var buffer = result.Buffer;\n        while (TryReadLine(ref buffer, out var line))\n        {\n            total += ParseAmount(line);\n            n++;\n        }\n        // Everything before buffer.Start is consumed; everything up to End was examined.\n        reader.AdvanceTo(buffer.Start, buffer.End);\n        if (result.IsCompleted) break;\n    }\n    await reader.CompleteAsync();\n    Console.WriteLine($\"3) PipeReader: {n:N0} messages, total {total:N0}, allocated {(GC.GetTotalAllocatedBytes(true) - before) / 1024.0:N0} KB, {reads:N0} reads\");\n}\n\n// 4) Back pressure: a fast writer and a slow reader on one Pipe.\n{\n    var pipe = new Pipe(new PipeOptions(pauseWriterThreshold: 64 * 1024, resumeWriterThreshold: 32 * 1024, useSynchronizationContext: false));\n    long written = 0, consumed = 0, maxBuffered = 0;\n    int pauses = 0;\n    var writer = Task.Run(async () =>\n    {\n        for (var i = 0; i < 2_000; i++)\n        {\n            var memory = pipe.Writer.GetMemory(1024);\n            memory.Span[..1024].Fill((byte)'x');\n            pipe.Writer.Advance(1024);\n            Interlocked.Add(ref written, 1024);\n            var flush = pipe.Writer.FlushAsync();\n            if (!flush.IsCompleted) pauses++; // the pipe is full: wait for the reader\n            await flush;\n        }\n        await pipe.Writer.CompleteAsync();\n    });\n    var reader = Task.Run(async () =>\n    {\n        while (true)\n        {\n            var result = await pipe.Reader.ReadAsync();\n            maxBuffered = Math.Max(maxBuffered, Interlocked.Read(ref written) - consumed);\n            var take = Math.Min(result.Buffer.Length, 8 * 1024);\n            consumed += take;\n            pipe.Reader.AdvanceTo(result.Buffer.GetPosition(take));\n            await Task.Delay(1); // a slow consumer\n            if (result.IsCompleted && take == result.Buffer.Length) break;\n        }\n        await pipe.Reader.CompleteAsync();\n    });\n    await Task.WhenAll(writer, reader);\n    Console.WriteLine($\"4) back pressure: wrote {written / 1024:N0} KB, writer paused {pauses} times, at most {maxBuffered / 1024:N0} KB waiting in the pipe\");\n}\n\n// 5) Forgetting AdvanceTo.\n{\n    var pipe = new Pipe();\n    await pipe.Writer.WriteAsync(\"ORDER,1,5\\n\"u8.ToArray());\n    await pipe.Reader.ReadAsync();\n    try { await pipe.Reader.ReadAsync(); }\n    catch (InvalidOperationException ex) { Console.WriteLine($\"5) second ReadAsync without AdvanceTo: {ex.Message}\"); }\n}\n\nstatic bool TryReadLine(ref ReadOnlySequence<byte> buffer, out ReadOnlySequence<byte> line)\n{\n    var position = buffer.PositionOf((byte)'\\n');\n    if (position is null) { line = default; return false; } // incomplete: wait for more data\n    line = buffer.Slice(0, position.Value);\n    buffer = buffer.Slice(buffer.GetPosition(1, position.Value));\n    return true;\n}\n\nstatic long ParseAmount(ReadOnlySequence<byte> line)\n{\n    // A line can span two buffer segments; copy it to the stack in that case.\n    Span<byte> copy = stackalloc byte[64];\n    ReadOnlySpan<byte> span = line.IsSingleSegment ? line.FirstSpan : CopyTo(line, copy);\n    var amount = span[(span.LastIndexOf((byte)',') + 1)..];\n    Utf8Parser.TryParse(amount, out long value, out _);\n    return value;\n\n    static ReadOnlySpan<byte> CopyTo(ReadOnlySequence<byte> seq, Span<byte> target)\n    {\n        seq.CopyTo(target);\n        return target[..(int)seq.Length];\n    }\n}\n\n// Returns at most chunkSize bytes per read, like a socket.\nsealed class ChunkedStream(byte[] data, int chunkSize) : Stream\n{\n    private int _position;\n    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));\n    public override int Read(Span<byte> buffer)\n    {\n        var n = Math.Min(Math.Min(chunkSize, buffer.Length), data.Length - _position);\n        data.AsSpan(_position, n).CopyTo(buffer);\n        _position += n;\n        return n;\n    }\n    public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) => new(Read(buffer.Span));\n    public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => Task.FromResult(Read(buffer, offset, count));\n    public override bool CanRead => true;\n    public override bool CanSeek => false;\n    public override bool CanWrite => false;\n    public override long Length => throw new NotSupportedException();\n    public override long Position { get => _position; set => throw new NotSupportedException(); }\n    public override void Flush() { }\n    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();\n    public override void SetLength(long value) => throw new NotSupportedException();\n    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Treating each Stream or socket read as a complete message.",
+      "Forgetting AdvanceTo, or calling ReadAsync again before it.",
+      "Using a ReadOnlySequence or span after AdvanceTo has released it.",
+      "Assuming the buffer is a single segment (use IsSingleSegment, SequenceReader or a copy).",
+      "Marking only consumed and not examined, so the loop spins on a partial message.",
+      "No back-pressure limits, so a fast sender can exhaust memory."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why does the naive 'one read = whole messages' parser fail?",
+      "options": [
+        "Reads are always too small",
+        "A read can end in the middle of a message",
+        "ASCII decoding is wrong",
+        "Split is buggy"
+      ],
+      "answer": 1,
+      "explanation": "Streams deliver bytes, not messages."
+    },
+    {
+      "prompt": "What type does PipeReader.ReadAsync give you to parse?",
+      "options": [
+        "byte[]",
+        "string",
+        "ReadOnlySequence<byte>",
+        "Stream"
+      ],
+      "answer": 2,
+      "explanation": "A view over one or more pooled segments."
+    },
+    {
+      "prompt": "What happens if you call ReadAsync twice without AdvanceTo?",
+      "options": [
+        "You get the same data",
+        "InvalidOperationException: reading is already in progress",
+        "The data is lost",
+        "It blocks forever"
+      ],
+      "answer": 1,
+      "explanation": "Each read must be followed by AdvanceTo."
+    },
+    {
+      "prompt": "How does a Pipe provide back pressure?",
+      "options": [
+        "By dropping data",
+        "FlushAsync waits once unread data reaches the pause threshold",
+        "By throttling the reader",
+        "It doesn't"
+      ],
+      "answer": 1,
+      "explanation": "The writer resumes below the resume threshold."
+    }
+  ]
+}
