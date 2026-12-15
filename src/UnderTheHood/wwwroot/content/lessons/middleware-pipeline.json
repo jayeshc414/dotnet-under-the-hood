@@ -1,0 +1,541 @@
+{
+  "id": "middleware-pipeline",
+  "title": "The middleware pipeline",
+  "intro": "Every ASP.NET Core request passes through a **pipeline** of middleware: small components that each run some code, call the **next** one, then run more code as the response comes back. The order you register them in is the order they run, and a component can **stop** the request early. Most \"why doesn't X work\" questions about ASP.NET Core come down to that order.",
+  "caseStudy": {
+    "title": "The [Authorize] attribute that let everyone in",
+    "question": "An API's `Program.cs` calls `app.UseAuthorization();` and then, a few lines later, `app.UseAuthentication();`. Endpoints marked `[Authorize]` return **401 even with a valid token**, and after someone \"fixes\" it with `[AllowAnonymous]` on a controller, a sensitive endpoint is wide open. What's wrong with the pipeline?",
+    "answer": "Middleware runs in **registration order**. Authorization ran **before** authentication, so when it checked the policy, `HttpContext.User` was still an anonymous user: no token had been read yet. Every protected endpoint was rejected, which pushed the team towards the unsafe workaround.\n\nRegister `UseAuthentication()` **before** `UseAuthorization()` (with endpoint routing, both after `UseRouting()` if you call it explicitly), and remove the `[AllowAnonymous]`. In our sample you can see the order directly: requests went in through A, Timing and Auth, and came out in reverse."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "middleware"
+      },
+      {
+        "tone": "teal",
+        "label": "endpoint"
+      },
+      {
+        "tone": "red",
+        "label": "stopped / error"
+      },
+      {
+        "tone": "green",
+        "label": "branch / fix"
+      }
+    ],
+    "elements": [
+      {
+        "id": "cl",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 130,
+        "h": 400,
+        "label": "Client",
+        "tone": "slate",
+        "sprite": "request"
+      },
+      {
+        "id": "pz",
+        "kind": "zone",
+        "x": 165,
+        "y": 20,
+        "w": 300,
+        "h": 400,
+        "label": "Pipeline, in registration order",
+        "tone": "blue",
+        "sprite": "kestrel"
+      },
+      {
+        "id": "rz",
+        "kind": "zone",
+        "x": 480,
+        "y": 20,
+        "w": 300,
+        "h": 400,
+        "label": "What happened",
+        "tone": "slate"
+      },
+      {
+        "id": "get",
+        "kind": "chip",
+        "x": 30,
+        "y": 66,
+        "w": 110,
+        "h": 28,
+        "label": "GET /orders",
+        "tone": "slate"
+      },
+      {
+        "id": "nokey",
+        "kind": "chip",
+        "x": 30,
+        "y": 230,
+        "w": 110,
+        "h": 28,
+        "label": "no key",
+        "tone": "slate"
+      },
+      {
+        "id": "hget",
+        "kind": "chip",
+        "x": 30,
+        "y": 170,
+        "w": 110,
+        "h": 28,
+        "label": "GET /health",
+        "tone": "slate"
+      },
+      {
+        "id": "a",
+        "kind": "box",
+        "x": 180,
+        "y": 60,
+        "w": 270,
+        "h": 40,
+        "label": "app.Use (A)",
+        "tone": "blue"
+      },
+      {
+        "id": "t",
+        "kind": "box",
+        "x": 180,
+        "y": 112,
+        "w": 270,
+        "h": 40,
+        "label": "TimingMiddleware",
+        "tone": "blue"
+      },
+      {
+        "id": "m",
+        "kind": "box",
+        "x": 180,
+        "y": 164,
+        "w": 270,
+        "h": 40,
+        "label": "Map(\"/health\") branch",
+        "tone": "green"
+      },
+      {
+        "id": "au",
+        "kind": "box",
+        "x": 180,
+        "y": 216,
+        "w": 270,
+        "h": 40,
+        "label": "API key check",
+        "tone": "blue"
+      },
+      {
+        "id": "late",
+        "kind": "box",
+        "x": 180,
+        "y": 268,
+        "w": 270,
+        "h": 40,
+        "label": "sets a header after next()",
+        "tone": "blue"
+      },
+      {
+        "id": "ep",
+        "kind": "box",
+        "x": 180,
+        "y": 330,
+        "w": 270,
+        "h": 56,
+        "label": "MapGet(\"/orders\")",
+        "sub": "the endpoint",
+        "tone": "teal"
+      },
+      {
+        "id": "a-get",
+        "kind": "arrow",
+        "from": "get",
+        "to": "a"
+      },
+      {
+        "id": "p1",
+        "kind": "arrow",
+        "from": "a",
+        "to": "t"
+      },
+      {
+        "id": "p2",
+        "kind": "arrow",
+        "from": "t",
+        "to": "m"
+      },
+      {
+        "id": "p3",
+        "kind": "arrow",
+        "from": "m",
+        "to": "au"
+      },
+      {
+        "id": "p4",
+        "kind": "arrow",
+        "from": "au",
+        "to": "late"
+      },
+      {
+        "id": "p5",
+        "kind": "arrow",
+        "from": "late",
+        "to": "ep"
+      },
+      {
+        "id": "inOrder",
+        "kind": "chip",
+        "x": 495,
+        "y": 62,
+        "w": 270,
+        "h": 28,
+        "label": "in: A → Timing → Auth → endpoint",
+        "tone": "blue"
+      },
+      {
+        "id": "outOrder",
+        "kind": "chip",
+        "x": 495,
+        "y": 98,
+        "w": 270,
+        "h": 28,
+        "label": "out: Auth → Timing → A",
+        "tone": "blue"
+      },
+      {
+        "id": "r401",
+        "kind": "chip",
+        "x": 495,
+        "y": 230,
+        "w": 270,
+        "h": 28,
+        "label": "no key: 401, endpoint never ran",
+        "tone": "red"
+      },
+      {
+        "id": "rhealth",
+        "kind": "chip",
+        "x": 495,
+        "y": 170,
+        "w": 270,
+        "h": 28,
+        "label": "/health: healthy, auth skipped",
+        "tone": "green"
+      },
+      {
+        "id": "rlate",
+        "kind": "chip",
+        "x": 495,
+        "y": 278,
+        "w": 270,
+        "h": 28,
+        "label": "headers already sent: exception",
+        "tone": "red"
+      },
+      {
+        "id": "once",
+        "kind": "chip",
+        "x": 495,
+        "y": 330,
+        "w": 270,
+        "h": 28,
+        "label": "Timing built once for 3 requests",
+        "tone": "amber"
+      },
+      {
+        "id": "order",
+        "kind": "chip",
+        "x": 495,
+        "y": 368,
+        "w": 270,
+        "h": 28,
+        "label": "authenticate, then authorize",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "A chain of delegates",
+      "kind": "setup",
+      "text": "At startup, each `app.Use…` call adds a **middleware** to a list. When the app is built, ASP.NET Core chains them into one **`RequestDelegate`**: each middleware receives the `HttpContext` and a `next` delegate for the rest of the chain. The endpoint, here `MapGet(\"/orders\")`, sits at the end.\n\nSo the pipeline is just nested function calls, built once and run for every request.",
+      "show": [
+        "cl",
+        "pz",
+        "get",
+        "a",
+        "t",
+        "m",
+        "au",
+        "late",
+        "ep",
+        "a-get",
+        "p1",
+        "p2",
+        "p3",
+        "p4",
+        "p5"
+      ],
+      "focus": [
+        "a",
+        "t",
+        "au",
+        "ep"
+      ],
+      "metrics": [
+        {
+          "label": "Middleware",
+          "value": "5 + endpoint",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "In, then back out",
+      "kind": "insight",
+      "text": "Code **before** `await next(context)` runs on the way **in**, in registration order. Code **after** it runs on the way **out**, in reverse. Our sample printed `A: in`, `Timing: in`, `Auth: in`, then the endpoint, then `Auth: out`, `Timing: out`, `A: out`.\n\nThat's why logging and timing middleware wrap everything after them, and why an exception handler registered **first** can catch exceptions from anything later.",
+      "show": [
+        "rz",
+        "inOrder",
+        "outOrder"
+      ],
+      "focus": [
+        "inOrder",
+        "outOrder"
+      ],
+      "flow": [
+        "p1",
+        "p2",
+        "p3",
+        "p4",
+        "p5"
+      ],
+      "metrics": [
+        {
+          "label": "Endpoint ran",
+          "value": "yes",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Middleware A is registered before B, and both log before and after `await next()`. In what order do the four lines print?",
+        "options": [
+          "A in, A out, B in, B out",
+          "A in, B in, B out, A out",
+          "B in, A in, A out, B out",
+          "It depends on the thread pool"
+        ],
+        "answer": 1,
+        "explanation": "Calls nest: A wraps B, so B finishes before A's code after `next()` runs."
+      }
+    },
+    {
+      "title": "Short-circuiting",
+      "kind": "insight",
+      "text": "A middleware doesn't have to call `next`. Our API-key check set **401** and returned. Nothing after it ran, including the endpoint, but the middleware **before** it still ran their \"out\" code as the call stack unwound.\n\nBuilt-in middleware does this all the time: static files answer and stop, authorization returns 401/403, CORS answers preflight requests, and rate limiting returns 429.",
+      "show": [
+        "nokey",
+        "r401"
+      ],
+      "focus": [
+        "au",
+        "r401"
+      ],
+      "change": [
+        {
+          "id": "au",
+          "tone": "red"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Endpoint ran",
+          "value": "no",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Branching",
+      "kind": "insight",
+      "text": "`app.Map(\"/health\", ...)` creates a **separate pipeline** for requests whose path starts with `/health`. Because the branch sits **before** the key check, health checks don't need a key: our `/health` request went through A and Timing, got `healthy`, and never reached auth.\n\n`MapWhen` branches on any condition, and `UseWhen` adds middleware for matching requests and then rejoins the main pipeline.",
+      "show": [
+        "hget",
+        "rhealth"
+      ],
+      "focus": [
+        "m",
+        "rhealth"
+      ],
+      "change": [
+        {
+          "id": "au",
+          "tone": "blue"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "/health needs a key",
+          "value": "no",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Once the response has started",
+      "kind": "insight",
+      "text": "HTTP sends **headers before the body**. As soon as the endpoint writes the body, the headers are on their way, so changing them afterwards fails. Our late middleware got \"The response headers cannot be modified because the response has already started.\"\n\nTo add a header to every response, set it **before** calling `next`, or register a callback with `context.Response.OnStarting(...)`, which runs just before the headers are sent. Check `Response.HasStarted` before trying to change the status code.",
+      "show": [
+        "rlate"
+      ],
+      "focus": [
+        "late",
+        "rlate"
+      ],
+      "change": [
+        {
+          "id": "late",
+          "tone": "red"
+        }
+      ],
+      "question": {
+        "prompt": "A middleware adds `X-Elapsed-Ms` to the response **after** `await next(context)`, and it throws for endpoints that write a body. What's the fix?",
+        "options": [
+          "Catch and ignore the exception",
+          "Add the header via `context.Response.OnStarting(...)`, or before calling `next`",
+          "Call `next` twice",
+          "Move the middleware after the endpoint"
+        ],
+        "answer": 1,
+        "explanation": "`OnStarting` runs just before headers are sent, when they can still be changed."
+      }
+    },
+    {
+      "title": "Order and lifetime",
+      "kind": "insight",
+      "text": "A typical order: exception handler, HSTS, HTTPS redirection, static files, routing, CORS, **authentication, authorization**, then endpoints. Each comes before the things it must see or protect.\n\nA middleware **class** is created **once** and shared: our `TimingMiddleware` was constructed **1 time for 3 requests**. Its constructor may take singletons only. Scoped services, such as a `DbContext`, go in as **`InvokeAsync` parameters**, which are resolved per request (or implement `IMiddleware` to make the middleware itself scoped).",
+      "show": [
+        "once",
+        "order"
+      ],
+      "focus": [
+        "t",
+        "once",
+        "order"
+      ],
+      "change": [
+        {
+          "id": "late",
+          "tone": "blue"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Instances of Timing",
+          "value": "1 for 3 requests",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Middleware runs in registration order on the way in and reverse order on the way out. Order is behaviour.",
+      "question": {
+        "prompt": "A convention-based middleware takes `AppDbContext` (scoped) in its constructor. What's the problem?",
+        "options": [
+          "Nothing",
+          "The middleware is constructed once, so it would capture one DbContext for the whole app; take it as an `InvokeAsync` parameter instead",
+          "Middleware can't use DI at all",
+          "It makes the middleware transient"
+        ],
+        "answer": 1,
+        "explanation": "With scope validation on, this fails at startup; without it, one context is shared across requests."
+      }
+    },
+    {
+      "title": "The pipeline in one picture",
+      "kind": "recap",
+      "text": "Middleware is a chain of `RequestDelegate`s built once at startup. Each one can run code on the way in, call `next`, and run code on the way out, or **short-circuit**. `Map` and `MapWhen` **branch**, and headers can't change once the body starts.\n\nRegistration order is execution order, which is why authentication must come before authorization and the exception handler comes first. Middleware classes are singletons, so take scoped services in `InvokeAsync`.",
+      "focus": [
+        "a",
+        "au",
+        "ep",
+        "order"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "order = behaviour",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "The ASP.NET Core **middleware pipeline** is a chain of components built at startup into a single `RequestDelegate`. Each middleware receives the `HttpContext` and a `next` delegate. Code before `await next()` runs on the way in, in **registration order**; code after it runs on the way out, in **reverse**. A middleware can **short-circuit** by not calling `next`, as static files, authorization, CORS preflight and rate limiting do. `Map`/`MapWhen` branch the pipeline, `UseWhen` conditionally adds middleware, and `Run` adds a terminal one.\n\nOrder therefore matters: exception handling first, then HTTPS redirection, static files, routing, CORS, **authentication before authorization**, then endpoints. Headers can't be modified once the response body has started, so use `Response.OnStarting`. Convention-based middleware classes are constructed **once**, so scoped dependencies belong in `InvokeAsync` parameters (or use factory-based `IMiddleware`).",
+    "codeCaption": "In/out order, a branch, a short-circuit, a late header and a middleware built once, run in memory with TestServer (needs the Microsoft.AspNetCore.TestHost package)",
+    "code": "using Microsoft.AspNetCore.TestHost;\n\nvar builder = WebApplication.CreateBuilder(args);\nbuilder.WebHost.UseTestServer();                          // in-memory server: no ports, easy to run anywhere\nbuilder.Logging.ClearProviders();\nvar app = builder.Build();\n\n// 1) Each middleware runs code before and after calling the next one.\napp.Use(async (context, next) =>\n{\n    Console.WriteLine(\"A: in\");\n    await next(context);\n    Console.WriteLine(\"A: out\");\n});\napp.UseMiddleware<TimingMiddleware>();                    // a class-based middleware\n\n// 2) Branch: requests under /health take a separate pipeline that skips the auth check below.\napp.Map(\"/health\", health => health.Run(context => context.Response.WriteAsync(\"healthy\")));\n\n// 3) Short-circuit: answer without calling next, so nothing later runs.\napp.Use(async (context, next) =>\n{\n    if (!context.Request.Headers.ContainsKey(\"X-Api-Key\"))\n    {\n        context.Response.StatusCode = 401;\n        Console.WriteLine(\"Auth: stopped, no key\");\n        return;                                           // no next(): the pipeline turns back here\n    }\n    Console.WriteLine(\"Auth: in\");\n    await next(context);\n    Console.WriteLine(\"Auth: out\");\n});\n\n// 4) Too late: the body has been written, so the headers are already sent.\napp.Use(async (context, next) =>\n{\n    await next(context);\n    try { context.Response.Headers[\"X-Too-Late\"] = \"1\"; }\n    catch (InvalidOperationException e) { Console.WriteLine($\"Late header: {e.Message}\"); }\n});\n\napp.MapGet(\"/orders\", () => { Console.WriteLine(\"Endpoint: /orders\"); return \"orders\"; });\n\nawait app.StartAsync();\nHttpClient client = app.GetTestClient();\nclient.DefaultRequestHeaders.Add(\"X-Api-Key\", \"secret\");\n\nConsole.WriteLine($\"-> {(int)(await client.GetAsync(\"/orders\")).StatusCode}\\n\");\nHttpClient noKey = app.GetTestServer().CreateClient();\nConsole.WriteLine($\"-> {(int)(await noKey.GetAsync(\"/orders\")).StatusCode}\\n\");\nConsole.WriteLine($\"-> {await client.GetStringAsync(\"/health\")}\\n\");\nConsole.WriteLine($\"TimingMiddleware constructed {TimingMiddleware.Constructed} time(s) for 3 requests\");\n\nsealed class TimingMiddleware\n{\n    public static int Constructed;\n    private readonly RequestDelegate _next;\n\n    public TimingMiddleware(RequestDelegate next)      // runs once: the instance is shared by every request\n    {\n        _next = next;\n        Constructed++;\n    }\n\n    // Scoped services belong here, as InvokeAsync parameters, not in the constructor.\n    public async Task InvokeAsync(HttpContext context, ILogger<TimingMiddleware> log)   // resolved per request\n    {\n        Console.WriteLine(\"Timing: in\");\n        await _next(context);\n        Console.WriteLine(\"Timing: out\");\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Registering `UseAuthorization()` before `UseAuthentication()`.",
+      "Putting the exception handler after the middleware whose exceptions it should catch.",
+      "Modifying headers or status code after the response has started.",
+      "Forgetting to call `next` in a middleware that's meant to pass requests on, which silently ends every request.",
+      "Injecting scoped services into a middleware constructor, capturing one instance for the app's lifetime.",
+      "Expecting middleware registered after `Map(...)` to run for requests the branch handles."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "In what order does code after `await next()` run across middleware?",
+      "options": [
+        "Registration order",
+        "Reverse registration order",
+        "Random order",
+        "Only the last middleware runs it"
+      ],
+      "answer": 1,
+      "explanation": "The calls are nested, so they unwind in reverse."
+    },
+    {
+      "prompt": "What does it mean for middleware to short-circuit?",
+      "options": [
+        "It calls `next` twice",
+        "It writes a response and doesn't call `next`, so later middleware and the endpoint don't run",
+        "It restarts the pipeline",
+        "It skips the middleware before it"
+      ],
+      "answer": 1,
+      "explanation": "Static files, auth and CORS preflight commonly short-circuit."
+    },
+    {
+      "prompt": "Why must `UseAuthentication()` come before `UseAuthorization()`?",
+      "options": [
+        "Alphabetical order",
+        "Authorization needs `HttpContext.User`, which authentication sets",
+        "Authentication is slower",
+        "It doesn't matter"
+      ],
+      "answer": 1,
+      "explanation": "Otherwise authorization sees an anonymous user."
+    },
+    {
+      "prompt": "How often is a convention-based middleware class constructed?",
+      "options": [
+        "Once per request",
+        "Once, for the app's lifetime",
+        "Once per thread",
+        "Once per endpoint"
+      ],
+      "answer": 1,
+      "explanation": "That's why scoped services go in `InvokeAsync` parameters."
+    }
+  ]
+}

@@ -302,10 +302,10 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void ModulePage_planned_lessons_are_not_links()
     {
-        var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "aspnet-core"));
+        var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "ef-core-sql"));
         cut.WaitForState(() => cut.FindAll(".lesson-row").Count > 0);
         Assert.Empty(cut.FindAll("a.lesson-row"));
-        Assert.Equal(7, cut.FindAll(".badge.soon").Count);
+        Assert.Equal(6, cut.FindAll(".badge.soon").Count);
     }
 
     [Fact]
