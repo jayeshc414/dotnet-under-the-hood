@@ -1,0 +1,508 @@
+{
+  "id": "microservices",
+  "title": "Microservices",
+  "intro": "A microservice architecture splits a system into separately deployed services, each owning its data and exposing it only through an API. That buys independent deployment and scaling, but every call that used to be a method call now crosses a network: it's slower, it can fail, and there's no shared transaction. This lesson runs an Orders service and an Inventory service in memory, adds 40 ms of network latency between them, and measures what changes.",
+  "caseStudy": {
+    "title": "The split that made checkout slower and less reliable",
+    "question": "A team splits its monolith into Orders, Inventory, Pricing and Customers services, one per database. Checkout now takes 900 ms instead of 120 ms, and when Inventory restarts, checkout fails completely. Some orders show as \"Pending\" forever. Each service is fast and well tested on its own. What went wrong?",
+    "answer": "Checkout became a **chain of synchronous calls**, often one per cart item, so latency adds up: in our run one call cost **43 ms**, five per-item calls cost **205 ms**, and one batched call **65 ms**. A synchronous dependency also means **Inventory down → checkout down**.\n\nWithout a shared transaction, an order can be saved while the stock reservation fails or never happens: our order for HD-3 was left **Pending** when Inventory was unreachable, and another needed a **compensating** cancel. Fixes: draw boundaries so one request needs few calls, batch, use timeouts and resilience policies, move work to asynchronous messages, and design explicit compensation (sagas). Or keep a modular monolith until the split pays for itself."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "teal",
+        "label": "Orders service"
+      },
+      {
+        "tone": "violet",
+        "label": "Inventory service"
+      },
+      {
+        "tone": "slate",
+        "label": "network"
+      },
+      {
+        "tone": "green",
+        "label": "worked"
+      },
+      {
+        "tone": "red",
+        "label": "failed or stuck"
+      }
+    ],
+    "elements": [
+      {
+        "id": "ord",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 300,
+        "h": 300,
+        "label": "Orders service",
+        "tone": "teal"
+      },
+      {
+        "id": "odb",
+        "kind": "box",
+        "x": 35,
+        "y": 62,
+        "w": 270,
+        "h": 50,
+        "label": "Orders database",
+        "sub": "only Orders reads it",
+        "tone": "teal"
+      },
+      {
+        "id": "place",
+        "kind": "box",
+        "x": 35,
+        "y": 126,
+        "w": 270,
+        "h": 50,
+        "label": "PlaceOrder",
+        "sub": "save, then call Inventory",
+        "tone": "teal"
+      },
+      {
+        "id": "o1",
+        "kind": "chip",
+        "x": 35,
+        "y": 192,
+        "w": 270,
+        "h": 28,
+        "label": "KB-1 x2: Confirmed",
+        "tone": "green"
+      },
+      {
+        "id": "o2",
+        "kind": "chip",
+        "x": 35,
+        "y": 230,
+        "w": 270,
+        "h": 28,
+        "label": "MS-2: 409, compensated",
+        "tone": "amber"
+      },
+      {
+        "id": "o3",
+        "kind": "chip",
+        "x": 35,
+        "y": 268,
+        "w": 270,
+        "h": 28,
+        "label": "HD-3: stuck Pending",
+        "tone": "red"
+      },
+      {
+        "id": "net",
+        "kind": "zone",
+        "x": 340,
+        "y": 20,
+        "w": 120,
+        "h": 300,
+        "label": "Network",
+        "tone": "slate"
+      },
+      {
+        "id": "lat",
+        "kind": "box",
+        "x": 350,
+        "y": 120,
+        "w": 100,
+        "h": 56,
+        "label": "40 ms",
+        "sub": "every call",
+        "tone": "slate"
+      },
+      {
+        "id": "down",
+        "kind": "box",
+        "x": 350,
+        "y": 220,
+        "w": 100,
+        "h": 56,
+        "label": "can fail",
+        "sub": "partial failure",
+        "tone": "red"
+      },
+      {
+        "id": "inv",
+        "kind": "zone",
+        "x": 480,
+        "y": 20,
+        "w": 300,
+        "h": 300,
+        "label": "Inventory service",
+        "tone": "violet"
+      },
+      {
+        "id": "idb",
+        "kind": "box",
+        "x": 495,
+        "y": 62,
+        "w": 270,
+        "h": 50,
+        "label": "Stock database",
+        "sub": "KB-1 = 3, MS-2 = 0, HD-3 = 8",
+        "tone": "violet"
+      },
+      {
+        "id": "api",
+        "kind": "box",
+        "x": 495,
+        "y": 126,
+        "w": 270,
+        "h": 50,
+        "label": "Its API: the only way in",
+        "sub": "GET /stock, POST /reservations",
+        "tone": "violet"
+      },
+      {
+        "id": "batch",
+        "kind": "chip",
+        "x": 495,
+        "y": 192,
+        "w": 270,
+        "h": 28,
+        "label": "POST /stock/batch",
+        "tone": "violet"
+      },
+      {
+        "id": "a1",
+        "kind": "arrow",
+        "from": "place",
+        "to": "lat"
+      },
+      {
+        "id": "a2",
+        "kind": "arrow",
+        "from": "lat",
+        "to": "api"
+      },
+      {
+        "id": "meas",
+        "kind": "zone",
+        "x": 20,
+        "y": 340,
+        "w": 760,
+        "h": 80,
+        "label": "Measured",
+        "tone": "slate"
+      },
+      {
+        "id": "m1",
+        "kind": "chip",
+        "x": 35,
+        "y": 376,
+        "w": 175,
+        "h": 28,
+        "label": "local: 0.02 ms",
+        "tone": "green"
+      },
+      {
+        "id": "m2",
+        "kind": "chip",
+        "x": 220,
+        "y": 376,
+        "w": 175,
+        "h": 28,
+        "label": "one HTTP call: 43 ms",
+        "tone": "slate"
+      },
+      {
+        "id": "m3",
+        "kind": "chip",
+        "x": 405,
+        "y": 376,
+        "w": 175,
+        "h": 28,
+        "label": "5 calls: 205 ms",
+        "tone": "red"
+      },
+      {
+        "id": "m4",
+        "kind": "chip",
+        "x": 590,
+        "y": 376,
+        "w": 175,
+        "h": 28,
+        "label": "batched: 65 ms",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Each service owns its data",
+      "kind": "setup",
+      "text": "Our system has two services. **Orders** owns orders; **Inventory** owns stock levels. Each has its own database, and the only way to Inventory's data is **its API**: Orders can't join against the stock table, and Inventory can change its schema without asking anyone.\n\nThat ownership is what lets a team deploy, scale and change its service independently. Share a database and you get the costs of distribution without that independence.",
+      "show": [
+        "ord",
+        "inv",
+        "odb",
+        "idb",
+        "api"
+      ],
+      "focus": [
+        "odb",
+        "idb",
+        "api"
+      ],
+      "metrics": [
+        {
+          "label": "Databases",
+          "value": "one per service",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Every call crosses a network",
+      "kind": "insight",
+      "text": "Reading stock in-process took **0.02 ms**. The same read from Inventory over HTTP, with 40 ms of simulated network latency, took **43 ms**: thousands of times slower, before any serialisation cost or real network trouble.\n\nThe network isn't reliable, latency isn't zero and bandwidth isn't free (the classic \"fallacies of distributed computing\"). Calls between services need timeouts, and the design should keep them few.",
+      "show": [
+        "net",
+        "lat",
+        "place",
+        "a1",
+        "a2",
+        "meas",
+        "m1",
+        "m2"
+      ],
+      "focus": [
+        "lat",
+        "m1",
+        "m2"
+      ],
+      "metrics": [
+        {
+          "label": "In-process",
+          "value": "0.02 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "HTTP",
+          "value": "43 ms",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "What changes when a method call becomes an HTTP call to another service?",
+        "options": [
+          "Nothing if the code is the same",
+          "It's much slower and can fail independently of the caller",
+          "It becomes transactional",
+          "It gets faster because services scale"
+        ],
+        "answer": 1,
+        "explanation": "Latency and partial failure are the price of distribution."
+      }
+    },
+    {
+      "title": "Chatty calls add up",
+      "kind": "insight",
+      "text": "Checking stock for a 5-item cart with **one call per item** took **205 ms**. A single **batched** call (`POST /stock/batch`) took **65 ms**. In a chain of services, these costs multiply on every request.\n\nDesign APIs around what callers need in one round trip, run independent calls in parallel, and treat many synchronous calls per request as a sign that a boundary is in the wrong place.",
+      "show": [
+        "batch",
+        "m3",
+        "m4"
+      ],
+      "focus": [
+        "batch",
+        "m3",
+        "m4"
+      ],
+      "metrics": [
+        {
+          "label": "Per item",
+          "value": "205 ms",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Batched",
+          "value": "65 ms",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "No shared transaction",
+      "kind": "insight",
+      "text": "Placing an order saves it in the **Orders** database, then asks **Inventory** to reserve stock. KB-1 worked: **Confirmed**. MS-2 had no stock, Inventory answered **409**, and the order was already saved, so Orders had to run a **compensating action** and mark it **Cancelled**.\n\nThere's no transaction spanning two services' databases. Multi-step business processes become **sagas**: a sequence of local transactions, each with a compensation for when a later step fails.",
+      "show": [
+        "o1",
+        "o2"
+      ],
+      "focus": [
+        "place",
+        "o1",
+        "o2"
+      ],
+      "metrics": [
+        {
+          "label": "MS-2",
+          "value": "compensated",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Across services there's no rollback: consistency comes from sagas and compensating actions, designed explicitly.",
+      "question": {
+        "prompt": "Order is saved in Orders, then payment fails in the Payments service. How is the order undone?",
+        "options": [
+          "A distributed transaction rolls it back automatically",
+          "A compensating action in Orders, such as cancelling the order",
+          "Payments deletes it from the Orders database",
+          "It can't be undone"
+        ],
+        "answer": 1,
+        "explanation": "Each service changes only its own data; a saga coordinates compensations."
+      }
+    },
+    {
+      "title": "Partial failure",
+      "kind": "insight",
+      "text": "Then Inventory went down while Orders stayed up. The reservation call failed with **\"Connection refused\"**, and the HD-3 order was left **Pending**: saved, never confirmed, never cancelled.\n\nIn a distributed system something is always partly broken. Use **timeouts, retries and circuit breakers** (see the Polly lesson), make calls **idempotent** so retries are safe, and prefer **asynchronous messages** for work that doesn't need an immediate answer, so one service being down delays the work instead of failing the request.",
+      "show": [
+        "down",
+        "o3"
+      ],
+      "focus": [
+        "down",
+        "o3"
+      ],
+      "metrics": [
+        {
+          "label": "HD-3",
+          "value": "stuck Pending",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Inventory is down. What design keeps checkout working?",
+        "options": [
+          "Retry forever inside the request",
+          "Accept the order and reserve stock asynchronously through a message, with compensation if it fails",
+          "Share Inventory's database",
+          "Disable the Orders service"
+        ],
+        "answer": 1,
+        "explanation": "Asynchronous messaging removes the hard runtime dependency."
+      }
+    },
+    {
+      "title": "Boundaries and when to split",
+      "kind": "insight",
+      "text": "Good boundaries follow **business capabilities** (ordering, stock, billing), so most requests are handled inside one service. Bad ones cut through a workflow and turn every request into a chain of calls.\n\nMicroservices also need **observability** (distributed tracing with OpenTelemetry, correlated logs), automated deployment and service discovery; .NET Aspire helps with the local and observability side. Many teams start with a **modular monolith**: clear module boundaries in one deployable, split out later where independent scaling or deployment really pays.",
+      "show": [],
+      "focus": [
+        "odb",
+        "idb",
+        "net"
+      ],
+      "metrics": [
+        {
+          "label": "Start with",
+          "value": "a modular monolith",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Which is the strongest reason to split a module into its own service?",
+        "options": [
+          "It has a lot of code",
+          "It needs to be deployed and scaled independently by a separate team",
+          "Microservices are modern",
+          "To avoid writing interfaces"
+        ],
+        "answer": 1,
+        "explanation": "Independent deployment and scaling are the benefits that justify the costs."
+      }
+    },
+    {
+      "title": "Microservices in one picture",
+      "kind": "recap",
+      "text": "Each service **owns its data** and exposes it only through an API. Calls between services cost **latency** (0.02 ms vs 43 ms here), **multiply** when chatty (205 ms vs 65 ms batched), can **fail partially**, and share **no transaction**, so workflows need sagas and compensation.\n\nSplit along business capabilities, keep synchronous chains short, and use asynchronous messaging and resilience policies. If you don't need independent deployment or scaling, a modular monolith is simpler.",
+      "focus": [
+        "odb",
+        "lat",
+        "o2",
+        "o3",
+        "m3"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "own data, few calls, plan for failure",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Microservices are independently deployable services organised around business capabilities, each owning its data and exposing it only through an API or events; sharing a database undermines that independence. The benefits are independent deployment, scaling and technology choices per service, and team autonomy. The costs come from distribution: network latency, partial failure, no ACID transactions across services, data duplication, and harder testing, debugging and operations.\n\nYou handle them by drawing boundaries so most requests stay inside one service, avoiding chatty synchronous chains (batch, aggregate, call in parallel), using timeouts, retries and circuit breakers, preferring asynchronous messaging with idempotent consumers, and coordinating multi-service workflows with sagas and compensating actions. Distributed tracing (OpenTelemetry), centralised logging and automated deployment are prerequisites. Many teams start with a modular monolith and extract services when independent deployment or scaling clearly pays off.",
+    "codeCaption": "Orders and Inventory as two in-memory ASP.NET Core services with simulated latency: local vs remote calls, chatty vs batched, a compensated order and an order stuck by partial failure (needs the Microsoft.AspNetCore.TestHost package)",
+    "code": "using System.Diagnostics;\nusing System.Net.Http.Json;\nusing Microsoft.AspNetCore.TestHost;\n\n// ===== Inventory service: owns stock data. Nobody else reads its tables. =====\nvar stock = new Dictionary<string, int> { [\"KB-1\"] = 5, [\"MS-2\"] = 0, [\"HD-3\"] = 8 };\nvar inventoryBuilder = WebApplication.CreateBuilder();\ninventoryBuilder.WebHost.UseTestServer();\ninventoryBuilder.Logging.ClearProviders();\nvar inventory = inventoryBuilder.Build();\ninventory.MapGet(\"/stock/{sku}\", (string sku) => Results.Ok(new StockLevel(sku, stock.GetValueOrDefault(sku))));\ninventory.MapPost(\"/stock/batch\", (string[] skus) => skus.Select(s => new StockLevel(s, stock.GetValueOrDefault(s))));\ninventory.MapPost(\"/reservations\", (Reservation r) =>\n{\n    if (stock.GetValueOrDefault(r.Sku) < r.Quantity) return Results.Conflict($\"not enough {r.Sku}\");\n    stock[r.Sku] -= r.Quantity;\n    return Results.Ok();\n});\nawait inventory.StartAsync();\n\n// The network between services: every call pays latency and can fail.\nvar network = new NetworkSimulator(inventory.GetTestServer().CreateHandler()) { LatencyMs = 40 };\nvar inventoryClient = new HttpClient(network) { BaseAddress = new Uri(\"http://inventory\") };\n\n// ===== Orders service: owns orders, and keeps its own copy of what it needs. =====\nvar orders = new List<Order>();\n\nasync Task<string> PlaceOrder(string sku, int quantity)\n{\n    var order = new Order(Guid.NewGuid(), sku, quantity, \"Pending\");\n    orders.Add(order);                                   // committed in the Orders database\n    var reply = await inventoryClient.PostAsJsonAsync(\"/reservations\", new Reservation(sku, quantity));\n    if (reply.IsSuccessStatusCode) { orders[^1] = order with { Status = \"Confirmed\" }; return \"Confirmed\"; }\n    orders[^1] = order with { Status = \"Cancelled\" };    // compensation: no distributed transaction to roll back\n    return $\"Cancelled ({(int)reply.StatusCode} {await reply.Content.ReadAsStringAsync()})\";\n}\n\n// 1) A local call vs a call over the network (after one warm-up call, so JIT time isn't counted).\nawait inventoryClient.GetFromJsonAsync<StockLevel>(\"/stock/HD-3\");\nvar sw = Stopwatch.StartNew();\nint local = stock[\"KB-1\"];\nConsole.WriteLine($\"1) in-process lookup: {sw.Elapsed.TotalMilliseconds:0.000} ms\");\nsw.Restart();\nvar remote = await inventoryClient.GetFromJsonAsync<StockLevel>(\"/stock/KB-1\");\nConsole.WriteLine($\"   HTTP call to Inventory: {sw.ElapsedMilliseconds} ms (stock {remote!.Quantity})\");\n\n// 2) Chatty vs batched: one call per item, or one call for all of them.\nstring[] cart = [\"KB-1\", \"MS-2\", \"HD-3\", \"KB-1\", \"HD-3\"];\nsw.Restart();\nforeach (var sku in cart) await inventoryClient.GetFromJsonAsync<StockLevel>($\"/stock/{sku}\");\nConsole.WriteLine($\"2) {cart.Length} calls, one per item: {sw.ElapsedMilliseconds} ms\");\nsw.Restart();\nawait inventoryClient.PostAsJsonAsync(\"/stock/batch\", cart.Distinct().ToArray());\nConsole.WriteLine($\"   1 batched call: {sw.ElapsedMilliseconds} ms\");\n\n// 3) No shared transaction: the order is saved, then the reservation fails, so we compensate.\nConsole.WriteLine($\"3) order KB-1 x2: {await PlaceOrder(\"KB-1\", 2)}\");\nConsole.WriteLine($\"   order MS-2 x1: {await PlaceOrder(\"MS-2\", 1)}\");\n\n// 4) Partial failure: Inventory is down, Orders is up.\nnetwork.Down = true;\ntry { await PlaceOrder(\"HD-3\", 1); }\ncatch (HttpRequestException ex) { Console.WriteLine($\"4) Inventory down: {ex.Message}; order left as '{orders[^1].Status}'\"); }\nnetwork.Down = false;\n\n// 5) Each service sees only its own data.\nConsole.WriteLine($\"5) Orders DB: {string.Join(\", \", orders.Select(o => $\"{o.Sku} x{o.Quantity} {o.Status}\"))}\");\nConsole.WriteLine($\"   Inventory DB: {string.Join(\", \", stock.Select(s => $\"{s.Key}={s.Value}\"))}\");\n\nrecord StockLevel(string Sku, int Quantity);\nrecord Reservation(string Sku, int Quantity);\nrecord Order(Guid Id, string Sku, int Quantity, string Status);\n\nclass NetworkSimulator(HttpMessageHandler inner) : DelegatingHandler(inner)\n{\n    public int LatencyMs { get; set; }\n    public bool Down { get; set; }\n\n    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)\n    {\n        await Task.Delay(LatencyMs, ct);\n        if (Down) throw new HttpRequestException(\"Connection refused (inventory:80)\");\n        return await base.SendAsync(request, ct);\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Sharing one database between services.",
+      "Chains of synchronous calls, one per item, on every request.",
+      "Assuming a transaction can span two services' databases.",
+      "No timeouts on inter-service HTTP calls.",
+      "Splitting by technical layer (a \"data service\") instead of business capability.",
+      "Adopting microservices without tracing, centralised logs and automated deployment."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why should each microservice own its database?",
+      "options": [
+        "Databases are cheap",
+        "So it can change its schema and deploy independently; others use its API",
+        "To make joins faster",
+        "It's required by .NET"
+      ],
+      "answer": 1,
+      "explanation": "A shared database couples every service that uses it."
+    },
+    {
+      "prompt": "How do you keep data consistent across services without distributed transactions?",
+      "options": [
+        "You can't",
+        "Sagas: local transactions plus compensating actions",
+        "Lock both databases",
+        "Retry until it works"
+      ],
+      "answer": 1,
+      "explanation": "Consistency becomes eventual and explicit."
+    },
+    {
+      "prompt": "What reduces the cost of chatty inter-service calls?",
+      "options": [
+        "More services",
+        "Batching and coarser APIs designed for callers' needs",
+        "Smaller payloads per item",
+        "Synchronous retries"
+      ],
+      "answer": 1,
+      "explanation": "Fewer round trips per request."
+    },
+    {
+      "prompt": "What's a common alternative to starting with microservices?",
+      "options": [
+        "A modular monolith",
+        "A shared database",
+        "Serverless only",
+        "No architecture"
+      ],
+      "answer": 0,
+      "explanation": "Clear boundaries in one deployable, split later if needed."
+    }
+  ]
+}
