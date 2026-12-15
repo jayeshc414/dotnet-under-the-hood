@@ -61,9 +61,9 @@ See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
 
 ## Visual checks
 
-`tools/visual/screens.js` takes 70 screenshots: the home, lesson step, recap, module, glossary, progress and
+`tools/visual/screens.js` takes 80 screenshots: the home, lesson step, a tall lesson scene, recap, module, glossary, progress and
 about pages at 1440×900, 1024×768, 820×992, 390×844 and 360×740, in light and dark. Motion is paused so runs
-are repeatable. It fails if a page throws an error or scrolls sideways.
+are repeatable. It fails if a page throws an error, scrolls sideways or crops the diagram.
 
 ```sh
 npm install --no-save playwright && npx playwright install chromium   # once

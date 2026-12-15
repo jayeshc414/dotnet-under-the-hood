@@ -7,7 +7,7 @@
 //   node tools/visual/screens.js [base] [outDir]
 // Defaults: base http://localhost:8088/dotnet-under-the-hood/, outDir artifacts/visual (ignored by git).
 // Motion is paused through the site's own setting, so the shots are repeatable.
-// It exits with an error if a page throws or scrolls sideways at any size.
+// It exits with an error if a page throws, scrolls sideways or crops the diagram at any size.
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
@@ -19,6 +19,7 @@ const sizes = [[1440, 900], [1024, 768], [820, 992], [390, 844], [360, 740]];
 const pages = [
   ['home', '#/'],
   ['lesson-step', '#/boxing/2'],
+  ['lesson-tall-scene', '#/clr-basics/8'],
   ['lesson-recap', '#/boxing/recap'],
   ['module', '#/module/clr'],
   ['glossary', '#/glossary'],
@@ -47,6 +48,15 @@ const pages = [
         await page.screenshot({ path: path.join(out, `${name}-${w}x${h}-${theme}.png`) });
         const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         if (wide > 0) errors.push(`${theme} ${w}x${h} ${hash}: scrolls sideways by ${wide}px`);
+        const cut = await page.evaluate(() => {
+          const svg = document.querySelector('.stage .diagram-scroll svg');
+          if (!svg) return 0;
+          const box = svg.parentElement.getBoundingClientRect();   // .diagram-scroll clips what overflows
+          const parts = [...svg.querySelectorAll('g.grid > *, g.nodes > *, g.tags > *')]
+            .map(e => e.getBoundingClientRect()).filter(r => r.width > 0);
+          return Math.round(Math.max(0, ...parts.map(r => Math.max(r.bottom - box.bottom, r.right - box.right))));
+        });
+        if (cut > 2) errors.push(`${theme} ${w}x${h} ${hash}: diagram cut off by ${cut}px`);
         count++;
       }
       await context.close();

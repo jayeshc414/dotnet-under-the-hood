@@ -66,6 +66,10 @@ All five lessons are written in the redesigned format, so modules 1–5 are comp
 
 Also: 17 glossary terms for modules 4 and 5 (expression tree, `IQueryable<T>`, GC, generations, roots, card table, Server GC, LOH, POH, `ArrayPool<T>`, finalizer, `SafeHandle`, `IDisposable`, `IAsyncDisposable`, `Span<T>`, `Memory<T>`, `ref struct`), a test that module 5 is complete, and the "planned lesson" tests now use module 6. The visual check (`tools/visual/screens.js`) passes on all 70 shots with the new content.
 
+## Fix: diagrams cut off on wide screens
+
+Reported by Jayesh with a screenshot of CLR basics step 8: the bottom of the scene (the CoreCLR box) was cropped, and "Fit" couldn't help because the stage was already at fit. Cause: at 1100px and wider, the lesson's centre column has a fixed height, so the stage was squeezed vertically while the SVG kept sizing itself to the full width, and the overflow was hidden. Measured before the fix: 98px cut at 1280×720, 71px at 1366×768, 37px on Boxing step 2 at 1440×900. Now the stage keeps its size there and the SVG is capped to the height left on screen (`max(300px, 100dvh − header − 300px)`), scaling down to fit. Checked across six lessons at nine sizes from 360×740 to 1920×1080: nothing is cropped, the stage fits on screen at every wide size, and Zoom in / Fit still work. `tools/visual/screens.js` now also shoots CLR basics step 8 and fails if any diagram is cropped. That check fails on the old CSS and passes on the new.
+
 ## Next
 
 - Module 6 (async and threading).
