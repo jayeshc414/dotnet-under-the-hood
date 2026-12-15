@@ -1,0 +1,183 @@
+{
+  "id": "ienumerable-vs-iqueryable",
+  "title": "IEnumerable vs IQueryable",
+  "intro": "`db.Orders.Where(o => o.Total > 100)` can filter a million rows in the database or in your process. Both versions compile and return the same orders. What decides it is the **static type** of the source: `IQueryable<T>` keeps the lambda as an **expression tree** a provider can translate to SQL, while `IEnumerable<T>` compiles it to a **delegate** that runs in memory.",
+  "caseStudy": {
+    "title": "The repository that downloads the whole table",
+    "question": "A repository has `public IEnumerable<Order> GetOrders() => _db.Orders;`. A page calls `repo.GetOrders().Where(o => o.CustomerId == id).Take(20).ToList()`. It returns the right 20 orders, but takes seconds and the process's memory jumps. The SQL log shows one query. What is it, and why?",
+    "answer": "The query is `SELECT ... FROM Orders` with **no WHERE and no TOP**. `GetOrders()` returns the `DbSet` typed as `IEnumerable<Order>`, so the compiler binds `Where` and `Take` to `Enumerable.Where` and `Enumerable.Take`. Those take compiled `Func<>` delegates that EF Core never sees. EF runs the only query it was given, the whole table, and the filtering happens in your process. (`Take` stops reading after 20 matches, but the server has already been asked for every row.)\n\nReturn `IQueryable<Order>`, or better, put the filter and paging inside the repository method and return a finished `List<Order>`. Check with `query.ToQueryString()` or EF Core's command logging."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      { "tone": "violet", "label": "expression tree (data)" },
+      { "tone": "amber", "label": "compiled delegate (IL)" },
+      { "tone": "teal", "label": "query provider and SQL" }
+    ],
+    "elements": [
+      { "id": "app", "kind": "zone", "x": 20, "y": 20, "w": 470, "h": 400, "label": "Your process", "tone": "slate", "sprite": "clr" },
+      { "id": "dbz", "kind": "zone", "x": 540, "y": 20, "w": 240, "h": 400, "label": "Database", "tone": "teal" },
+
+      { "id": "dbset", "kind": "box", "x": 40, "y": 70, "w": 180, "h": 60, "label": "db.Orders", "sub": "IQueryable<Order>", "tone": "blue" },
+      { "id": "whereq", "kind": "box", "x": 260, "y": 70, "w": 210, "h": 60, "label": "Queryable.Where", "sub": "Expression<Func<Order, bool>>", "tone": "violet" },
+      { "id": "a-wq", "kind": "arrow", "from": "whereq", "to": "dbset", "label": "wraps", "dashed": true, "tone": "violet" },
+
+      { "id": "ex-lambda", "kind": "chip", "x": 95, "y": 150, "w": 110, "h": 30, "label": "o => …", "tone": "violet" },
+      { "id": "ex-gt", "kind": "chip", "x": 95, "y": 200, "w": 110, "h": 30, "label": "GreaterThan", "tone": "violet" },
+      { "id": "ex-member", "kind": "chip", "x": 40, "y": 250, "w": 100, "h": 30, "label": "o.Total", "tone": "violet" },
+      { "id": "ex-const", "kind": "chip", "x": 160, "y": 250, "w": 90, "h": 30, "label": "100", "tone": "violet" },
+      { "id": "a-ex1", "kind": "arrow", "from": "ex-lambda", "to": "ex-gt", "tone": "violet" },
+      { "id": "a-ex2", "kind": "arrow", "from": "ex-gt", "to": "ex-member", "tone": "violet" },
+      { "id": "a-ex3", "kind": "arrow", "from": "ex-gt", "to": "ex-const", "tone": "violet" },
+      { "id": "data-note", "kind": "chip", "x": 270, "y": 240, "w": 200, "h": 30, "label": "a tree of data, not IL", "tone": "amber" },
+
+      { "id": "provider", "kind": "box", "x": 260, "y": 150, "w": 210, "h": 60, "label": "EF Core provider", "sub": "walks the tree → SQL", "tone": "teal" },
+      { "id": "sql", "kind": "box", "x": 560, "y": 70, "w": 200, "h": 70, "label": "SQL", "sub": "WHERE Total > 100", "tone": "teal" },
+      { "id": "a-send", "kind": "arrow", "from": "provider", "to": "sql", "label": "one command", "tone": "teal" },
+      { "id": "table", "kind": "box", "x": 560, "y": 200, "w": 200, "h": 70, "label": "Orders table", "sub": "1,000,000 rows", "tone": "slate" },
+      { "id": "a-scan", "kind": "arrow", "from": "sql", "to": "table", "label": "filter here", "tone": "teal" },
+
+      { "id": "rows", "kind": "box", "x": 40, "y": 310, "w": 200, "h": 60, "label": "List<Order>", "sub": "1,200 matching orders", "tone": "green" },
+      { "id": "a-rows", "kind": "arrow", "from": "table", "to": "rows", "label": "1,200 rows", "tone": "green" },
+
+      { "id": "wheree", "kind": "box", "x": 260, "y": 150, "w": 210, "h": 60, "label": "Enumerable.Where", "sub": "Func<Order, bool> (IL)", "tone": "amber" },
+      { "id": "a-we", "kind": "arrow", "from": "wheree", "to": "dbset", "label": "wraps", "dashed": true, "tone": "amber" },
+      { "id": "sqlall", "kind": "box", "x": 560, "y": 310, "w": 200, "h": 70, "label": "SQL", "sub": "SELECT * FROM Orders", "tone": "red" },
+      { "id": "memfilter", "kind": "box", "x": 270, "y": 310, "w": 200, "h": 60, "label": "Filter in memory", "sub": "1,000,000 delegate calls", "tone": "red" },
+      { "id": "a-all", "kind": "arrow", "from": "sqlall", "to": "memfilter", "label": "every row", "tone": "red" },
+      { "id": "a-keep", "kind": "arrow", "from": "memfilter", "to": "rows", "tone": "green" },
+
+      { "id": "untranslatable", "kind": "chip", "x": 40, "y": 383, "w": 430, "h": 28, "label": "can't translate? EF Core throws, it doesn't fall back", "tone": "red" }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Two interfaces, one shape",
+      "kind": "setup",
+      "text": "`IQueryable<T>` **inherits** `IEnumerable<T>` and adds three members: `Expression` (the query so far, as a tree), `ElementType`, and `Provider` (the object that knows how to run it). EF Core's `db.Orders` is a `DbSet<Order>`, which implements `IQueryable<Order>`.\n\nCalling `.Where(...)` on it binds to **`Queryable.Where`**, whose parameter is an `Expression<Func<Order, bool>>`, not a `Func`. Nothing runs yet: like LINQ to Objects, the query is **deferred**.",
+      "show": ["app", "dbz", "dbset", "whereq", "a-wq"],
+      "focus": ["dbset", "whereq"],
+      "metrics": [
+        { "label": "Rows sent to the app", "value": "0", "tone": "ok", "icon": "gauge" },
+        { "label": "Filter runs in", "value": "—" }
+      ]
+    },
+    {
+      "title": "The lambda becomes data",
+      "kind": "insight",
+      "text": "When a lambda is converted to `Expression<Func<...>>`, the compiler doesn't emit IL for its body. It emits code that **builds an object tree** describing it: a `LambdaExpression` whose body is a `BinaryExpression` (`GreaterThan`) with a `MemberExpression` (`o.Total`) and a `ConstantExpression` (`100`).\n\nA provider can walk that tree and turn it into another language. That's why expression lambdas have limits: no statement bodies, no assignments, and only the methods the provider knows how to translate.",
+      "show": ["ex-lambda", "ex-gt", "ex-member", "ex-const", "a-ex1", "a-ex2", "a-ex3", "data-note"],
+      "focus": ["ex-lambda", "ex-gt", "ex-member", "ex-const"],
+      "keyIdea": "`Func<T, bool>` is compiled code you can only call. `Expression<Func<T, bool>>` is a description of code that something else can read and translate.",
+      "question": {
+        "prompt": "`Expression<Func<int, bool>> e = x => { return x > 5; };` What happens?",
+        "options": ["It compiles and builds a tree", "Compile error: a lambda with a statement body can't become an expression tree", "It compiles to a delegate instead", "It throws when the query runs"],
+        "answer": 1,
+        "explanation": "Only expression-bodied lambdas convert to expression trees (error CS0834). Write `x => x > 5`."
+      }
+    },
+    {
+      "title": "The provider writes the SQL",
+      "kind": "insight",
+      "text": "When you enumerate the query (`foreach`, `ToList()`, `First()`, `Count()`), `IQueryable` hands its whole tree to `Provider`. EF Core's provider walks it, maps `Order.Total` to the `Total` column, writes constants like `100` into the SQL and turns captured variables into parameters, and sends **one SQL command**: `SELECT ... FROM Orders WHERE Total > 100`.\n\nEF Core caches the translation, so the next run with a different value reuses it.",
+      "show": ["provider", "sql", "a-send", "table", "a-scan"],
+      "focus": ["provider", "sql"],
+      "flow": ["a-send", "a-scan"],
+      "metrics": [
+        { "label": "Rows sent to the app", "value": "0", "tone": "ok", "icon": "gauge" },
+        { "label": "Filter runs in", "value": "SQL", "tone": "ok" }
+      ]
+    },
+    {
+      "title": "Only matching rows travel",
+      "kind": "insight",
+      "text": "The database applies the filter, can use an index on `Total`, and sends back **only the 1,200 matching rows**. EF Core materializes them into `Order` objects.\n\nThe same applies to everything you compose before enumerating: `OrderBy` becomes `ORDER BY`, `Skip/Take` become paging, `Select` picks columns, and `Count()` becomes `SELECT COUNT(*)`, so no rows are loaded at all.",
+      "show": ["rows", "a-rows"],
+      "focus": ["rows"],
+      "flow": ["a-rows"],
+      "metrics": [
+        { "label": "Rows sent to the app", "value": "1,200", "tone": "ok", "icon": "gauge" },
+        { "label": "Filter runs in", "value": "SQL", "tone": "ok" }
+      ]
+    },
+    {
+      "title": "Same code as IEnumerable",
+      "kind": "insight",
+      "text": "Now store the same `DbSet` in an `IEnumerable<Order>` variable, or return it from a method typed `IEnumerable<Order>`, and write the identical `.Where(o => o.Total > 100)`.\n\nExtension methods bind by **static type**, so this is **`Enumerable.Where`**: the lambda compiles to a `Func<Order, bool>` delegate the provider never sees. On enumeration EF Core runs the only query it has, `SELECT * FROM Orders`, streams **every row** into your process, and the delegate runs once per row. The result is the same 1,200 orders.",
+      "show": ["wheree", "a-we", "sqlall", "memfilter", "a-all", "a-keep"],
+      "hide": ["whereq", "a-wq", "ex-lambda", "ex-gt", "ex-member", "ex-const", "a-ex1", "a-ex2", "a-ex3", "data-note", "provider", "sql", "a-send", "a-scan", "a-rows"],
+      "focus": ["wheree", "sqlall", "memfilter"],
+      "flow": ["a-all"],
+      "metrics": [
+        { "label": "Rows sent to the app", "value": "1,000,000", "tone": "risk", "icon": "gauge" },
+        { "label": "Filter runs in", "value": "your app", "tone": "warn" }
+      ],
+      "question": {
+        "prompt": "`IEnumerable<Order> all = db.Orders; var n = all.Count(o => o.Total > 100);` What does the database do?",
+        "options": ["Runs `SELECT COUNT(*) ... WHERE Total > 100`", "Returns every row; the count happens in memory", "Nothing: `Count` on `IEnumerable` is free", "Throws, because `Count` can't be translated"],
+        "answer": 1,
+        "explanation": "The static type is `IEnumerable<Order>`, so `Enumerable.Count` runs, enumerates the `DbSet` (a plain `SELECT` of every row) and tests each one in your process."
+      }
+    },
+    {
+      "title": "Where the line is drawn",
+      "kind": "insight",
+      "text": "You choose the switch point on purpose with **`AsEnumerable()`**: everything before it is translated to SQL, everything after runs in memory. Use it for logic the database can't do, *after* filtering on the server.\n\nIf the tree contains something EF Core can't translate, such as a call to your own C# method inside `Where`, EF Core (since 3.0) **throws `InvalidOperationException`** (\"could not be translated\") instead of quietly downloading the table. The one exception is the final `Select` projection, which may call client code on the rows that come back.",
+      "show": ["untranslatable"],
+      "focus": ["untranslatable"],
+      "question": {
+        "prompt": "In `db.Orders.Where(o => o.Total > 100).AsEnumerable().Where(o => IsVip(o))`, which filter runs in SQL?",
+        "options": ["Both", "Only `o.Total > 100`", "Only `IsVip(o)`", "Neither"],
+        "answer": 1,
+        "explanation": "`AsEnumerable()` changes the static type, so later operators bind to `Enumerable` and run in memory over the rows the first filter let through."
+      }
+    },
+    {
+      "title": "Choosing what to expose",
+      "kind": "recap",
+      "text": "Use **`IQueryable<T>`** while you are still *building* a query against a provider: filtering, sorting, paging and projecting all happen on the server. Use **`IEnumerable<T>`** for data already in memory and for code that just iterates results.\n\nAt layer boundaries, returning `IQueryable<T>` lets callers compose any query (and also leaks the data-access layer, and queries may run after the `DbContext` is gone). Returning `IEnumerable<T>` over a `DbSet` is the worst of both: it *looks* finished but silently runs every later operator in memory. A safe default is to do the querying inside the method and return a materialized `List<T>` or `IReadOnlyList<T>`.",
+      "focus": ["dbset", "wheree"]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "`IQueryable<T>` extends `IEnumerable<T>` with an `Expression` and a `Provider`. LINQ methods on it come from `Queryable` and take `Expression<Func<...>>`, so the compiler turns lambdas into **expression trees**, data the provider (EF Core, for example) translates into SQL when the query is enumerated. Filtering, ordering, paging and aggregates then run **in the database** and only the results travel.\n\nOn `IEnumerable<T>`, the `Enumerable` methods take compiled `Func<>` delegates and run **in memory**. Because extension methods bind by static type, the same `Where` on a `DbSet` typed as `IEnumerable` downloads every row and filters in the process. Both are deferred. I keep queries as `IQueryable` until they're shaped, use `AsEnumerable()` deliberately for client-only logic, check the SQL with `ToQueryString()`, and return materialized lists from data-access methods. Since EF Core 3.0, untranslatable expressions throw rather than silently evaluating on the client, except in the final projection.",
+    "codeCaption": "Same lambda, different SQL (needs the Microsoft.EntityFrameworkCore.SqlServer package)",
+    "codeStandalone": false,
+    "code": "using System.Linq.Expressions;\nusing Microsoft.EntityFrameworkCore;\n\nawait using var db = new ShopContext();\n\n// IQueryable: the lambda is an expression tree, translated to SQL.\nIQueryable<Order> big = db.Orders.Where(o => o.Total > 100m);\nConsole.WriteLine(big.ToQueryString());\n// SELECT ... FROM [Orders] AS [o] WHERE [o].[Total] > 100.0\n\nvar count = await big.CountAsync();       // SELECT COUNT(*) ... no rows loaded\n\n// IEnumerable: the same lambda is a compiled delegate.\nIEnumerable<Order> all = db.Orders;\nvar inMemory = all.Where(o => o.Total > 100m).ToList();\n// SQL sent: SELECT ... FROM [Orders]  (every row, filtered in this process)\n\n// Choosing the switch point on purpose.\nvar vip = db.Orders\n    .Where(o => o.Total > 100m)           // SQL\n    .AsEnumerable()\n    .Where(o => IsVip(o))                 // C#, on the rows that came back\n    .ToList();\n\n// Seeing the difference in the types themselves.\nExpression<Func<Order, bool>> tree = o => o.Total > 100m;\nFunc<Order, bool> compiled = tree.Compile();\nConsole.WriteLine(tree.Body);             // (o.Total > 100)\n\nstatic bool IsVip(Order o) => o.Total > 10_000m;\n\npublic sealed class Order\n{\n    public int Id { get; set; }\n    public decimal Total { get; set; }\n}\n\npublic sealed class ShopContext : DbContext\n{\n    public DbSet<Order> Orders => Set<Order>();\n\n    protected override void OnConfiguring(DbContextOptionsBuilder options) =>\n        options.UseSqlServer(\"Server=.;Database=Shop;Trusted_Connection=True;TrustServerCertificate=True\");\n}",
+    "traps": [
+      "Returning `IEnumerable<T>` from a repository over a `DbSet`, so every caller's `Where`, `Take` or `Count` runs in memory after a full-table query.",
+      "Thinking `IEnumerable` executes immediately and `IQueryable` is deferred: both are deferred until enumerated.",
+      "Calling `ToList()` or `AsEnumerable()` too early, before the filter, and moving all the work to the client.",
+      "Calling your own C# methods inside a `Where` on `IQueryable`: EF Core throws \"could not be translated\" at run time, not compile time.",
+      "Returning `IQueryable<T>` from a method whose `DbContext` is disposed before the caller enumerates.",
+      "Assuming every `IQueryable` hits a database: `list.AsQueryable()` runs in memory through a provider that compiles the tree."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What is the parameter type of `Queryable.Where` for `IQueryable<Order>`?",
+      "options": ["`Func<Order, bool>`", "`Expression<Func<Order, bool>>`", "`Predicate<Order>`", "`string` (raw SQL)"],
+      "answer": 1,
+      "explanation": "Taking an expression tree is what lets the provider read the lambda and translate it."
+    },
+    {
+      "prompt": "`IEnumerable<Order> q = db.Orders;` then `q.Where(o => o.Id == 7).First()`. What SQL does EF Core send?",
+      "options": ["`SELECT TOP(1) ... WHERE Id = 7`", "`SELECT ... FROM Orders` with no filter, read until a match", "No SQL: it uses the change tracker", "It throws"],
+      "answer": 1,
+      "explanation": "The static type picks `Enumerable.Where` and `Enumerable.First`, so EF only sees the plain `DbSet` query. `First` stops reading once it finds the match, but the database was asked for every row."
+    },
+    {
+      "prompt": "Since EF Core 3.0, what happens if a `Where` on `IQueryable` calls a C# method EF Core can't translate?",
+      "options": ["It silently evaluates on the client", "It throws `InvalidOperationException` when the query runs", "It returns no rows", "It fails to compile"],
+      "answer": 1,
+      "explanation": "Client evaluation is only allowed in the final projection; elsewhere an untranslatable expression throws."
+    },
+    {
+      "prompt": "Which call makes the rest of a query run with LINQ to Objects?",
+      "options": ["`AsNoTracking()`", "`AsEnumerable()`", "`Include()`", "`AsQueryable()`"],
+      "answer": 1,
+      "explanation": "`AsEnumerable()` changes the static type to `IEnumerable<T>`, so later operators bind to `Enumerable`."
+    }
+  ]
+}

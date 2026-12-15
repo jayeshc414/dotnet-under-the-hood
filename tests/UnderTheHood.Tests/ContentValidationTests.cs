@@ -53,11 +53,39 @@ public class ContentValidationTests
         });
     }
 
-    [Fact]
-    public async Task Module_one_is_complete()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task Written_modules_are_complete(int number)
     {
         var course = await Content.GetCourseAsync();
-        Assert.All(course.Modules[0].Lessons, l => Assert.True(l.Available, $"{l.Id} should be available"));
+        var module = course.Modules.Single(m => m.Number == number);
+        Assert.All(module.Lessons, l => Assert.True(l.Available, $"{l.Id} should be available"));
+    }
+
+    [Fact]
+    public async Task IQueryable_lesson_contrasts_sql_and_in_memory_filtering()
+    {
+        var lesson = await Content.GetLessonAsync("ienumerable-vs-iqueryable");
+        Assert.NotNull(lesson);
+
+        // The step that brings in the expression tree is the one that explains it.
+        var tree = lesson.Steps.Single(s => s.Show.Contains("ex-gt"));
+        Assert.Contains("Expression<Func", tree.Text);
+        Assert.NotNull(tree.Question);
+
+        // MetricsAt counts steps from 1. Rows sent to the app: 1,200 when SQL filters, the whole table when IEnumerable does.
+        var sqlStep = lesson.Steps.FindIndex(s => s.Show.Contains("a-rows"));
+        var memStep = lesson.Steps.FindIndex(s => s.Show.Contains("memfilter"));
+        Assert.True(sqlStep >= 0 && memStep > sqlStep);
+        Assert.Equal("1,200", StageInfo.MetricsAt(lesson, sqlStep + 1)[0].Value);
+        Assert.Equal("1,000,000", StageInfo.MetricsAt(lesson, memStep + 1)[0].Value);
+        Assert.Equal("risk", StageInfo.MetricsAt(lesson, memStep + 1)[0].Tone);
+
+        Assert.NotNull(lesson.CaseStudy);
+        Assert.Contains("ToQueryString", lesson.WrapUp.Code);
     }
 
     [Fact]
