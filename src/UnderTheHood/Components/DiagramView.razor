@@ -38,7 +38,6 @@
     <div class="diagram-scroll">
         <svg viewBox="0 0 1000 620"
              class="@(Instant ? "instant" : null)"
-             style="@($"width: {(Zoom * 100).ToString(CultureInfo.InvariantCulture)}%;")"
              role="img" aria-label="@AriaLabel" aria-describedby="@($"{Uid}-desc")">
             <title id="@($"{Uid}-title")">@Caption</title>
             <desc id="@($"{Uid}-desc")">@Description</desc>
@@ -95,8 +94,10 @@
                                 }
                                 @if (on && el.Flowing)
                                 {
-                                    <circle class="dg-packet" r="4.5">
-                                        <animateMotion dur="2.2s" repeatCount="indefinite" path="@geo.Path" />
+                                    var startMs = TokenDelay(el.Element.Id);
+                                    <circle class="dg-packet" r="4.5" opacity="0">
+                                        <set attributeName="opacity" to="1" begin="@($"{startMs}ms")" />
+                                        <animateMotion dur="2.2s" repeatCount="indefinite" begin="@($"{startMs}ms")" path="@geo.Path" />
                                     </circle>
                                 }
                                 <mask id="@maskId" maskUnits="userSpaceOnUse" x="-40" y="-40" width="@N(Diagram.Width + 80)" height="@N(Diagram.Height + 80)">
@@ -170,10 +171,11 @@
                 }
                 }
             }
-            <g class="camera" transform="@_scene.Camera.Transform">
+            <g class="camera" style="@CameraStyle">
                 <g class="grid">
-                    <rect x="@N(-_scene.Camera.OffsetX / _scene.Camera.Scale)" y="@N(-_scene.Camera.OffsetY / _scene.Camera.Scale)"
-                          width="@N(Camera.StageWidth / _scene.Camera.Scale)" height="@N(Camera.StageHeight / _scene.Camera.Scale)" fill="@($"url(#{Uid}-iso)")" />
+                    @{ var vc = ViewCamera; }
+                    <rect x="@N(-vc.OffsetX / vc.Scale)" y="@N(-vc.OffsetY / vc.Scale)"
+                          width="@N(Camera.StageWidth / vc.Scale)" height="@N(Camera.StageHeight / vc.Scale)" fill="@($"url(#{Uid}-iso)")" />
                     @foreach (var el in _scene.Areas) { Draw(el); }
                 </g>
                 <g class="links">@foreach (var el in _scene.Links) { Draw(el); }</g>
@@ -253,6 +255,29 @@
     private Dictionary<string, int> _entering = [];
 
     internal double Zoom => _zoomed ? ZoomedScale : 1;
+
+    /// <summary>The camera as a CSS transform, so zooming in and out is a transition (M7).</summary>
+    internal Camera ViewCamera => _zoomed ? _scene.Camera.ZoomAround(SceneFocus(), ZoomedScale) : _scene.Camera;
+
+    private string CameraStyle => ViewCamera.Style;
+
+    // The step's focus: the centre of its focused parts, else of everything shown (zones aside).
+    private (double X, double Y) SceneFocus()
+    {
+        var shown = Frame.Elements.Where(e => e.Visible && e.Element.Kind is not ("arrow" or "zone")).ToList();
+        var focus = shown.Where(e => e.Focused).ToList();
+        var set = focus.Count > 0 ? focus : shown;
+        if (set.Count == 0) return (Diagram.Width / 2, Diagram.Height / 2);
+        return (set.Average(e => e.X + e.Element.W / 2), set.Average(e => e.Y + e.Element.H / 2));
+    }
+
+    // M3: each moving token starts 0–1200 ms late so they don't march in step. Stable per arrow.
+    private static int TokenDelay(string id)
+    {
+        uint h = 2166136261;
+        foreach (var c in id) { h = (h ^ c) * 16777619; }
+        return (int)(h % 1201);
+    }
 
     protected override void OnParametersSet()
     {

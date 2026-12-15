@@ -42,4 +42,16 @@ public class StageInfoTests
         Assert.Equal(["box", "arrow", "dashed", "packet"], legend.Select(l => l.Kind));
         Assert.Equal("reference", legend[0].Label);
     }
+
+    [Fact]
+    public void Zooming_scales_by_the_factor_and_keeps_the_focus_on_the_stage()
+    {
+        var cam = Camera.Fit(new Diagram { Width = 800, Height = 420 });
+        var zoomed = cam.ZoomAround((700, 380), 1.6);
+        Assert.Equal(cam.Scale * 1.6, zoomed.Scale, 6);
+        var fx = zoomed.OffsetX + 700 * zoomed.Scale;
+        var fy = zoomed.OffsetY + 380 * zoomed.Scale;
+        Assert.InRange(fx, 0, Camera.StageWidth);
+        Assert.InRange(fy, 0, Camera.StageHeight);
+    }
 }

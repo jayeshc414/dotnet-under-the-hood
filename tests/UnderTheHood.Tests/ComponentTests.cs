@@ -139,9 +139,11 @@ public class ComponentTests : BunitTestBase
         zoom.Click();
         Assert.Equal("true", cut.Find(".stage-tools .tool").GetAttribute("aria-pressed"));
         Assert.Contains("Fit", cut.Find(".stage-tools .tool").TextContent);
-        Assert.Contains("width: 160%", cut.Find(".diagram-scroll svg").GetAttribute("style"));
+        Assert.Contains("scale(", cut.Find("g.camera").GetAttribute("style"));
+        var zoomed = cut.Find("g.camera").GetAttribute("style");
         cut.Find(".stage-tools .tool").Click();
-        Assert.Contains("width: 100%", cut.Find(".diagram-scroll svg").GetAttribute("style"));
+        var fitted = cut.Find("g.camera").GetAttribute("style");
+        Assert.NotEqual(zoomed, fitted);
     }
 
     [Fact]
@@ -396,7 +398,7 @@ public class ComponentTests : BunitTestBase
         Assert.Equal("0 0 1000 620", svg.GetAttribute("viewBox"));
         Assert.Equal("Boxing — 1. Start", svg.GetAttribute("aria-label"));
         // 500×310 fits 960×580 at scale 580/310 = 1.871 (height limits), then is centred horizontally.
-        Assert.Equal("translate(32.3 20) scale(1.871)", cut.Find("g.camera").GetAttribute("transform"));
+        Assert.Equal("transform: translate(32.3px, 20px) scale(1.871);", cut.Find("g.camera").GetAttribute("style"));
         Assert.NotNull(cut.Find("g.camera > g.grid [data-id=z]"));
         Assert.NotNull(cut.Find("g.camera > g.links [data-id=ab]"));
         Assert.NotNull(cut.Find("g.camera > g.nodes [data-id=a]"));

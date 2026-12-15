@@ -17,6 +17,25 @@ public sealed record Camera(double Scale, double OffsetX, double OffsetY)
         return new Camera(scale, (StageWidth - w * scale) / 2, (StageHeight - h * scale) / 2);
     }
 
+    /// <summary>
+    /// Scales the view by <paramref name="factor"/> around a point in diagram coordinates. The point ends up
+    /// halfway between where it was on the stage and the stage centre, so an off-centre focus stays in view.
+    /// </summary>
+    public Camera ZoomAround((double X, double Y) focus, double factor)
+    {
+        var scale = Scale * factor;
+        var sx = OffsetX + focus.X * Scale;
+        var sy = OffsetY + focus.Y * Scale;
+        // Pull the focus towards the stage centre so it stays in view after zooming.
+        sx = (sx + StageWidth / 2) / 2;
+        sy = (sy + StageHeight / 2) / 2;
+        return new Camera(scale, sx - focus.X * scale, sy - focus.Y * scale);
+    }
+
+    /// <summary>The same transform as CSS, which can transition (user units equal CSS px inside the SVG).</summary>
+    public string Style =>
+        $"transform: translate({DiagramEngine.F(OffsetX)}px, {DiagramEngine.F(OffsetY)}px) scale({Scale.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)});";
+
     public string Transform =>
         $"translate({DiagramEngine.F(OffsetX)} {DiagramEngine.F(OffsetY)}) scale({Scale.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)})";
 }
