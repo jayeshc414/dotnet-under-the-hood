@@ -1,0 +1,496 @@
+{
+  "id": "caching",
+  "title": "Caching",
+  "intro": "A cache keeps a copy of data that's slow to fetch, so later requests skip the database. .NET has three layers of support: **`IMemoryCache`** inside one process, **`IDistributedCache`** for a store shared by every server (usually Redis), and **`HybridCache`** (the Microsoft.Extensions.Caching.Hybrid package, new with .NET 9) which combines both and protects against stampedes. The hard part isn't storing data, it's knowing when a copy is **wrong**. Every number here comes from the sample at the end, with a fake 50 ms database.",
+  "caseStudy": {
+    "title": "The price that wouldn't change",
+    "question": "An online shop caches product details for 10 minutes. After a price change, some customers see the new price and some see the old one, depending on which server they hit. And every time the cache expires on a busy product, the database's CPU spikes for a moment. Explain both problems.",
+    "answer": "**Mixed prices:** each server has its own **local copy**. Clearing the key on the server that made the change doesn't touch the others; in our run, server A read **79.00** after the change while server B still read **89.00** from its local cache. Fixes: short local expirations, invalidation messages to every server, or no local layer for data that must be fresh.\n\n**CPU spikes:** a **cache stampede**. When a hot key expires, every concurrent request misses and goes to the database. 50 concurrent misses with `IMemoryCache` made **50 queries**; `HybridCache` lets one caller load the value while the others wait, so the same 50 misses made **1 query**."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "teal",
+        "label": "local cache"
+      },
+      {
+        "tone": "violet",
+        "label": "shared cache"
+      },
+      {
+        "tone": "slate",
+        "label": "database"
+      },
+      {
+        "tone": "red",
+        "label": "problem"
+      },
+      {
+        "tone": "green",
+        "label": "fixed"
+      }
+    ],
+    "elements": [
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 262,
+        "label": "Server A",
+        "tone": "teal"
+      },
+      {
+        "id": "app",
+        "kind": "box",
+        "x": 40,
+        "y": 60,
+        "w": 150,
+        "h": 56,
+        "label": "Your code",
+        "sub": "get product 1",
+        "tone": "blue"
+      },
+      {
+        "id": "l1",
+        "kind": "box",
+        "x": 220,
+        "y": 60,
+        "w": 150,
+        "h": 56,
+        "label": "Local cache",
+        "sub": "in-process memory",
+        "tone": "teal"
+      },
+      {
+        "id": "hit",
+        "kind": "chip",
+        "x": 220,
+        "y": 126,
+        "w": 150,
+        "h": 28,
+        "label": "hit: 0.11 ms",
+        "tone": "green"
+      },
+      {
+        "id": "stale",
+        "kind": "chip",
+        "x": 40,
+        "y": 170,
+        "w": 330,
+        "h": 28,
+        "label": "cache 49.00, database 59.00",
+        "tone": "red"
+      },
+      {
+        "id": "storm",
+        "kind": "chip",
+        "x": 40,
+        "y": 206,
+        "w": 330,
+        "h": 28,
+        "label": "50 misses: 50 db queries",
+        "tone": "red"
+      },
+      {
+        "id": "calm",
+        "kind": "chip",
+        "x": 40,
+        "y": 242,
+        "w": 330,
+        "h": 28,
+        "label": "HybridCache: 50 misses, 1 query",
+        "tone": "green"
+      },
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 20,
+        "y": 300,
+        "w": 370,
+        "h": 120,
+        "label": "Server B",
+        "tone": "teal"
+      },
+      {
+        "id": "l1b",
+        "kind": "box",
+        "x": 40,
+        "y": 340,
+        "w": 150,
+        "h": 56,
+        "label": "Local cache",
+        "sub": "its own copy",
+        "tone": "teal"
+      },
+      {
+        "id": "bread",
+        "kind": "chip",
+        "x": 210,
+        "y": 340,
+        "w": 160,
+        "h": 28,
+        "label": "read: 0 db queries",
+        "tone": "green"
+      },
+      {
+        "id": "bstale",
+        "kind": "chip",
+        "x": 210,
+        "y": 374,
+        "w": 160,
+        "h": 28,
+        "label": "still 89.00",
+        "tone": "red"
+      },
+      {
+        "id": "db",
+        "kind": "box",
+        "x": 600,
+        "y": 60,
+        "w": 180,
+        "h": 56,
+        "label": "Database",
+        "sub": "~50 ms a query",
+        "tone": "slate"
+      },
+      {
+        "id": "miss",
+        "kind": "chip",
+        "x": 600,
+        "y": 126,
+        "w": 180,
+        "h": 28,
+        "label": "miss: 63 ms",
+        "tone": "amber"
+      },
+      {
+        "id": "l2",
+        "kind": "box",
+        "x": 430,
+        "y": 210,
+        "w": 350,
+        "h": 60,
+        "label": "Shared cache",
+        "sub": "Redis, via IDistributedCache",
+        "tone": "violet"
+      },
+      {
+        "id": "bytes",
+        "kind": "chip",
+        "x": 430,
+        "y": 280,
+        "w": 350,
+        "h": 28,
+        "label": "77 bytes: header + JSON",
+        "tone": "violet"
+      },
+      {
+        "id": "tags",
+        "kind": "chip",
+        "x": 430,
+        "y": 330,
+        "w": 350,
+        "h": 28,
+        "label": "RemoveByTagAsync(\"products\")",
+        "tone": "blue"
+      },
+      {
+        "id": "exp",
+        "kind": "chip",
+        "x": 430,
+        "y": 368,
+        "w": 350,
+        "h": 28,
+        "label": "expired after 200 ms",
+        "tone": "slate"
+      },
+      {
+        "id": "a-app-l1",
+        "kind": "arrow",
+        "from": "app",
+        "to": "l1"
+      },
+      {
+        "id": "a-l1-db",
+        "kind": "arrow",
+        "from": "l1",
+        "to": "db"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Cache-aside",
+      "kind": "setup",
+      "text": "The common pattern is **cache-aside**: look in the cache; on a **miss**, load from the database and store the result; on a **hit**, return the copy.\n\nWith `IMemoryCache`, the first read of product 1 took **63 ms** (the database) and the second **0.11 ms** (memory). The database saw **1** query. `IMemoryCache` lives inside the process: it's fast and holds real objects, but each server has its own and it's lost on restart.",
+      "show": [
+        "za",
+        "app",
+        "l1",
+        "db",
+        "a-app-l1",
+        "a-l1-db",
+        "hit",
+        "miss"
+      ],
+      "focus": [
+        "hit",
+        "miss"
+      ],
+      "metrics": [
+        {
+          "label": "Miss",
+          "value": "63 ms",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Hit",
+          "value": "0.11 ms",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Stale data and expiration",
+      "kind": "insight",
+      "text": "A cache is a copy, and copies go stale. We changed product 1's price to 59 in the database; the cache kept returning **49.00** until we called `Remove(1)`, and then it returned 59.00.\n\nTwo tools limit staleness: **expiration** (absolute, like the 200 ms entry that was gone after 300 ms, or sliding, renewed on each access) and **explicit invalidation** when you change the data. Pick the expiration from how stale the data may be, not from how often it changes.",
+      "show": [
+        "stale",
+        "exp"
+      ],
+      "focus": [
+        "stale",
+        "exp"
+      ],
+      "metrics": [
+        {
+          "label": "Cache",
+          "value": "49.00",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Database",
+          "value": "59.00"
+        }
+      ],
+      "keyIdea": "Every cached value is a possibly stale copy; decide how stale it may be and how it gets invalidated.",
+      "question": {
+        "prompt": "The database changes but the cached entry is still valid. What does cache-aside return?",
+        "options": [
+          "The new value",
+          "The old cached copy, until it expires or is removed",
+          "An error",
+          "Nothing"
+        ],
+        "answer": 1,
+        "explanation": "The cache doesn't know the database changed."
+      }
+    },
+    {
+      "title": "Cache stampedes",
+      "kind": "insight",
+      "text": "When a hot key is missing (first request, or just after it expires), every concurrent request misses at once and each one queries the database. 50 concurrent requests for an uncached product with the plain cache-aside code made **50 database queries**.\n\n`IMemoryCache.GetOrCreateAsync` doesn't help: it doesn't stop concurrent callers from running the factory. Under load, that burst can tip a busy database over.",
+      "show": [
+        "storm"
+      ],
+      "focus": [
+        "storm"
+      ],
+      "metrics": [
+        {
+          "label": "Concurrent misses",
+          "value": "50",
+          "icon": "gauge"
+        },
+        {
+          "label": "DB queries",
+          "value": "50",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Distributed caches",
+      "kind": "insight",
+      "text": "`IDistributedCache` is a shared store, usually **Redis** (also SQL Server or others), that every server reads. It stores **bytes**, so values are serialized: our product was **77 bytes**, a small header plus JSON.\n\nServer B read product 3 from the shared cache with **0** database queries, even though server A had loaded it. The cost: a network hop and serialization on every read, still much cheaper than a database query, and the data survives app restarts.",
+      "show": [
+        "l2",
+        "bytes",
+        "zb",
+        "l1b",
+        "bread"
+      ],
+      "focus": [
+        "l2",
+        "bytes",
+        "bread"
+      ],
+      "metrics": [
+        {
+          "label": "Server B DB queries",
+          "value": "0",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why does IDistributedCache store byte arrays?",
+        "options": [
+          "For speed",
+          "The data lives in another process or machine, so values must be serialized",
+          "To save memory",
+          "Because Redis only stores numbers"
+        ],
+        "answer": 1,
+        "explanation": "Objects can't cross a process boundary without serialization."
+      }
+    },
+    {
+      "title": "HybridCache",
+      "kind": "insight",
+      "text": "`HybridCache` (`AddHybridCache()`, then `GetOrCreateAsync(key, factory)`) puts a **local** layer in front of the **shared** one: local first, then shared, then your factory. It serializes for you (System.Text.Json by default).\n\nIt also prevents stampedes: concurrent callers for the same key share one factory run. Our 50 concurrent misses made **1** database query. That protection is per server; ten servers missing at once can still make ten queries.",
+      "show": [
+        "calm"
+      ],
+      "focus": [
+        "calm",
+        "l1",
+        "l2"
+      ],
+      "metrics": [
+        {
+          "label": "Concurrent misses",
+          "value": "50",
+          "icon": "gauge"
+        },
+        {
+          "label": "DB queries",
+          "value": "1",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Invalidation across servers",
+      "kind": "insight",
+      "text": "`HybridCache` can remove a key (`RemoveAsync`) or every entry with a **tag** (`RemoveByTagAsync(\"products\")`): after that, both tagged products were reloaded (**2** queries).\n\nBut local copies on other servers aren't told. We changed product 3's price to 79 and removed the key on server A: A read **79.00**, B still read **89.00** from its own local cache until its local expiration. Keep `LocalCacheExpiration` short for data that changes, or skip the local layer for it.",
+      "show": [
+        "tags",
+        "bstale"
+      ],
+      "focus": [
+        "tags",
+        "bstale",
+        "l1b"
+      ],
+      "metrics": [
+        {
+          "label": "Server A",
+          "value": "79.00",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Server B",
+          "value": "89.00",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Server A removes a key from HybridCache. What does server B see?",
+        "options": [
+          "The new value at once",
+          "Its own local copy until that copy expires",
+          "An exception",
+          "Nothing is cached anywhere"
+        ],
+        "answer": 1,
+        "explanation": "Removal clears A's local copy and the shared store, not B's local copy."
+      }
+    },
+    {
+      "title": "Caching in one picture",
+      "kind": "recap",
+      "text": "Use **cache-aside** for data that's read often and can be a little stale. `IMemoryCache` is fastest but per server; `IDistributedCache` is shared but serialized and remote; **`HybridCache`** layers the two and stops stampedes in each process.\n\nDecide for every cached item: how stale it may be, what invalidates it, and what happens on a stampede. Output caching and HTTP caching (`Cache-Control`) are further options for whole responses.",
+      "focus": [
+        "hit",
+        "stale",
+        "calm",
+        "bstale"
+      ],
+      "metrics": [
+        {
+          "label": "Hard part",
+          "value": "invalidation",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I'd use **cache-aside**: check the cache, on a miss load from the source and store it with an expiration. In .NET, `IMemoryCache` is in-process: very fast, holds live objects, but per server and lost on restart. `IDistributedCache` is shared across servers, usually Redis, and stores serialized bytes, so each read costs a network hop and deserialization. **`HybridCache`**, added with .NET 9, combines a local and a shared layer behind `GetOrCreateAsync`, handles serialization, supports tag-based invalidation, and protects against **stampedes** by running the factory once per key per process when many callers miss together.\n\nThe hard part is staleness. I set expirations from how stale the data may be, invalidate on writes, and remember that removing a key on one server doesn't clear local copies on others, so local expirations stay short for data that changes. I'd also watch the hit ratio and memory use, set size limits, and never cache per-user data under a shared key.",
+    "codeCaption": "IMemoryCache cache-aside, staleness, a stampede, and HybridCache with a shared store standing in for Redis (needs the Microsoft.Extensions.Caching.Hybrid package)",
+    "code": "using System.Diagnostics;\nusing Microsoft.Extensions.Caching.Distributed;\nusing Microsoft.Extensions.Caching.Hybrid;\nusing Microsoft.Extensions.Caching.Memory;\nusing Microsoft.Extensions.DependencyInjection;\n\n// A slow \"database\" that counts how often it is queried.\nvar db = new ProductDb();\n\n// 1) Cache-aside with IMemoryCache: check the cache, else load and store.\nvar memory = new MemoryCache(new MemoryCacheOptions());\nasync Task<Product> GetWithMemory(int id)\n{\n    if (memory.TryGetValue(id, out Product? cached)) return cached!;\n    var product = await db.LoadAsync(id);\n    memory.Set(id, product, TimeSpan.FromMinutes(5));\n    return product;\n}\nvar sw = Stopwatch.StartNew();\nawait GetWithMemory(1);\nvar first = sw.Elapsed.TotalMilliseconds; sw.Restart();\nawait GetWithMemory(1);\nvar second = sw.Elapsed.TotalMilliseconds;\nConsole.WriteLine($\"1) memory cache: first call {first:0} ms (database), second {second:0.00} ms (cache); db queries = {db.Queries}\");\n\n// 2) Stale data: the database changes, the cache does not know.\nawait db.UpdatePriceAsync(1, 59m);\nConsole.WriteLine($\"2) after price change: cache says {(await GetWithMemory(1)).Price:0.00}, database says {db.Peek(1).Price:0.00}\");\nmemory.Remove(1);\nConsole.WriteLine($\"   after Remove(1): cache says {(await GetWithMemory(1)).Price:0.00}\");\n\n// 3) Stampede: 50 concurrent requests for a key that is not cached.\ndb.Queries = 0;\nvar naive = new MemoryCache(new MemoryCacheOptions());\nasync Task<Product> GetNaive(int id)\n{\n    if (naive.TryGetValue(id, out Product? p)) return p!;\n    var product = await db.LoadAsync(id);\n    naive.Set(id, product);\n    return product;\n}\nawait Task.WhenAll(Enumerable.Range(0, 50).Select(_ => GetNaive(2)));\nConsole.WriteLine($\"3) 50 concurrent misses with IMemoryCache: db queries = {db.Queries}\");\n\n// 4) HybridCache: a local (L1) cache in each server plus a shared distributed (L2)\n// cache. SharedStore stands in for Redis; both \"servers\" use the same one.\nvar redis = new SharedStore();\nHybridCache NewServer()\n{\n    var services = new ServiceCollection();\n    services.AddSingleton<IDistributedCache>(redis);\n    services.AddHybridCache(o => o.DefaultEntryOptions = new HybridCacheEntryOptions\n    {\n        Expiration = TimeSpan.FromMinutes(5),\n        LocalCacheExpiration = TimeSpan.FromMinutes(1)\n    });\n    return services.BuildServiceProvider().GetRequiredService<HybridCache>();\n}\nvar serverA = NewServer();\nvar serverB = NewServer();\n\ndb.Queries = 0;\nawait Task.WhenAll(Enumerable.Range(0, 50).Select(_ =>\n    serverA.GetOrCreateAsync(\"product:3\", async ct => await db.LoadAsync(3), tags: [\"products\"]).AsTask()));\nConsole.WriteLine($\"4) 50 concurrent misses with HybridCache: db queries = {db.Queries}\");\n// The write to the shared cache can finish just after the callers get their value.\nawait Task.Delay(100);\nvar raw = await redis.GetAsync(\"product:3\");\nvar json = System.Text.Encoding.UTF8.GetString(raw!);\nConsole.WriteLine($\"   shared cache holds product:3 as {raw!.Length} bytes, ending {json[json.IndexOf('{')..]}\");\nvar fromB = await serverB.GetOrCreateAsync(\"product:3\", async ct => await db.LoadAsync(3));\nConsole.WriteLine($\"   server B read {fromB.Name}: db queries still = {db.Queries} (came from the shared cache)\");\n\n// 5) Invalidate by key and by tag.\nawait serverA.GetOrCreateAsync(\"product:4\", async ct => await db.LoadAsync(4), tags: [\"products\"]);\ndb.Queries = 0;\nawait serverA.GetOrCreateAsync(\"product:3\", async ct => await db.LoadAsync(3), tags: [\"products\"]);\nConsole.WriteLine($\"5) cached read: db queries = {db.Queries}\");\nawait serverA.RemoveByTagAsync(\"products\");\nawait serverA.GetOrCreateAsync(\"product:3\", async ct => await db.LoadAsync(3), tags: [\"products\"]);\nawait serverA.GetOrCreateAsync(\"product:4\", async ct => await db.LoadAsync(4), tags: [\"products\"]);\nConsole.WriteLine($\"   after RemoveByTagAsync(\\\"products\\\"): db queries = {db.Queries}\");\n\n// 5b) Server A changes the price and removes the key; server B still has its local copy.\nawait db.UpdatePriceAsync(3, 79m);\nawait serverA.RemoveAsync(\"product:3\");\nvar a3 = await serverA.GetOrCreateAsync(\"product:3\", async ct => await db.LoadAsync(3));\nvar b3 = await serverB.GetOrCreateAsync(\"product:3\", async ct => await db.LoadAsync(3));\nConsole.WriteLine($\"   price changed to 79 and removed on A: A reads {a3.Price:0.00}, B reads {b3.Price:0.00} (B's local copy)\");\n\n// 6) Absolute expiration.\nvar shortLived = new MemoryCache(new MemoryCacheOptions());\nshortLived.Set(\"rate\", 1.08m, TimeSpan.FromMilliseconds(200));\nvar before = shortLived.TryGetValue(\"rate\", out _);\nawait Task.Delay(300);\nvar after = shortLived.TryGetValue(\"rate\", out _);\nConsole.WriteLine($\"6) expiration 200 ms: present at once = {before}, after 300 ms = {after}\");\n\nclass SharedStore : IDistributedCache\n{\n    private readonly MemoryDistributedCache _inner = new(Microsoft.Extensions.Options.Options.Create(new MemoryDistributedCacheOptions()));\n    public byte[]? Get(string key) => _inner.Get(key);\n    public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => _inner.GetAsync(key, token);\n    public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => _inner.Set(key, value, options);\n    public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) => _inner.SetAsync(key, value, options, token);\n    public void Refresh(string key) => _inner.Refresh(key);\n    public Task RefreshAsync(string key, CancellationToken token = default) => _inner.RefreshAsync(key, token);\n    public void Remove(string key) => _inner.Remove(key);\n    public Task RemoveAsync(string key, CancellationToken token = default) => _inner.RemoveAsync(key, token);\n}\n\nrecord Product(int Id, string Name, decimal Price);\n\nclass ProductDb\n{\n    private readonly Dictionary<int, Product> _rows = new()\n    {\n        [1] = new(1, \"Keyboard\", 49m), [2] = new(2, \"Mouse\", 19m),\n        [3] = new(3, \"Headset\", 89m), [4] = new(4, \"Monitor\", 199m),\n    };\n    public int Queries;\n    public async Task<Product> LoadAsync(int id)\n    {\n        Interlocked.Increment(ref Queries);\n        await Task.Delay(50); // a slow query\n        lock (_rows) return _rows[id];\n    }\n    public Task UpdatePriceAsync(int id, decimal price)\n    {\n        lock (_rows) _rows[id] = _rows[id] with { Price = price };\n        return Task.CompletedTask;\n    }\n    public Product Peek(int id) { lock (_rows) return _rows[id]; }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Caching without an expiration or an invalidation plan.",
+      "Assuming IMemoryCache.GetOrCreateAsync prevents stampedes.",
+      "Expecting a removal on one server to clear local copies on the others.",
+      "Caching user-specific data under a key that doesn't include the user.",
+      "Mutating an object you got from IMemoryCache, changing it for every reader.",
+      "Using a distributed cache for tiny, hot, rarely changing data where a local cache is far cheaper."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does cache-aside do on a miss?",
+      "options": [
+        "Returns null",
+        "Loads from the source, stores it in the cache, and returns it",
+        "Throws",
+        "Waits for the cache to fill"
+      ],
+      "answer": 1,
+      "explanation": "The application fills the cache itself."
+    },
+    {
+      "prompt": "What is a cache stampede?",
+      "options": [
+        "A full cache",
+        "Many concurrent requests missing the same key and all hitting the database",
+        "A cache server crash",
+        "Too many keys"
+      ],
+      "answer": 1,
+      "explanation": "HybridCache coalesces those calls within a process."
+    },
+    {
+      "prompt": "What does HybridCache add over IDistributedCache?",
+      "options": [
+        "Nothing",
+        "A local layer, built-in serialization, tags and stampede protection",
+        "Persistence to disk",
+        "Transactions"
+      ],
+      "answer": 1,
+      "explanation": "It layers local and shared caches behind one API."
+    },
+    {
+      "prompt": "Why can a server show stale data after another server removed the key?",
+      "options": [
+        "Redis is slow",
+        "Its own local (in-process) copy hasn't expired yet",
+        "Serialization failed",
+        "Tags aren't supported"
+      ],
+      "answer": 1,
+      "explanation": "Local copies are per server."
+    }
+  ]
+}
