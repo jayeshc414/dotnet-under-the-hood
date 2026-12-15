@@ -175,7 +175,7 @@ public class LessonPageTests : BunitTestBase
     [Fact]
     public void Planned_lesson_says_coming_later()
     {
-        var cut = RenderLesson("delegates-events");
+        var cut = RenderLesson("creational-patterns");
         Assert.Contains("planned but not written yet", cut.Markup);
     }
 

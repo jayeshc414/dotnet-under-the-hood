@@ -1,0 +1,521 @@
+{
+  "id": "delegates-events",
+  "title": "Delegates and events",
+  "intro": "A delegate looks like a method you can pass around, but it's an **object** on the heap that holds a target and a method, and it can hold a whole list of them. Events are a thin, protective wrapper around that list. This lesson covers how multicast calls behave, what `event` actually restricts, and how a forgotten `-=` turns into a memory leak.",
+  "caseStudy": {
+    "title": "The dashboard that grew by a megabyte per visit",
+    "question": "A WPF app has a long-lived `PriceFeed` service. Each time the user opens a dashboard tab, the new view does `feed.PriceChanged += OnPriceChanged;`. Closing the tab removes it from the screen, but memory grows about a megabyte per open, and closed views still log price updates. Why aren't they collected?",
+    "answer": "`feed.PriceChanged += OnPriceChanged` stores a delegate in the feed, and that delegate's **`Target` is the view**. The feed lives for the whole app, so it keeps every view it has ever subscribed reachable, along with everything those views reference. The GC can't collect them, and the feed keeps calling them.\n\nUnsubscribe when the view closes (`feed.PriceChanged -= OnPriceChanged;` in `Unloaded` or `Dispose`), or use a weak-event pattern such as WPF's `WeakEventManager`."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "delegate object"
+      },
+      {
+        "tone": "violet",
+        "label": "event rules"
+      },
+      {
+        "tone": "red",
+        "label": "pitfall"
+      },
+      {
+        "tone": "green",
+        "label": "the fix"
+      }
+    ],
+    "elements": [
+      {
+        "id": "pz",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 230,
+        "h": 400,
+        "label": "Publisher",
+        "tone": "slate"
+      },
+      {
+        "id": "hz",
+        "kind": "zone",
+        "x": 270,
+        "y": 20,
+        "w": 260,
+        "h": 400,
+        "label": "Delegates (on the heap)",
+        "tone": "blue",
+        "sprite": "heap"
+      },
+      {
+        "id": "sz",
+        "kind": "zone",
+        "x": 550,
+        "y": 20,
+        "w": 230,
+        "h": 400,
+        "label": "Subscribers",
+        "tone": "slate"
+      },
+      {
+        "id": "pub",
+        "kind": "box",
+        "x": 35,
+        "y": 70,
+        "w": 200,
+        "h": 56,
+        "label": "Button",
+        "sub": "event EventHandler? Clicked",
+        "tone": "slate"
+      },
+      {
+        "id": "d1",
+        "kind": "box",
+        "x": 285,
+        "y": 70,
+        "w": 230,
+        "h": 56,
+        "label": "delegate #1",
+        "sub": "Target: view · Method: OnClicked",
+        "tone": "blue"
+      },
+      {
+        "id": "d2",
+        "kind": "box",
+        "x": 285,
+        "y": 145,
+        "w": 230,
+        "h": 56,
+        "label": "delegate #2",
+        "sub": "Target: logger · Method: Log",
+        "tone": "blue"
+      },
+      {
+        "id": "d3",
+        "kind": "box",
+        "x": 285,
+        "y": 220,
+        "w": 230,
+        "h": 56,
+        "label": "delegate #3",
+        "sub": "Target: null (static) · Save",
+        "tone": "blue"
+      },
+      {
+        "id": "view",
+        "kind": "box",
+        "x": 565,
+        "y": 70,
+        "w": 200,
+        "h": 56,
+        "label": "View",
+        "sub": "holds 1 MB of state",
+        "tone": "slate"
+      },
+      {
+        "id": "logger",
+        "kind": "box",
+        "x": 565,
+        "y": 145,
+        "w": 200,
+        "h": 56,
+        "label": "Logger",
+        "tone": "slate"
+      },
+      {
+        "id": "a-p",
+        "kind": "arrow",
+        "from": "pub",
+        "to": "d1"
+      },
+      {
+        "id": "a-1",
+        "kind": "arrow",
+        "from": "d1",
+        "to": "view"
+      },
+      {
+        "id": "a-2",
+        "kind": "arrow",
+        "from": "d2",
+        "to": "logger"
+      },
+      {
+        "id": "list",
+        "kind": "chip",
+        "x": 285,
+        "y": 295,
+        "w": 230,
+        "h": 28,
+        "label": "invocation list: #1 → #2 → #3",
+        "tone": "blue"
+      },
+      {
+        "id": "ret",
+        "kind": "chip",
+        "x": 285,
+        "y": 335,
+        "w": 230,
+        "h": 28,
+        "label": "Func result: last handler's only",
+        "tone": "amber"
+      },
+      {
+        "id": "boom",
+        "kind": "chip",
+        "x": 285,
+        "y": 375,
+        "w": 230,
+        "h": 28,
+        "label": "#2 throws → #3 never runs",
+        "tone": "red"
+      },
+      {
+        "id": "rule",
+        "kind": "chip",
+        "x": 35,
+        "y": 145,
+        "w": 200,
+        "h": 28,
+        "label": "outside: only += and -=",
+        "tone": "violet"
+      },
+      {
+        "id": "inv",
+        "kind": "chip",
+        "x": 35,
+        "y": 185,
+        "w": 200,
+        "h": 28,
+        "label": "Clicked?.Invoke(this, e)",
+        "tone": "violet"
+      },
+      {
+        "id": "life",
+        "kind": "chip",
+        "x": 35,
+        "y": 250,
+        "w": 200,
+        "h": 28,
+        "label": "lives as long as the app",
+        "tone": "amber"
+      },
+      {
+        "id": "closed",
+        "kind": "chip",
+        "x": 565,
+        "y": 220,
+        "w": 200,
+        "h": 28,
+        "label": "tab closed, still reachable",
+        "tone": "red"
+      },
+      {
+        "id": "lam",
+        "kind": "chip",
+        "x": 565,
+        "y": 295,
+        "w": 200,
+        "h": 28,
+        "label": "-= (new lambda): no-op",
+        "tone": "red"
+      },
+      {
+        "id": "fix",
+        "kind": "chip",
+        "x": 565,
+        "y": 335,
+        "w": 200,
+        "h": 28,
+        "label": "-= OnClicked on close",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "A delegate is an object",
+      "kind": "setup",
+      "text": "`EventHandler handler = view.OnClicked;` creates an **object on the heap**. Every delegate type is a class deriving from `MulticastDelegate`, and the object records two things: the **`Target`** (the instance to call, or `null` for a static method) and the **`Method`**.\n\nSo a delegate isn't just a function pointer: it holds a reference to its target, and that reference matters later.",
+      "show": [
+        "pz",
+        "hz",
+        "sz",
+        "pub",
+        "d1",
+        "view",
+        "a-p",
+        "a-1"
+      ],
+      "focus": [
+        "d1"
+      ],
+      "metrics": [
+        {
+          "label": "Handlers",
+          "value": "1",
+          "icon": "gauge"
+        },
+        {
+          "label": "View collectable",
+          "value": "—"
+        }
+      ]
+    },
+    {
+      "title": "Multicast: one call, many methods",
+      "kind": "insight",
+      "text": "`+=` doesn't change the existing delegate. Delegates are **immutable**, so `a += b` builds a **new** delegate whose invocation list is `a`'s list plus `b`. Calling it runs every method **in subscription order**, on the caller's thread, one after another.\n\nIf the delegate returns a value, such as a `Func<int>`, you only get the **last** handler's result. In our run, three handlers returning 1, 2 and 3 gave `3`.",
+      "show": [
+        "d2",
+        "d3",
+        "logger",
+        "a-2",
+        "list",
+        "ret"
+      ],
+      "focus": [
+        "list",
+        "ret"
+      ],
+      "metrics": [
+        {
+          "label": "Handlers",
+          "value": "3",
+          "icon": "gauge"
+        },
+        {
+          "label": "View collectable",
+          "value": "—"
+        }
+      ],
+      "question": {
+        "prompt": "`Func<int> f = () => 1; f += () => 2; f += () => 3;` What does `f()` return?",
+        "options": [
+          "1",
+          "3",
+          "6",
+          "An array of 1, 2 and 3"
+        ],
+        "answer": 1,
+        "explanation": "All three run in order, but only the last return value comes back. Use `GetInvocationList()` to collect each result."
+      }
+    },
+    {
+      "title": "One exception stops the rest",
+      "kind": "insight",
+      "text": "A multicast call is just a loop over the list. If handler #2 throws, the exception goes straight to the caller and **#3 never runs**. In our run, \"third ran\" was never printed.\n\nWhen every subscriber must be notified, loop over `GetInvocationList()` yourself and wrap each call in its own `try/catch`.",
+      "show": [
+        "boom"
+      ],
+      "focus": [
+        "boom",
+        "d2",
+        "d3"
+      ],
+      "metrics": [
+        {
+          "label": "Handlers",
+          "value": "3",
+          "icon": "gauge"
+        },
+        {
+          "label": "Ran",
+          "value": "2 of 3",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "What event adds",
+      "kind": "insight",
+      "text": "A **public delegate field** would let any code call it, or wipe every subscriber with `= null`. Adding the keyword **`event`** hides the field behind `add` and `remove` accessors: outside the class you may only `+=` and `-=`. Anything else is compile error **CS0070**.\n\nInside the class, raise it with `Clicked?.Invoke(this, e)`. The `?.` reads the field **once**, so a handler removed on another thread between the null check and the call can't cause a `NullReferenceException`.",
+      "hide": [
+        "list",
+        "ret",
+        "boom"
+      ],
+      "show": [
+        "rule",
+        "inv"
+      ],
+      "focus": [
+        "rule",
+        "inv",
+        "pub"
+      ],
+      "metrics": [
+        {
+          "label": "Handlers",
+          "value": "3",
+          "icon": "gauge"
+        },
+        {
+          "label": "View collectable",
+          "value": "—"
+        }
+      ],
+      "question": {
+        "prompt": "`Button` declares `public event EventHandler? Clicked;`. Which line compiles in another class?",
+        "options": [
+          "`button.Clicked = null;`",
+          "`button.Clicked(button, EventArgs.Empty);`",
+          "`button.Clicked += OnClick;`",
+          "`var list = button.Clicked.GetInvocationList();`"
+        ],
+        "answer": 2,
+        "explanation": "Outside the declaring type an event only supports `+=` and `-=`; the others are CS0070."
+      }
+    },
+    {
+      "title": "The publisher keeps subscribers alive",
+      "kind": "insight",
+      "text": "The `Button` (or any long-lived service) holds the delegate, and the delegate's `Target` holds the **view**. As long as the publisher is reachable, so is every subscriber that never unsubscribed, along with everything it references.\n\nIn our run, a view stayed alive through full GCs while subscribed, and was collected only after `-=`. Watch out: a lambda that captures the view keeps it alive too.",
+      "show": [
+        "life",
+        "closed"
+      ],
+      "focus": [
+        "life",
+        "view",
+        "closed"
+      ],
+      "change": [
+        {
+          "id": "view",
+          "tone": "red",
+          "sub": "1 MB, can't be collected"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Handlers",
+          "value": "3",
+          "icon": "gauge"
+        },
+        {
+          "label": "View collectable",
+          "value": "no",
+          "tone": "risk"
+        }
+      ],
+      "keyIdea": "A short-lived subscriber on a long-lived publisher must unsubscribe, or it lives as long as the publisher."
+    },
+    {
+      "title": "Unsubscribing a lambda",
+      "kind": "insight",
+      "text": "`b.Clicked -= (s, e) => Log();` **removes nothing**. Removal looks for a delegate with the same target and method, and a separate lambda expression compiles to a different method. In our run, the handler still printed \"clicked\" after the `-=`.\n\nTo unsubscribe later, subscribe with a **named method**, or keep the lambda in a field and `-=` that same field. Then do it when the subscriber's life ends: in `Dispose`, on unload, or on close.",
+      "show": [
+        "lam",
+        "fix"
+      ],
+      "focus": [
+        "lam",
+        "fix"
+      ],
+      "change": [
+        {
+          "id": "view",
+          "tone": "green",
+          "sub": "collectable after -="
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Handlers",
+          "value": "2",
+          "icon": "gauge"
+        },
+        {
+          "label": "View collectable",
+          "value": "yes",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A view subscribes with `feed.Changed += (s, e) => Refresh();` and later does `feed.Changed -= (s, e) => Refresh();`. What happens?",
+        "options": [
+          "The handler is removed",
+          "Nothing is removed: it's a different delegate",
+          "It throws `ArgumentException`",
+          "Both handlers run twice"
+        ],
+        "answer": 1,
+        "explanation": "Removing a delegate that isn't in the list is a silent no-op."
+      }
+    },
+    {
+      "title": "Delegates and events in one picture",
+      "kind": "recap",
+      "text": "A delegate is a heap object with a **target and a method**. Multicast runs a list **in order**, returns only the **last** value, and **stops at the first exception**. `event` limits outsiders to `+=` and `-=`, and `?.Invoke` raises it safely.\n\nThe pitfall interviewers look for is the **leak**: a long-lived publisher holds its subscribers through the delegates' targets. Unsubscribe with the same delegate you added, or use a weak-event pattern.",
+      "focus": [
+        "d1",
+        "rule",
+        "fix"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A **delegate** is a type-safe object that references a method and, for instance methods, its **target** object; all delegate types derive from `MulticastDelegate`. Delegates are immutable, and `+=` creates a new delegate with a longer **invocation list**. Invoking a multicast delegate calls each method **in order** on the calling thread; with a return type you only get the **last** result, and an exception stops the remaining handlers.\n\nAn **event** wraps a delegate field with `add` and `remove` accessors so that outside code can only subscribe and unsubscribe, not invoke or overwrite it. The usual raise pattern is `Handler?.Invoke(this, e)`. The classic pitfall is a **memory leak**: a long-lived publisher keeps short-lived subscribers alive through the delegate's target until they unsubscribe. Unsubscribing a lambda with a new lambda does nothing, so keep a reference to the handler, or use weak events.",
+    "codeCaption": "Multicast results, a throwing handler, the lambda -= trap, and a subscriber kept alive",
+    "code": "using System.Runtime.CompilerServices;\n\n// 1) A delegate is an object: a target plus a method. += builds a new invocation list.\nFunc<int> numbers = () => 1;\nnumbers += () => 2;\nnumbers += () => 3;\nConsole.WriteLine($\"handlers: {numbers.GetInvocationList().Length}, result: {numbers()}\");   // only the last result\n\n// 2) One throwing handler stops the rest of the list.\nAction chain = () => Console.WriteLine(\"first ran\");\nchain += () => throw new InvalidOperationException(\"second failed\");\nchain += () => Console.WriteLine(\"third ran\");\ntry { chain(); } catch (InvalidOperationException e) { Console.WriteLine($\"caught: {e.Message}; third never ran\"); }\n\n// 3) -= with a new lambda removes nothing: it's a different delegate.\nvar button = new Button();\nbutton.Clicked += (_, _) => Console.WriteLine(\"clicked\");\nbutton.Clicked -= (_, _) => Console.WriteLine(\"clicked\");\nbutton.Click();                                          // still prints \"clicked\"\n\n// 4) A long-lived publisher keeps every subscriber alive until it unsubscribes.\nvar publisher = new Button();\nWeakReference alive = Subscribe(publisher, out var unsubscribe);\nGC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();\nConsole.WriteLine($\"subscriber alive while subscribed: {alive.IsAlive}\");\nunsubscribe();\nunsubscribe = null!;                                     // the closure captured the view too\nGC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();\nConsole.WriteLine($\"subscriber alive after -=: {alive.IsAlive}\");\n\n[MethodImpl(MethodImplOptions.NoInlining)]\nstatic WeakReference Subscribe(Button source, out Action unsubscribe)\n{\n    var view = new View();\n    source.Clicked += view.OnClicked;                    // the delegate's Target is the view\n    unsubscribe = () => source.Clicked -= view.OnClicked;\n    return new WeakReference(view);\n}\n\nsealed class Button\n{\n    public event EventHandler? Clicked;                  // outside code can only += and -=\n    public void Click() => Clicked?.Invoke(this, EventArgs.Empty);\n}\n\nsealed class View\n{\n    private readonly byte[] _state = new byte[1_000_000];\n    public void OnClicked(object? sender, EventArgs e) { }\n}",
+    "traps": [
+      "Expecting a multicast `Func<T>` to return every handler's result.",
+      "Assuming all handlers run even if one throws.",
+      "Unsubscribing with a new lambda (`-= (s, e) => ...`), which silently removes nothing.",
+      "Subscribing short-lived objects to long-lived events without ever unsubscribing.",
+      "Exposing a public delegate field instead of an `event`, so anyone can invoke or clear it.",
+      "Checking `if (Handler != null) Handler(...)` on a field another thread can change; use `Handler?.Invoke(...)`.",
+      "Forgetting that a lambda capturing `this` keeps `this` alive as long as the delegate is reachable."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does a delegate instance hold for an instance method?",
+      "options": [
+        "Only a function pointer",
+        "A target object reference and the method",
+        "A copy of the target object",
+        "The method's IL"
+      ],
+      "answer": 1,
+      "explanation": "`Target` and `Method` are both exposed as properties."
+    },
+    {
+      "prompt": "What does `+=` on a delegate variable do?",
+      "options": [
+        "Mutates the existing delegate",
+        "Creates a new delegate with a combined invocation list",
+        "Starts each handler on a new thread",
+        "Replaces the previous handler"
+      ],
+      "answer": 1,
+      "explanation": "Delegates are immutable; `+=` calls `Delegate.Combine`."
+    },
+    {
+      "prompt": "Why do events often cause memory leaks?",
+      "options": [
+        "Events allocate on the LOH",
+        "The publisher's delegate references the subscriber, keeping it reachable",
+        "Events disable the GC",
+        "Handlers are stored in static fields"
+      ],
+      "answer": 1,
+      "explanation": "The subscriber stays alive as long as the publisher does, unless it unsubscribes."
+    },
+    {
+      "prompt": "What does the `event` keyword prevent outside the declaring class?",
+      "options": [
+        "Subscribing",
+        "Unsubscribing",
+        "Invoking or assigning the delegate",
+        "Using lambdas as handlers"
+      ],
+      "answer": 2,
+      "explanation": "Outsiders only get `+=` and `-=`."
+    }
+  ]
+}
