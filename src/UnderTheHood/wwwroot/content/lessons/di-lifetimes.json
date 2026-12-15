@@ -1,0 +1,494 @@
+{
+  "id": "di-lifetimes",
+  "title": "Dependency injection lifetimes",
+  "intro": "ASP.NET Core's container creates your services and decides **how long each instance lives**: one for the whole app (**singleton**), one per request (**scoped**), or a new one every time (**transient**). Picking the wrong lifetime, or letting a long-lived service hold a short-lived one, causes some of the most confusing production bugs. This lesson numbers every instance so you can see exactly when new ones appear.",
+  "caseStudy": {
+    "title": "The DbContext shared by every request",
+    "question": "A team adds `services.AddSingleton<ProductCatalog>()`, and `ProductCatalog` takes `AppDbContext` in its constructor. Locally the app won't start, so someone runs it with `ASPNETCORE_ENVIRONMENT=Production` and it works. Under load, the logs fill with \"A second operation was started on this context instance before a previous operation completed\", and some users see stale product data. What happened?",
+    "answer": "`AppDbContext` is **scoped** (one per request), but the singleton captured **one** instance when it was first created, and kept it for the app's lifetime: a **captive dependency**. Every request now shares one `DbContext`, which isn't thread-safe and caches tracked entities forever.\n\nThe local startup failure was the **scope validation** that Development turns on, reporting exactly this problem; in our run it said \"Cannot consume scoped service 'Cart' from singleton 'PriceCache'\". Production skips that check, so the bug shipped. Fix it by making `ProductCatalog` scoped, or by having it create a scope (or use `IDbContextFactory`) for each operation."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "singleton"
+      },
+      {
+        "tone": "blue",
+        "label": "scoped"
+      },
+      {
+        "tone": "teal",
+        "label": "transient"
+      },
+      {
+        "tone": "red",
+        "label": "captive"
+      }
+    ],
+    "elements": [
+      {
+        "id": "root",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "Root: lives as long as the app",
+        "tone": "violet",
+        "sprite": "heap"
+      },
+      {
+        "id": "q1",
+        "kind": "zone",
+        "x": 280,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "Request 1 scope",
+        "tone": "blue",
+        "sprite": "request"
+      },
+      {
+        "id": "q2",
+        "kind": "zone",
+        "x": 540,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "Request 2 scope",
+        "tone": "blue",
+        "sprite": "request"
+      },
+      {
+        "id": "clock",
+        "kind": "box",
+        "x": 35,
+        "y": 62,
+        "w": 210,
+        "h": 50,
+        "label": "Clock #1",
+        "sub": "singleton",
+        "tone": "violet"
+      },
+      {
+        "id": "cart1",
+        "kind": "box",
+        "x": 295,
+        "y": 62,
+        "w": 210,
+        "h": 50,
+        "label": "Cart #2",
+        "sub": "both parameters get #2",
+        "tone": "blue"
+      },
+      {
+        "id": "cart2",
+        "kind": "box",
+        "x": 555,
+        "y": 62,
+        "w": 210,
+        "h": 50,
+        "label": "Cart #7",
+        "sub": "a new request, a new cart",
+        "tone": "blue"
+      },
+      {
+        "id": "u1",
+        "kind": "chip",
+        "x": 295,
+        "y": 124,
+        "w": 210,
+        "h": 26,
+        "label": "Clock #1",
+        "tone": "violet"
+      },
+      {
+        "id": "u2",
+        "kind": "chip",
+        "x": 555,
+        "y": 124,
+        "w": 210,
+        "h": 26,
+        "label": "Clock #1 (same one)",
+        "tone": "violet"
+      },
+      {
+        "id": "f1",
+        "kind": "chip",
+        "x": 295,
+        "y": 170,
+        "w": 100,
+        "h": 28,
+        "label": "Fmt #3",
+        "tone": "teal"
+      },
+      {
+        "id": "f2",
+        "kind": "chip",
+        "x": 405,
+        "y": 170,
+        "w": 100,
+        "h": 28,
+        "label": "Fmt #4",
+        "tone": "teal"
+      },
+      {
+        "id": "f3",
+        "kind": "chip",
+        "x": 555,
+        "y": 170,
+        "w": 100,
+        "h": 28,
+        "label": "Fmt #8",
+        "tone": "teal"
+      },
+      {
+        "id": "f4",
+        "kind": "chip",
+        "x": 665,
+        "y": 170,
+        "w": 100,
+        "h": 28,
+        "label": "Fmt #9",
+        "tone": "teal"
+      },
+      {
+        "id": "cache",
+        "kind": "box",
+        "x": 35,
+        "y": 150,
+        "w": 210,
+        "h": 50,
+        "label": "PriceCache (singleton)",
+        "sub": "takes a scoped Cart",
+        "tone": "violet"
+      },
+      {
+        "id": "captive",
+        "kind": "box",
+        "x": 35,
+        "y": 222,
+        "w": 210,
+        "h": 50,
+        "label": "Cart #5",
+        "sub": "captured for the app's life",
+        "tone": "red"
+      },
+      {
+        "id": "a-cap",
+        "kind": "arrow",
+        "from": "cache",
+        "to": "captive"
+      },
+      {
+        "id": "still1",
+        "kind": "chip",
+        "x": 295,
+        "y": 240,
+        "w": 210,
+        "h": 28,
+        "label": "cache.Cart is #5",
+        "tone": "red"
+      },
+      {
+        "id": "still2",
+        "kind": "chip",
+        "x": 555,
+        "y": 240,
+        "w": 210,
+        "h": 28,
+        "label": "cache.Cart is still #5",
+        "tone": "red"
+      },
+      {
+        "id": "dev",
+        "kind": "chip",
+        "x": 35,
+        "y": 300,
+        "w": 210,
+        "h": 28,
+        "label": "Development: Build() fails",
+        "tone": "green"
+      },
+      {
+        "id": "prod",
+        "kind": "chip",
+        "x": 35,
+        "y": 338,
+        "w": 210,
+        "h": 28,
+        "label": "Production: runs anyway",
+        "tone": "red"
+      },
+      {
+        "id": "job",
+        "kind": "chip",
+        "x": 35,
+        "y": 376,
+        "w": 210,
+        "h": 28,
+        "label": "job: own scope, Cart #10",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "The container owns lifetimes",
+      "kind": "setup",
+      "text": "When you register `services.AddScoped<Cart>()`, you tell the container **how to create** a `Cart` and **when to make a new one**. The container also **disposes** what it created, when that lifetime ends.\n\nASP.NET Core has a **root** provider that lives as long as the app, and it creates a **scope** for every HTTP request. Our sample numbers each instance as it's created, so we can see which lifetime made a new one.",
+      "show": [
+        "root",
+        "q1",
+        "q2"
+      ],
+      "focus": [
+        "root",
+        "q1",
+        "q2"
+      ],
+      "metrics": [
+        {
+          "label": "Scopes",
+          "value": "1 per request",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Singleton: one for the app",
+      "kind": "insight",
+      "text": "A **singleton** is created the first time it's needed and reused for every request until the app stops. Both requests got **Clock #1**.\n\nBecause every request on every thread shares it, a singleton must be **thread-safe**, and it must not hold anything that belongs to one request or one user. Typical singletons: caches, configuration, `HttpClient` factories, and clients that are designed to be shared.",
+      "show": [
+        "clock",
+        "u1",
+        "u2"
+      ],
+      "focus": [
+        "clock",
+        "u1",
+        "u2"
+      ],
+      "metrics": [
+        {
+          "label": "Clock instances",
+          "value": "1",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Scoped: one per request",
+      "kind": "insight",
+      "text": "A **scoped** service is created once **per scope**, which in ASP.NET Core means once per request. Our endpoint asked for `Cart` twice and got **#2 both times**; the next request got **#7**.\n\nThis is the right lifetime for anything tied to one unit of work, above all **`DbContext`**, which `AddDbContext` registers as scoped. The scope disposes it when the request ends.",
+      "show": [
+        "cart1",
+        "cart2"
+      ],
+      "focus": [
+        "cart1",
+        "cart2"
+      ],
+      "metrics": [
+        {
+          "label": "Carts",
+          "value": "1 per request",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "An endpoint injects `AppDbContext` twice (directly and through a repository). Both are scoped. How many contexts does one request get?",
+        "options": [
+          "Two",
+          "One, shared within that request",
+          "One for the whole app",
+          "A new one per method call"
+        ],
+        "answer": 1,
+        "explanation": "Scoped means one instance per scope, and a request is one scope."
+      }
+    },
+    {
+      "title": "Transient: new every time",
+      "kind": "insight",
+      "text": "A **transient** service is created **every time** it's resolved. The same request asked for `Formatter` twice and got **#3 and #4**; the next got #8 and #9.\n\nUse it for lightweight, stateless services. If a transient implements `IDisposable`, the scope still tracks it and disposes it at the end, so resolving disposable transients from the **root** keeps them alive until the app stops.",
+      "show": [
+        "f1",
+        "f2",
+        "f3",
+        "f4"
+      ],
+      "focus": [
+        "f1",
+        "f2",
+        "f3",
+        "f4"
+      ],
+      "metrics": [
+        {
+          "label": "Formatters",
+          "value": "1 per resolve",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Captive dependencies",
+      "kind": "insight",
+      "text": "`PriceCache` is a **singleton** whose constructor takes a **scoped** `Cart`. The container creates the cache once, so it gets one `Cart`, **#5**, and keeps it forever. Requests 1 and 2 had their own carts (#2, #7), but `cache.Cart` was **#5 both times**.\n\nThat's a **captive dependency**: a longer-lived service holding a shorter-lived one. With a `DbContext` it means one non-thread-safe context shared by every request, with stale tracked data.",
+      "show": [
+        "cache",
+        "captive",
+        "a-cap",
+        "still1",
+        "still2"
+      ],
+      "focus": [
+        "cache",
+        "captive",
+        "still2"
+      ],
+      "metrics": [
+        {
+          "label": "cache.Cart",
+          "value": "#5 forever",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "A service may depend only on services that live at least as long as it does: singleton ← singleton, scoped ← scoped or singleton.",
+      "question": {
+        "prompt": "Which registration creates a captive dependency?",
+        "options": [
+          "A scoped service that depends on a singleton",
+          "A singleton that depends on a scoped service",
+          "A transient that depends on a singleton",
+          "A scoped service that depends on a transient"
+        ],
+        "answer": 1,
+        "explanation": "The singleton keeps the first scoped instance it received for the app's whole lifetime."
+      }
+    },
+    {
+      "title": "Validation, and scopes outside requests",
+      "kind": "insight",
+      "text": "In **Development**, ASP.NET Core turns on **`ValidateScopes`** and **`ValidateOnBuild`**. Our app failed at `Build()` with \"Cannot consume scoped service 'Cart' from singleton 'PriceCache'\". As **Production** the same code ran and silently captured the cart. You can enable the checks everywhere with `builder.Host.UseDefaultServiceProvider(o => { o.ValidateScopes = true; o.ValidateOnBuild = true; })`.\n\nWork outside a request, such as a `BackgroundService` or a timer, has no scope. Inject **`IServiceScopeFactory`** and create one per unit of work: our job got its own Cart #10.",
+      "show": [
+        "dev",
+        "prod",
+        "job"
+      ],
+      "focus": [
+        "dev",
+        "prod",
+        "job"
+      ],
+      "metrics": [
+        {
+          "label": "Caught in Development",
+          "value": "at Build()",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "In Production",
+          "value": "not checked",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "A `BackgroundService` (a singleton) needs `AppDbContext` for each batch it processes. What should it do?",
+        "options": [
+          "Inject `AppDbContext` in its constructor",
+          "Inject `IServiceScopeFactory` and create a scope per batch, resolving the context from it",
+          "Register `AppDbContext` as a singleton",
+          "Use `new AppDbContext()` once"
+        ],
+        "answer": 1,
+        "explanation": "Each batch gets a fresh scoped context, disposed when the scope ends."
+      }
+    },
+    {
+      "title": "Lifetimes in one picture",
+      "kind": "recap",
+      "text": "**Singleton:** one for the app; must be thread-safe. **Scoped:** one per request; the home of `DbContext`. **Transient:** one per resolve; disposables are tracked by their scope.\n\nNever let a longer-lived service hold a shorter-lived one. Keep scope validation on (it's automatic in Development), and use `IServiceScopeFactory` for work that runs outside a request.",
+      "focus": [
+        "clock",
+        "cart1",
+        "f1",
+        "captive"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "depend on equal or longer lifetimes",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "ASP.NET Core's container supports three lifetimes. **Singleton**: one instance for the application, created on first use; it must be thread-safe and must not hold per-request state. **Scoped**: one instance per scope, and ASP.NET Core creates a scope per HTTP request, so it's the lifetime for `DbContext` and other unit-of-work services. **Transient**: a new instance every time it's resolved; disposable transients are tracked and disposed by the scope that created them.\n\nThe classic bug is a **captive dependency**: a singleton that depends on a scoped (or transient) service captures one instance for the app's lifetime, for example one `DbContext` shared by all requests. Development enables `ValidateScopes` and `ValidateOnBuild`, which reject this at startup (\"Cannot consume scoped service … from singleton …\"), but Production doesn't by default. Code outside requests, such as hosted services, should use `IServiceScopeFactory.CreateScope()` per unit of work.",
+    "codeCaption": "Numbered instances across two requests, a captive dependency that Development rejects and Production keeps, and a scope for background work (needs the Microsoft.AspNetCore.TestHost package)",
+    "code": "using Microsoft.AspNetCore.TestHost;\n\n// 1) Same app twice: once with Development's scope checks, once as Production (no checks).\nforeach (string environment in new[] { \"Development\", \"Production\" })\n{\n    Console.WriteLine($\"--- {environment}\");\n    try { await RunAsync(environment); }\n    catch (Exception e) when (e is AggregateException or InvalidOperationException)\n    {\n        Console.WriteLine($\"Build() failed: {(e.InnerException ?? e).Message}\");\n    }\n}\n\nstatic async Task RunAsync(string environment)\n{\n    var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });\n    builder.WebHost.UseTestServer();\n    builder.Logging.ClearProviders();\n\n    builder.Services.AddSingleton<Clock>();              // one for the whole app\n    builder.Services.AddScoped<Cart>();                  // one per request (per scope)\n    builder.Services.AddTransient<Formatter>();          // new every time it's resolved\n    builder.Services.AddSingleton<PriceCache>();         // BUG: a singleton that takes a scoped Cart\n\n    var app = builder.Build();                           // Development validates here\n    app.MapGet(\"/\", (Clock clock, Cart a, Cart b, Formatter f1, Formatter f2, PriceCache cache) =>\n        $\"clock #{clock.Id} | cart #{a.Id} and #{b.Id} | formatter #{f1.Id} and #{f2.Id} | cache holds cart #{cache.Cart.Id}\");\n\n    // 2) Background work has no request scope: create one.\n    app.MapGet(\"/job\", (IServiceScopeFactory scopes) =>\n    {\n        using var scope = scopes.CreateScope();\n        return $\"job cart #{scope.ServiceProvider.GetRequiredService<Cart>().Id}\";\n    });\n\n    await app.StartAsync();\n    var client = app.GetTestClient();\n    Console.WriteLine($\"request 1: {await client.GetStringAsync(\"/\")}\");\n    Console.WriteLine($\"request 2: {await client.GetStringAsync(\"/\")}\");\n    Console.WriteLine(await client.GetStringAsync(\"/job\"));\n    await app.StopAsync();\n}\n\nabstract class Numbered\n{\n    private static int _next;\n    public int Id { get; } = Interlocked.Increment(ref _next);\n}\nsealed class Clock : Numbered;\nsealed class Cart : Numbered;\nsealed class Formatter : Numbered;\nsealed class PriceCache(Cart cart) : Numbered { public Cart Cart { get; } = cart; }   // captive dependency",
+    "codeStandalone": false,
+    "traps": [
+      "Injecting a scoped service such as `DbContext` into a singleton.",
+      "Relying on Development's scope validation and not noticing Production skips it.",
+      "Storing per-request or per-user data in a singleton.",
+      "Resolving scoped services from the root provider, for example in a `BackgroundService` constructor.",
+      "Resolving disposable transients from the root, so they live until the app stops.",
+      "Making everything a singleton for speed without making it thread-safe."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What lifetime does `AddDbContext` use by default?",
+      "options": [
+        "Singleton",
+        "Scoped",
+        "Transient",
+        "Per thread"
+      ],
+      "answer": 1,
+      "explanation": "One context per request, disposed when the request ends."
+    },
+    {
+      "prompt": "What is a captive dependency?",
+      "options": [
+        "A service that can't be resolved",
+        "A longer-lived service holding a shorter-lived one, keeping it alive too long",
+        "A circular dependency",
+        "A service registered twice"
+      ],
+      "answer": 1,
+      "explanation": "Most often a singleton holding a scoped service."
+    },
+    {
+      "prompt": "How should a singleton background service use a scoped service?",
+      "options": [
+        "Constructor injection",
+        "Create a scope with `IServiceScopeFactory` for each unit of work",
+        "Make the scoped service static",
+        "It can't"
+      ],
+      "answer": 1,
+      "explanation": "Each unit of work gets its own scope and instances."
+    },
+    {
+      "prompt": "When does ASP.NET Core validate scopes by default?",
+      "options": [
+        "Always",
+        "In the Development environment",
+        "Never",
+        "Only in Production"
+      ],
+      "answer": 1,
+      "explanation": "Enable `ValidateScopes`/`ValidateOnBuild` yourself to get it everywhere."
+    }
+  ]
+}
