@@ -70,6 +70,18 @@ Also: 17 glossary terms for modules 4 and 5 (expression tree, `IQueryable<T>`, G
 
 Reported by Jayesh with a screenshot of CLR basics step 8: the bottom of the scene (the CoreCLR box) was cropped, and "Fit" couldn't help because the stage was already at fit. Cause: at 1100px and wider, the lesson's centre column has a fixed height, so the stage was squeezed vertically while the SVG kept sizing itself to the full width, and the overflow was hidden. Measured before the fix at 1440×900: 16px cut off on CLR basics step 8 and 37px on Boxing step 2, and much more on shorter screens such as 1280×720, where the stage was only 367px tall. Now the stage keeps its size there and the SVG is capped to the height left on screen (`max(300px, 100dvh − header − 300px)`), scaling down to fit. Checked across six lessons at nine sizes from 360×740 to 1920×1080: nothing is cropped, the stage fits on screen at every wide size, and Zoom in / Fit still work. `tools/visual/screens.js` now also shoots CLR basics step 8 and fails if any diagram is cropped. That check fails on the old CSS and passes on the new.
 
+## Module 6 complete: async and threading
+
+All five lessons are written in the redesigned format, so modules 1–6 are complete (31 of 75 lessons). Each has 7 steps with stage metrics, a legend, sprites, a key idea, a case study, in-lesson questions, an interview answer, a code sample, traps and a four-question quiz. Every code sample compiles in the test suite and was also run, and the outputs the lessons quote come from those runs.
+
+- **The async state machine:** what the compiler generates, `MoveNext`, the state field, boxing onto the heap at the first incomplete `await`, the continuation on the thread pool, and exceptions stored in the task until the `await`. Case study: an async method that still froze the UI because it did its work before the first `await`.
+- **Task vs ValueTask:** allocation on the synchronous path (in our run, 1,000 cache hits cost 81,888 bytes with `Task<decimal>` and 0 with `ValueTask<decimal>`), the await-once rules and `PoolingAsyncValueTaskMethodBuilder`.
+- **SynchronizationContext and deadlocks:** how `await` captures the context, how `.Result` on a UI thread deadlocks with the posted continuation, the fixes (async all the way, `ConfigureAwait(false)` in libraries), and why ASP.NET Core doesn't deadlock but still starves the pool. The sample reproduces the deadlock with a one-thread context and shows both fixes.
+- **Locks and synchronization:** a measured lost-update race (552,492 of 1,000,000 in our run), `Interlocked`, `lock`/`Monitor`, the .NET 9 `Lock` type (C# 13 compiles `lock` on it to `EnterScope()`, and upcasting it to `object` gives warning CS9216, both checked), `SemaphoreSlim` for async code (CS1996 for `await` in `lock`, checked) and lock ordering.
+- **Concurrent collections and channels:** `ConcurrentDictionary`, check-then-act races, `AddOrUpdate`, the `GetOrAdd` trap (the factory ran 8 times for one key in our run; with `Lazy<T>` once), bounded `Channel<T>` back-pressure (never more than 2 queued with capacity 2), and when to use frozen or immutable collections.
+
+Also: 10 glossary terms for module 6, a test that module 6 is complete, and headings now wrap long single words such as "SynchronizationContext" instead of widening the page on phones (the page scrolled sideways by 5px at 390px before). The visual check (`tools/visual/screens.js`) passes on all 80 shots.
+
 ## Next
 
-- Module 6 (async and threading).
+- Module 7 (delegates, lambdas and reflection).

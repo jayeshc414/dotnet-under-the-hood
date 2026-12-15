@@ -1,0 +1,494 @@
+{
+  "id": "concurrent-collections",
+  "title": "Concurrent collections and channels",
+  "intro": "A plain `Dictionary` or `List` isn't safe to write from several threads. `System.Collections.Concurrent` gives you collections that are, but \"thread-safe\" doesn't mean every pattern is safe. Here's how `ConcurrentDictionary` behaves under contention, the `GetOrAdd` trap interviewers love, and when a `Channel` is the better tool.",
+  "caseStudy": {
+    "title": "The cache that called the API eight times",
+    "question": "A service caches tokens in a `ConcurrentDictionary<string, string>` with `cache.GetOrAdd(tenant, t => FetchTokenFromApi(t))`. On startup, eight requests for the same tenant arrive together, and the identity provider logs **eight** token requests. The team expected one. Isn't `ConcurrentDictionary` thread-safe?",
+    "answer": "It is: the dictionary itself never gets corrupted, and all eight callers get back the **same stored value**. But `GetOrAdd` runs the value factory **outside its internal lock**, so every caller that finds the key missing runs the factory, and only one result is kept.\n\nWrap the value in `Lazy<T>`: `cache.GetOrAdd(tenant, t => new Lazy<string>(() => FetchTokenFromApi(t))).Value`. Creating the extra `Lazy` objects is cheap, and only the one stored in the dictionary is ever evaluated, so the API is called once."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "red",
+        "label": "unsafe"
+      },
+      {
+        "tone": "teal",
+        "label": "thread-safe"
+      },
+      {
+        "tone": "amber",
+        "label": "watch out"
+      },
+      {
+        "tone": "green",
+        "label": "the fix"
+      }
+    ],
+    "elements": [
+      {
+        "id": "left",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 190,
+        "h": 400,
+        "label": "Threads / producers",
+        "tone": "slate",
+        "sprite": "threads"
+      },
+      {
+        "id": "mid",
+        "kind": "zone",
+        "x": 230,
+        "y": 20,
+        "w": 320,
+        "h": 400,
+        "label": "Shared collection",
+        "tone": "slate",
+        "sprite": "heap"
+      },
+      {
+        "id": "right",
+        "kind": "zone",
+        "x": 570,
+        "y": 20,
+        "w": 210,
+        "h": 400,
+        "label": "Consumers",
+        "tone": "slate"
+      },
+      {
+        "id": "t1",
+        "kind": "chip",
+        "x": 35,
+        "y": 70,
+        "w": 160,
+        "h": 30,
+        "label": "Thread 1",
+        "tone": "slate"
+      },
+      {
+        "id": "t2",
+        "kind": "chip",
+        "x": 35,
+        "y": 115,
+        "w": 160,
+        "h": 30,
+        "label": "Thread 2",
+        "tone": "slate"
+      },
+      {
+        "id": "t3",
+        "kind": "chip",
+        "x": 35,
+        "y": 160,
+        "w": 160,
+        "h": 30,
+        "label": "Thread 3",
+        "tone": "slate"
+      },
+      {
+        "id": "dict",
+        "kind": "box",
+        "x": 245,
+        "y": 100,
+        "w": 290,
+        "h": 56,
+        "label": "Dictionary<string, int>",
+        "sub": "concurrent writes can corrupt it",
+        "tone": "red"
+      },
+      {
+        "id": "a1",
+        "kind": "arrow",
+        "from": "t1",
+        "to": "dict"
+      },
+      {
+        "id": "a2",
+        "kind": "arrow",
+        "from": "t2",
+        "to": "dict"
+      },
+      {
+        "id": "a3",
+        "kind": "arrow",
+        "from": "t3",
+        "to": "dict"
+      },
+      {
+        "id": "race",
+        "kind": "chip",
+        "x": 245,
+        "y": 60,
+        "w": 290,
+        "h": 28,
+        "label": "if (!ContainsKey(k)) Add(k, v)",
+        "tone": "red"
+      },
+      {
+        "id": "aou",
+        "kind": "chip",
+        "x": 245,
+        "y": 170,
+        "w": 290,
+        "h": 28,
+        "label": "AddOrUpdate(k, 1, (_, n) => n + 1)",
+        "tone": "teal"
+      },
+      {
+        "id": "goa",
+        "kind": "box",
+        "x": 245,
+        "y": 210,
+        "w": 290,
+        "h": 56,
+        "label": "GetOrAdd(k, factory)",
+        "sub": "factory ran 8 times for one key",
+        "tone": "amber"
+      },
+      {
+        "id": "lazy",
+        "kind": "chip",
+        "x": 245,
+        "y": 278,
+        "w": 290,
+        "h": 28,
+        "label": "value is Lazy<T>: load runs once",
+        "tone": "green"
+      },
+      {
+        "id": "prod",
+        "kind": "chip",
+        "x": 30,
+        "y": 334,
+        "w": 170,
+        "h": 30,
+        "label": "WriteAsync (producer)",
+        "tone": "slate"
+      },
+      {
+        "id": "chan",
+        "kind": "box",
+        "x": 245,
+        "y": 320,
+        "w": 290,
+        "h": 56,
+        "label": "Channel<int>, bounded: 2",
+        "sub": "[ 3 ][ 4 ]  full",
+        "tone": "teal"
+      },
+      {
+        "id": "cons",
+        "kind": "chip",
+        "x": 585,
+        "y": 334,
+        "w": 180,
+        "h": 30,
+        "label": "ReadAllAsync (slow)",
+        "tone": "slate"
+      },
+      {
+        "id": "ap",
+        "kind": "arrow",
+        "from": "prod",
+        "to": "chan"
+      },
+      {
+        "id": "ac",
+        "kind": "arrow",
+        "from": "chan",
+        "to": "cons"
+      },
+      {
+        "id": "bp",
+        "kind": "chip",
+        "x": 245,
+        "y": 385,
+        "w": 290,
+        "h": 26,
+        "label": "full: the producer waits",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Dictionary isn't built for concurrent writes",
+      "kind": "setup",
+      "text": "`Dictionary<TKey, TValue>` and `List<T>` are safe for **many readers** only while **nobody writes**. Two threads adding at once can corrupt the internal buckets: you may see lost entries, an `InvalidOperationException`, or in older runtimes even an infinite loop.\n\nWrapping every access in a `lock` works, but every reader then waits for every writer.",
+      "show": [
+        "left",
+        "mid",
+        "t1",
+        "t2",
+        "t3",
+        "dict",
+        "a1",
+        "a2",
+        "a3"
+      ],
+      "focus": [
+        "dict"
+      ],
+      "metrics": [
+        {
+          "label": "Concurrent writes",
+          "value": "unsafe",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "ConcurrentDictionary",
+      "kind": "insight",
+      "text": "`ConcurrentDictionary<TKey, TValue>` splits its buckets across several internal locks, so writers to different parts rarely block each other, and **reads take no lock at all**.\n\nEach single call is safe. A **sequence** of calls isn't: `if (!d.ContainsKey(k)) d.TryAdd(k, v);` can still race between the check and the add. Use the atomic methods: `TryAdd`, `TryRemove`, `TryUpdate`, `GetOrAdd`, `AddOrUpdate`.",
+      "show": [
+        "race"
+      ],
+      "focus": [
+        "dict",
+        "race"
+      ],
+      "change": [
+        {
+          "id": "dict",
+          "label": "ConcurrentDictionary<string, int>",
+          "sub": "striped locks · lock-free reads",
+          "tone": "teal"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Concurrent writes",
+          "value": "safe",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Two threads run `if (!d.ContainsKey(\"a\")) d[\"a\"] = Load();` on a `ConcurrentDictionary`. What can happen?",
+        "options": [
+          "Nothing: ConcurrentDictionary makes the whole `if` atomic",
+          "Both can see the key missing and both call `Load()`",
+          "It throws `InvalidOperationException`",
+          "The dictionary gets corrupted"
+        ],
+        "answer": 1,
+        "explanation": "Each call is thread-safe, but the check and the write are two separate calls."
+      }
+    },
+    {
+      "title": "AddOrUpdate: read-modify-write per key",
+      "kind": "insight",
+      "text": "Counting with `d[k] = d[k] + 1` loses updates for the same reason `counter++` does. `AddOrUpdate(k, 1, (_, n) => n + 1)` reads, computes and stores **atomically for that key**: it retries if another thread changed the value in between.\n\nIn our run, 100,000 parallel calls gave exactly **50,000 even and 50,000 odd**. Because of the retries, the update delegate **may run more than once**, so keep it free of side effects.",
+      "hide": [
+        "race"
+      ],
+      "show": [
+        "aou"
+      ],
+      "focus": [
+        "aou"
+      ],
+      "metrics": [
+        {
+          "label": "Concurrent writes",
+          "value": "safe",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Counts",
+          "value": "50,000 / 50,000",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "The GetOrAdd trap",
+      "kind": "insight",
+      "text": "`GetOrAdd(k, factory)` sounds like \"run the factory once\". It doesn't promise that. To avoid holding a lock while running your code, it calls the factory **outside the lock**, then tries to add; if another thread won, your result is thrown away.\n\nIn our run, eight threads asking for one missing key ran an expensive factory **8 times**. Every caller still got the same stored value, but the work and side effects happened eight times.",
+      "show": [
+        "goa"
+      ],
+      "focus": [
+        "goa"
+      ],
+      "metrics": [
+        {
+          "label": "Concurrent writes",
+          "value": "safe",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Factory runs",
+          "value": "8",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Eight threads call `cache.GetOrAdd(\"k\", Load)` at the same moment on an empty `ConcurrentDictionary`. Which is true?",
+        "options": [
+          "`Load` runs exactly once",
+          "`Load` may run up to eight times, but all callers get the same stored value",
+          "Each caller gets its own different value",
+          "Seven callers get an exception"
+        ],
+        "answer": 1,
+        "explanation": "The factory runs outside the lock; only the first value added is kept and returned to everyone."
+      }
+    },
+    {
+      "title": "Fix: store Lazy<T>",
+      "kind": "insight",
+      "text": "Make the value a `Lazy<T>`: `cache.GetOrAdd(k, key => new Lazy<string>(() => Load(key))).Value`.\n\nRacing threads may still create a few `Lazy` wrappers, which is cheap, but only the **one stored in the dictionary** is ever asked for `.Value`. `Lazy<T>` is thread-safe by default, so the expensive load runs **once**. In our run: 1 time.",
+      "show": [
+        "lazy"
+      ],
+      "focus": [
+        "lazy",
+        "goa"
+      ],
+      "change": [
+        {
+          "id": "goa",
+          "sub": "value: Lazy<string>",
+          "tone": "green"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Concurrent writes",
+          "value": "safe",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Factory runs",
+          "value": "1",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "`GetOrAdd` keeps one value, not one call. If the factory is expensive or has side effects, store `Lazy<T>`."
+    },
+    {
+      "title": "Channels: producer and consumer",
+      "kind": "insight",
+      "text": "When work flows **from** producers **to** consumers, use `System.Threading.Channels`. A `Channel<T>` is an async queue: `await writer.WriteAsync(x)` to add, `await foreach (var x in reader.ReadAllAsync())` to consume, and `writer.Complete()` to end the stream.\n\nA **bounded** channel gives you **back-pressure**: when it's full, `WriteAsync` waits instead of letting memory grow. With capacity 2 and a slow consumer, our run never had more than 2 items queued. `ConcurrentQueue<T>` can't wait for items, and `BlockingCollection<T>` blocks a whole thread to do it.",
+      "show": [
+        "right",
+        "prod",
+        "chan",
+        "cons",
+        "ap",
+        "ac",
+        "bp"
+      ],
+      "focus": [
+        "chan",
+        "bp"
+      ],
+      "metrics": [
+        {
+          "label": "Queued",
+          "value": "≤ 2",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Producer",
+          "value": "waits when full",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "An ingestion service reads messages faster than it can save them, and memory keeps growing. Which change applies back-pressure without blocking threads?",
+        "options": [
+          "Switch to `ConcurrentQueue<T>`",
+          "Use `Channel.CreateBounded<T>(capacity)` and `await WriteAsync`",
+          "Wrap a `List<T>` in a `lock`",
+          "Call `GC.Collect()` after each batch"
+        ],
+        "answer": 1,
+        "explanation": "A bounded channel makes the producer wait asynchronously when it's full."
+      }
+    },
+    {
+      "title": "Choosing a collection",
+      "kind": "recap",
+      "text": "**Shared lookup or cache:** `ConcurrentDictionary`, using its atomic methods, with `Lazy<T>` for expensive values. **Simple thread-safe FIFO:** `ConcurrentQueue<T>`. **Async pipelines:** `Channel<T>`, bounded when producers can outrun consumers. **Built once, read forever:** `FrozenDictionary` (.NET 8) or immutable collections, which need no locks at all.\n\nAlso remember that `Count`, `ToArray()` and enumeration on concurrent collections are **snapshots**, stale the moment you use them, and `ConcurrentDictionary.Count` takes all of its internal locks.",
+      "focus": [
+        "dict",
+        "lazy",
+        "chan"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "`Dictionary` and `List` aren't safe for concurrent writes. **`ConcurrentDictionary`** uses striped locks for writes and lock-free reads, so every single operation is thread-safe, but a check-then-act sequence still races, so you use its atomic methods: `TryAdd`, `TryUpdate`, `AddOrUpdate`, `GetOrAdd`. Both `AddOrUpdate` and `GetOrAdd` can call your delegates **more than once** under contention, because they run them outside the lock. `GetOrAdd` keeps only one value, but an expensive or side-effecting factory still runs several times; storing a **`Lazy<T>`** makes it run once.\n\nFor producer/consumer work, **`System.Threading.Channels`** gives an async queue; a **bounded** channel applies back-pressure by making `WriteAsync` wait when full. `ConcurrentQueue<T>` is a lock-free FIFO with no waiting, and `BlockingCollection<T>` waits by blocking a thread. For read-mostly data, `FrozenDictionary` or immutable collections avoid locking entirely.",
+    "codeCaption": "AddOrUpdate, the GetOrAdd trap, and a bounded Channel",
+    "code": "using System.Collections.Concurrent;\nusing System.Threading.Channels;\n\n// 1) AddOrUpdate: a thread-safe read-modify-write on one key.\nvar counts = new ConcurrentDictionary<string, int>();\nParallel.For(0, 100_000, i => counts.AddOrUpdate(i % 2 == 0 ? \"even\" : \"odd\", 1, (_, n) => n + 1));\nConsole.WriteLine($\"even {counts[\"even\"]:N0}, odd {counts[\"odd\"]:N0}\");\n\n// 2) GetOrAdd's factory runs outside the dictionary's lock, so racing callers can all run it.\nvar cache = new ConcurrentDictionary<string, string>();\nint factoryRuns = 0;\nusing var start = new Barrier(8);\nParallel.For(0, 8, new ParallelOptions { MaxDegreeOfParallelism = 8 }, _ =>\n{\n    start.SignalAndWait();                            // line all eight threads up\n    cache.GetOrAdd(\"config\", key =>\n    {\n        Interlocked.Increment(ref factoryRuns);\n        Thread.Sleep(50);                             // an \"expensive\" load\n        return \"loaded\";\n    });\n});\nConsole.WriteLine($\"GetOrAdd factory ran {factoryRuns} times for one key\");\n\n// Wrapping the value in Lazy<T> makes the expensive part run once.\nvar lazyCache = new ConcurrentDictionary<string, Lazy<string>>();\nint lazyRuns = 0;\nusing var start2 = new Barrier(8);\nParallel.For(0, 8, new ParallelOptions { MaxDegreeOfParallelism = 8 }, _ =>\n{\n    start2.SignalAndWait();\n    string value = lazyCache.GetOrAdd(\"config\", key => new Lazy<string>(() =>\n    {\n        Interlocked.Increment(ref lazyRuns);\n        Thread.Sleep(50);\n        return \"loaded\";\n    })).Value;\n});\nConsole.WriteLine($\"with Lazy<T>: the load ran {lazyRuns} time\");\n\n// 3) A bounded Channel: the producer waits when the consumer falls behind (back-pressure).\nvar channel = Channel.CreateBounded<int>(capacity: 2);\nint maxQueued = 0;\nvar producer = Task.Run(async () =>\n{\n    for (int i = 1; i <= 6; i++)\n    {\n        await channel.Writer.WriteAsync(i);           // waits here while 2 items are queued\n        maxQueued = Math.Max(maxQueued, channel.Reader.Count);\n    }\n    channel.Writer.Complete();\n});\nvar received = new List<int>();\nawait foreach (int item in channel.Reader.ReadAllAsync())\n{\n    await Task.Delay(30);                             // a slow consumer\n    received.Add(item);\n}\nawait producer;\nConsole.WriteLine($\"received {string.Join(\",\", received)}; never more than {maxQueued} queued\");",
+    "traps": [
+      "Thinking a thread-safe collection makes `if (!d.ContainsKey(k)) d.Add(...)` atomic.",
+      "Expecting `GetOrAdd`'s factory to run once per key.",
+      "Putting side effects in an `AddOrUpdate` update delegate, which can be retried.",
+      "Trusting `Count` or an enumeration as current: they're snapshots, and `ConcurrentDictionary.Count` takes every lock.",
+      "Using `ConcurrentBag<T>` as a general queue: it's tuned for the same thread adding and taking.",
+      "Using an unbounded channel or queue when producers can outrun consumers, so memory grows without limit.",
+      "Forgetting `writer.Complete()`, so `ReadAllAsync` never finishes."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why can concurrent `Add` calls on a `Dictionary<TKey, TValue>` be dangerous?",
+      "options": [
+        "They're just slow",
+        "They can corrupt its internal state",
+        "They always throw immediately",
+        "Keys are copied per thread"
+      ],
+      "answer": 1,
+      "explanation": "The type isn't designed for concurrent writes; the damage depends on timing."
+    },
+    {
+      "prompt": "How do you make an expensive `GetOrAdd` factory run only once per key?",
+      "options": [
+        "Call `GetOrAdd` twice",
+        "Store `Lazy<T>` values and read `.Value`",
+        "Use `TryAdd` inside a `lock` on the dictionary",
+        "Set `ConcurrencyLevel` to 1"
+      ],
+      "answer": 1,
+      "explanation": "Only the stored `Lazy<T>` is evaluated, and `Lazy<T>` is thread-safe by default."
+    },
+    {
+      "prompt": "What does a bounded `Channel<T>` do when it's full?",
+      "options": [
+        "Drops the oldest item, always",
+        "Makes `WriteAsync` wait until there's room (by default)",
+        "Throws `OverflowException`",
+        "Grows like an unbounded channel"
+      ],
+      "answer": 1,
+      "explanation": "`BoundedChannelFullMode.Wait` is the default; drop modes are opt-in."
+    },
+    {
+      "prompt": "Which suits data built once at startup and then only read by many threads?",
+      "options": [
+        "`ConcurrentBag<T>`",
+        "`FrozenDictionary<TKey, TValue>`",
+        "`BlockingCollection<T>`",
+        "A `Dictionary` with a lock on every read"
+      ],
+      "answer": 1,
+      "explanation": "Frozen and immutable collections need no synchronization for reads."
+    }
+  ]
+}
