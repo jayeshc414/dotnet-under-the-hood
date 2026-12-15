@@ -68,9 +68,13 @@ public class LessonPageTests : BunitTestBase
 
         cut.FindAll(".question .option")[0].Click(); // a wrong answer still counts as answered
 
-        Assert.Contains("Not quite", cut.Find(".feedback").TextContent);
-        Assert.Contains("right", cut.FindAll(".question .option")[1].ClassName);
-        Assert.False(cut.Find(".controls .btn.primary").HasAttribute("disabled"));
+        // The answer handler is async, so wait for the re-render.
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains("Not quite", cut.Find(".feedback").TextContent);
+            Assert.Contains("right", cut.FindAll(".question .option")[1].ClassName);
+            Assert.False(cut.Find(".controls .btn.primary").HasAttribute("disabled"));
+        });
         cut.Find(".controls .btn.primary").Click();
         cut.WaitForAssertion(() => Assert.EndsWith("#/clr-basics/4", Nav.Uri));
     }

@@ -232,7 +232,7 @@ public class ComponentTests : BunitTestBase
 
         cut.Find(".danger-zone .btn.danger").Click();
         cut.Find(".danger-zone .btn.danger").Click(); // confirm
-        Assert.Contains("Progress erased", cut.Markup);
+        cut.WaitForAssertion(() => Assert.Contains("Progress erased", cut.Markup));
         Assert.Empty((await Progress.GetAsync()).Lessons);
     }
 
@@ -274,7 +274,7 @@ public class ComponentTests : BunitTestBase
 
         toggle.Click();
 
-        Assert.Equal("Switch to light theme", cut.Find(".theme-toggle").GetAttribute("aria-label"));
+        cut.WaitForAssertion(() => Assert.Equal("Switch to light theme", cut.Find(".theme-toggle").GetAttribute("aria-label")));
         Assert.Equal("dark", Store.Items[ThemeService.StorageKey]);
         JSInterop.VerifyInvoke("uth.setTheme");
     }
