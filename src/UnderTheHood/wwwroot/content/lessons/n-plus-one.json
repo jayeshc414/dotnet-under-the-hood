@@ -1,0 +1,456 @@
+{
+  "id": "n-plus-one",
+  "title": "The N+1 query problem",
+  "intro": "The N+1 problem is one query to load a list, then **one more query for every item** in it. Each query is fast on its own, so it hides in development and then dominates response times in production. This lesson loads the same data from SQLite four ways, counts every SQL command, and shows the fix for each shape of the problem.",
+  "caseStudy": {
+    "title": "The order page that was fast on a laptop",
+    "question": "A customer list page shows each customer's total order value. With 20 test customers on a laptop it renders in 40 ms. In production, with 800 customers and the database in another availability zone, it takes over 2 seconds. The SQL in the logs is a simple `SELECT ... FROM Orders WHERE CustomerId = @p0`, and each one runs in about 1 ms. Where does the time go?",
+    "answer": "The page runs **one query for the customers and one per customer for their orders**: 801 queries. Each is quick in the database, but every one is a **network round trip** (2–3 ms across zones), so the total is dominated by round trips, not SQL. In our run, 10 customers produced **11** queries through lazy loading.\n\nFetch the data in a fixed number of queries instead: `Include(c => c.Orders)` gave **1** query, and a **projection** that sums in SQL (`Select(c => new { c.Name, Total = c.Orders.Sum(...) })`) gave 1 query returning only the two values the page shows."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "slate",
+        "label": "your code"
+      },
+      {
+        "tone": "red",
+        "label": "N+1"
+      },
+      {
+        "tone": "amber",
+        "label": "too many rows"
+      },
+      {
+        "tone": "green",
+        "label": "fixed query count"
+      }
+    ],
+    "elements": [
+      {
+        "id": "app",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 250,
+        "h": 400,
+        "label": "Your code",
+        "tone": "slate"
+      },
+      {
+        "id": "loop",
+        "kind": "box",
+        "x": 35,
+        "y": 62,
+        "w": 220,
+        "h": 50,
+        "label": "foreach customer",
+        "sub": "customer.Orders.Sum(...)",
+        "tone": "slate"
+      },
+      {
+        "id": "inc",
+        "kind": "box",
+        "x": 35,
+        "y": 147,
+        "w": 220,
+        "h": 50,
+        "label": "Include(c => c.Orders)",
+        "sub": "load the graph up front",
+        "tone": "slate"
+      },
+      {
+        "id": "split",
+        "kind": "box",
+        "x": 35,
+        "y": 232,
+        "w": 220,
+        "h": 50,
+        "label": "AsSplitQuery()",
+        "sub": "one query per collection",
+        "tone": "slate"
+      },
+      {
+        "id": "proj",
+        "kind": "box",
+        "x": 35,
+        "y": 317,
+        "w": 220,
+        "h": 50,
+        "label": "Select(c => new {...})",
+        "sub": "only what the page shows",
+        "tone": "slate"
+      },
+      {
+        "id": "db",
+        "kind": "zone",
+        "x": 290,
+        "y": 20,
+        "w": 490,
+        "h": 400,
+        "label": "Queries sent to the database",
+        "tone": "blue",
+        "sprite": "request"
+      },
+      {
+        "id": "n1a",
+        "kind": "chip",
+        "x": 305,
+        "y": 73,
+        "w": 150,
+        "h": 28,
+        "label": "1 × customers",
+        "tone": "slate"
+      },
+      {
+        "id": "n1b",
+        "kind": "chip",
+        "x": 465,
+        "y": 73,
+        "w": 300,
+        "h": 28,
+        "label": "+ 10 × orders, one per customer",
+        "tone": "red"
+      },
+      {
+        "id": "q-inc",
+        "kind": "chip",
+        "x": 305,
+        "y": 140,
+        "w": 460,
+        "h": 28,
+        "label": "1 query: customers LEFT JOIN orders",
+        "tone": "green"
+      },
+      {
+        "id": "cart",
+        "kind": "chip",
+        "x": 305,
+        "y": 178,
+        "w": 460,
+        "h": 28,
+        "label": "+ Include(Addresses): 10 × 5 × 4 = 200 rows",
+        "tone": "amber"
+      },
+      {
+        "id": "q-split",
+        "kind": "chip",
+        "x": 305,
+        "y": 243,
+        "w": 460,
+        "h": 28,
+        "label": "3 queries: customers, orders, addresses",
+        "tone": "green"
+      },
+      {
+        "id": "q-proj",
+        "kind": "chip",
+        "x": 305,
+        "y": 328,
+        "w": 460,
+        "h": 28,
+        "label": "1 query: Name and SUM(Total) per customer",
+        "tone": "green"
+      },
+      {
+        "id": "a1",
+        "kind": "arrow",
+        "from": "loop",
+        "to": "n1a"
+      },
+      {
+        "id": "a2",
+        "kind": "arrow",
+        "from": "inc",
+        "to": "q-inc"
+      },
+      {
+        "id": "a3",
+        "kind": "arrow",
+        "from": "split",
+        "to": "q-split"
+      },
+      {
+        "id": "a4",
+        "kind": "arrow",
+        "from": "proj",
+        "to": "q-proj"
+      },
+      {
+        "id": "same",
+        "kind": "chip",
+        "x": 305,
+        "y": 380,
+        "w": 460,
+        "h": 28,
+        "label": "same answer every time: total 1500",
+        "tone": "slate"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "A loop that looks harmless",
+      "kind": "setup",
+      "text": "We seeded **10 customers**, each with **5 orders** and **4 addresses**, and asked for the total value of all orders. Every approach in this lesson returns the same answer, **1500**, but they send very different numbers of queries.\n\nAn interceptor counts each SQL command EF Core executes, so we can see the difference instead of guessing.",
+      "show": [
+        "app",
+        "loop",
+        "db",
+        "same"
+      ],
+      "focus": [
+        "loop",
+        "same"
+      ],
+      "metrics": [
+        {
+          "label": "Data",
+          "value": "10 customers, 50 orders",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "N+1: one query per item",
+      "kind": "insight",
+      "text": "With **lazy loading**, `customer.Orders` is a proxy property: the first time the loop touches it, EF runs a query for that customer's orders. One query for the list plus one per customer: **11 queries** for 10 customers, **1,001** for 1,000.\n\nLazy loading is **off by default** in EF Core (it needs the Proxies package and `virtual` navigations), but the same shape appears whenever code queries inside a loop, with any data-access library.",
+      "show": [
+        "n1a",
+        "n1b",
+        "a1"
+      ],
+      "focus": [
+        "loop",
+        "n1a",
+        "n1b"
+      ],
+      "metrics": [
+        {
+          "label": "SQL queries",
+          "value": "11",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "N+1 is a round-trip problem: each query may be fast, but their number grows with the data.",
+      "question": {
+        "prompt": "A page lists 200 posts and shows each post's author name via lazy loading. How many queries does it run, at worst?",
+        "options": [
+          "1",
+          "2",
+          "201",
+          "400"
+        ],
+        "answer": 2,
+        "explanation": "One for the posts, plus one per post for its author (fewer if authors repeat and are already tracked)."
+      }
+    },
+    {
+      "title": "Include: load it up front",
+      "kind": "insight",
+      "text": "**Eager loading** with `Include(c => c.Orders)` tells EF to fetch the orders in the same query, with a `LEFT JOIN`. The count dropped to **1 query** and the total was unchanged.\n\nThe number of queries no longer depends on the number of customers. `ThenInclude` goes deeper (orders, then their lines), and a filtered include such as `Include(c => c.Orders.Where(o => o.Total > 0))` limits what's loaded.",
+      "show": [
+        "inc",
+        "q-inc",
+        "a2"
+      ],
+      "focus": [
+        "inc",
+        "q-inc"
+      ],
+      "metrics": [
+        {
+          "label": "SQL queries",
+          "value": "1",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Cartesian explosion and split queries",
+      "kind": "insight",
+      "text": "Include a **second collection** in the same query and the JOIN multiplies rows: every order is paired with every address. For our data the single query returned **200 rows** (10 × 5 × 4) to deliver 50 orders and 40 addresses, and with real data it can be millions. EF Core logs a warning when a query includes several collections without choosing a strategy.\n\n**`AsSplitQuery()`** sends **one query per collection**: here **3 queries** returning 100 rows in total. The trade-off is extra round trips, and the queries can see different data if rows change in between unless you run them in a transaction.",
+      "show": [
+        "cart",
+        "split",
+        "q-split",
+        "a3"
+      ],
+      "focus": [
+        "cart",
+        "q-split"
+      ],
+      "metrics": [
+        {
+          "label": "Single query",
+          "value": "200 rows",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Split query",
+          "value": "3 queries",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A query includes two collection navigations and returns far more rows than expected. What's the usual fix?",
+        "options": [
+          "Turn on lazy loading",
+          "Use `AsSplitQuery()` so each collection is loaded by its own query",
+          "Add `AsNoTracking()`",
+          "Use `ToListAsync()`"
+        ],
+        "answer": 1,
+        "explanation": "Split queries avoid multiplying the rows of two collections."
+      }
+    },
+    {
+      "title": "Projection: fetch only what you need",
+      "kind": "insight",
+      "text": "The page only needs each customer's name and order total. A **projection**, `Select(c => new { c.Name, Total = c.Orders.Sum(o => o.Total) })`, lets the database do the sum and return **one row per customer** with two values: **1 query**, no order rows at all, and nothing for the change tracker to track.\n\nFor read-only pages and API responses, projecting into a DTO is usually the best option: it avoids N+1, over-fetching and tracking at once.",
+      "show": [
+        "proj",
+        "q-proj",
+        "a4"
+      ],
+      "focus": [
+        "proj",
+        "q-proj"
+      ],
+      "metrics": [
+        {
+          "label": "SQL queries",
+          "value": "1",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Order rows sent",
+          "value": "0"
+        }
+      ],
+      "question": {
+        "prompt": "Why is a projection often better than `Include` for a read-only list page?",
+        "options": [
+          "It enables lazy loading",
+          "It returns only the columns and aggregates the page needs, in one query, without tracking",
+          "It's the only way to use JOINs",
+          "It caches results"
+        ],
+        "answer": 1,
+        "explanation": "Less data, fewer allocations, no change tracking."
+      }
+    },
+    {
+      "title": "Catching it before production",
+      "kind": "insight",
+      "text": "N+1 hides because each query is fast and test data is small. Make queries visible: log SQL with `LogTo` or your logging provider in development, and watch for the **same statement repeating** with different parameters.\n\nIn integration tests, count commands with an interceptor (as this sample does) and assert an upper bound for important endpoints. APM tools also flag repeated queries per request. Avoid lazy loading in web apps unless you're sure every access is safe.",
+      "show": [],
+      "focus": [
+        "n1b",
+        "loop"
+      ],
+      "metrics": [
+        {
+          "label": "Detect by",
+          "value": "counting queries",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "What pattern in a SQL log suggests N+1?",
+        "options": [
+          "One large query with many JOINs",
+          "The same SELECT repeated many times with different parameter values in one request",
+          "A slow INSERT",
+          "A transaction with two statements"
+        ],
+        "answer": 1,
+        "explanation": "Repeated near-identical queries per item are the signature."
+      }
+    },
+    {
+      "title": "N+1 in one picture",
+      "kind": "recap",
+      "text": "Querying inside a loop, including through **lazy loading**, gives **1 + N** round trips (11 here). **`Include`** loads related data in one query; with several collections, **`AsSplitQuery`** avoids row explosion (200 rows vs 3 lean queries). A **projection** fetches only what's needed, in one query, untracked.\n\nCount queries in development and tests, so the number of queries stays fixed as data grows.",
+      "focus": [
+        "n1b",
+        "q-inc",
+        "q-split",
+        "q-proj"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "query count independent of N",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "The N+1 problem is running one query for a list and then one more query per item for related data, typically through lazy loading or a query inside a loop. Each query may be fast, but the round trips add up and grow with the data. In EF Core you fix it by loading related data with a fixed number of queries: eager loading with `Include`/`ThenInclude`, or, better for read-only views, a projection with `Select` into a DTO that fetches only the needed columns and aggregates in SQL.\n\nIncluding several collections in one query causes a cartesian explosion, because the JOIN multiplies rows; `AsSplitQuery()` loads each collection with its own query instead, at the cost of extra round trips and possible inconsistency without a transaction. Lazy loading is off by default in EF Core (it needs proxies or `ILazyLoader`) and is best avoided in web apps. Detect N+1 by logging SQL and counting commands per request in tests.",
+    "codeCaption": "The same total computed four ways, with an interceptor counting SQL commands: lazy loading in a loop, Include, single vs split queries for two collections, and a projection (needs the Microsoft.EntityFrameworkCore.Sqlite and Microsoft.EntityFrameworkCore.Proxies packages)",
+    "code": "using System.Data.Common;\nusing Microsoft.Data.Sqlite;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.EntityFrameworkCore.Diagnostics;\n\nusing var connection = new SqliteConnection(\"Data Source=:memory:\");\nconnection.Open();\nvar counter = new CommandCounter();\nvar options = new DbContextOptionsBuilder<ShopContext>()\n    .UseSqlite(connection)\n    .UseLazyLoadingProxies()        // only so that we can show the N+1 problem\n    .AddInterceptors(counter)       // counts the SQL commands each step sends\n    .Options;\n\nusing (var setup = new ShopContext(options))\n{\n    setup.Database.EnsureCreated();\n    for (int c = 1; c <= 10; c++)\n    {\n        var customer = setup.CreateProxy<Customer>();\n        customer.Name = $\"Customer {c}\";\n        for (int o = 1; o <= 5; o++) customer.Orders.Add(new Order { Total = o * 10m });\n        for (int a = 1; a <= 4; a++) customer.Addresses.Add(new Address { City = $\"City {a}\" });\n        setup.Customers.Add(customer);\n    }\n    setup.SaveChanges();\n}\n\n// 1) N+1: one query for the customers, then one more per customer when the loop touches Orders.\nRun(\"lazy loading in a loop\", db =>\n{\n    decimal sum = 0;\n    foreach (var customer in db.Customers.ToList())\n        sum += customer.Orders.Sum(o => o.Total);   // each access to .Orders runs a query\n    return sum;\n});\n\n// 2) Include: one query with a JOIN.\nRun(\"Include(Orders)\", db => db.Customers.Include(c => c.Orders).ToList().Sum(c => c.Orders.Sum(o => o.Total)));\n\n// 3) Two collection Includes in one query: rows multiply (cartesian explosion).\nusing (var db = new ShopContext(options))\n{\n    var single = db.Customers.Include(c => c.Orders).Include(c => c.Addresses);\n    var split = db.Customers.Include(c => c.Orders).Include(c => c.Addresses).AsSplitQuery();\n    Console.WriteLine($\"single query returns {CountRows(db, single.ToQueryString())} rows for 10 customers, 50 orders, 40 addresses\");\n    counter.Count = 0;\n    var loaded = split.ToList();\n    Console.WriteLine($\"AsSplitQuery: SQL queries: {counter.Count}, {loaded.Sum(c => c.Orders.Count)} orders and {loaded.Sum(c => c.Addresses.Count)} addresses loaded\");\n}\n\n// 4) Projection: ask for exactly the data you need; the database does the sum.\nRun(\"projection\", db => db.Customers.Select(c => new { c.Name, Total = c.Orders.Sum(o => o.Total) }).ToList().Sum(x => x.Total));\n\nvoid Run(string label, Func<ShopContext, decimal> query)\n{\n    using var db = new ShopContext(options);\n    counter.Count = 0;\n    decimal total = query(db);\n    Console.WriteLine($\"{label}: total {total}, SQL queries: {counter.Count}\");\n}\n\nstatic long CountRows(DbContext db, string sql)\n{\n    using var command = db.Database.GetDbConnection().CreateCommand();\n    command.CommandText = $\"SELECT COUNT(*) FROM ({sql.TrimEnd(';')})\";\n    return (long)command.ExecuteScalar()!;\n}\n\npublic class CommandCounter : DbCommandInterceptor\n{\n    public int Count;\n    public override DbDataReader ReaderExecuted(DbCommand command, CommandExecutedEventData eventData, DbDataReader result)\n    {\n        Count++;\n        return result;\n    }\n}\n\npublic class Customer\n{\n    public int Id { get; set; }\n    public string Name { get; set; } = \"\";\n    public virtual List<Order> Orders { get; set; } = [];      // virtual: lazy-loading proxies override it\n    public virtual List<Address> Addresses { get; set; } = [];\n}\n\npublic class Order { public int Id { get; set; } public int CustomerId { get; set; } public decimal Total { get; set; } }\npublic class Address { public int Id { get; set; } public int CustomerId { get; set; } public string City { get; set; } = \"\"; }\n\npublic class ShopContext(DbContextOptions<ShopContext> options) : DbContext(options)\n{\n    public DbSet<Customer> Customers => Set<Customer>();\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Turning on lazy loading in a web app and touching navigations in loops or in serialization.",
+      "Calling the database inside a `foreach`, with EF or any other library.",
+      "Including several collections in one query and multiplying rows.",
+      "Using `Include` to load whole entity graphs for a page that needs two columns.",
+      "Judging query performance on tiny local data with the database on the same machine.",
+      "Assuming split queries are always better; they add round trips."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why does N+1 get worse in production than on a laptop?",
+      "options": [
+        "Production SQL is slower",
+        "More rows mean more queries, and each query costs a network round trip",
+        "Indexes are missing in production",
+        "EF Core caches less in production"
+      ],
+      "answer": 1,
+      "explanation": "The number of round trips grows with the data and latency is higher."
+    },
+    {
+      "prompt": "What does `Include(c => c.Orders)` change?",
+      "options": [
+        "Orders are loaded later, on access",
+        "Orders are loaded in the same query, with a JOIN",
+        "Orders are cached",
+        "Orders become read-only"
+      ],
+      "answer": 1,
+      "explanation": "That's eager loading."
+    },
+    {
+      "prompt": "What problem does `AsSplitQuery()` solve?",
+      "options": [
+        "N+1",
+        "Cartesian explosion when including several collections",
+        "Deadlocks",
+        "Change tracking cost"
+      ],
+      "answer": 1,
+      "explanation": "Each collection gets its own query, so rows don't multiply."
+    },
+    {
+      "prompt": "Is lazy loading on by default in EF Core?",
+      "options": [
+        "Yes",
+        "No; it needs proxies (or `ILazyLoader`) and virtual navigations",
+        "Only for SQL Server",
+        "Only in Development"
+      ],
+      "answer": 1,
+      "explanation": "It must be opted into."
+    }
+  ]
+}
