@@ -1,0 +1,407 @@
+{
+  "id": "idisposable-using",
+  "title": "IDisposable and using",
+  "intro": "The GC frees **memory**, eventually. It knows nothing about file handles, sockets, database connections or locks, which are scarce and need releasing **now**. `IDisposable` is the contract for that, and `using` is the compiler's way of making sure `Dispose` runs, even when an exception is thrown.",
+  "caseStudy": {
+    "title": "The connection pool that ran dry",
+    "question": "A repository method does `var conn = new SqlConnection(cs); await conn.OpenAsync();`, runs a query and returns the results, with no `using` and no `Dispose`. It works in development. Under production load, requests start failing after a few minutes with *\"Timeout expired. The timeout period elapsed prior to obtaining a connection from the pool.\"* Memory looks fine. What's wrong?",
+    "answer": "`Dispose` (or `Close`) is what **returns a connection to the pool**. Without it, each request keeps a pooled connection checked out until the GC happens to collect the `SqlConnection`, and the GC runs on memory pressure, not on connection pressure. Once the pool's maximum (100 by default) is checked out, every new `OpenAsync` waits and then times out.\n\nWrite `await using var conn = new SqlConnection(cs);` so the connection goes back to the pool when the method ends, on every path."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "amber",
+        "label": "resource held"
+      },
+      {
+        "tone": "green",
+        "label": "released deterministically"
+      },
+      {
+        "tone": "violet",
+        "label": "owner that disposes for you"
+      }
+    ],
+    "elements": [
+      {
+        "id": "method",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 400,
+        "label": "async Task ExportAsync(rows)",
+        "tone": "slate",
+        "sprite": "stack"
+      },
+      {
+        "id": "res",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 400,
+        "label": "Resources",
+        "tone": "teal"
+      },
+      {
+        "id": "l1",
+        "kind": "chip",
+        "x": 35,
+        "y": 70,
+        "w": 340,
+        "h": 30,
+        "label": "using var file = File.Create(path);",
+        "tone": "slate"
+      },
+      {
+        "id": "l2",
+        "kind": "chip",
+        "x": 35,
+        "y": 115,
+        "w": 340,
+        "h": 30,
+        "label": "await using var db = await OpenAsync();",
+        "tone": "slate"
+      },
+      {
+        "id": "l3",
+        "kind": "chip",
+        "x": 35,
+        "y": 160,
+        "w": 340,
+        "h": 30,
+        "label": "await WriteAsync(file, db, rows);",
+        "tone": "slate"
+      },
+      {
+        "id": "l4",
+        "kind": "chip",
+        "x": 35,
+        "y": 205,
+        "w": 340,
+        "h": 30,
+        "label": "// throws IOException: disk full",
+        "tone": "red"
+      },
+      {
+        "id": "fin",
+        "kind": "box",
+        "x": 35,
+        "y": 300,
+        "w": 340,
+        "h": 60,
+        "label": "compiler-generated finally",
+        "sub": "file.Dispose()",
+        "tone": "green"
+      },
+      {
+        "id": "a-throw",
+        "kind": "arrow",
+        "from": "l4",
+        "to": "fin",
+        "label": "still runs",
+        "tone": "red"
+      },
+      {
+        "id": "file",
+        "kind": "box",
+        "x": 430,
+        "y": 300,
+        "w": 330,
+        "h": 60,
+        "label": "FileStream",
+        "sub": "OS file handle open",
+        "tone": "amber"
+      },
+      {
+        "id": "db",
+        "kind": "box",
+        "x": 430,
+        "y": 215,
+        "w": 330,
+        "h": 56,
+        "label": "DbConnection",
+        "sub": "checked out of the pool",
+        "tone": "amber"
+      },
+      {
+        "id": "a-fin-file",
+        "kind": "arrow",
+        "from": "fin",
+        "to": "file",
+        "label": "Dispose",
+        "tone": "green"
+      },
+      {
+        "id": "a-fin-db",
+        "kind": "arrow",
+        "from": "fin",
+        "to": "db",
+        "label": "DisposeAsync",
+        "tone": "green"
+      },
+      {
+        "id": "owner",
+        "kind": "box",
+        "x": 430,
+        "y": 70,
+        "w": 330,
+        "h": 56,
+        "label": "sealed class Exporter : IDisposable",
+        "sub": "owns its writer, disposes it once",
+        "tone": "green"
+      },
+      {
+        "id": "scope",
+        "kind": "box",
+        "x": 430,
+        "y": 140,
+        "w": 330,
+        "h": 60,
+        "label": "DI scope (one per request)",
+        "sub": "disposes the services it created",
+        "tone": "violet"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Resources the GC doesn't manage",
+      "kind": "setup",
+      "text": "`File.Create` returns a `FileStream` that wraps an **OS file handle**. The managed object is small, but the handle is a limited OS resource and keeps the file locked.\n\n`IDisposable` has one method, `Dispose()`, meaning *release what you hold, now*. It does **not** free the object's memory; the GC still does that later.",
+      "show": [
+        "method",
+        "res",
+        "l1",
+        "file"
+      ],
+      "focus": [
+        "l1",
+        "file"
+      ],
+      "metrics": [
+        {
+          "label": "Open resources",
+          "value": "1",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Released on error",
+          "value": "—"
+        }
+      ]
+    },
+    {
+      "title": "using is a try/finally",
+      "kind": "insight",
+      "text": "`using var file = ...;` is shorthand. The compiler wraps the rest of the scope in `try { ... } finally { file?.Dispose(); }`, so `Dispose` runs however the block is left: normal completion, `return`, `break`, or an exception.\n\nThe older form `using (var file = ...) { ... }` does the same for an explicit block. Both work with any type that implements `IDisposable`, and `ref struct`s can use the pattern with just a `Dispose()` method.",
+      "show": [
+        "l3",
+        "fin",
+        "a-fin-file"
+      ],
+      "focus": [
+        "fin",
+        "l3"
+      ],
+      "question": {
+        "prompt": "What does `using (var r = new StreamReader(path)) { Use(r); }` compile to?",
+        "options": [
+          "A call to `r.Dispose()` after `Use(r)`, skipped if `Use` throws",
+          "`try { Use(r); } finally { if (r != null) r.Dispose(); }`",
+          "A finalizer on `StreamReader`",
+          "A `lock` around `Use(r)`"
+        ],
+        "answer": 1,
+        "explanation": "The `finally` is what guarantees cleanup on every exit path, exceptions included."
+      }
+    },
+    {
+      "title": "Several resources, reverse order",
+      "kind": "insight",
+      "text": "Each `using var` declaration adds its own `finally`, and they run at the end of the enclosing scope in **reverse order of declaration**: the connection is disposed before the file, mirroring how they were acquired.\n\nTypes with asynchronous cleanup implement **`IAsyncDisposable`** (`ValueTask DisposeAsync()`). `await using` awaits it, so flushing a stream or closing a connection doesn't block a thread.",
+      "show": [
+        "l2",
+        "db",
+        "a-fin-db"
+      ],
+      "change": [
+        {
+          "id": "fin",
+          "sub": "await db.DisposeAsync(); then file.Dispose()"
+        }
+      ],
+      "focus": [
+        "l2",
+        "db",
+        "fin"
+      ],
+      "metrics": [
+        {
+          "label": "Open resources",
+          "value": "2",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Released on error",
+          "value": "—"
+        }
+      ]
+    },
+    {
+      "title": "Exceptions don't leak resources",
+      "kind": "insight",
+      "text": "`WriteAsync` throws because the disk is full. Control jumps straight to the `finally` blocks: the connection goes **back to the pool** and the file handle **closes** before the exception continues up the stack to whoever catches it.\n\nWithout `using`, both would stay open until a GC happened to collect the objects, which might be minutes away.",
+      "show": [
+        "l4",
+        "a-throw"
+      ],
+      "change": [
+        {
+          "id": "file",
+          "sub": "handle closed",
+          "tone": "green"
+        },
+        {
+          "id": "db",
+          "sub": "returned to the pool",
+          "tone": "green"
+        }
+      ],
+      "focus": [
+        "l4",
+        "fin",
+        "file",
+        "db"
+      ],
+      "flow": [
+        "a-throw",
+        "a-fin-db",
+        "a-fin-file"
+      ],
+      "metrics": [
+        {
+          "label": "Open resources",
+          "value": "0",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Released on error",
+          "value": "yes",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "`using` ties a resource's lifetime to a scope. The resource is released when the scope ends, however it ends."
+    },
+    {
+      "title": "Implementing IDisposable",
+      "kind": "insight",
+      "text": "A class that **owns** disposable fields should implement `IDisposable` and dispose them. Make `Dispose` **idempotent** (safe to call twice), and throw `ObjectDisposedException` from other members after disposal (`ObjectDisposedException.ThrowIf(_disposed, this)`).\n\nA **sealed** class with only managed fields needs nothing more: no finalizer and no `Dispose(bool)`. The full *dispose pattern* (`protected virtual Dispose(bool disposing)`) is for unsealed base classes, so subclasses can add their own cleanup, and for the rare class that has a finalizer.",
+      "show": [
+        "owner"
+      ],
+      "hide": [
+        "a-throw"
+      ],
+      "focus": [
+        "owner"
+      ],
+      "question": {
+        "prompt": "A sealed class holds a `FileStream` field and nothing unmanaged. What does it need?",
+        "options": [
+          "A finalizer that closes the stream",
+          "`IDisposable` with a `Dispose()` that disposes the stream",
+          "Nothing: the GC closes the stream",
+          "`GC.Collect()` in its constructor"
+        ],
+        "answer": 1,
+        "explanation": "`FileStream` already has a `SafeFileHandle` with its own finalizer. The owner just disposes it deterministically."
+      }
+    },
+    {
+      "title": "Who disposes what",
+      "kind": "insight",
+      "text": "The rule is **ownership**: whoever creates a disposable disposes it. In ASP.NET Core, the **DI container** owns the services it creates. Scoped services are disposed when the request's scope ends and singletons when the app shuts down, so **never dispose an injected service** yourself.\n\nSome types are meant to be shared rather than disposed per use. `HttpClient` is the classic example: get it from `IHttpClientFactory` or keep one long-lived instance, because creating and disposing one per request can exhaust sockets.",
+      "show": [
+        "scope"
+      ],
+      "focus": [
+        "scope"
+      ]
+    },
+    {
+      "title": "Putting it together",
+      "kind": "recap",
+      "text": "Use `using` or `await using` for every disposable you create and don't hand off. Implement `IDisposable` (and `IAsyncDisposable` for async cleanup) in classes that own disposables. Keep finalizers for the rare class that directly owns an unmanaged handle, and prefer `SafeHandle` even then.\n\nAnalyzers help: CA2000 flags objects that aren't disposed before they go out of scope, and CA1816 checks how `Dispose` is implemented.",
+      "focus": [
+        "fin",
+        "owner"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "`IDisposable` is the contract for **deterministic cleanup** of resources the GC doesn't manage: handles, sockets, connections and locks. `Dispose` releases them immediately; it doesn't free the object's memory. The `using` statement or `using var` declaration compiles to **try/finally**, so `Dispose` runs however the scope is left, exceptions included. Multiple declarations are disposed in **reverse order**. For async cleanup there's `IAsyncDisposable` with `await using`.\n\nWhen implementing it, `Dispose` should be **idempotent**, members should throw `ObjectDisposedException` after disposal, and a sealed class with only managed fields just disposes them. The `Dispose(bool)` pattern with `GC.SuppressFinalize` is for unsealed hierarchies or classes with a finalizer. The key rule is **ownership**: whoever creates something disposes it. The DI container disposes what it creates, so you never dispose injected services, and some types, like `HttpClient`, are meant to be shared rather than disposed per use.",
+    "codeCaption": "using, await using and an idempotent Dispose",
+    "code": "var path = Path.GetTempFileName();\n\nawait using (var exporter = new Exporter(path))\n{\n    exporter.Write(\"hello\");\n}                                   // DisposeAsync runs here, even if Write throws\n\ntry\n{\n    using var reader = new StreamReader(path);\n    Console.WriteLine(reader.ReadToEnd());              // hello\n    throw new InvalidOperationException(\"boom\");\n}                                   // reader.Dispose() runs before the catch block\ncatch (InvalidOperationException e)\n{\n    Console.WriteLine($\"caught {e.Message}, file already closed\");\n}\n\nvar twice = new Exporter(path);\ntwice.Dispose();\ntwice.Dispose();                    // safe: Dispose is idempotent\ntry\n{\n    twice.Write(\"again\");\n}\ncatch (ObjectDisposedException)\n{\n    Console.WriteLine(\"used after Dispose\");\n}\n\nFile.Delete(path);\n\nsealed class Exporter(string path) : IDisposable, IAsyncDisposable\n{\n    private readonly StreamWriter _writer = new(path);\n    private bool _disposed;\n\n    public void Write(string text)\n    {\n        ObjectDisposedException.ThrowIf(_disposed, this);\n        _writer.Write(text);\n    }\n\n    public void Dispose()\n    {\n        if (_disposed) return;\n        _disposed = true;\n        _writer.Dispose();\n    }\n\n    public async ValueTask DisposeAsync()\n    {\n        if (_disposed) return;\n        _disposed = true;\n        await _writer.DisposeAsync();\n    }\n}",
+    "traps": [
+      "Thinking `Dispose` frees memory: it releases resources; the GC still reclaims the object later.",
+      "Opening connections, streams or readers without `using`, so they're only released when a GC collects them.",
+      "Disposing a service you got from dependency injection: the container owns it and will dispose it.",
+      "Creating and disposing an `HttpClient` per request instead of using `IHttpClientFactory` or a shared instance.",
+      "Writing `Dispose` so a second call throws or double-releases.",
+      "Using `using` on an `IAsyncDisposable`-only type, or calling `.Dispose()` on something that needs `await DisposeAsync()` to flush."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "In what order are these disposed? `using var a = A(); using var b = B();`",
+      "options": [
+        "a, then b",
+        "b, then a",
+        "In parallel",
+        "Whichever the GC finds first"
+      ],
+      "answer": 1,
+      "explanation": "Each declaration nests the next in its own try/finally, so they're released in reverse order of acquisition."
+    },
+    {
+      "prompt": "What does `Dispose()` do to the object's memory?",
+      "options": [
+        "Frees it immediately",
+        "Nothing: the GC reclaims it later",
+        "Moves it to gen 2",
+        "Zeroes it"
+      ],
+      "answer": 1,
+      "explanation": "Dispose releases resources; memory is still managed by the GC."
+    },
+    {
+      "prompt": "When is a scoped service disposed in ASP.NET Core?",
+      "options": [
+        "Never",
+        "At the end of the request's DI scope",
+        "When the GC collects it",
+        "After every method call"
+      ],
+      "answer": 1,
+      "explanation": "The container tracks disposable services it created and disposes them when their scope ends."
+    },
+    {
+      "prompt": "Which is the right way to clean up an `IAsyncDisposable` resource?",
+      "options": [
+        "`using var x = ...;`",
+        "`await using var x = ...;`",
+        "Call `x.DisposeAsync()` without awaiting",
+        "Let the finalizer handle it"
+      ],
+      "answer": 1,
+      "explanation": "`await using` calls and awaits `DisposeAsync()` in a finally block."
+    }
+  ]
+}
