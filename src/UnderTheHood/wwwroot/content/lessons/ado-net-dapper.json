@@ -1,0 +1,665 @@
+{
+  "id": "ado-net-dapper",
+  "title": "ADO.NET and Dapper",
+  "intro": "EF Core is built on **ADO.NET**, and so is **Dapper**, the micro-ORM many teams use for hand-written SQL. Knowing the layer underneath explains connection pooling, why parameters matter beyond security, and when a micro-ORM is the better tool. Everything here was measured with **Microsoft.Data.SqlClient 6**, Dapper 2 and EF Core 9 against **SQL Server 2022** in a local container.",
+  "caseStudy": {
+    "title": "Timeouts that aren't the database",
+    "question": "Under load, an API starts failing with `InvalidOperationException: Timeout expired. The timeout period elapsed prior to obtaining a connection from the pool.` The database's CPU is low and queries are fast. What is wrong?",
+    "answer": "The **connection pool** is empty, not the database. Each connection string has a pool of at most **100** physical connections by default; `Open` takes one and `Dispose` gives it back. If code opens connections without disposing them (no `using`, a reader returned without its connection, a connection kept in a singleton), or holds them during slow non-database work, the pool runs dry and the next `Open` waits, then throws. We reproduced it with `Max Pool Size=5`: the **sixth** `Open` timed out after 2 seconds.\n\nFix the code: `await using` every connection, open late and dispose early, and never share a `SqlConnection` across requests. Raising `Max Pool Size` only delays the failure. The `Microsoft.Data.SqlClient` event counters show active and pooled connections."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "ADO.NET"
+      },
+      {
+        "tone": "teal",
+        "label": "pooling"
+      },
+      {
+        "tone": "pink",
+        "label": "parameters"
+      },
+      {
+        "tone": "violet",
+        "label": "Dapper"
+      },
+      {
+        "tone": "green",
+        "label": "efficient"
+      },
+      {
+        "tone": "red",
+        "label": "costly"
+      }
+    ],
+    "elements": [
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 250,
+        "h": 190,
+        "label": "ADO.NET objects",
+        "tone": "blue"
+      },
+      {
+        "id": "a-conn",
+        "kind": "chip",
+        "x": 35,
+        "y": 56,
+        "w": 220,
+        "h": 28,
+        "label": "SqlConnection: open, dispose",
+        "tone": "blue"
+      },
+      {
+        "id": "a-cmd",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 220,
+        "h": 28,
+        "label": "SqlCommand + typed parameter",
+        "tone": "blue"
+      },
+      {
+        "id": "a-rdr",
+        "kind": "chip",
+        "x": 35,
+        "y": 128,
+        "w": 220,
+        "h": 28,
+        "label": "SqlDataReader: forward-only",
+        "tone": "blue"
+      },
+      {
+        "id": "a-ord",
+        "kind": "chip",
+        "x": 35,
+        "y": 164,
+        "w": 220,
+        "h": 28,
+        "label": "GetString(1): by ordinal",
+        "tone": "slate"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 285,
+        "y": 20,
+        "w": 240,
+        "h": 190,
+        "label": "Connection pool",
+        "tone": "teal"
+      },
+      {
+        "id": "p-on",
+        "kind": "chip",
+        "x": 300,
+        "y": 56,
+        "w": 210,
+        "h": 28,
+        "label": "pooled: 166 ms, 2 logins",
+        "tone": "green"
+      },
+      {
+        "id": "p-off",
+        "kind": "chip",
+        "x": 300,
+        "y": 92,
+        "w": 210,
+        "h": 28,
+        "label": "no pool: 2,447 ms · 201",
+        "tone": "red"
+      },
+      {
+        "id": "p-disp",
+        "kind": "chip",
+        "x": 300,
+        "y": 128,
+        "w": 210,
+        "h": 28,
+        "label": "Dispose: back to the pool",
+        "tone": "teal"
+      },
+      {
+        "id": "p-leak",
+        "kind": "chip",
+        "x": 300,
+        "y": 164,
+        "w": 210,
+        "h": 28,
+        "label": "leak: 6th Open times out",
+        "tone": "red"
+      },
+      {
+        "id": "zq",
+        "kind": "zone",
+        "x": 540,
+        "y": 20,
+        "w": 240,
+        "h": 190,
+        "label": "Parameters",
+        "tone": "pink"
+      },
+      {
+        "id": "q-cat",
+        "kind": "chip",
+        "x": 555,
+        "y": 56,
+        "w": 210,
+        "h": 28,
+        "label": "concatenated: 100,000 rows",
+        "tone": "red"
+      },
+      {
+        "id": "q-par",
+        "kind": "chip",
+        "x": 555,
+        "y": 92,
+        "w": 210,
+        "h": 28,
+        "label": "parameter: 0 rows",
+        "tone": "green"
+      },
+      {
+        "id": "q-awv",
+        "kind": "chip",
+        "x": 555,
+        "y": 128,
+        "w": 210,
+        "h": 28,
+        "label": "AddWithValue: scan, 349",
+        "tone": "red"
+      },
+      {
+        "id": "q-typed",
+        "kind": "chip",
+        "x": 555,
+        "y": 164,
+        "w": 210,
+        "h": 28,
+        "label": "VarChar(50): seek, 3 reads",
+        "tone": "green"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 20,
+        "y": 226,
+        "w": 370,
+        "h": 198,
+        "label": "Dapper",
+        "tone": "violet"
+      },
+      {
+        "id": "d-q",
+        "kind": "chip",
+        "x": 35,
+        "y": 258,
+        "w": 340,
+        "h": 28,
+        "label": "QuerySingle<Customer>(sql, new { id })",
+        "tone": "violet"
+      },
+      {
+        "id": "d-str",
+        "kind": "chip",
+        "x": 35,
+        "y": 292,
+        "w": 340,
+        "h": 28,
+        "label": "plain string, nvarchar(4000): 349 reads",
+        "tone": "red"
+      },
+      {
+        "id": "d-ansi",
+        "kind": "chip",
+        "x": 35,
+        "y": 326,
+        "w": 340,
+        "h": 28,
+        "label": "DbString { IsAnsi = true }: 3 reads",
+        "tone": "green"
+      },
+      {
+        "id": "d-map",
+        "kind": "chip",
+        "x": 35,
+        "y": 360,
+        "w": 340,
+        "h": 28,
+        "label": "multi-mapping Order + Customer, splitOn",
+        "tone": "violet"
+      },
+      {
+        "id": "d-exec",
+        "kind": "chip",
+        "x": 35,
+        "y": 394,
+        "w": 340,
+        "h": 28,
+        "label": "Execute(list): one round trip per item",
+        "tone": "amber"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 410,
+        "y": 226,
+        "w": 370,
+        "h": 198,
+        "label": "Reading 10,000 rows",
+        "tone": "slate"
+      },
+      {
+        "id": "s-raw",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "SqlDataReader: 12.1 ms",
+        "tone": "green"
+      },
+      {
+        "id": "s-dap",
+        "kind": "chip",
+        "x": 425,
+        "y": 302,
+        "w": 340,
+        "h": 28,
+        "label": "Dapper: 12.2 ms",
+        "tone": "green"
+      },
+      {
+        "id": "s-efn",
+        "kind": "chip",
+        "x": 425,
+        "y": 342,
+        "w": 340,
+        "h": 28,
+        "label": "EF Core AsNoTracking: 20.9 ms",
+        "tone": "amber"
+      },
+      {
+        "id": "s-eft",
+        "kind": "chip",
+        "x": 425,
+        "y": 382,
+        "w": 340,
+        "h": 28,
+        "label": "EF Core with tracking: 39.4 ms",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Connection, command, reader",
+      "kind": "setup",
+      "text": "Three ADO.NET types do the work. A **SqlConnection** represents a session with the server; open it, use it, dispose it. A **SqlCommand** holds the SQL and its **parameters**, each with an explicit type and size: `Parameters.Add(\"@country\", SqlDbType.Char, 2)`. A **SqlDataReader** streams the results forward, one row at a time, without loading them all into memory.\n\nRead columns by ordinal (`reader.GetString(1)`) with the typed getters; looking a column up by name for every row costs a little each time. `ExecuteScalar` returns one value and `ExecuteNonQuery` returns rows affected. Use the `Async` versions in web apps so threads aren't blocked waiting on the network.",
+      "show": [
+        "za",
+        "a-conn",
+        "a-cmd",
+        "a-rdr",
+        "a-ord"
+      ],
+      "focus": [
+        "a-conn",
+        "a-cmd",
+        "a-rdr"
+      ],
+      "metrics": [
+        {
+          "label": "Package",
+          "value": "Microsoft.Data.SqlClient"
+        },
+        {
+          "label": "Reader",
+          "value": "forward-only stream",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Connection pooling",
+      "kind": "insight",
+      "text": "Opening a physical connection means a TCP connection, TLS and a login. So ADO.NET keeps a **pool** per connection string: `Dispose` (or `Close`) returns the connection to the pool, and the next `Open` reuses it after resetting its session state.\n\nOpening, querying and disposing **200** times took **166 ms** with pooling and caused **2 server logins**. With `Pooling=false` it took **2,447 ms** and **201 logins**. That's why the right pattern is to open a connection per operation and dispose it straight away: pooling makes it cheap.",
+      "show": [
+        "zp",
+        "p-on",
+        "p-off",
+        "p-disp"
+      ],
+      "focus": [
+        "p-on",
+        "p-off",
+        "p-disp"
+      ],
+      "metrics": [
+        {
+          "label": "Pooled",
+          "value": "166 ms, 2 logins",
+          "tone": "ok"
+        },
+        {
+          "label": "No pooling",
+          "value": "2,447 ms, 201 logins",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "What happens when you dispose a pooled SqlConnection?",
+        "options": [
+          "The TCP connection is closed",
+          "The physical connection goes back to the pool for reuse",
+          "The database session is killed",
+          "Nothing until garbage collection"
+        ],
+        "answer": 1,
+        "explanation": "The next Open with the same connection string reuses it."
+      }
+    },
+    {
+      "title": "Leaks empty the pool",
+      "kind": "insight",
+      "text": "A pool has at most **100** connections by default (`Max Pool Size`). A connection that is opened and never disposed stays checked out until the garbage collector happens to finalize it, which may be never under load.\n\nWith `Max Pool Size=5`, we opened five connections without disposing them. The **sixth** `Open` waited for the connect timeout and threw: *Timeout expired. The timeout period elapsed prior to obtaining a connection from the pool.* The database was idle the whole time. Always `await using` connections, and don't hold them across slow work such as HTTP calls.",
+      "show": [
+        "p-leak"
+      ],
+      "focus": [
+        "p-leak"
+      ],
+      "metrics": [
+        {
+          "label": "Pool size",
+          "value": "5"
+        },
+        {
+          "label": "6th Open",
+          "value": "timeout",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ],
+      "keyIdea": "Open late, dispose early: every connection must go back to the pool, or Open eventually times out.",
+      "question": {
+        "prompt": "Opens start timing out with 'max pool size was reached' while the database is idle. What's the likely cause?",
+        "options": [
+          "The database needs more CPU",
+          "Connections are not being disposed, so the pool runs out",
+          "The connection string is wrong",
+          "Too many indexes"
+        ],
+        "answer": 1,
+        "explanation": "Look for missing using statements or connections held too long."
+      }
+    },
+    {
+      "title": "Never concatenate input into SQL",
+      "kind": "insight",
+      "text": "Building SQL with string interpolation lets input become code. With the name `x' OR 1 = 1 --`, the concatenated query `WHERE Name = 'x' OR 1 = 1 --'` returned all **100,000** customers. The same text as a **parameter** is only ever a value: **0** rows.\n\nParameters also let SQL Server reuse one cached plan for every value. Escaping quotes yourself isn't a substitute. For identifiers that can't be parameters (a sort column, a table name), check them against an allow-list.",
+      "show": [
+        "zq",
+        "q-cat",
+        "q-par"
+      ],
+      "focus": [
+        "q-cat",
+        "q-par"
+      ],
+      "metrics": [
+        {
+          "label": "Concatenated",
+          "value": "100,000 rows",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Parameterized",
+          "value": "0 rows",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Parameter types matter",
+      "kind": "insight",
+      "text": "`AddWithValue(\"@name\", \"Customer 42\")` infers the type from the .NET value: **nvarchar** with the length of that string. The `Name` column is **varchar**, so SQL Server converts the column side (`CONVERT_IMPLICIT`), and with the default SQL collation that turned an index seek into an **index scan: 349 reads**. Each different string length also produced a separate cached plan: **4 plans** for 4 names.\n\nDeclaring the parameter as the column is declared, `Parameters.Add(\"@name\", SqlDbType.VarChar, 50)`, gave an **index seek: 3 reads**, and **1 plan** for all four names.",
+      "show": [
+        "q-awv",
+        "q-typed"
+      ],
+      "focus": [
+        "q-awv",
+        "q-typed"
+      ],
+      "metrics": [
+        {
+          "label": "AddWithValue",
+          "value": "349 reads, 4 plans",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "VarChar(50)",
+          "value": "3 reads, 1 plan",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Give parameters the column's exact type and size. A C# string is nvarchar, and against a varchar column that can cost the index.",
+      "question": {
+        "prompt": "Why did AddWithValue with a string scan the index on a varchar column?",
+        "options": [
+          "AddWithValue disables indexes",
+          "It sent nvarchar, forcing an implicit conversion of the column",
+          "Strings can't be parameters",
+          "The plan cache was full"
+        ],
+        "answer": 1,
+        "explanation": "Declare SqlDbType.VarChar with the column's size."
+      }
+    },
+    {
+      "title": "Dapper: SQL in, objects out",
+      "kind": "insight",
+      "text": "**Dapper** adds extension methods to `IDbConnection`: you write the SQL and it creates the command, adds parameters from an anonymous object and maps columns to properties or constructor parameters. `conn.QuerySingleAsync<Customer>(\"... WHERE Id = @id\", new { id = 42 })` returned `Customer { Id = 42, Name = Customer 42, Country = NL }`. It opens and closes the connection for you if it is closed, and expands `WHERE Id IN @ids` into one parameter per item.\n\nIt has the same type trap: Dapper sends a C# `string` as **nvarchar(4000)**, so the query scanned (**349 reads**). Wrapping it as `new DbString { Value = name, IsAnsi = true, Length = 50 }` gave a seek: **3 reads**. You can also map `string` to `AnsiString` globally with `SqlMapper.AddTypeMap`.",
+      "show": [
+        "zd",
+        "d-q",
+        "d-str",
+        "d-ansi"
+      ],
+      "focus": [
+        "d-q",
+        "d-str",
+        "d-ansi"
+      ],
+      "metrics": [
+        {
+          "label": "Plain string",
+          "value": "349 reads",
+          "tone": "risk"
+        },
+        {
+          "label": "DbString IsAnsi",
+          "value": "3 reads",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "How does Dapper send a C# string parameter by default?",
+        "options": [
+          "As varchar(50)",
+          "As nvarchar(4000)",
+          "As text",
+          "It infers the column type from the database"
+        ],
+        "answer": 1,
+        "explanation": "Use DbString with IsAnsi for varchar columns."
+      }
+    },
+    {
+      "title": "Multi-mapping, batches and multiple results",
+      "kind": "insight",
+      "text": "**Multi-mapping** splits each row into several objects. `QueryAsync<Order, Customer, Order>(sql, (order, customer) => order with { Customer = customer }, splitOn: \"Id\")` starts a new object at the second `Id` column, so each order came back with its customer.\n\n`Execute` with a list runs the statement **once per item**: our three updates were three round trips. That's fine for a few rows; for thousands, use a table-valued parameter, `SqlBulkCopy` or a set-based statement. `QueryMultiple` reads several result sets from one round trip: **100,000** customers and **100,000** orders counted in one call.",
+      "show": [
+        "d-map",
+        "d-exec"
+      ],
+      "focus": [
+        "d-map",
+        "d-exec"
+      ],
+      "metrics": [
+        {
+          "label": "Execute(list of 3)",
+          "value": "3 round trips",
+          "tone": "warn"
+        },
+        {
+          "label": "QueryMultiple",
+          "value": "2 results, 1 trip",
+          "tone": "ok",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Dapper or EF Core?",
+      "kind": "insight",
+      "text": "Reading 10,000 customers, averaged over 50 runs: a hand-written **SqlDataReader** loop took **12.1 ms**, **Dapper 12.2 ms**, EF Core with **AsNoTracking 20.9 ms**, and EF Core with change tracking **39.4 ms**. Dapper costs almost nothing over raw ADO.NET; EF Core does more work per row, most of all when it tracks entities.\n\nThat doesn't make EF Core the wrong choice. It gives LINQ, change tracking, migrations and relationships, and in most apps the query itself costs more than the mapping. Many teams use **EF Core for most work** and Dapper (or EF Core's `SqlQuery<T>`) for hot read paths, reports and complex hand-tuned SQL. Measure your own case before switching.",
+      "show": [
+        "zs",
+        "s-raw",
+        "s-dap",
+        "s-efn",
+        "s-eft"
+      ],
+      "focus": [
+        "s-raw",
+        "s-dap",
+        "s-efn",
+        "s-eft"
+      ],
+      "metrics": [
+        {
+          "label": "Dapper",
+          "value": "12.2 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "EF Core no tracking",
+          "value": "20.9 ms"
+        },
+        {
+          "label": "EF Core tracking",
+          "value": "39.4 ms",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "When is Dapper a better fit than EF Core?",
+        "options": [
+          "When you need migrations",
+          "For hot read paths and complex hand-written SQL where mapping overhead matters",
+          "When you need change tracking",
+          "Never; EF Core is always faster"
+        ],
+        "answer": 1,
+        "explanation": "EF Core still suits most CRUD work."
+      }
+    },
+    {
+      "title": "ADO.NET and Dapper, in one picture",
+      "kind": "recap",
+      "text": "**SqlConnection**, **SqlCommand** and **SqlDataReader** are the layer under every .NET data library. Dispose connections promptly: pooling made 200 opens take **166 ms** instead of 2,447, and leaks made the sixth `Open` time out.\n\nAlways use parameters (**100,000 vs 0** rows leaked), typed to match the column (**349 vs 3** reads). Dapper maps SQL results to objects at almost raw speed (**12.2 vs 12.1 ms**) but sends strings as nvarchar unless told otherwise. EF Core does more per row and gives more in return.",
+      "focus": [
+        "p-leak",
+        "q-cat",
+        "q-awv",
+        "d-str",
+        "s-dap"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "await using + typed parameters",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "**ADO.NET** is the base data API in .NET: `SqlConnection` (from Microsoft.Data.SqlClient) for the session, `SqlCommand` for SQL with parameters, and `SqlDataReader` to stream rows forward-only. Physical connections are expensive, so ADO.NET **pools** them per connection string: `Dispose` returns a connection to the pool and `Open` reuses it, which is why you open per operation and dispose immediately with `await using`. Undisposed connections exhaust the pool (100 by default) and `Open` then times out even when the database is idle.\n\nAlways use **parameters**: they prevent SQL injection and allow plan reuse. Type them exactly; `AddWithValue` and Dapper both send strings as nvarchar, which against a varchar column causes an implicit conversion, a scan and extra cached plans. **Dapper** is a micro-ORM that adds query and mapping methods to a connection: you write SQL, it handles parameters and maps rows to objects, with multi-mapping for joins and `QueryMultiple` for several result sets. It's about as fast as a hand-written reader. **EF Core** adds LINQ, change tracking and migrations at some cost per row, so a common approach is EF Core by default and Dapper or raw SQL for hot paths.",
+    "codeCaption": "ADO.NET basics, connection pooling and pool exhaustion, injection, AddWithValue against typed parameters, Dapper queries, multi-mapping and DbString, and a reader, Dapper and EF Core read comparison (needs the Microsoft.Data.SqlClient, Dapper and Microsoft.EntityFrameworkCore.SqlServer packages and a SQL Server instance)",
+    "code": "using System.Data;\nusing System.Diagnostics;\nusing System.Text.RegularExpressions;\nusing Dapper;\nusing Microsoft.Data.SqlClient;\nusing Microsoft.EntityFrameworkCore;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Exec(Server, \"DROP DATABASE IF EXISTS Shop; CREATE DATABASE Shop;\");\nawait Exec(Db, \"\"\"\n    CREATE TABLE Customers (Id int PRIMARY KEY, Name varchar(50) NOT NULL, Country char(2) NOT NULL);\n    CREATE INDEX IX_Customers_Name ON Customers (Name);\n    CREATE TABLE Orders (Id int PRIMARY KEY, CustomerId int NOT NULL REFERENCES Customers, Total decimal(10, 2) NOT NULL);\n    WITH n AS (SELECT TOP (100000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b)\n    INSERT Customers SELECT i, CONCAT('Customer ', i), CASE i % 3 WHEN 0 THEN 'NL' WHEN 1 THEN 'DE' ELSE 'FR' END FROM n;\n    INSERT Orders SELECT Id, Id, Id % 500 FROM Customers;\n    \"\"\");\n\n// 1) The ADO.NET basics: connection, command with a typed parameter, reader.\nawait using (var conn = new SqlConnection(Db))\n{\n    await conn.OpenAsync();\n    await using var cmd = new SqlCommand(\"SELECT Id, Name, Country FROM Customers WHERE Country = @country AND Id <= 10\", conn);\n    cmd.Parameters.Add(\"@country\", SqlDbType.Char, 2).Value = \"NL\";\n    await using var reader = await cmd.ExecuteReaderAsync();\n    var names = new List<string>();\n    while (await reader.ReadAsync())\n        names.Add(reader.GetString(1));                     // by ordinal: no lookup by name per row\n    Console.WriteLine($\"1) reader: {string.Join(\", \", names)}\");\n}\n\n// 2) Connection pooling: Dispose returns the physical connection to the pool; the next Open reuses it.\nforeach (var pooling in new[] { true, false })\n{\n    var before = await Logins();\n    var sw = Stopwatch.StartNew();\n    for (var i = 0; i < 200; i++)\n    {\n        await using var c = new SqlConnection(Db + $\"Pooling={pooling};\");\n        await c.OpenAsync();\n        await new SqlCommand(\"SELECT 1\", c).ExecuteScalarAsync();\n    }\n    Console.WriteLine($\"2) 200 open/query/close, Pooling={pooling}: {sw.ElapsedMilliseconds} ms, server logins {await Logins() - before}\");\n}\n// 2b) Leaking connections (never disposed) exhausts the pool: Max Pool Size is 100 by default, 5 here.\nvar leaked = new List<SqlConnection>();\ntry\n{\n    for (var i = 0; i < 6; i++)\n    {\n        var c = new SqlConnection(Db + \"Max Pool Size=5;Connect Timeout=2;\");\n        await c.OpenAsync();\n        leaked.Add(c);\n    }\n}\ncatch (InvalidOperationException ex) { Console.WriteLine($\"2b) open #{leaked.Count + 1}: {string.Join(\". \", ex.Message.Split(\". \").Take(2))}\"); }\nforeach (var c in leaked) c.Dispose();\n\n// 3) String concatenation lets input become SQL; a parameter is only ever a value.\nvar input = \"x' OR 1 = 1 --\";\nawait using (var conn = new SqlConnection(Db))\n{\n    await conn.OpenAsync();\n    var unsafeCount = (int)(await new SqlCommand($\"SELECT COUNT(*) FROM Customers WHERE Name = '{input}'\", conn).ExecuteScalarAsync())!;\n    var safe = new SqlCommand(\"SELECT COUNT(*) FROM Customers WHERE Name = @name\", conn);\n    safe.Parameters.Add(\"@name\", SqlDbType.VarChar, 50).Value = input;\n    Console.WriteLine($\"3) concatenated: {unsafeCount} rows; parameterized: {(int)(await safe.ExecuteScalarAsync())!} rows\");\n}\n\n// 4) AddWithValue infers nvarchar(length of the value): an implicit conversion on the varchar column, and one plan per length.\nawait Exec(Db, \"ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;\");\nforeach (var name in new[] { \"Customer 7\", \"Customer 42\", \"Customer 512\", \"Customer 4242\" })\n    await Measure($\"4a) AddWithValue(\\\"{name}\\\")\", \"SELECT Id FROM Customers WHERE Name = @name\", c => c.Parameters.AddWithValue(\"@name\", name));\nawait Show(\"4a) cached plans\", \"SELECT COUNT(*) FROM sys.dm_exec_cached_plans p CROSS APPLY sys.dm_exec_sql_text(p.plan_handle) t WHERE t.text LIKE '(@name nvarchar%'\");\nforeach (var name in new[] { \"Customer 7\", \"Customer 42\", \"Customer 512\", \"Customer 4242\" })\n    await Measure($\"4b) varchar(50) \\\"{name}\\\"\", \"SELECT Id FROM Customers WHERE Name = @name\", c => c.Parameters.Add(\"@name\", SqlDbType.VarChar, 50).Value = name);\nawait Show(\"4b) cached plans\", \"SELECT COUNT(*) FROM sys.dm_exec_cached_plans p CROSS APPLY sys.dm_exec_sql_text(p.plan_handle) t WHERE t.text LIKE '(@name varchar%'\");\n\n// 5) Dapper: the same SQL, mapped to objects for you.\nawait using (var conn = new SqlConnection(Db))\n{\n    var one = await conn.QuerySingleAsync<Customer>(\"SELECT Id, Name, Country FROM Customers WHERE Id = @id\", new { id = 42 });\n    Console.WriteLine($\"5a) QuerySingle: {one}\");\n    // Multi-mapping: one row holds an order and its customer; splitOn says where the second object starts.\n    var orders = await conn.QueryAsync<Order, Customer, Order>(\n        \"SELECT o.Id, o.Total, c.Id, c.Name, c.Country FROM Orders o JOIN Customers c ON c.Id = o.CustomerId WHERE o.Id IN @ids\",\n        (order, customer) => order with { Customer = customer }, new { ids = new[] { 1, 2, 3 } }, splitOn: \"Id\");\n    Console.WriteLine($\"5b) multi-mapping: {string.Join(\"; \", orders.Select(o => $\"order {o.Id} {o.Total} for {o.Customer!.Name}\"))}\");\n    // Execute with a list runs the statement once per item: one round trip each.\n    var executed = await conn.ExecuteAsync(\"UPDATE Customers SET Country = @Country WHERE Id = @Id\",\n        Enumerable.Range(1, 3).Select(i => new { Id = i, Country = \"BE\" }));\n    Console.WriteLine($\"5c) Execute with 3 items: {executed} rows affected\");\n    using var grid = await conn.QueryMultipleAsync(\"SELECT COUNT(*) FROM Customers; SELECT COUNT(*) FROM Orders;\");\n    Console.WriteLine($\"5d) QueryMultiple: {await grid.ReadSingleAsync<int>()} customers, {await grid.ReadSingleAsync<int>()} orders\");\n}\n// 5e) Dapper sends C# strings as nvarchar(4000) unless told otherwise: the same conversion as AddWithValue.\nawait Measure(\"5e) Dapper, plain string\", \"SELECT Id FROM Customers WHERE Name = @name\", null, new { name = \"Customer 42\" });\nawait Measure(\"5f) Dapper, DbString IsAnsi\", \"SELECT Id FROM Customers WHERE Name = @name\", null, new { name = new DbString { Value = \"Customer 42\", IsAnsi = true, Length = 50 } });\n\n// 6) Reading 10,000 rows 50 times: raw reader, Dapper, EF Core (no tracking and tracking).\nvar options = new DbContextOptionsBuilder<ShopContext>().UseSqlServer(Db).Options;\nconst string Top = \"SELECT TOP (10000) Id, Name, Country FROM Customers ORDER BY Id\";\nawait Time(\"6) SqlDataReader\", async () =>\n{\n    await using var c = new SqlConnection(Db); await c.OpenAsync();\n    await using var r = await new SqlCommand(Top, c).ExecuteReaderAsync();\n    var list = new List<Customer>();\n    while (await r.ReadAsync()) list.Add(new Customer(r.GetInt32(0), r.GetString(1), r.GetString(2)));\n    return list.Count;\n});\nawait Time(\"6) Dapper\", async () => { await using var c = new SqlConnection(Db); return (await c.QueryAsync<Customer>(Top)).Count(); });\nawait Time(\"6) EF Core AsNoTracking\", async () => { await using var db = new ShopContext(options); return (await db.Customers.AsNoTracking().OrderBy(c => c.Id).Take(10000).ToListAsync()).Count; });\nawait Time(\"6) EF Core tracking\", async () => { await using var db = new ShopContext(options); return (await db.Customers.OrderBy(c => c.Id).Take(10000).ToListAsync()).Count; });\n\nstatic async Task Time(string label, Func<Task<int>> run)\n{\n    for (var i = 0; i < 5; i++) await run();              // warm up: JIT, pool, EF Core model\n    var sw = Stopwatch.StartNew(); var rows = 0;\n    for (var i = 0; i < 50; i++) rows = await run();\n    Console.WriteLine($\"{label}: {sw.Elapsed.TotalMilliseconds / 50:F1} ms per {rows:N0} rows\");\n}\n\n// Cumulative logins since the server started.\nstatic async Task<long> Logins()\n{\n    await using var c = new SqlConnection(Db + \"Pooling=false;\");\n    await c.OpenAsync();\n    return (long)(await new SqlCommand(\"SELECT cntr_value FROM sys.dm_os_performance_counters WHERE counter_name = 'Logins/sec'\", c).ExecuteScalarAsync())! - 1;\n}\n\n// Runs a query through ADO.NET or Dapper with STATISTICS IO and the actual plan: prints reads and plan operators.\nstatic async Task Measure(string label, string sql, Action<SqlCommand>? addParams, object? dapperParams = null)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    long reads = 0;\n    c.InfoMessage += (_, e) => { foreach (Match m in Regex.Matches(e.Message, @\", logical reads (\\d+)\")) reads += long.Parse(m.Groups[1].Value); };\n    await new SqlCommand(\"SET STATISTICS IO ON; SET STATISTICS XML ON;\", c).ExecuteNonQueryAsync();\n    System.Data.Common.DbDataReader r;\n    if (dapperParams is null) { var cmd = new SqlCommand(sql, c); addParams!(cmd); r = await cmd.ExecuteReaderAsync(); }\n    else r = await c.ExecuteReaderAsync(sql, dapperParams);   // Dapper builds the command and parameters\n    string plan = \"\";\n    await using (r)\n        do while (await r.ReadAsync()) if (r.GetName(0).StartsWith(\"Microsoft SQL Server\")) plan = r.GetString(0);\n        while (await r.NextResultAsync());\n    var ops = Regex.Matches(plan, @\"PhysicalOp=\"\"([^\"\"]+)\"\"\").Select(m => m.Groups[1].Value).Distinct();\n    var convert = plan.Contains(\"CONVERT_IMPLICIT\") ? \" (implicit conversion)\" : \"\";\n    Console.WriteLine($\"{label}: reads {reads}; plan: {string.Join(\" + \", ops)}{convert}\");\n}\n\nstatic async Task Show(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    Console.WriteLine($\"{label}: {await c.ExecuteScalarAsync(sql)}\");\n}\n\nstatic async Task Exec(string cs, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    await new SqlCommand(sql, c) { CommandTimeout = 300 }.ExecuteNonQueryAsync();\n}\n\nrecord Customer(int Id, string Name, string Country);\nrecord Order(int Id, decimal Total) { public Customer? Customer { get; init; } }\n\nclass ShopContext(DbContextOptions<ShopContext> options) : DbContext(options)\n{\n    public DbSet<Customer> Customers => Set<Customer>();\n    protected override void OnModelCreating(ModelBuilder b) =>\n        b.Entity<Customer>(e => { e.Property(c => c.Name).IsUnicode(false).HasMaxLength(50); e.Property(c => c.Country).IsUnicode(false).IsFixedLength().HasMaxLength(2); });\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Not disposing connections, or keeping one SqlConnection in a singleton.",
+      "Raising Max Pool Size to hide a connection leak.",
+      "Building SQL with string interpolation of user input.",
+      "Using AddWithValue with strings against varchar columns.",
+      "Passing plain C# strings to Dapper for varchar columns.",
+      "Calling Dapper's Execute with thousands of items and expecting one round trip.",
+      "Assuming Dapper is always the answer to slow EF Core queries without measuring.",
+      "Blocking on .Result in web apps instead of using the Async methods."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why is opening and disposing a connection per operation cheap?",
+      "options": [
+        "SQL Server caches logins",
+        "Connection pooling reuses physical connections",
+        "SqlConnection is a struct",
+        "Dispose does nothing"
+      ],
+      "answer": 1,
+      "explanation": "200 pooled opens caused 2 server logins."
+    },
+    {
+      "prompt": "What is the default Max Pool Size in Microsoft.Data.SqlClient?",
+      "options": [
+        "10",
+        "50",
+        "100",
+        "Unlimited"
+      ],
+      "answer": 2,
+      "explanation": "Leaks exhaust it under load."
+    },
+    {
+      "prompt": "What does Dapper's splitOn parameter do in multi-mapping?",
+      "options": [
+        "Splits a query into batches",
+        "Names the column where the next object's columns begin",
+        "Splits strings",
+        "Sets the page size"
+      ],
+      "answer": 1,
+      "explanation": "It defaults to Id."
+    },
+    {
+      "prompt": "Which is the safest way to pass a varchar(50) value with ADO.NET?",
+      "options": [
+        "AddWithValue",
+        "String concatenation",
+        "Parameters.Add with SqlDbType.VarChar and size 50",
+        "Escaping quotes manually"
+      ],
+      "answer": 2,
+      "explanation": "Exact type and size: safe, sargable and one cached plan."
+    }
+  ]
+}
