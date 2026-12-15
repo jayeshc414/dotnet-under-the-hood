@@ -1,0 +1,542 @@
+{
+  "id": "redis-fundamentals",
+  "title": "Redis fundamentals",
+  "intro": "**Redis** is an in-memory data store: keys mapping to strings, hashes, lists, sets and more, served over the network in microseconds. .NET apps use it as a distributed cache, a session store, a rate limiter, a lock service and a message broker. This lesson runs real **redis-server 7.0** processes and measures what an interviewer expects you to know: why it's fast, what 'single-threaded' means for you, how expiry and eviction behave, what survives a crash under **RDB** and **AOF**, and how replication works.",
+  "caseStudy": {
+    "title": "The admin page that froze checkout",
+    "question": "An e-commerce site keeps sessions and carts in Redis. Every time someone opens an internal admin page that lists active sessions, checkout requests time out for a moment. The admin page runs `KEYS session:*`. Why does it affect everyone?",
+    "answer": "Redis executes commands **one at a time** on a single thread. `KEYS` walks the entire keyspace in one command, and nothing else runs until it finishes. With **1.1 million** keys, `KEYS session:99999*` took **414 ms**, and a `PING` from another client waited **402 ms** behind it: every checkout request was stuck the same way.\n\nUse **`SCAN`**, which walks the keyspace in small pages between other commands: iterating in pages of 1,000, the worst `PING` meanwhile was **3.5 ms**. (StackExchange.Redis's `IServer.Keys` uses `SCAN` automatically.) Better still, keep an index, such as a set of active session ids, so you never scan at all. The same applies to `FLUSHALL`, big `DEL`s (use `UNLINK`) and slow Lua scripts."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "basics"
+      },
+      {
+        "tone": "amber",
+        "label": "blocking / expiry"
+      },
+      {
+        "tone": "violet",
+        "label": "eviction"
+      },
+      {
+        "tone": "teal",
+        "label": "persistence / replication"
+      },
+      {
+        "tone": "green",
+        "label": "safe choice"
+      },
+      {
+        "tone": "red",
+        "label": "risk"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "In memory, one command at a time",
+        "tone": "blue"
+      },
+      {
+        "id": "t-rtt",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "PING round trip: 96 µs",
+        "tone": "blue"
+      },
+      {
+        "id": "t-mem",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "100,000 small keys: 11.6 MB, 121 B each",
+        "tone": "blue"
+      },
+      {
+        "id": "t-incr",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "10 clients × 1,000 INCR: 10,000",
+        "tone": "green"
+      },
+      {
+        "id": "t-race",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "GET then SET: 1,667 (updates lost)",
+        "tone": "red"
+      },
+      {
+        "id": "zk",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Blocking and expiry",
+        "tone": "amber"
+      },
+      {
+        "id": "k-keys",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "KEYS over 1.1M keys: 414 ms",
+        "tone": "red"
+      },
+      {
+        "id": "k-wait",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "another client's PING: 402 ms",
+        "tone": "red"
+      },
+      {
+        "id": "k-scan",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "SCAN in pages: worst PING 3.5 ms",
+        "tone": "green"
+      },
+      {
+        "id": "k-ttl",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "SET … EX 1: gone after 1.1 s",
+        "tone": "amber"
+      },
+      {
+        "id": "ze",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Eviction at maxmemory 4 MB",
+        "tone": "violet"
+      },
+      {
+        "id": "e-no",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "noeviction: 2,432 written, then OOM",
+        "tone": "violet"
+      },
+      {
+        "id": "e-lru",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "allkeys-lru: 20,000 written, 2,469 kept",
+        "tone": "violet"
+      },
+      {
+        "id": "e-vol",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "volatile-lru, no TTLs: OOM",
+        "tone": "red"
+      },
+      {
+        "id": "e-rule",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "cache: allkeys-*; data: noeviction",
+        "tone": "green"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Persistence and replication",
+        "tone": "teal"
+      },
+      {
+        "id": "p-none",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "no persistence, restart: 0 of 1,000",
+        "tone": "red"
+      },
+      {
+        "id": "p-rdb",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "RDB snapshot, crash: 1,000 of 1,100",
+        "tone": "amber"
+      },
+      {
+        "id": "p-aof",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "AOF everysec, crash: 1,100 of 1,100",
+        "tone": "green"
+      },
+      {
+        "id": "p-repl",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "replica: WAIT 1 acked, reads 19.99",
+        "tone": "teal"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "An in-memory data store",
+      "kind": "setup",
+      "text": "Redis keeps all data in **RAM** and speaks a simple text protocol over TCP. A `PING` round trip on the same machine took **96 µs**; across a network it's usually a few hundred microseconds to a millisecond, still far below a database query. That's why it's the default choice for distributed caches.\n\nMemory is the cost. 100,000 small keys (`user:42:name` = `\"user number 42\"`) used **11.6 MB**: **121 bytes** each, most of it per-key overhead rather than data. Size Redis for your key count, keep keys short and meaningful, and use hashes to group small fields.",
+      "show": [
+        "zt",
+        "t-rtt",
+        "t-mem"
+      ],
+      "focus": [
+        "t-rtt",
+        "t-mem"
+      ],
+      "metrics": [
+        {
+          "label": "Round trip",
+          "value": "96 µs",
+          "icon": "gauge"
+        },
+        {
+          "label": "Per small key",
+          "value": "121 bytes",
+          "icon": "heap"
+        }
+      ]
+    },
+    {
+      "title": "One command at a time",
+      "kind": "insight",
+      "text": "Redis executes commands on a **single thread** (since 6.0, extra I/O threads can handle network reads and writes, but commands still run one by one). So every command is **atomic**: ten clients each running `INCR` 1,000 times gave exactly **10,000**.\n\nBut a sequence of commands is not. The same clients doing `GET`, adding 1 in C#, then `SET` ended at **1,667**: most updates were lost because others wrote in between. Use single atomic commands (`INCR`, `HINCRBY`, `SET NX`), a `MULTI`/`EXEC` transaction with `WATCH`, or a Lua script, which also runs atomically.",
+      "show": [
+        "t-incr",
+        "t-race"
+      ],
+      "focus": [
+        "t-incr",
+        "t-race"
+      ],
+      "metrics": [
+        {
+          "label": "INCR",
+          "value": "10,000",
+          "tone": "ok"
+        },
+        {
+          "label": "GET then SET",
+          "value": "1,667",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ],
+      "question": {
+        "prompt": "Ten clients increment a counter with GET, add 1, SET. Why is the result too low?",
+        "options": [
+          "Redis drops writes under load",
+          "Other clients write between each client's GET and SET, so updates are lost",
+          "Network errors",
+          "Keys expire"
+        ],
+        "answer": 1,
+        "explanation": "Use INCR, a transaction with WATCH, or Lua."
+      }
+    },
+    {
+      "title": "Slow commands block everyone",
+      "kind": "insight",
+      "text": "The flip side of one thread: a slow command stalls every client. With **1,100,002** keys, `KEYS session:99999*` took **414 ms**, and another client's `PING` waited **402 ms** behind it.\n\n`SCAN` returns keys in small pages, with other clients' commands running in between: iterating in pages of 1,000, the worst concurrent `PING` was **3.5 ms**. Avoid `KEYS`, `FLUSHALL` on big databases, `SMEMBERS` or `HGETALL` on huge collections, and long Lua scripts in production; delete big keys with `UNLINK`, which frees memory in the background. Find offenders with `SLOWLOG GET`.",
+      "show": [
+        "zk",
+        "k-keys",
+        "k-wait",
+        "k-scan"
+      ],
+      "focus": [
+        "k-keys",
+        "k-wait",
+        "k-scan"
+      ],
+      "metrics": [
+        {
+          "label": "KEYS",
+          "value": "414 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "Others wait",
+          "value": "402 ms",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "SCAN pages",
+          "value": "3.5 ms worst",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Expiry",
+      "kind": "insight",
+      "text": "Any key can have a **time to live**. `SET otp:ana 482913 EX 1` gave a TTL of **998 ms**; after **1.1 s** the value was **(nil)** and the key no longer existed. `EXPIRE` adds a TTL to an existing key and `PERSIST` removes it; a plain `SET` without `KEEPTTL` clears it.\n\nRedis removes expired keys two ways: **lazily**, when a client touches one, and **actively**, by sampling keys with TTLs in the background. Give cache entries a TTL (with some random jitter, so they don't all expire at once) so stale data can't live forever.",
+      "show": [
+        "k-ttl"
+      ],
+      "focus": [
+        "k-ttl"
+      ],
+      "metrics": [
+        {
+          "label": "TTL",
+          "value": "998 ms"
+        },
+        {
+          "label": "After 1.1 s",
+          "value": "(nil)",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Eviction: what happens when memory is full",
+      "kind": "insight",
+      "text": "`maxmemory` caps memory; the **policy** decides what happens at the cap. With 4 MB and 1 KB values: **noeviction** accepted **2,432** writes, then failed with **OOM**. **allkeys-lru** accepted all **20,000**, keeping **2,469** recently used keys and evicting **17,531** (including `page:0`). **volatile-lru** only evicts keys **with a TTL**; none had one, so it failed with **OOM** like noeviction.\n\nFor a pure cache, use `allkeys-lru` or `allkeys-lfu`. When Redis holds data you can't lose (sessions without a backing store, queues), use `noeviction` and alert on memory. Azure Cache for Redis defaults to `volatile-lru`, so set TTLs on everything.",
+      "show": [
+        "ze",
+        "e-no",
+        "e-lru",
+        "e-vol",
+        "e-rule"
+      ],
+      "focus": [
+        "e-no",
+        "e-lru",
+        "e-vol"
+      ],
+      "metrics": [
+        {
+          "label": "noeviction",
+          "value": "OOM errors"
+        },
+        {
+          "label": "allkeys-lru",
+          "value": "17,531 evicted",
+          "tone": "ok"
+        },
+        {
+          "label": "volatile-lru, no TTLs",
+          "value": "OOM",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "Redis uses volatile-lru and none of your keys have a TTL. What happens at maxmemory?",
+        "options": [
+          "Oldest keys are evicted",
+          "Writes fail with OOM",
+          "Redis restarts",
+          "Memory grows past the limit"
+        ],
+        "answer": 1,
+        "explanation": "volatile-* policies only evict keys with an expiry."
+      }
+    },
+    {
+      "title": "Persistence: RDB and AOF",
+      "kind": "insight",
+      "text": "In memory means a restart loses everything unless you persist. With persistence off, **0 of 1,000** keys came back. An **RDB** snapshot (`SAVE`, or `BGSAVE` in a forked child, or `save` rules) writes a compact file (**17.6 KB** here); after a crash, the **1,000** keys from the snapshot returned but the **100** written after it were lost.\n\nThe **AOF** (append-only file) logs every write. With `appendfsync everysec`, a crash **1.2 s** after writing brought back **1,100 of 1,100**; at worst you lose about a second. Many setups use both: AOF for durability, RDB for backups and fast restarts. A cache may need neither.",
+      "show": [
+        "zp",
+        "p-none",
+        "p-rdb",
+        "p-aof"
+      ],
+      "focus": [
+        "p-rdb",
+        "p-aof"
+      ],
+      "metrics": [
+        {
+          "label": "No persistence",
+          "value": "0 of 1,000",
+          "tone": "risk"
+        },
+        {
+          "label": "RDB",
+          "value": "lost writes after snapshot",
+          "tone": "warn"
+        },
+        {
+          "label": "AOF everysec",
+          "value": "1,100 of 1,100",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Replication, Sentinel and Cluster",
+      "kind": "insight",
+      "text": "A **replica** copies the primary asynchronously. Ours linked up, and after a `SET` on the primary, `WAIT 1 1000` reported **1** replica acknowledged and the replica read **19.99**. Replicas are read-only: StackExchange.Redis refused to send the `SET` to it at all (the server itself would reply `READONLY`). Because replication is asynchronous, a failover can lose the last writes; `WAIT` narrows that window but isn't a transaction.\n\n**Sentinel** watches primaries and promotes a replica on failure. **Redis Cluster** shards keys over **16,384 hash slots** across several primaries; multi-key commands need keys in the same slot, which **hash tags** like `{cart:42}:items` ensure. Managed services (Azure Cache for Redis, ElastiCache) run these for you.",
+      "show": [
+        "p-repl"
+      ],
+      "focus": [
+        "p-repl"
+      ],
+      "metrics": [
+        {
+          "label": "WAIT 1",
+          "value": "1 acknowledged",
+          "tone": "ok"
+        },
+        {
+          "label": "Cluster",
+          "value": "16,384 slots",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Redis fundamentals, in one picture",
+      "kind": "recap",
+      "text": "Redis serves data from memory in microseconds (**96 µs** a round trip, about **121 bytes** of overhead per small key). Commands run one at a time, so single commands are atomic (**10,000**) but read-modify-write isn't (**1,667**), and a slow `KEYS` blocks everyone (**402 ms**) where `SCAN` doesn't.\n\nGive keys TTLs, pick an eviction policy that matches the data (`allkeys-lru` for caches), choose persistence deliberately (AOF lost nothing, RDB lost post-snapshot writes), and use replicas, Sentinel or Cluster for availability and scale.",
+      "focus": [
+        "t-race",
+        "k-wait",
+        "e-lru",
+        "p-aof"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "atomic commands, no KEYS, TTLs, right policy",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Redis is an in-memory key-value data store with rich types (strings, hashes, lists, sets, sorted sets, streams), so reads and writes take microseconds plus a network round trip. It executes commands on a single thread, which makes every command atomic, so I use `INCR`, `SET NX` or Lua instead of read-modify-write; but it also means a slow command like `KEYS` or a huge `HGETALL` blocks every client, so I use `SCAN` and keep collections bounded.\n\nKeys can have a TTL; expired keys are removed lazily and by background sampling. When `maxmemory` is reached, the eviction policy decides: `allkeys-lru` or `allkeys-lfu` for caches, `noeviction` when data must not disappear, and `volatile-*` only evicts keys that have a TTL. For durability there's RDB (periodic snapshots, fast restarts, loses writes since the last one) and AOF (logs every write, `everysec` loses about a second), often combined. For availability, replicas copy the primary asynchronously, Sentinel handles failover, and Redis Cluster shards keys across 16,384 hash slots, with hash tags to keep related keys together. In Azure I'd use Azure Cache for Redis.",
+    "codeCaption": "StackExchange.Redis against redis-server 7 processes started by the program: round trips and memory per key, INCR vs GET-then-SET from 10 clients, KEYS vs SCAN on 1.1 million keys, expiry, three eviction policies at 4 MB, restarts with no persistence, RDB and AOF, and a replica (references the StackExchange.Redis package; needs redis-server on the PATH)",
+    "code": "// Redis fundamentals, measured against real redis-server 7 processes started by this program:\n// round trips and memory, single-threaded atomic commands, a blocking KEYS vs SCAN, expiry,\n// eviction policies, RDB and AOF persistence across a restart, and replication.\nusing System.Diagnostics;\nusing StackExchange.Redis;\n\nvar dir = Directory.CreateTempSubdirectory(\"redis-lab\").FullName;\nvar started = new List<Process>();\nProcess StartRedis(int port, string extra = \"\")\n{\n    Directory.CreateDirectory(Path.Combine(dir, port.ToString()));\n    var p = Process.Start(new ProcessStartInfo(\"redis-server\", $\"--port {port} --dir {Path.Combine(dir, port.ToString())} --save \\\"\\\" --appendonly no {extra}\") { RedirectStandardOutput = true })!;\n    started.Add(p);\n    for (int i = 0; i < 50; i++) { try { using var c = ConnectionMultiplexer.Connect($\"localhost:{port},allowAdmin=true\"); return p; } catch { Thread.Sleep(100); } }\n    throw new Exception(\"redis did not start\");\n}\nConnectionMultiplexer Connect(int port) => ConnectionMultiplexer.Connect($\"localhost:{port},allowAdmin=true,syncTimeout=10000,asyncTimeout=10000\");\nlong Info(IServer s, string section, string field) => long.Parse(s.Info(section).SelectMany(g => g).First(kv => kv.Key == field).Value);\n\ntry\n{\n    StartRedis(6381);\n    using var mux = Connect(6381);\n    var db = mux.GetDatabase();\n    var server = mux.GetServer(\"localhost\", 6381);\n    Console.WriteLine($\"0) redis {server.Version}, {server.ServerType}\");\n\n    // 1) Round trips and memory\n    var sw = Stopwatch.StartNew();\n    for (int i = 0; i < 5000; i++) db.Ping();\n    Console.WriteLine($\"1) PING round trip: {sw.Elapsed.TotalMicroseconds / 5000:F0} µs (same machine)\");\n    var before = Info(server, \"memory\", \"used_memory\");\n    var batch = db.CreateBatch();\n    var tasks = Enumerable.Range(0, 100_000).Select(i => batch.StringSetAsync($\"user:{i}:name\", $\"user number {i}\")).ToArray();\n    batch.Execute();\n    await Task.WhenAll(tasks);\n    var after = Info(server, \"memory\", \"used_memory\");\n    Console.WriteLine($\"1) 100,000 keys like user:42:name = \\\"user number 42\\\": {(after - before) / 1024 / 1024.0:F1} MB, {(after - before) / 100_000} bytes per key\");\n\n    // 2) One thread executes commands: INCR is atomic, read-modify-write is not\n    db.KeyDelete([\"counter:atomic\", \"counter:racy\"]);\n    await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(async () => { for (int i = 0; i < 1000; i++) await db.StringIncrementAsync(\"counter:atomic\"); })));\n    await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(async () =>\n    {\n        for (int i = 0; i < 1000; i++) { var v = (long)(await db.StringGetAsync(\"counter:racy\")); await db.StringSetAsync(\"counter:racy\", v + 1); }\n    })));\n    Console.WriteLine($\"2) 10 clients × 1,000 increments: INCR {db.StringGet(\"counter:atomic\")}, GET then SET {db.StringGet(\"counter:racy\")}\");\n\n    // 3) A slow command blocks everyone: KEYS vs SCAN\n    for (int k = 0; k < 4; k++)\n    {\n        var b2 = db.CreateBatch();\n        var t2 = Enumerable.Range(k * 250_000, 250_000).Select(i => b2.StringSetAsync($\"session:{i}\", \"x\")).ToArray();\n        b2.Execute(); await Task.WhenAll(t2);\n    }\n    Console.WriteLine($\"3) keys in the database: {server.DatabaseSize():N0}\");\n    using var other = Connect(6381);\n    var keysTask = Task.Run(() => { var w = Stopwatch.StartNew(); db.Execute(\"KEYS\", \"session:99999*\"); return w.Elapsed.TotalMilliseconds; });\n    await Task.Delay(5);\n    var pingDuringKeys = other.GetDatabase().Ping().TotalMilliseconds;\n    Console.WriteLine($\"3) KEYS session:99999*: {await keysTask:F0} ms; another client's PING meanwhile: {pingDuringKeys:F0} ms\");\n    double worstPing = 0; int scanned = 0;\n    var scanTask = Task.Run(() => { foreach (var _ in server.Keys(0, \"session:99999*\", pageSize: 1000)) { } });\n    while (!scanTask.IsCompleted) { worstPing = Math.Max(worstPing, other.GetDatabase().Ping().TotalMilliseconds); scanned++; }\n    await scanTask;\n    Console.WriteLine($\"3) SCAN in pages of 1,000: worst PING meanwhile {worstPing:F1} ms over {scanned} pings\");\n\n    // 4) Expiry\n    server.FlushDatabase();\n    db.StringSet(\"otp:ana\", \"482913\", TimeSpan.FromSeconds(1));\n    Console.WriteLine($\"4) SET otp:ana EX 1: TTL {db.KeyTimeToLive(\"otp:ana\")?.TotalMilliseconds:F0} ms, value {db.StringGet(\"otp:ana\")}\");\n    await Task.Delay(1100);\n    Console.WriteLine($\"4) after 1.1 s: value {(db.StringGet(\"otp:ana\").IsNull ? \"(nil)\" : \"still there\")}, exists {db.KeyExists(\"otp:ana\")}\");\n\n    // 5) Eviction when maxmemory is reached\n    foreach (var policy in new[] { \"noeviction\", \"allkeys-lru\", \"volatile-lru\" })\n    {\n        server.FlushDatabase();\n        server.ConfigSet(\"maxmemory\", \"4mb\");\n        server.ConfigSet(\"maxmemory-policy\", policy);\n        var evictedBefore = Info(server, \"stats\", \"evicted_keys\");\n        int written = 0; string? error = null;\n        var payload = new string('p', 1000);\n        for (int i = 0; i < 20_000; i++)\n        {\n            try { db.StringSet($\"page:{i}\", payload); written++; }\n            catch (RedisServerException e) { error = e.Message.Split(' ')[0]; break; }\n        }\n        Console.WriteLine($\"5) maxmemory 4mb, {policy}: wrote {written:N0} of 20,000; keys left {server.DatabaseSize():N0}; evicted {Info(server, \"stats\", \"evicted_keys\") - evictedBefore:N0}; error {error ?? \"none\"}; page:0 {(db.KeyExists(\"page:0\") ? \"kept\" : \"evicted\")}\");\n    }\n    server.ConfigSet(\"maxmemory\", \"0\");\n\n    // 6) Persistence across a restart\n    async Task<long> Restart(int port, string extra, Action<IDatabase, IServer> beforeCrash, bool crash)\n    {\n        var p = StartRedis(port, extra);\n        using (var m = Connect(port))\n        {\n            beforeCrash(m.GetDatabase(), m.GetServer(\"localhost\", port));\n            if (crash) { p.Kill(); p.WaitForExit(); }\n            else try { m.GetServer(\"localhost\", port).Shutdown(ShutdownMode.Never); } catch { }\n        }\n        await Task.Delay(300);\n        StartRedis(port, extra);\n        using var m2 = Connect(port);\n        var n = m2.GetServer(\"localhost\", port).DatabaseSize();\n        try { m2.GetServer(\"localhost\", port).Shutdown(ShutdownMode.Never); } catch { }\n        await Task.Delay(300);\n        return n;\n    }\n    void Fill(IDatabase d) { for (int i = 0; i < 1000; i++) d.StringSet($\"cart:{i}\", \"3 items\"); }\n    Console.WriteLine($\"6) no persistence, restart: {await Restart(6383, \"\", (d, s) => Fill(d), crash: false)} of 1,000 keys back\");\n    Console.WriteLine($\"6) RDB snapshot (SAVE), then crash: {await Restart(6384, \"--dbfilename dump.rdb\", (d, s) => { Fill(d); s.Save(SaveType.ForegroundSave); for (int i = 1000; i < 1100; i++) d.StringSet($\"cart:{i}\", \"x\"); }, crash: true)} of 1,100 keys back (100 written after the snapshot)\");\n    var rdb = new FileInfo(Path.Combine(dir, \"6384\", \"dump.rdb\"));\n    Console.WriteLine($\"6) dump.rdb: {rdb.Length / 1024.0:F1} KB\");\n    Console.WriteLine($\"6) AOF (appendfsync everysec), crash 1.2 s after writing: {await Restart(6385, \"--appendonly yes --appendfsync everysec\", (d, s) => { for (int i = 0; i < 1100; i++) d.StringSet($\"cart:{i}\", \"3 items\"); Thread.Sleep(1200); }, crash: true)} of 1,100 keys back\");\n\n    // 7) Replication\n    StartRedis(6386);\n    StartRedis(6387, \"--replicaof 127.0.0.1 6386\");\n    using var primary = Connect(6386);\n    using var replica = Connect(6387);\n    Dictionary<string, string> rinfo = [];\n    for (int i = 0; i < 100; i++)\n    {\n        rinfo = replica.GetServer(\"localhost\", 6387).Info(\"replication\").SelectMany(g => g).ToDictionary(kv => kv.Key, kv => kv.Value);\n        if (rinfo[\"master_link_status\"] == \"up\") break;\n        await Task.Delay(100);\n    }\n    Console.WriteLine($\"7) replica role {rinfo[\"role\"]}, link {rinfo[\"master_link_status\"]}\");\n    var pdb = primary.GetDatabase();\n    pdb.StringSet(\"price:42\", \"19.99\");\n    var acked = pdb.Execute(\"WAIT\", 1, 1000);\n    Console.WriteLine($\"7) SET on primary, WAIT 1 1000 -> {acked} replica acknowledged; replica reads {replica.GetDatabase().StringGet(\"price:42\")}\");\n    try { replica.GetDatabase().StringSet(\"price:42\", \"0.01\"); }\n    catch (RedisConnectionException) { Console.WriteLine(\"7) write through a client connected to the replica: refused by StackExchange.Redis (no writable node)\"); }\n    try { replica.GetServer(\"localhost\", 6387).Execute(\"SET\", \"price:42\", \"0.01\"); }\n    catch (Exception e) { Console.WriteLine($\"7) raw SET sent to the replica server: {e.GetType().Name}: {e.Message.Split(\" You\")[0]}\"); }\n}\nfinally\n{\n    foreach (var p in started) { try { if (!p.HasExited) p.Kill(); } catch { } }\n    Directory.Delete(dir, true);\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Running KEYS (or other O(n) commands on big collections) in production.",
+      "Read-modify-write with GET and SET instead of an atomic command or script.",
+      "No TTLs on cache keys, especially with a volatile-* eviction policy.",
+      "Using allkeys-lru for data that must not be evicted, or noeviction for a cache.",
+      "Assuming Redis data survives a restart without persistence configured.",
+      "Assuming replication is synchronous, so a failover never loses writes.",
+      "Multi-key commands across cluster slots without hash tags.",
+      "Storing huge values or unbounded lists in one key."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why is a single Redis command atomic?",
+      "options": [
+        "Redis locks each key",
+        "Commands execute one at a time on a single thread",
+        "StackExchange.Redis retries",
+        "Redis uses transactions by default"
+      ],
+      "answer": 1,
+      "explanation": "Sequences of commands are not atomic, though."
+    },
+    {
+      "prompt": "What should replace KEYS in production code?",
+      "options": [
+        "FLUSHALL",
+        "SCAN, or an index such as a set of ids",
+        "GET *",
+        "MONITOR"
+      ],
+      "answer": 1,
+      "explanation": "SCAN pages kept other clients' latency at a few ms."
+    },
+    {
+      "prompt": "Which eviction policy suits a pure cache?",
+      "options": [
+        "noeviction",
+        "allkeys-lru or allkeys-lfu",
+        "volatile-ttl with no TTLs",
+        "None; caches never fill"
+      ],
+      "answer": 1,
+      "explanation": "It evicts least-used keys instead of failing writes."
+    },
+    {
+      "prompt": "With appendfsync everysec, how much data can a crash lose?",
+      "options": [
+        "Everything since the last snapshot",
+        "About one second of writes",
+        "Nothing ever",
+        "All data"
+      ],
+      "answer": 1,
+      "explanation": "The AOF run lost nothing in the test; the worst case is about a second."
+    }
+  ]
+}
