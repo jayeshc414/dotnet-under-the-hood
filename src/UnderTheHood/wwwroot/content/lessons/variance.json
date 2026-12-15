@@ -1,0 +1,118 @@
+{
+  "id": "variance",
+  "title": "Covariance and contravariance",
+  "intro": "Can an `IEnumerable<string>` be used where an `IEnumerable<object>` is expected? Yes. Can a `List<string>` be used as a `List<object>`? No. Here is the rule behind that, and how `out` and `in` express it.",
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "elements": [
+      { "id": "obj", "kind": "box", "x": 40, "y": 30, "w": 160, "h": 50, "label": "object", "tone": "slate" },
+      { "id": "str", "kind": "box", "x": 40, "y": 130, "w": 160, "h": 50, "label": "string", "tone": "slate" },
+      { "id": "a-is", "kind": "arrow", "from": "str", "to": "obj", "label": "is-a" },
+
+      { "id": "ie-obj", "kind": "box", "x": 260, "y": 30, "w": 220, "h": 50, "label": "IEnumerable<object>", "tone": "green" },
+      { "id": "ie-str", "kind": "box", "x": 260, "y": 130, "w": 220, "h": 50, "label": "IEnumerable<out T> of string", "tone": "green" },
+      { "id": "a-co", "kind": "arrow", "from": "ie-str", "to": "ie-obj", "label": "same direction ✓", "tone": "green" },
+
+      { "id": "ac-obj", "kind": "box", "x": 540, "y": 30, "w": 220, "h": 50, "label": "Action<object>", "tone": "blue" },
+      { "id": "ac-str", "kind": "box", "x": 540, "y": 130, "w": 220, "h": 50, "label": "Action<in T> of string", "tone": "blue" },
+      { "id": "a-contra", "kind": "arrow", "from": "ac-obj", "to": "ac-str", "label": "reversed ✓", "tone": "blue" },
+
+      { "id": "list", "kind": "box", "x": 40, "y": 240, "w": 300, "h": 60, "label": "List<string> as List<object>?", "sub": "would allow list.Add(42)", "tone": "red" },
+      { "id": "inv", "kind": "chip", "x": 40, "y": 320, "w": 300, "h": 30, "label": "invariant: T is both read and written", "tone": "red" },
+      { "id": "arr", "kind": "box", "x": 420, "y": 240, "w": 340, "h": 60, "label": "object[] o = new string[1];", "sub": "o[0] = 42 → ArrayTypeMismatchException", "tone": "amber" },
+
+      { "id": "rule", "kind": "chip", "x": 40, "y": 380, "w": 720, "h": 34, "label": "out T: only returned (producer)  ·  in T: only accepted (consumer)  ·  interfaces and delegates only", "tone": "violet" }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Start with ordinary assignment",
+      "text": "A `string` **is an** `object`, so `object o = \"hi\";` is fine. The question is whether that relationship carries over to generic types built from them.",
+      "show": ["obj", "str", "a-is"],
+      "focus": ["obj", "str"]
+    },
+    {
+      "title": "Covariance: out",
+      "text": "`IEnumerable<out T>` only ever **hands out** `T` values. Anything that produces strings also produces objects, so `IEnumerable<object> xs = new List<string>();` is safe.\n\nThe conversion goes in the **same direction** as `string → object`. That's **covariance**, marked with `out`.",
+      "show": ["ie-obj", "ie-str", "a-co"],
+      "focus": ["ie-str", "ie-obj"],
+      "flow": ["a-co"]
+    },
+    {
+      "title": "Contravariance: in",
+      "text": "`Action<in T>` only ever **accepts** `T`. Something that can handle any `object` can certainly handle a `string`, so `Action<string> a = (Action<object>)Print;` is safe.\n\nThe conversion goes in the **opposite direction**. That's **contravariance**, marked with `in`. `IComparer<in T>` and `Func<in T, out TResult>` work the same way.",
+      "show": ["ac-obj", "ac-str", "a-contra"],
+      "focus": ["ac-obj", "ac-str"],
+      "flow": ["a-contra"],
+      "question": {
+        "prompt": "Which assignment compiles?",
+        "options": ["`Action<object> a = (Action<string>)s => {};`", "`Action<string> a = (Action<object>)o => {};`", "`List<object> l = new List<string>();`", "`IEnumerable<string> e = new List<object>();`"],
+        "answer": 1,
+        "explanation": "`Action<in T>` is contravariant: a handler of objects can stand in for a handler of strings."
+      }
+    },
+    {
+      "title": "Why List<T> is invariant",
+      "text": "`List<T>` both returns `T` (indexer get) and accepts `T` (`Add`). If `List<string>` could be treated as `List<object>`, you could `Add(42)` into a list of strings.\n\nSo `List<T>` is **invariant**: no conversion either way. The compiler only lets you mark `T` as `out` if it appears in output positions only, and `in` if only in input positions.",
+      "show": ["list", "inv"],
+      "focus": ["list", "inv"],
+      "question": {
+        "prompt": "Why can't `IList<T>` be declared `IList<out T>`?",
+        "options": ["Interfaces can't be variant", "`T` is used as an input (e.g. `Add(T)`), so covariance would be unsafe", "Only delegates can be variant", "Because `IList<T>` is a class"],
+        "answer": 1,
+        "explanation": "A covariant `T` may appear only in output positions."
+      }
+    },
+    {
+      "title": "Arrays: the unsafe exception",
+      "text": "Arrays of reference types have been covariant since .NET 1.0: `object[] o = new string[1];` compiles. Writing `o[0] = 42;` then fails at **run time** with `ArrayTypeMismatchException`.\n\nTo make that check, every store into a reference-type array pays a small type check. Generic variance was designed to be safe at **compile time** instead.",
+      "show": ["arr"],
+      "focus": ["arr"]
+    },
+    {
+      "title": "The rules",
+      "text": "Variance applies only to **interfaces and delegates**, never classes or structs, and only for **reference-type** arguments: `IEnumerable<int>` can't become `IEnumerable<object>`, because that would need boxing.\n\nMemory aid: `out` = produced/returned, `in` = consumed/accepted.",
+      "show": ["rule"],
+      "focus": ["rule"]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Variance describes whether a generic type's assignability follows its type argument's. **Covariance** (`out T`) keeps the direction: `IEnumerable<string>` can be used as `IEnumerable<object>` because `T` is only ever returned. **Contravariance** (`in T`) reverses it: `Action<object>` can be used as `Action<string>` because `T` is only ever accepted. Types that both read and write `T`, like `List<T>`, are **invariant**.\n\nIn C# variance is declared on generic **interfaces and delegates** only, the compiler checks that `out` parameters appear only in output positions and `in` parameters only in input positions, and it works only for reference-type arguments. Arrays are the odd one out: they're covariant but unsafe, so writes are checked at run time and can throw `ArrayTypeMismatchException`.",
+    "codeCaption": "out, in and the array trap",
+    "code": "IEnumerable<string> names = new List<string> { \"Ada\", \"Linus\" };\nIEnumerable<object> things = names;               // covariance (out T)\nConsole.WriteLine(things.Count());\n\nAction<object> log = o => Console.WriteLine($\"log: {o}\");\nAction<string> logName = log;                     // contravariance (in T)\nlogName(\"Grace\");\n\nIComparer<object> byText = Comparer<object>.Create(\n    (a, b) => string.CompareOrdinal(a?.ToString(), b?.ToString()));\nvar sorted = names.Order(byText);                 // IComparer<in T>\nConsole.WriteLine(string.Join(\", \", sorted));\n\nobject[] array = new string[1];                   // array covariance compiles...\ntry\n{\n    array[0] = 42;                                // ...but fails at run time\n}\ncatch (ArrayTypeMismatchException)\n{\n    Console.WriteLine(\"ArrayTypeMismatchException\");\n}\n\n// Your own variant interface: T only comes out.\npublic interface IProducer<out T>\n{\n    T Produce();\n}",
+    "traps": [
+      "Expecting `List<Derived>` to convert to `List<Base>`. Classes are invariant; use `IEnumerable<Base>` or `IReadOnlyList<Base>`.",
+      "Expecting `IEnumerable<int>` to convert to `IEnumerable<object>`. Variance doesn't apply to value-type arguments.",
+      "Mixing up the keywords: `out` is covariant (outputs), `in` is contravariant (inputs).",
+      "Trusting array covariance: it compiles but can throw `ArrayTypeMismatchException` when writing.",
+      "Trying to declare variance on a class (`class Box<out T>`): only interfaces and delegates allow it."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "`IEnumerable<T>` is declared as…",
+      "options": ["`IEnumerable<in T>`", "`IEnumerable<out T>`", "`IEnumerable<T>` (invariant)", "`IEnumerable<ref T>`"],
+      "answer": 1,
+      "explanation": "It only produces `T`, so it's covariant."
+    },
+    {
+      "prompt": "Which conversion is allowed?",
+      "options": ["`IComparer<string>` → `IComparer<object>`", "`IComparer<object>` → `IComparer<string>`", "`List<string>` → `List<object>`", "`IEnumerable<int>` → `IEnumerable<object>`"],
+      "answer": 1,
+      "explanation": "`IComparer<in T>` is contravariant: a comparer of objects can compare strings."
+    },
+    {
+      "prompt": "What happens with `object[] a = new string[2]; a[0] = 1;`?",
+      "options": ["Compile error", "It works and stores a boxed int", "`ArrayTypeMismatchException` at run time", "`InvalidCastException` at compile time"],
+      "answer": 2,
+      "explanation": "Array covariance is checked on every write at run time."
+    },
+    {
+      "prompt": "Where can variance modifiers be declared in C#?",
+      "options": ["Classes and structs", "Generic interfaces and delegates", "Methods only", "Anywhere"],
+      "answer": 1,
+      "explanation": "Only generic interface and delegate type parameters can be `in` or `out`."
+    }
+  ]
+}
