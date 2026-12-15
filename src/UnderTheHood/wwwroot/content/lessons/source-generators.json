@@ -1,0 +1,512 @@
+{
+  "id": "source-generators",
+  "title": "Source generators",
+  "intro": "A **source generator** is a plug-in for the C# compiler that inspects your code while it compiles and **adds new C# files** to the build. Work that used to happen at run time through reflection (serialization metadata, regex construction, logging, P/Invoke marshalling) can happen at compile time instead: faster startup, no reflection, and compatible with trimming and Native AOT. This lesson builds a small **incremental generator**, uses the ones built into .NET, and measures the generator **cache** that keeps the IDE responsive.",
+  "caseStudy": {
+    "title": "The generator that froze the IDE",
+    "question": "A team writes a source generator for their entities. It works, but after adding it, typing in Visual Studio becomes sluggish in a large solution, and profiling shows the generator running constantly. The generator's pipeline passes the Roslyn `INamedTypeSymbol` from step to step. Why is that a problem?",
+    "answer": "The IDE re-runs generators on almost every edit, and **incremental generators** stay cheap by **caching**: if a step's output equals its previous output, everything after it is skipped. Equality is checked on your **model**. A Roslyn symbol is a new object in every compilation, so a model holding one **never compares equal**.\n\nWe ran the same generator both ways through Roslyn's `GeneratorDriver`. With a small record of strings as the model, an edit to an unrelated file gave **Unchanged / Cached**, and so did adding only a comment to the enum's file. With the symbol in the model, every run gave **Modified**, regenerating the code each time. Extract plain, equatable data (strings, records, equatable arrays) in the transform step."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "your code"
+      },
+      {
+        "tone": "violet",
+        "label": "generator"
+      },
+      {
+        "tone": "green",
+        "label": "generated / cached"
+      },
+      {
+        "tone": "red",
+        "label": "pitfall"
+      },
+      {
+        "tone": "teal",
+        "label": "built into .NET"
+      }
+    ],
+    "elements": [
+      {
+        "id": "src",
+        "kind": "box",
+        "x": 20,
+        "y": 40,
+        "w": 170,
+        "h": 56,
+        "label": "Your code",
+        "sub": "[FastNames] enum",
+        "tone": "blue"
+      },
+      {
+        "id": "csc",
+        "kind": "box",
+        "x": 230,
+        "y": 40,
+        "w": 170,
+        "h": 56,
+        "label": "C# compiler",
+        "sub": "Roslyn",
+        "tone": "slate"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 440,
+        "y": 20,
+        "w": 340,
+        "h": 186,
+        "label": "Incremental generator",
+        "tone": "violet"
+      },
+      {
+        "id": "p1",
+        "kind": "chip",
+        "x": 455,
+        "y": 58,
+        "w": 310,
+        "h": 28,
+        "label": "1. post-init: add the attribute",
+        "tone": "violet"
+      },
+      {
+        "id": "p2",
+        "kind": "chip",
+        "x": 455,
+        "y": 92,
+        "w": 310,
+        "h": 28,
+        "label": "2. ForAttributeWithMetadataName",
+        "tone": "violet"
+      },
+      {
+        "id": "p3",
+        "kind": "chip",
+        "x": 455,
+        "y": 126,
+        "w": 310,
+        "h": 28,
+        "label": "3. transform to an equatable model",
+        "tone": "violet"
+      },
+      {
+        "id": "p4",
+        "kind": "chip",
+        "x": 455,
+        "y": 160,
+        "w": 310,
+        "h": 28,
+        "label": "4. RegisterSourceOutput: add .g.cs",
+        "tone": "violet"
+      },
+      {
+        "id": "gen",
+        "kind": "chip",
+        "x": 20,
+        "y": 124,
+        "w": 380,
+        "h": 28,
+        "label": "OrderStatusNames.g.cs: ToName() switch",
+        "tone": "green"
+      },
+      {
+        "id": "use",
+        "kind": "chip",
+        "x": 20,
+        "y": 160,
+        "w": 380,
+        "h": 28,
+        "label": "status.ToName(): Shipped, no reflection",
+        "tone": "green"
+      },
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 20,
+        "y": 224,
+        "w": 380,
+        "h": 196,
+        "label": "Generators built into .NET",
+        "tone": "teal"
+      },
+      {
+        "id": "b1",
+        "kind": "chip",
+        "x": 35,
+        "y": 260,
+        "w": 350,
+        "h": 28,
+        "label": "System.Text.Json: 7 generated files",
+        "tone": "teal"
+      },
+      {
+        "id": "b2",
+        "kind": "chip",
+        "x": 35,
+        "y": 294,
+        "w": 350,
+        "h": 28,
+        "label": "reflection off: InvalidOperationException",
+        "tone": "red"
+      },
+      {
+        "id": "b3",
+        "kind": "chip",
+        "x": 35,
+        "y": 328,
+        "w": 350,
+        "h": 28,
+        "label": "[GeneratedRegex]: the regex as C#",
+        "tone": "teal"
+      },
+      {
+        "id": "b4",
+        "kind": "chip",
+        "x": 35,
+        "y": 362,
+        "w": 350,
+        "h": 28,
+        "label": "also [LoggerMessage], [LibraryImport]",
+        "tone": "slate"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 420,
+        "y": 224,
+        "w": 360,
+        "h": 196,
+        "label": "Cache, run by run",
+        "tone": "green"
+      },
+      {
+        "id": "r1",
+        "kind": "chip",
+        "x": 435,
+        "y": 258,
+        "w": 330,
+        "h": 26,
+        "label": "first run: New, 680 ms",
+        "tone": "slate"
+      },
+      {
+        "id": "r2",
+        "kind": "chip",
+        "x": 435,
+        "y": 290,
+        "w": 330,
+        "h": 26,
+        "label": "unrelated edit: Cached, 30 ms",
+        "tone": "green"
+      },
+      {
+        "id": "r3",
+        "kind": "chip",
+        "x": 435,
+        "y": 322,
+        "w": 330,
+        "h": 26,
+        "label": "enum member added: Modified",
+        "tone": "amber"
+      },
+      {
+        "id": "r4",
+        "kind": "chip",
+        "x": 435,
+        "y": 354,
+        "w": 330,
+        "h": 26,
+        "label": "comment only: Cached, 3 ms",
+        "tone": "green"
+      },
+      {
+        "id": "r5",
+        "kind": "chip",
+        "x": 435,
+        "y": 386,
+        "w": 330,
+        "h": 26,
+        "label": "model holds ISymbol: always Modified",
+        "tone": "red"
+      },
+      {
+        "id": "a-src",
+        "kind": "arrow",
+        "from": "src",
+        "to": "csc"
+      },
+      {
+        "id": "a-csc",
+        "kind": "arrow",
+        "from": "csc",
+        "to": "p1"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Code that writes code at compile time",
+      "kind": "setup",
+      "text": "A source generator is a class marked **`[Generator]`** in a **netstandard2.0** assembly that references Microsoft.CodeAnalysis. The consuming project references it as an **analyzer** (`OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\"`), so it runs inside the compiler and never ships with your app.\n\nGenerators can read the whole compilation (syntax trees, symbols, additional files) and **add** source files. They can't change or remove the code you wrote; that's why generated APIs use `partial` classes and methods.",
+      "show": [
+        "src",
+        "csc",
+        "a-src"
+      ],
+      "focus": [
+        "src",
+        "csc"
+      ],
+      "metrics": [
+        {
+          "label": "Runs",
+          "value": "inside the compiler",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "An incremental generator",
+      "kind": "insight",
+      "text": "Modern generators implement **`IIncrementalGenerator`** (the older `ISourceGenerator` API is deprecated). `Initialize` builds a **pipeline**:\n\n1. `RegisterPostInitializationOutput` adds the `[FastNames]` attribute.\n2. **`ForAttributeWithMetadataName`** finds enums with that attribute, using the compiler's attribute index instead of scanning every node.\n3. The transform turns each enum into a small **`record EnumModel(Namespace, Name, Members)`**.\n4. `RegisterSourceOutput` writes **`OrderStatusNames.g.cs`**, a `ToName()` extension built from a `switch`.",
+      "show": [
+        "zp",
+        "p1",
+        "p2",
+        "p3",
+        "p4",
+        "a-csc"
+      ],
+      "focus": [
+        "p1",
+        "p2",
+        "p3",
+        "p4"
+      ],
+      "metrics": [
+        {
+          "label": "Pipeline steps",
+          "value": "4",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "The generated code",
+      "kind": "insight",
+      "text": "With `EmitCompilerGeneratedFiles` set, the generated files appear under `obj/.../generated/`. Ours was a plain C# switch: `OrderStatus.Shipped => nameof(OrderStatus.Shipped)` and so on, with `value.ToString()` as a fallback for undefined values.\n\n`status.ToName()` printed **Shipped**. You can step into generated code in the debugger, and it's compiled like any other file: errors in it are compile errors, not run-time surprises.",
+      "show": [
+        "gen",
+        "use"
+      ],
+      "focus": [
+        "gen",
+        "use"
+      ],
+      "metrics": [
+        {
+          "label": "Output",
+          "value": "Shipped",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Generators built into .NET",
+      "kind": "insight",
+      "text": "You use generators already. A **`JsonSerializerContext`** with `[JsonSerializable(typeof(OrderDto))]` made System.Text.Json generate **7 files** of serialization metadata, and serializing through `ShopJson.Default.OrderDto` gave `{\"Id\":42,\"Status\":1,\"Total\":99.5}`. With `JsonSerializerIsReflectionEnabledByDefault=false`, the reflection-based `JsonSerializer.Serialize(order)` threw **InvalidOperationException**: \"Reflection-based serialization has been disabled\".\n\n**`[GeneratedRegex]`** turns a pattern into C# at compile time (the runtime type was `<RegexGenerator_g>...Sku_0`); **`[LoggerMessage]`** and **`[LibraryImport]`** do the same for logging and P/Invoke. All of them matter for **trimming and Native AOT**, where reflection is limited.",
+      "show": [
+        "zb",
+        "b1",
+        "b2",
+        "b3",
+        "b4"
+      ],
+      "focus": [
+        "b1",
+        "b2",
+        "b3"
+      ],
+      "metrics": [
+        {
+          "label": "JSON files generated",
+          "value": "7",
+          "icon": "gauge"
+        },
+        {
+          "label": "Reflection path",
+          "value": "disabled",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "Why does System.Text.Json's source generator matter for Native AOT?",
+        "options": [
+          "It compresses JSON",
+          "It produces serialization metadata at compile time, so no run-time reflection is needed",
+          "It validates JSON schemas",
+          "It makes JSON human-readable"
+        ],
+        "answer": 1,
+        "explanation": "Trimming and AOT limit reflection."
+      }
+    },
+    {
+      "title": "Incremental caching",
+      "kind": "insight",
+      "text": "The IDE runs generators on nearly every keystroke, so they must be cheap. Each pipeline step's output is compared with the previous run's; if it's **equal**, later steps are skipped and their output is **cached**.\n\nWe drove the generator with Roslyn's `GeneratorDriver` and step tracking. First run: **New** (680 ms, mostly start-up). An edit to an unrelated file: model **Unchanged**, output **Cached** (30 ms). Adding an enum member: **Modified**, and the file was regenerated. Adding only a comment to the enum's file: **Unchanged** again (3 ms), because the model, three strings, was equal.",
+      "show": [
+        "zc",
+        "r1",
+        "r2",
+        "r3",
+        "r4"
+      ],
+      "focus": [
+        "r2",
+        "r3",
+        "r4"
+      ],
+      "metrics": [
+        {
+          "label": "Unrelated edit",
+          "value": "Cached",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Comment only",
+          "value": "Cached",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Incremental generators skip work when a step's output equals the last one, so models must be small and have value equality.",
+      "question": {
+        "prompt": "What decides whether an incremental generator step is cached?",
+        "options": [
+          "The file's timestamp",
+          "Whether the step's output equals its previous output",
+          "The number of files",
+          "A [Cached] attribute"
+        ],
+        "answer": 1,
+        "explanation": "Equality of your model drives caching."
+      }
+    },
+    {
+      "title": "Breaking the cache",
+      "kind": "insight",
+      "text": "The same generator, written with **`record BadModel(INamedTypeSymbol Symbol)`**, reported **Modified** on every run: the unrelated edit, the new member and the comment alike. Each compilation creates new symbol objects, so the model never equals the previous one and nothing is ever cached.\n\nRules for generator models: copy out **plain data** (strings, numbers, records, equatable arrays); never keep `ISymbol`, `SyntaxNode`, `Compilation` or `SemanticModel`; and prefer `ForAttributeWithMetadataName` over scanning every syntax node.",
+      "show": [
+        "r5"
+      ],
+      "focus": [
+        "r5"
+      ],
+      "metrics": [
+        {
+          "label": "With ISymbol in the model",
+          "value": "always Modified",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why does storing an ISymbol in a generator's model break caching?",
+        "options": [
+          "Symbols are too large",
+          "Each compilation creates new symbol objects, so the model never compares equal",
+          "Symbols can't be serialized",
+          "It's a compile error"
+        ],
+        "answer": 1,
+        "explanation": "Extract plain values instead."
+      }
+    },
+    {
+      "title": "Source generators in one picture",
+      "kind": "recap",
+      "text": "A generator runs **inside the compiler**, reads your code, and **adds** C# files: no run-time reflection, faster startup, and friendly to **trimming and Native AOT**. .NET ships generators for **JSON**, **regex**, **logging** and **interop**.\n\nWrite them as **incremental** generators: target attributes with `ForAttributeWithMetadataName`, turn what you need into small **equatable models**, and let the cache skip unchanged work.",
+      "focus": [
+        "p3",
+        "use",
+        "b1",
+        "r2"
+      ],
+      "metrics": [
+        {
+          "label": "Key rule",
+          "value": "equatable models",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A source generator is a compiler plug-in, a netstandard2.0 assembly referenced as an analyzer, that inspects the compilation and **adds** C# source at build time. It can't modify existing code, so generated APIs rely on `partial` types and methods. Generators replace run-time reflection with compile-time code, which improves startup and makes code compatible with **trimming and Native AOT**. .NET ships several: **System.Text.Json** with `JsonSerializerContext`, **`[GeneratedRegex]`**, **`[LoggerMessage]`**, **`[LibraryImport]`** and the configuration binder.\n\nNew generators should implement **`IIncrementalGenerator`**. In `Initialize` you build a pipeline: post-initialization output for marker attributes, **`ForAttributeWithMetadataName`** to find targets efficiently, a transform into a small model, and `RegisterSourceOutput` to emit files. The IDE re-runs generators constantly, and the pipeline **caches** each step whose output equals the previous run, so models must have **value equality**. Never keep symbols, syntax nodes or the compilation in them. I'd test generators with `CSharpGeneratorDriver`, checking both the output and that unrelated edits are cached.",
+    "codeCaption": "An incremental enum-names generator, an app using it with the System.Text.Json and regex generators, and a GeneratorDriver harness comparing a cache-friendly model with one that holds an ISymbol (needs Microsoft.CodeAnalysis.CSharp)",
+    "code": "// Gen/EnumNamesGenerator.cs (netstandard2.0, Microsoft.CodeAnalysis.CSharp)\nusing System.Linq;\nusing System.Text;\nusing Microsoft.CodeAnalysis;\nusing Microsoft.CodeAnalysis.CSharp.Syntax;\nusing Microsoft.CodeAnalysis.Text;\n\nnamespace Gen;\n\n[Generator]\npublic sealed class EnumNamesGenerator : IIncrementalGenerator\n{\n    private const string AttributeName = \"Shop.FastNamesAttribute\";\n\n    public void Initialize(IncrementalGeneratorInitializationContext context)\n    {\n        // 1) Add the marker attribute to every compilation that uses the generator.\n        context.RegisterPostInitializationOutput(ctx => ctx.AddSource(\"FastNamesAttribute.g.cs\", SourceText.From(\"\"\"\n            namespace Shop\n            {\n                [System.AttributeUsage(System.AttributeTargets.Enum)]\n                internal sealed class FastNamesAttribute : System.Attribute { }\n            }\n            \"\"\", Encoding.UTF8)));\n\n        // 2) Find enums with the attribute and turn each into a small, equatable model.\n        var enums = context.SyntaxProvider.ForAttributeWithMetadataName(\n                AttributeName,\n                predicate: static (node, _) => node is EnumDeclarationSyntax,\n                transform: static (ctx, _) =>\n                {\n                    var symbol = (INamedTypeSymbol)ctx.TargetSymbol;\n                    var members = symbol.GetMembers().OfType<IFieldSymbol>().Select(f => f.Name);\n                    return new EnumModel(\n                        symbol.ContainingNamespace.IsGlobalNamespace ? \"\" : symbol.ContainingNamespace.ToDisplayString(),\n                        symbol.Name,\n                        string.Join(\",\", members));\n                })\n            .WithTrackingName(\"Enums\");\n\n        // 3) Generate code for each model. Unchanged models are cached and not regenerated.\n        context.RegisterSourceOutput(enums, static (spc, model) =>\n        {\n            var sb = new StringBuilder();\n            sb.AppendLine(\"// <auto-generated/>\");\n            if (model.Namespace.Length > 0) sb.AppendLine($\"namespace {model.Namespace};\");\n            sb.AppendLine($\"public static class {model.Name}Names\");\n            sb.AppendLine(\"{\");\n            sb.AppendLine($\"    public static string ToName(this {model.Name} value) => value switch\");\n            sb.AppendLine(\"    {\");\n            foreach (var m in model.Members.Split(','))\n                sb.AppendLine($\"        {model.Name}.{m} => nameof({model.Name}.{m}),\");\n            sb.AppendLine(\"        _ => value.ToString(),\");\n            sb.AppendLine(\"    };\");\n            sb.AppendLine(\"}\");\n            spc.AddSource($\"{model.Name}Names.g.cs\", SourceText.From(sb.ToString(), Encoding.UTF8));\n        });\n    }\n\n    // A record gives value equality, which the incremental pipeline uses for caching.\n    private sealed record EnumModel(string Namespace, string Name, string Members);\n}\n\n// App/Program.cs (references Gen with OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\")\nusing System.Text.Json;\nusing System.Text.Json.Serialization;\nusing System.Text.RegularExpressions;\nusing Shop;\n\n// 1) Our own generator: ToName() was written at compile time for this enum.\nvar status = OrderStatus.Shipped;\nConsole.WriteLine($\"1) {status.ToName()}\");\n\n// 2) System.Text.Json source generation: metadata without reflection.\nvar order = new OrderDto(42, OrderStatus.Paid, 99.5m);\nConsole.WriteLine($\"2) generated context: {JsonSerializer.Serialize(order, ShopJson.Default.OrderDto)}\");\ntry { JsonSerializer.Serialize(order); }\ncatch (InvalidOperationException ex) { Console.WriteLine($\"   reflection-based call: {ex.GetType().Name}: {ex.Message[..90]}...\"); }\n\n// 3) [GeneratedRegex]: the regex is turned into C# at compile time.\nConsole.WriteLine($\"3) {Patterns.Sku().IsMatch(\"KB-1\")} {Patterns.Sku().IsMatch(\"kb1\")}; type: {Patterns.Sku().GetType().Name}\");\n\n\nnamespace Shop\n{\n    [FastNames]\n    public enum OrderStatus { New, Paid, Shipped, Cancelled }\n\n    public record OrderDto(int Id, OrderStatus Status, decimal Total);\n\n    [JsonSerializable(typeof(OrderDto))]\n    public partial class ShopJson : JsonSerializerContext;\n\n    public static partial class Patterns\n    {\n        [GeneratedRegex(@\"^[A-Z]{2}-\\d+$\")]\n        public static partial Regex Sku();\n    }\n}\n\n// Driver/Program.cs: runs the generator the way the compiler and IDE do\nusing System.Diagnostics;\nusing Microsoft.CodeAnalysis;\nusing Microsoft.CodeAnalysis.CSharp;\n\n// Drive the generator the way the compiler (and the IDE, on every keystroke) does.\nvar enumFile = CSharpSyntaxTree.ParseText(\"\"\"\n    namespace Shop;\n    [FastNames] public enum OrderStatus { New, Paid, Shipped }\n    \"\"\", path: \"OrderStatus.cs\");\nvar otherFile = CSharpSyntaxTree.ParseText(\"class Other { int X; }\", path: \"Other.cs\");\n\nvar compilation = CSharpCompilation.Create(\"Demo\", [enumFile, otherFile],\n    [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],\n    new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));\n\nvar generator = args is [\"bad\"] ? (IIncrementalGenerator)new Gen.BadEnumNamesGenerator() : new Gen.EnumNamesGenerator();\nConsole.WriteLine(generator.GetType().Name);\nGeneratorDriver driver = CSharpGeneratorDriver.Create(\n    [generator.AsSourceGenerator()],\n    driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));\n\nvoid Run(string label, Compilation c)\n{\n    var sw = Stopwatch.StartNew();\n    driver = driver.RunGenerators(c);\n    var elapsed = sw.Elapsed.TotalMilliseconds;\n    var result = driver.GetRunResult().Results[0];\n    var reasons = result.TrackedSteps[\"Enums\"].SelectMany(s => s.Outputs).Select(o => o.Reason);\n    var outputs = result.TrackedOutputSteps.SelectMany(kv => kv.Value).SelectMany(s => s.Outputs).Select(o => o.Reason);\n    Console.WriteLine($\"{label}: {elapsed:0.0} ms; enum model: {string.Join(\", \", reasons)}; source output: {string.Join(\", \", outputs)}; files: {string.Join(\", \", result.GeneratedSources.Select(g => g.HintName))}\");\n}\n\nRun(\"1) first run\", compilation);\n\n// Edit an unrelated file: the enum model is unchanged, so its code isn't regenerated.\nvar c2 = compilation.ReplaceSyntaxTree(otherFile, CSharpSyntaxTree.ParseText(\"class Other { int X; int Y; }\", path: \"Other.cs\"));\nRun(\"2) unrelated edit\", c2);\n\n// Add an enum member: the model changes and the code is regenerated.\nvar c3 = c2.ReplaceSyntaxTree(enumFile, CSharpSyntaxTree.ParseText(\"\"\"\n    namespace Shop;\n    [FastNames] public enum OrderStatus { New, Paid, Shipped, Cancelled }\n    \"\"\", path: \"OrderStatus.cs\"));\nRun(\"3) enum member added\", c3);\n\n// Change only a comment in the enum's file: the model is equal again, so the output is cached.\nvar c4 = c3.ReplaceSyntaxTree(c3.SyntaxTrees.First(t => t.FilePath == \"OrderStatus.cs\"), CSharpSyntaxTree.ParseText(\"\"\"\n    namespace Shop;\n    // statuses an order moves through\n    [FastNames] public enum OrderStatus { New, Paid, Shipped, Cancelled }\n    \"\"\", path: \"OrderStatus.cs\"));\nRun(\"4) comment added to the enum file\", c4);\n\n// Driver/BadEnumNamesGenerator.cs\nusing Microsoft.CodeAnalysis;\nusing Microsoft.CodeAnalysis.CSharp.Syntax;\nusing Microsoft.CodeAnalysis.Text;\n\nnamespace Gen;\n\n// The same idea done wrongly: the model keeps the ISymbol. Every new compilation\n// creates new symbol objects, so the model never compares equal and caching never works.\n[Generator]\npublic sealed class BadEnumNamesGenerator : IIncrementalGenerator\n{\n    public void Initialize(IncrementalGeneratorInitializationContext context)\n    {\n        context.RegisterPostInitializationOutput(ctx => ctx.AddSource(\"FastNamesAttribute.g.cs\",\n            \"namespace Shop { [System.AttributeUsage(System.AttributeTargets.Enum)] internal sealed class FastNamesAttribute : System.Attribute { } }\"));\n        var enums = context.SyntaxProvider.ForAttributeWithMetadataName(\n                \"Shop.FastNamesAttribute\",\n                predicate: static (node, _) => node is EnumDeclarationSyntax,\n                transform: static (ctx, _) => new BadModel((INamedTypeSymbol)ctx.TargetSymbol))\n            .WithTrackingName(\"Enums\");\n\n        context.RegisterSourceOutput(enums, static (spc, model) =>\n            spc.AddSource($\"{model.Symbol.Name}Bad.g.cs\", SourceText.From($\"// {model.Symbol.Name}\", System.Text.Encoding.UTF8)));\n    }\n\n    private sealed record BadModel(INamedTypeSymbol Symbol);\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Keeping ISymbol, SyntaxNode or Compilation in pipeline models, so caching never works.",
+      "Scanning every syntax node with CreateSyntaxProvider when ForAttributeWithMetadataName would do.",
+      "Writing new generators with the deprecated ISourceGenerator API.",
+      "Targeting a newer framework than netstandard2.0 for the generator assembly.",
+      "Forgetting ReferenceOutputAssembly=\"false\", so the generator ships with the app.",
+      "Expecting a generator to change existing code instead of adding partial implementations."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What can a source generator do?",
+      "options": [
+        "Rewrite your methods",
+        "Add new source files to the compilation",
+        "Change IL after compilation",
+        "Run code at application startup"
+      ],
+      "answer": 1,
+      "explanation": "Generators only add code; use partial members to connect it."
+    },
+    {
+      "prompt": "Which API should new generators implement?",
+      "options": [
+        "ISourceGenerator",
+        "IIncrementalGenerator",
+        "IAnalyzer",
+        "ICodeFixProvider"
+      ],
+      "answer": 1,
+      "explanation": "The incremental API supports caching."
+    },
+    {
+      "prompt": "What does ForAttributeWithMetadataName help with?",
+      "options": [
+        "Serialization",
+        "Finding attributed targets efficiently without scanning every node",
+        "Adding attributes at run time",
+        "Reflection"
+      ],
+      "answer": 1,
+      "explanation": "It uses the compiler's attribute index."
+    },
+    {
+      "prompt": "Which built-in generator removes the need for reflection in JSON serialization?",
+      "options": [
+        "[GeneratedRegex]",
+        "JsonSerializerContext with [JsonSerializable]",
+        "[LoggerMessage]",
+        "[LibraryImport]"
+      ],
+      "answer": 1,
+      "explanation": "It generates the type metadata at compile time."
+    }
+  ]
+}
