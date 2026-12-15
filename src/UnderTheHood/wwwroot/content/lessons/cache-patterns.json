@@ -1,0 +1,541 @@
+{
+  "id": "cache-patterns",
+  "title": "Cache patterns and invalidation",
+  "intro": "'There are only two hard things in computer science: cache invalidation and naming things.' This lesson measures the patterns that make caching work, and the ways it goes wrong: **cache-aside** and its read/write race, **write-through** and **write-behind**, **versioned keys** for invalidating groups, **cache stampedes** and how locks and TTL jitter prevent them, and **two-level caches** kept in sync across servers with Redis pub/sub. A fake database with a few milliseconds per query and a query counter stands in for SQL; Redis is real.",
+  "caseStudy": {
+    "title": "Midnight, and the database falls over",
+    "question": "A store caches its whole catalog in Redis with a 10-minute TTL, warmed by a job at midnight. Every night at 00:10 the database CPU spikes to 100% and pages time out for a minute. Nothing else happens at 00:10. Why?",
+    "answer": "Every key was written at the same moment with the same TTL, so they all **expire together**, and every request at 00:10 misses and hits the database at once: a **cache stampede**. We measured both parts. With a fixed TTL, all **10,000** keys expired in the same second; with ±60 s of random **jitter**, at most **110** did. And when one hot key expired under 200 concurrent requests, the unprotected code ran **200** database queries.\n\nAdd jitter to TTLs, and let only one caller rebuild a missing key: a Redis lock (`SET NX PX`) brought the 200 requests down to **1** query, all served in **113 ms**. HybridCache does the same within one process. For hot keys, refresh them ahead of expiry instead of letting them expire."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "cache-aside"
+      },
+      {
+        "tone": "teal",
+        "label": "writes"
+      },
+      {
+        "tone": "violet",
+        "label": "two-level"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "amber",
+        "label": "caution"
+      },
+      {
+        "tone": "red",
+        "label": "failure mode"
+      }
+    ],
+    "elements": [
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Cache-aside",
+        "tone": "blue"
+      },
+      {
+        "id": "a-none",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "no cache: 1,000 queries, 8,000 ms",
+        "tone": "blue"
+      },
+      {
+        "id": "a-hit",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "cache-aside: 50 queries, 95% hits, 517 ms",
+        "tone": "green"
+      },
+      {
+        "id": "a-stale",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "DB changed, key kept: still reads 11",
+        "tone": "amber"
+      },
+      {
+        "id": "a-race",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "read/write race: DB 55, cache 12",
+        "tone": "red"
+      },
+      {
+        "id": "zw",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Writes and invalidation",
+        "tone": "teal"
+      },
+      {
+        "id": "w-through",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "write-through: next read 30, 0 queries",
+        "tone": "teal"
+      },
+      {
+        "id": "w-behind",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "write-behind: 1,000 updates, 7 batches",
+        "tone": "teal"
+      },
+      {
+        "id": "w-crash",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "crash: 300 updates only in Redis",
+        "tone": "red"
+      },
+      {
+        "id": "w-version",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "INCR version 0.6 ms vs SCAN+DEL 906 ms",
+        "tone": "green"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Stampedes",
+        "tone": "red"
+      },
+      {
+        "id": "s-none",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "hot key expires: 200 database queries",
+        "tone": "red"
+      },
+      {
+        "id": "s-lock",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "Redis lock (SET NX): 1 query, 113 ms",
+        "tone": "green"
+      },
+      {
+        "id": "s-same",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "same TTL: 10,000 expire in one second",
+        "tone": "red"
+      },
+      {
+        "id": "s-jitter",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "TTL ± 60 s jitter: at most 110 a second",
+        "tone": "green"
+      },
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Two-level caches",
+        "tone": "violet"
+      },
+      {
+        "id": "l-setup",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "L1 in each server + Redis as L2",
+        "tone": "violet"
+      },
+      {
+        "id": "l-stale",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "DB changed: servers A and B still 15",
+        "tone": "red"
+      },
+      {
+        "id": "l-pub",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "PUBLISH invalidate: both read 77",
+        "tone": "green"
+      },
+      {
+        "id": "l-time",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "message reached server B in 4.4 ms",
+        "tone": "violet"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Cache-aside",
+      "kind": "setup",
+      "text": "The most common pattern: the app checks the cache; on a **miss** it loads from the database and stores the result with a TTL. The cache knows nothing about the database. For 1,000 reads spread over 50 products (popular ones read more often), no cache meant **1,000** queries and **8,000 ms**. With cache-aside, only the first read of each product missed: **50** queries, a **95%** hit ratio, **517 ms**.\n\nCache-aside is simple and resilient: if Redis is down, the app still works, just slower. Its weakness is that the cache doesn't see writes.",
+      "show": [
+        "za",
+        "a-none",
+        "a-hit"
+      ],
+      "focus": [
+        "a-none",
+        "a-hit"
+      ],
+      "metrics": [
+        {
+          "label": "No cache",
+          "value": "1,000 queries"
+        },
+        {
+          "label": "Cache-aside",
+          "value": "50 queries",
+          "tone": "ok"
+        },
+        {
+          "label": "Hit ratio",
+          "value": "95%",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Invalidation, and the race it hides",
+      "kind": "insight",
+      "text": "When the price changed to **99** in the database but the cache was left alone, reads kept returning **11** until the TTL ran out. Deleting the key on write fixed it: the next read loaded **99**.\n\nBut delete-on-write has a race. A reader misses and loads the old price (12); meanwhile a writer updates the database to **55** and deletes the key; then the reader stores its old value. Result: database **55**, cache **12**, until the TTL. Keep TTLs as the safety net, delete after the database commit, and for data that must be fresh, use versioned keys, a short TTL, or a second delayed delete.",
+      "show": [
+        "a-stale",
+        "a-race"
+      ],
+      "focus": [
+        "a-stale",
+        "a-race"
+      ],
+      "metrics": [
+        {
+          "label": "Not invalidated",
+          "value": "stale until TTL",
+          "tone": "warn"
+        },
+        {
+          "label": "Race",
+          "value": "DB 55, cache 12",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ],
+      "question": {
+        "prompt": "Why should cache entries keep a TTL even if you delete keys on every write?",
+        "options": [
+          "TTLs make reads faster",
+          "Races and missed deletes can leave stale values; the TTL bounds how long they live",
+          "Redis requires it",
+          "To save memory only"
+        ],
+        "answer": 1,
+        "explanation": "The race left the cache at 12 while the database said 55."
+      }
+    },
+    {
+      "title": "Write-through and write-behind",
+      "kind": "insight",
+      "text": "**Write-through** updates the cache as part of every write (database, then cache), so the next read is a hit: price **30**, **0** database queries. It costs a cache write on every update, even for data nobody reads.\n\n**Write-behind** writes to the cache first and flushes to the database later in batches: **1,000** stock updates became **7** batch writes. But Redis now holds the truth until the flush: when the flusher 'crashed' after 700, **300** updates existed only in Redis. Use write-behind only with a durable queue, or for data you can afford to lose, such as view counters.",
+      "show": [
+        "zw",
+        "w-through",
+        "w-behind",
+        "w-crash"
+      ],
+      "focus": [
+        "w-through",
+        "w-behind",
+        "w-crash"
+      ],
+      "metrics": [
+        {
+          "label": "Write-through read",
+          "value": "0 queries",
+          "tone": "ok"
+        },
+        {
+          "label": "Write-behind",
+          "value": "7 batches"
+        },
+        {
+          "label": "Crash",
+          "value": "300 updates lost",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Versioned keys",
+      "kind": "insight",
+      "text": "Sometimes a whole group must go: a new price list, a catalog import. Deleting 10,000 keys with `SCAN` and `DEL` took **906 ms** and 10,000 deletes. Instead, put a version in the key (`catalog:v1:product:42`) and keep the current version in Redis: `INCR catalog:version` took **0.60 ms**, and readers immediately use `v2` keys.\n\nThe old keys are never read again and simply expire through their TTLs. The cost is one extra lookup (the version, which you can cache briefly in memory) and some memory until the old keys expire.",
+      "show": [
+        "w-version"
+      ],
+      "focus": [
+        "w-version"
+      ],
+      "metrics": [
+        {
+          "label": "SCAN + DEL",
+          "value": "906 ms"
+        },
+        {
+          "label": "INCR version",
+          "value": "0.60 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Stampedes: one miss, many loaders",
+      "kind": "insight",
+      "text": "When a hot key expires, every concurrent request misses and goes to the database. With **200** concurrent requests and an unprotected cache-aside, the database got **200** identical queries. Only one caller should rebuild the value.\n\nWith a short Redis lock (`SET lock:price:hot NX PX 5000`), one request loaded the value while the others waited briefly and then read the cache: **1** query, all 200 served in **113 ms**. Delete the lock only if you still own it (compare the value in a Lua script). Within one process, `HybridCache` or a `SemaphoreSlim` per key does the same.",
+      "show": [
+        "zs",
+        "s-none",
+        "s-lock"
+      ],
+      "focus": [
+        "s-none",
+        "s-lock"
+      ],
+      "metrics": [
+        {
+          "label": "Unprotected",
+          "value": "200 queries",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "With a lock",
+          "value": "1 query",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "When a popular key expires, make sure only one caller rebuilds it."
+    },
+    {
+      "title": "Jitter: don't expire everything at once",
+      "kind": "insight",
+      "text": "Keys written together with the same TTL expire together. 10,000 keys cached with a **600 s** TTL: **10,000** of them expire in the same second, a self-made stampede. Adding random **jitter** (600 ± 60 s) spread them out: at most **110** in any second.\n\nAdd jitter to bulk-loaded and warmed caches. For the hottest keys, refresh ahead of expiry (a background job, or refresh when a read finds less than 10% of the TTL left), so users never see the miss.",
+      "show": [
+        "s-same",
+        "s-jitter"
+      ],
+      "focus": [
+        "s-same",
+        "s-jitter"
+      ],
+      "metrics": [
+        {
+          "label": "Same TTL",
+          "value": "10,000 in 1 s",
+          "tone": "risk"
+        },
+        {
+          "label": "± 60 s jitter",
+          "value": "≤ 110 per s",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Two-level caches across servers",
+      "kind": "insight",
+      "text": "An in-memory **L1** in each server avoids even the Redis round trip, with Redis as the shared **L2**. The catch: each server's L1 is private. After the price changed to **77** and the Redis key was deleted, servers A and B both still returned **15** from their L1.\n\nPublish invalidations: a server that changes data deletes the Redis key and `PUBLISH`es `cache:invalidate 5`; every server subscribes and removes the entry from L1. After the message, both read **77**; it reached server B in **4.4 ms**. Pub/sub is fire-and-forget (a disconnected server misses messages), so keep L1 TTLs short. HybridCache's tag invalidation builds on the same idea.",
+      "show": [
+        "zl",
+        "l-setup",
+        "l-stale",
+        "l-pub",
+        "l-time"
+      ],
+      "focus": [
+        "l-stale",
+        "l-pub",
+        "l-time"
+      ],
+      "metrics": [
+        {
+          "label": "Without messages",
+          "value": "L1 stale",
+          "tone": "risk"
+        },
+        {
+          "label": "Pub/sub delivery",
+          "value": "4.4 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Two servers each keep an in-memory L1 over Redis. One updates a price. How do the others drop their copy?",
+        "options": [
+          "They can't",
+          "Publish an invalidation on a Redis channel that every server subscribes to",
+          "Restart them",
+          "Wait for Redis eviction"
+        ],
+        "answer": 1,
+        "explanation": "Keep L1 TTLs short too, since pub/sub can miss messages."
+      }
+    },
+    {
+      "title": "Cache patterns, in one picture",
+      "kind": "recap",
+      "text": "**Cache-aside** cut 1,000 queries to **50**. Deleting keys on write fixes most staleness, but a read/write race can still store an old value, so keep TTLs. **Write-through** keeps reads hot; **write-behind** batches writes (1,000 into **7**) but lost **300** in a crash. **Versioned keys** invalidate groups in one `INCR`.\n\nPrevent stampedes with a lock (**200** queries became **1**) and TTL **jitter**, and keep per-server L1 caches in sync with pub/sub invalidation.",
+      "focus": [
+        "a-hit",
+        "a-race",
+        "w-version",
+        "s-lock",
+        "l-pub"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "TTL always, one rebuilder, jitter, publish invalidations",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "The default is **cache-aside**: read from the cache, on a miss load from the database and store it with a TTL; on writes, update the database and then delete the cache key. It's simple and survives a cache outage, but a concurrent reader can repopulate a stale value after the delete, so TTLs stay as a safety net, and very fresh data uses short TTLs, versioned keys or a delayed second delete. **Write-through** writes the cache along with the database, keeping reads warm; **write-behind** writes the cache first and flushes to the database asynchronously, which is fast but risks losing writes unless the queue is durable.\n\nTo invalidate groups I use **versioned keys**, bumping a version with one `INCR` instead of scanning and deleting. **Cache stampedes** happen when a hot key expires or many keys expire together; I prevent them with a lock or single-flight so one caller rebuilds (HybridCache does it in-process; a Redis `SET NX PX` lock across servers), random **jitter** on TTLs, and refresh-ahead for the hottest keys. With **two-level caches** (in-memory L1 plus Redis L2), I publish invalidation messages over Redis pub/sub so every server drops its L1 copy, and keep L1 TTLs short because pub/sub can miss messages.",
+    "codeCaption": "Cache patterns over Redis with a fake 5 ms database: cache-aside hit ratio, stale reads and the delete-on-write race, write-through and a write-behind crash, versioned keys vs SCAN+DEL, a 200-request stampede with and without a Redis lock, TTL jitter, and two in-memory L1 caches synced by pub/sub (references StackExchange.Redis and Microsoft.Extensions.Caching.Memory; needs Redis on port 6380)",
+    "code": "// Cache patterns with Redis: cache-aside and its stale-write race, write-through and write-behind,\n// versioned keys, stampedes (lock and jitter), and two-level caches kept in sync with pub/sub.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing Microsoft.Extensions.Caching.Memory;\nusing StackExchange.Redis;\n\nusing var mux = ConnectionMultiplexer.Connect(\"localhost:6380,allowAdmin=true\");\nvar redis = mux.GetDatabase();\nvar server = mux.GetServer(\"localhost\", 6380);\nserver.FlushDatabase();\nvar db = new FakeDb();\nfor (int i = 1; i <= 50; i++) db.Prices[i] = 10m + i;\n\nasync Task<decimal> CacheAside(int id, TimeSpan? ttl = null)\n{\n    var cached = await redis.StringGetAsync($\"price:{id}\");\n    if (cached.HasValue) return (decimal)(double)cached;\n    var price = await db.GetPrice(id);\n    await redis.StringSetAsync($\"price:{id}\", (double)price, ttl ?? TimeSpan.FromMinutes(5));\n    return price;\n}\n\n// 1) Cache-aside\nvar rnd = new Random(7);\nint[] reads = Enumerable.Range(0, 1000).Select(_ => (int)Math.Ceiling(50 * Math.Pow(rnd.NextDouble(), 2))).Select(x => Math.Max(1, x)).ToArray();\ndb.Queries = 0;\nvar sw = Stopwatch.StartNew();\nforeach (var id in reads) await db.GetPrice(id);\nConsole.WriteLine($\"1) 1,000 reads of 50 products, no cache: {db.Queries} queries, {sw.ElapsedMilliseconds} ms\");\ndb.Queries = 0; sw.Restart();\nforeach (var id in reads) await CacheAside(id);\nConsole.WriteLine($\"1) cache-aside: {db.Queries} queries (hit ratio {(1000 - db.Queries) / 10.0:F1}%), {sw.ElapsedMilliseconds} ms\");\n\n// 2) Invalidation: forget it, delete on write, and the read/write race\nawait db.SetPrice(1, 99m);\nConsole.WriteLine($\"2) price changed in the database to 99, cache not touched: read {await CacheAside(1)} (stale for up to the TTL)\");\nawait redis.KeyDeleteAsync(\"price:1\");\nConsole.WriteLine($\"2) after deleting the key on write: read {await CacheAside(1)}\");\nawait redis.KeyDeleteAsync(\"price:2\");\nvar oldValue = await db.GetPrice(2);                     // reader misses and loads 12 ...\nawait db.SetPrice(2, 55m); await redis.KeyDeleteAsync(\"price:2\");   // ... writer updates and deletes ...\nawait redis.StringSetAsync(\"price:2\", (double)oldValue, TimeSpan.FromMinutes(5)); // ... reader stores the old value\nConsole.WriteLine($\"2) race (reader loads, writer updates and deletes, reader stores): database {db.Prices[2]}, cache {(decimal)(double)await redis.StringGetAsync(\"price:2\")} until the TTL\");\n\n// 3) Write-through and write-behind\nawait db.SetPrice(3, 30m); await redis.StringSetAsync(\"price:3\", 30.0);\nConsole.WriteLine($\"3) write-through (database then cache): next read {await CacheAside(3)}, database queries for it 0\");\ndb.Writes = 0;\nfor (int i = 0; i < 1000; i++) { await redis.StringSetAsync(\"stock:3\", 1000 - i); await redis.ListLeftPushAsync(\"pending:stock\", $\"3:{1000 - i}\"); }\nvar flushed = 0;\nwhile (flushed < 700)   // the flusher writes batches of 100, then the process \"crashes\"\n{\n    var batch = await redis.ListRightPopAsync(\"pending:stock\", 100);\n    await db.WriteBatch(batch.Length); flushed += batch.Length;\n}\nConsole.WriteLine($\"3) write-behind: 1,000 updates -> {db.Writes} database batch writes; crash after flushing {flushed}: {await redis.ListLengthAsync(\"pending:stock\")} updates only in Redis\");\n\n// 4) Versioned keys: invalidate a whole group with one INCR\nawait redis.StringSetAsync(\"catalog:version\", 1);\nfor (int i = 0; i < 10_000; i++) _ = redis.StringSetAsync($\"catalog:v1:product:{i}\", \"…\", TimeSpan.FromHours(1), flags: CommandFlags.FireAndForget);\nawait redis.PingAsync();\nsw.Restart();\nvar deleted = 0;\nforeach (var key in server.Keys(pattern: \"catalog:v1:*\", pageSize: 1000)) { await redis.KeyDeleteAsync(key); deleted++; }\nvar scanDel = sw.ElapsedMilliseconds;\nfor (int i = 0; i < 10_000; i++) _ = redis.StringSetAsync($\"catalog:v1:product:{i}\", \"…\", TimeSpan.FromHours(1), flags: CommandFlags.FireAndForget);\nawait redis.PingAsync();\nsw.Restart();\nvar v = await redis.StringIncrementAsync(\"catalog:version\");\nConsole.WriteLine($\"4) invalidate 10,000 catalog keys: SCAN + DEL {scanDel} ms ({deleted} deletes); INCR catalog:version -> v{v} in {sw.Elapsed.TotalMilliseconds:F2} ms (old keys expire by TTL)\");\n\n// 5) Stampedes\nawait redis.KeyDeleteAsync(\"price:hot\");\ndb.Queries = 0;\nasync Task<decimal> Unprotected() { var c = await redis.StringGetAsync(\"price:hot\"); if (c.HasValue) return (decimal)(double)c; var p = await db.GetPrice(7, slow: true); await redis.StringSetAsync(\"price:hot\", (double)p, TimeSpan.FromMinutes(5)); return p; }\nawait Task.WhenAll(Enumerable.Range(0, 200).Select(_ => Unprotected()));\nConsole.WriteLine($\"5) hot key expires, 200 concurrent requests, no protection: {db.Queries} database queries\");\nawait redis.KeyDeleteAsync(\"price:hot\");\ndb.Queries = 0;\nasync Task<decimal> WithLock()\n{\n    while (true)\n    {\n        var c = await redis.StringGetAsync(\"price:hot\");\n        if (c.HasValue) return (decimal)(double)c;\n        if (await redis.StringSetAsync(\"lock:price:hot\", Environment.ProcessId, TimeSpan.FromSeconds(5), When.NotExists))\n        {\n            try { var p = await db.GetPrice(7, slow: true); await redis.StringSetAsync(\"price:hot\", (double)p, TimeSpan.FromMinutes(5)); return p; }\n            finally { await redis.KeyDeleteAsync(\"lock:price:hot\"); }\n        }\n        await Task.Delay(20);   // someone else is loading it\n    }\n}\nsw.Restart();\nawait Task.WhenAll(Enumerable.Range(0, 200).Select(_ => WithLock()));\nConsole.WriteLine($\"5) with a Redis lock (SET NX PX): {db.Queries} database query, all 200 served in {sw.ElapsedMilliseconds} ms\");\nfor (int i = 0; i < 10_000; i++) _ = redis.StringSetAsync($\"same:{i}\", 1, TimeSpan.FromSeconds(600), flags: CommandFlags.FireAndForget);\nfor (int i = 0; i < 10_000; i++) _ = redis.StringSetAsync($\"jitter:{i}\", 1, TimeSpan.FromSeconds(600 + rnd.Next(-60, 61)), flags: CommandFlags.FireAndForget);\nawait redis.PingAsync();\nasync Task<int> PeakPerSecond(string prefix) => (await Task.WhenAll(Enumerable.Range(0, 10_000).Select(i => redis.KeyTimeToLiveAsync($\"{prefix}:{i}\"))))\n    .GroupBy(t => (int)t!.Value.TotalSeconds).Max(g => g.Count());\nConsole.WriteLine($\"5) 10,000 keys cached together: TTL 600 s -> up to {await PeakPerSecond(\"same\"):N0} expire in the same second; 600 ± 60 s -> at most {await PeakPerSecond(\"jitter\")}\");\n\n// 6) Two-level cache: in-memory L1 per server + Redis L2, kept in sync with pub/sub\nvar a = new TwoLevel(\"A\", mux, db); var b = new TwoLevel(\"B\", mux, db);\nawait a.Subscribe(); await b.Subscribe();\nawait redis.KeyDeleteAsync(\"price:5\");\nConsole.WriteLine($\"6) server A reads {await a.Get(5)}, server B reads {await b.Get(5)} (both now in L1)\");\nawait db.SetPrice(5, 77m); await redis.KeyDeleteAsync(\"price:5\");\nConsole.WriteLine($\"6) price changed to 77 and the Redis key deleted, no message: A {await a.Get(5)}, B {await b.Get(5)} (L1 stale)\");\nsw.Restart();\nawait a.Invalidate(5);\nawait Task.Delay(50);\nConsole.WriteLine($\"6) after PUBLISH invalidate 5: A {await a.Get(5)}, B {await b.Get(5)}; message reached B in {b.LastDeliveryMs:F1} ms\");\n\nclass FakeDb\n{\n    public ConcurrentDictionary<int, decimal> Prices = new();\n    public int Queries, Writes;\n    public async Task<decimal> GetPrice(int id, bool slow = false) { Interlocked.Increment(ref Queries); await Task.Delay(slow ? 100 : 5); return Prices[id]; }\n    public async Task SetPrice(int id, decimal p) { await Task.Delay(5); Prices[id] = p; }\n    public async Task WriteBatch(int n) { Interlocked.Increment(ref Writes); await Task.Delay(5); }\n}\n\nclass TwoLevel(string name, ConnectionMultiplexer mux, FakeDb db)\n{\n    readonly MemoryCache l1 = new(new MemoryCacheOptions());\n    readonly Stopwatch sent = new();\n    public double LastDeliveryMs;\n    readonly RedisChannel channel = RedisChannel.Literal(\"cache:invalidate\");\n    public Task Subscribe() => mux.GetSubscriber().SubscribeAsync(channel, (_, msg) => { l1.Remove((int)msg); LastDeliveryMs = Shared.Clock.Elapsed.TotalMilliseconds - Shared.SentAt; });\n    public async Task<decimal> Get(int id)\n    {\n        if (l1.TryGetValue(id, out decimal p)) return p;\n        var r = mux.GetDatabase();\n        var c = await r.StringGetAsync($\"price:{id}\");\n        p = c.HasValue ? (decimal)(double)c : await db.GetPrice(id);\n        if (!c.HasValue) await r.StringSetAsync($\"price:{id}\", (double)p, TimeSpan.FromMinutes(5));\n        l1.Set(id, p, TimeSpan.FromMinutes(1));\n        return p;\n    }\n    public async Task Invalidate(int id)\n    {\n        await mux.GetDatabase().KeyDeleteAsync($\"price:{id}\");\n        Shared.SentAt = Shared.Clock.Elapsed.TotalMilliseconds;\n        await mux.GetSubscriber().PublishAsync(channel, id);\n    }\n}\nstatic class Shared { public static readonly Stopwatch Clock = Stopwatch.StartNew(); public static double SentAt; }",
+    "codeStandalone": false,
+    "traps": [
+      "Caching without a TTL and relying only on explicit deletes.",
+      "Updating the cache before the database commit, or deleting before it.",
+      "Write-behind with no durable queue for data you can't lose.",
+      "SCAN and DEL to invalidate large groups instead of versioned keys.",
+      "No stampede protection on hot keys.",
+      "Identical TTLs for keys loaded together.",
+      "Per-server memory caches with no invalidation between servers.",
+      "Deleting a lock without checking you still own it."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "In cache-aside, what should a write do?",
+      "options": [
+        "Write only the cache",
+        "Update the database, then delete (or update) the cache key",
+        "Delete the cache, then never write the database",
+        "Nothing"
+      ],
+      "answer": 1,
+      "explanation": "And keep a TTL for the races."
+    },
+    {
+      "prompt": "What's the main risk of write-behind?",
+      "options": [
+        "Slow reads",
+        "Writes held only in the cache can be lost before they reach the database",
+        "Stale reads",
+        "Too many queries"
+      ],
+      "answer": 1,
+      "explanation": "300 updates were only in Redis at the crash."
+    },
+    {
+      "prompt": "How do you avoid 10,000 keys expiring in the same second?",
+      "options": [
+        "Longer TTLs",
+        "Add random jitter to each TTL",
+        "Use noeviction",
+        "Shorter key names"
+      ],
+      "answer": 1,
+      "explanation": "± 60 s capped it at 110 a second."
+    },
+    {
+      "prompt": "200 requests miss the same hot key at once. How do you get one database query?",
+      "options": [
+        "Increase the timeout",
+        "Let one caller rebuild under a lock while others wait for the cache",
+        "Use write-behind",
+        "Use bigger servers"
+      ],
+      "answer": 1,
+      "explanation": "200 queries became 1."
+    }
+  ]
+}
