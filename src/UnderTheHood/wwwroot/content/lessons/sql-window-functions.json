@@ -1,0 +1,939 @@
+{
+  "id": "sql-window-functions",
+  "title": "Window functions",
+  "intro": "A window function computes a value for each row from a set of related rows (its **window**) without collapsing them the way `GROUP BY` does. Rankings, running totals, previous-row comparisons, top N per group and paging with totals all become single queries. Every result here comes from **SQL Server 2022**, on the same eight orders as the earlier lessons.",
+  "caseStudy": {
+    "title": "Two transactions, one balance",
+    "question": "A statement page shows a running balance with `SUM(Amount) OVER (ORDER BY TransactionDate)`. Customers complain: when two transactions happen on the same date, both rows show the **same** balance, already including the second one. The code has no bug in the arithmetic. What's going on?",
+    "answer": "When `OVER` has an `ORDER BY` but no frame, SQL Server uses the default frame **`RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`**. RANGE includes every row that **ties** with the current row on the ORDER BY value, so rows with the same date are summed together. We reproduced it with two orders of 200: the default frame gave **400 and 400**; `ROWS UNBOUNDED PRECEDING` gave **200 then 400**.\n\nSpecify `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` and make the ORDER BY unique (`ORDER BY TransactionDate, Id`), so the order among ties is fixed. ROWS is also usually faster than RANGE in SQL Server."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "rows / partitions"
+      },
+      {
+        "tone": "violet",
+        "label": "window"
+      },
+      {
+        "tone": "amber",
+        "label": "ties"
+      },
+      {
+        "tone": "green",
+        "label": "kept"
+      },
+      {
+        "tone": "red",
+        "label": "surprise or error"
+      }
+    ],
+    "elements": [
+      {
+        "id": "rowsz",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 400,
+        "h": 300,
+        "label": "Rows: every one is kept",
+        "tone": "blue"
+      },
+      {
+        "id": "r0",
+        "kind": "chip",
+        "x": 35,
+        "y": 56,
+        "w": 370,
+        "h": 28,
+        "label": "103 · 200 · ROW 1 · RANK 1 · DENSE 1",
+        "tone": "amber"
+      },
+      {
+        "id": "r1",
+        "kind": "chip",
+        "x": 35,
+        "y": 89,
+        "w": 370,
+        "h": 28,
+        "label": "105 · 200 · ROW 2 · RANK 1 · DENSE 1",
+        "tone": "amber"
+      },
+      {
+        "id": "r2",
+        "kind": "chip",
+        "x": 35,
+        "y": 122,
+        "w": 370,
+        "h": 28,
+        "label": "101 · 120 · ROW 3 · RANK 3 · DENSE 2",
+        "tone": "blue"
+      },
+      {
+        "id": "r3",
+        "kind": "chip",
+        "x": 35,
+        "y": 155,
+        "w": 370,
+        "h": 28,
+        "label": "102 · 80 · ROW 4 · RANK 4 · DENSE 3",
+        "tone": "blue"
+      },
+      {
+        "id": "r4",
+        "kind": "chip",
+        "x": 35,
+        "y": 188,
+        "w": 370,
+        "h": 28,
+        "label": "108 · 60 · ROW 5 · RANK 5 · DENSE 4",
+        "tone": "blue"
+      },
+      {
+        "id": "r5",
+        "kind": "chip",
+        "x": 35,
+        "y": 221,
+        "w": 370,
+        "h": 28,
+        "label": "104 · 50 · ROW 6 · RANK 6 · DENSE 5",
+        "tone": "blue"
+      },
+      {
+        "id": "r6",
+        "kind": "chip",
+        "x": 35,
+        "y": 254,
+        "w": 370,
+        "h": 28,
+        "label": "107 · 45 · ROW 7 · RANK 7 · DENSE 6",
+        "tone": "blue"
+      },
+      {
+        "id": "r7",
+        "kind": "chip",
+        "x": 35,
+        "y": 287,
+        "w": 370,
+        "h": 28,
+        "label": "106 · 30 · ROW 8 · RANK 8 · DENSE 7",
+        "tone": "blue"
+      },
+      {
+        "id": "winz",
+        "kind": "zone",
+        "x": 440,
+        "y": 20,
+        "w": 340,
+        "h": 300,
+        "label": "The window",
+        "tone": "violet"
+      },
+      {
+        "id": "over",
+        "kind": "box",
+        "x": 455,
+        "y": 58,
+        "w": 310,
+        "h": 70,
+        "label": "OVER (ORDER BY Total DESC)",
+        "sub": "ranking",
+        "tone": "violet"
+      },
+      {
+        "id": "a-over",
+        "kind": "arrow",
+        "from": "over",
+        "to": "rowsz"
+      },
+      {
+        "id": "n-keep",
+        "kind": "chip",
+        "x": 455,
+        "y": 142,
+        "w": 310,
+        "h": 28,
+        "label": "GROUP BY: 1 row per group · OVER: all",
+        "tone": "violet"
+      },
+      {
+        "id": "n-frame",
+        "kind": "chip",
+        "x": 455,
+        "y": 182,
+        "w": 310,
+        "h": 28,
+        "label": "default frame: RANGE, ties together",
+        "tone": "amber"
+      },
+      {
+        "id": "n-4108",
+        "kind": "chip",
+        "x": 455,
+        "y": 222,
+        "w": 310,
+        "h": 28,
+        "label": "in WHERE: error 4108",
+        "tone": "red"
+      },
+      {
+        "id": "n-page",
+        "kind": "chip",
+        "x": 455,
+        "y": 262,
+        "w": 310,
+        "h": 28,
+        "label": "OFFSET 3 ROWS FETCH NEXT 3",
+        "tone": "green"
+      },
+      {
+        "id": "res",
+        "kind": "zone",
+        "x": 20,
+        "y": 336,
+        "w": 760,
+        "h": 88,
+        "label": "Measured",
+        "tone": "slate"
+      },
+      {
+        "id": "m-rank",
+        "kind": "chip",
+        "x": 35,
+        "y": 372,
+        "w": 175,
+        "h": 28,
+        "label": "RANK 1,1,3 · DENSE 1,1,2",
+        "tone": "violet"
+      },
+      {
+        "id": "m-share",
+        "kind": "chip",
+        "x": 220,
+        "y": 372,
+        "w": 175,
+        "h": 28,
+        "label": "Ana: 46.2 · 30.8 · 23.1 %",
+        "tone": "blue"
+      },
+      {
+        "id": "m-run",
+        "kind": "chip",
+        "x": 405,
+        "y": 372,
+        "w": 175,
+        "h": 28,
+        "label": "running 120→200→260",
+        "tone": "blue"
+      },
+      {
+        "id": "m-range",
+        "kind": "chip",
+        "x": 590,
+        "y": 372,
+        "w": 175,
+        "h": 28,
+        "label": "RANGE 400 · ROWS 200",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Ranking: ROW_NUMBER, RANK, DENSE_RANK",
+      "kind": "setup",
+      "text": "`ROW_NUMBER() OVER (ORDER BY Total DESC)` numbers the rows 1 to 8. `RANK` and `DENSE_RANK` differ only on **ties**: orders 103 and 105 both total 200. RANK gave them **1, 1** and continued at **3**; DENSE_RANK gave **1, 1, 2** with no gap; ROW_NUMBER gave them 1 and 2.\n\nWhich tie gets 1 in ROW_NUMBER isn't defined: SQL Server can pick either. Add a tiebreaker (`ORDER BY Total DESC, Id`) whenever the numbering must be stable.",
+      "show": [
+        "rowsz",
+        "r0",
+        "r1",
+        "r2",
+        "r3",
+        "r4",
+        "r5",
+        "r6",
+        "r7",
+        "winz",
+        "over",
+        "a-over",
+        "res",
+        "m-rank"
+      ],
+      "focus": [
+        "r0",
+        "r1",
+        "r2",
+        "m-rank"
+      ],
+      "change": [
+        {
+          "id": "over",
+          "label": "OVER (ORDER BY Total DESC)",
+          "sub": "ROW_NUMBER · RANK · DENSE_RANK"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "ROW_NUMBER",
+          "value": "1, 2, 3",
+          "icon": "gauge"
+        },
+        {
+          "label": "RANK",
+          "value": "1, 1, 3"
+        },
+        {
+          "label": "DENSE_RANK",
+          "value": "1, 1, 2"
+        }
+      ]
+    },
+    {
+      "title": "PARTITION BY: per-group values on every row",
+      "kind": "insight",
+      "text": "Any aggregate can be a window function. `SUM(Total) OVER (PARTITION BY CustomerId)` computes each customer's total and puts it **on every one of their rows**, so the query kept all 7 customer orders and showed each beside its customer's total: Ana's 120 is **46.2%** of her 260.\n\nWith `GROUP BY` you'd get one row per customer and lose the order detail, or need a join back. `PARTITION BY` is the window's version of grouping: it restarts the calculation for each partition.",
+      "show": [
+        "n-keep",
+        "m-share"
+      ],
+      "flow": [
+        "a-over"
+      ],
+      "focus": [
+        "over",
+        "r0",
+        "r1",
+        "r2",
+        "n-keep",
+        "m-share"
+      ],
+      "change": [
+        {
+          "id": "r0",
+          "label": "101 · cust 1 · 120 · of 260 · 46.2%",
+          "tone": "blue"
+        },
+        {
+          "id": "r1",
+          "label": "102 · cust 1 · 80 · of 260 · 30.8%",
+          "tone": "blue"
+        },
+        {
+          "id": "r2",
+          "label": "108 · cust 1 · 60 · of 260 · 23.1%",
+          "tone": "blue"
+        },
+        {
+          "id": "r3",
+          "label": "103 · cust 2 · 200 · of 250 · 80.0%",
+          "tone": "violet"
+        },
+        {
+          "id": "r4",
+          "label": "104 · cust 2 · 50 · of 250 · 20.0%",
+          "tone": "violet"
+        },
+        {
+          "id": "r5",
+          "label": "105 · cust 3 · 200 · of 200 · 100%",
+          "tone": "teal"
+        },
+        {
+          "id": "r6",
+          "label": "106 · cust 4 · 30 · of 30 · 100%",
+          "tone": "pink"
+        },
+        {
+          "id": "r7",
+          "label": "107 · guest · filtered out",
+          "tone": "slate"
+        },
+        {
+          "id": "over",
+          "label": "OVER (PARTITION BY CustomerId)",
+          "sub": "SUM per customer, on every row"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Rows kept",
+          "value": "7 of 7",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Order 101",
+          "value": "46.2% of Ana's"
+        }
+      ],
+      "question": {
+        "prompt": "What does `COUNT(*) OVER (PARTITION BY CustomerId)` add to each order row?",
+        "options": [
+          "The row's position",
+          "How many orders that row's customer has",
+          "The total number of customers",
+          "1"
+        ],
+        "answer": 1,
+        "explanation": "The aggregate runs per partition and is repeated on each of its rows."
+      }
+    },
+    {
+      "title": "Running totals with ORDER BY and a frame",
+      "kind": "insight",
+      "text": "Add `ORDER BY` inside `OVER` and the aggregate becomes cumulative. The **frame** says which rows count: `ROWS UNBOUNDED PRECEDING` means from the start of the partition to the current row.\n\n`SUM(Total) OVER (PARTITION BY CustomerId ORDER BY Id ROWS UNBOUNDED PRECEDING)` gave Ana **120 → 200 → 260** and restarted for Ben at **200 → 250**. Frames can also slide: `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW` gives a three-row moving sum.",
+      "show": [
+        "m-run"
+      ],
+      "focus": [
+        "over",
+        "r0",
+        "r1",
+        "r2",
+        "r3",
+        "r4",
+        "m-run"
+      ],
+      "change": [
+        {
+          "id": "r0",
+          "label": "101 · cust 1 · 120 · running 120",
+          "tone": "blue"
+        },
+        {
+          "id": "r1",
+          "label": "102 · cust 1 · 80 · running 200",
+          "tone": "blue"
+        },
+        {
+          "id": "r2",
+          "label": "108 · cust 1 · 60 · running 260",
+          "tone": "blue"
+        },
+        {
+          "id": "r3",
+          "label": "103 · cust 2 · 200 · running 200",
+          "tone": "violet"
+        },
+        {
+          "id": "r4",
+          "label": "104 · cust 2 · 50 · running 250",
+          "tone": "violet"
+        },
+        {
+          "id": "r5",
+          "label": "105 · cust 3 · not in this query",
+          "tone": "slate"
+        },
+        {
+          "id": "r6",
+          "label": "106 · cust 4 · not in this query",
+          "tone": "slate"
+        },
+        {
+          "id": "r7",
+          "label": "107 · guest · not in this query",
+          "tone": "slate"
+        },
+        {
+          "id": "over",
+          "label": "PARTITION BY CustomerId",
+          "sub": "ORDER BY Id ROWS UNBOUNDED PRECEDING"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Ana, running",
+          "value": "120 → 200 → 260",
+          "icon": "gauge"
+        },
+        {
+          "label": "Ben restarts",
+          "value": "200 → 250"
+        }
+      ],
+      "question": {
+        "prompt": "What does PARTITION BY do to a running total?",
+        "options": [
+          "Sorts the result",
+          "Restarts the total for each partition",
+          "Removes duplicates",
+          "Limits the frame to one row"
+        ],
+        "answer": 1,
+        "explanation": "Each partition is computed independently."
+      }
+    },
+    {
+      "title": "The default frame is RANGE",
+      "kind": "insight",
+      "text": "Leave the frame out and, with an `ORDER BY`, SQL Server uses **`RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`**. RANGE treats rows that tie on the ORDER BY value as one step.\n\nOrdered by Total, orders 103 and 105 tie at 200. The default frame gave both a running sum of **400**; `ROWS UNBOUNDED PRECEDING` gave **200** then **400**. After the tie, both agreed (520, 600 and so on). Write the frame explicitly, use ROWS for running totals, and make the ORDER BY unique.",
+      "show": [
+        "n-frame",
+        "m-range"
+      ],
+      "focus": [
+        "over",
+        "r0",
+        "r1",
+        "n-frame",
+        "m-range"
+      ],
+      "change": [
+        {
+          "id": "r0",
+          "label": "103 · 200 · RANGE 400 · ROWS 200",
+          "tone": "red"
+        },
+        {
+          "id": "r1",
+          "label": "105 · 200 · RANGE 400 · ROWS 400",
+          "tone": "amber"
+        },
+        {
+          "id": "r2",
+          "label": "101 · 120 · RANGE 520 · ROWS 520",
+          "tone": "blue"
+        },
+        {
+          "id": "r3",
+          "label": "102 · 80 · RANGE 600 · ROWS 600",
+          "tone": "blue"
+        },
+        {
+          "id": "r4",
+          "label": "108 · 60 · RANGE 660 · ROWS 660",
+          "tone": "blue"
+        },
+        {
+          "id": "r5",
+          "label": "104 · 50 · RANGE 710 · ROWS 710",
+          "tone": "blue"
+        },
+        {
+          "id": "r6",
+          "label": "107 · 45 · RANGE 755 · ROWS 755",
+          "tone": "blue"
+        },
+        {
+          "id": "r7",
+          "label": "106 · 30 · RANGE 785 · ROWS 785",
+          "tone": "blue"
+        },
+        {
+          "id": "over",
+          "label": "OVER (ORDER BY Total DESC)",
+          "sub": "no frame given → RANGE"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "RANGE, order 103",
+          "value": "400",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "ROWS, order 103",
+          "value": "200",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "With ORDER BY and no frame, the window is RANGE ... CURRENT ROW, which lumps ties together. Say ROWS when you mean rows.",
+      "question": {
+        "prompt": "Two rows tie on the ORDER BY value of `SUM(x) OVER (ORDER BY d)`. What does each get?",
+        "options": [
+          "Its own running sum",
+          "The same sum, including both rows",
+          "NULL",
+          "An error"
+        ],
+        "answer": 1,
+        "explanation": "The default RANGE frame includes all peers of the current row."
+      }
+    },
+    {
+      "title": "LAG, LEAD and FIRST_VALUE",
+      "kind": "insight",
+      "text": "**Offset functions** read another row of the window. `LAG(Total) OVER (PARTITION BY CustomerId ORDER BY Id)` gives the previous order's total: Ana's orders came back as 120 with **NULL** (no previous order), 80 with 120, and 60 with 80, so the change was **−40** and then **−20**. `LEAD` looks forward, and both accept an offset and a default: `LAG(Total, 1, 0)`.\n\n`FIRST_VALUE(Id)` returned **101**, her first order, on every row. Careful with `LAST_VALUE`: with the default frame it only sees up to the current row, so it returns the current row unless you extend the frame to `UNBOUNDED FOLLOWING`.",
+      "focus": [
+        "over",
+        "r0",
+        "r1",
+        "r2"
+      ],
+      "change": [
+        {
+          "id": "r0",
+          "label": "101 · 120 · LAG NULL · first 101",
+          "tone": "blue"
+        },
+        {
+          "id": "r1",
+          "label": "102 · 80 · LAG 120 · change −40",
+          "tone": "blue"
+        },
+        {
+          "id": "r2",
+          "label": "108 · 60 · LAG 80 · change −20",
+          "tone": "blue"
+        },
+        {
+          "id": "r3",
+          "label": "103 · cust 2 · not in this query",
+          "tone": "slate"
+        },
+        {
+          "id": "r4",
+          "label": "104 · cust 2 · not in this query",
+          "tone": "slate"
+        },
+        {
+          "id": "r5",
+          "label": "105 · cust 3 · not in this query",
+          "tone": "slate"
+        },
+        {
+          "id": "r6",
+          "label": "106 · cust 4 · not in this query",
+          "tone": "slate"
+        },
+        {
+          "id": "r7",
+          "label": "107 · guest · not in this query",
+          "tone": "slate"
+        },
+        {
+          "id": "over",
+          "label": "PARTITION BY CustomerId",
+          "sub": "ORDER BY Id · LAG · FIRST_VALUE"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "LAG on first row",
+          "value": "NULL",
+          "tone": "warn"
+        },
+        {
+          "label": "Changes",
+          "value": "−40, −20",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "What does LAG return on the first row of a partition, if you give no default?",
+        "options": [
+          "0",
+          "NULL",
+          "The same row's value",
+          "The last row's value"
+        ],
+        "answer": 1,
+        "explanation": "There's no previous row; pass a default as the third argument."
+      }
+    },
+    {
+      "title": "Top N per group",
+      "kind": "insight",
+      "text": "Window functions are computed with the SELECT list, after WHERE, so `WHERE ROW_NUMBER() OVER (...) = 1` failed with **error 4108**: *Windowed functions can only appear in the SELECT or ORDER BY clauses.*\n\nThe standard pattern numbers rows in a CTE or derived table and filters outside it. `ROW_NUMBER() OVER (PARTITION BY CustomerId ORDER BY Id DESC)` gave each customer's latest order **rn = 1**, and `WHERE rn = 1` returned **4 rows**: 108, 104, 105 and 106. Use `rn <= 3` for top 3, or `RANK` if ties should all be included.",
+      "show": [
+        "n-4108"
+      ],
+      "focus": [
+        "over",
+        "r0",
+        "r3",
+        "r5",
+        "r6",
+        "n-4108"
+      ],
+      "change": [
+        {
+          "id": "r0",
+          "label": "108 · cust 1 · rn 1 → kept",
+          "tone": "green"
+        },
+        {
+          "id": "r1",
+          "label": "102 · cust 1 · rn 2",
+          "tone": "slate"
+        },
+        {
+          "id": "r2",
+          "label": "101 · cust 1 · rn 3",
+          "tone": "slate"
+        },
+        {
+          "id": "r3",
+          "label": "104 · cust 2 · rn 1 → kept",
+          "tone": "green"
+        },
+        {
+          "id": "r4",
+          "label": "103 · cust 2 · rn 2",
+          "tone": "slate"
+        },
+        {
+          "id": "r5",
+          "label": "105 · cust 3 · rn 1 → kept",
+          "tone": "green"
+        },
+        {
+          "id": "r6",
+          "label": "106 · cust 4 · rn 1 → kept",
+          "tone": "green"
+        },
+        {
+          "id": "r7",
+          "label": "107 · guest · filtered out",
+          "tone": "slate"
+        },
+        {
+          "id": "over",
+          "label": "PARTITION BY CustomerId",
+          "sub": "ORDER BY Id DESC → rn; WHERE rn = 1"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "In WHERE",
+          "value": "error 4108",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Via a CTE",
+          "value": "4 latest orders",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Number the rows inside a CTE with ROW_NUMBER, then filter rn outside it: that's top N per group.",
+      "question": {
+        "prompt": "Why can't you filter on ROW_NUMBER() directly in WHERE?",
+        "options": [
+          "It's too slow",
+          "Window functions are evaluated after WHERE, with SELECT",
+          "ROW_NUMBER needs GROUP BY",
+          "WHERE can't compare numbers"
+        ],
+        "answer": 1,
+        "explanation": "Compute it in a CTE or subquery, then filter."
+      }
+    },
+    {
+      "title": "Paging with OFFSET and FETCH",
+      "kind": "insight",
+      "text": "`ORDER BY Total DESC, Id OFFSET 3 ROWS FETCH NEXT 3 ROWS ONLY` returned page 2: orders **102, 108 and 104**. `COUNT(*) OVER ()` added the **total of 8** to each row, so one query serves both the page and the pager.\n\nOFFSET/FETCH needs an ORDER BY, and that ORDER BY must be **unique**, or rows with equal values can move between pages from one request to the next. Deep pages still read and discard every skipped row; for large tables, keyset paging (`WHERE (Total, Id) < (@lastTotal, @lastId)`, written out with AND/OR in T-SQL) scales better. EF Core's `Skip` and `Take` translate to OFFSET/FETCH.",
+      "show": [
+        "n-page"
+      ],
+      "focus": [
+        "over",
+        "r3",
+        "r4",
+        "r5",
+        "n-page"
+      ],
+      "change": [
+        {
+          "id": "r0",
+          "label": "103 · 200 · page 1",
+          "tone": "slate"
+        },
+        {
+          "id": "r1",
+          "label": "105 · 200 · page 1",
+          "tone": "slate"
+        },
+        {
+          "id": "r2",
+          "label": "101 · 120 · page 1",
+          "tone": "slate"
+        },
+        {
+          "id": "r3",
+          "label": "102 · 80 · page 2 · of 8",
+          "tone": "green"
+        },
+        {
+          "id": "r4",
+          "label": "108 · 60 · page 2 · of 8",
+          "tone": "green"
+        },
+        {
+          "id": "r5",
+          "label": "104 · 50 · page 2 · of 8",
+          "tone": "green"
+        },
+        {
+          "id": "r6",
+          "label": "107 · 45 · page 3",
+          "tone": "slate"
+        },
+        {
+          "id": "r7",
+          "label": "106 · 30 · page 3",
+          "tone": "slate"
+        },
+        {
+          "id": "over",
+          "label": "ORDER BY Total DESC, Id",
+          "sub": "OFFSET 3 · FETCH NEXT 3 · COUNT(*) OVER ()"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Page 2",
+          "value": "102, 108, 104",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Total rows",
+          "value": "8"
+        }
+      ],
+      "question": {
+        "prompt": "Why should the ORDER BY used for paging be unique?",
+        "options": [
+          "OFFSET requires it",
+          "Otherwise tied rows can appear on two pages or none",
+          "It makes the query shorter",
+          "So the count is correct"
+        ],
+        "answer": 1,
+        "explanation": "The order among ties isn't guaranteed between executions."
+      }
+    },
+    {
+      "title": "Window functions in one picture",
+      "kind": "recap",
+      "text": "`function OVER (PARTITION BY … ORDER BY … frame)` computes per row and **keeps every row**. Ranking functions differ on ties (RANK **1, 1, 3**; DENSE_RANK **1, 1, 2**). Aggregates with PARTITION BY put group values on detail rows; with ORDER BY and a ROWS frame they make running totals (**120 → 200 → 260**).\n\nThe default frame is **RANGE**, which lumps ties together (400 vs 200). LAG and LEAD read neighbours. Window functions can't go in WHERE (**error 4108**): filter them from a CTE for top N per group. Page with a unique ORDER BY plus OFFSET/FETCH, and `COUNT(*) OVER ()` for the total.",
+      "focus": [
+        "over",
+        "n-frame",
+        "n-4108",
+        "m-range"
+      ],
+      "change": [
+        {
+          "id": "r0",
+          "label": "103 · 200 · ROW 1 · RANK 1 · DENSE 1",
+          "tone": "amber"
+        },
+        {
+          "id": "r1",
+          "label": "105 · 200 · ROW 2 · RANK 1 · DENSE 1",
+          "tone": "amber"
+        },
+        {
+          "id": "r2",
+          "label": "101 · 120 · ROW 3 · RANK 3 · DENSE 2",
+          "tone": "blue"
+        },
+        {
+          "id": "r3",
+          "label": "102 · 80 · ROW 4 · RANK 4 · DENSE 3",
+          "tone": "blue"
+        },
+        {
+          "id": "r4",
+          "label": "108 · 60 · ROW 5 · RANK 5 · DENSE 4",
+          "tone": "blue"
+        },
+        {
+          "id": "r5",
+          "label": "104 · 50 · ROW 6 · RANK 6 · DENSE 5",
+          "tone": "blue"
+        },
+        {
+          "id": "r6",
+          "label": "107 · 45 · ROW 7 · RANK 7 · DENSE 6",
+          "tone": "blue"
+        },
+        {
+          "id": "r7",
+          "label": "106 · 30 · ROW 8 · RANK 8 · DENSE 7",
+          "tone": "blue"
+        },
+        {
+          "id": "over",
+          "label": "function() OVER (...)",
+          "sub": "PARTITION BY · ORDER BY · frame"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Remember",
+          "value": "say ROWS, break ties",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A window function computes a value for each row over a set of related rows defined by `OVER (PARTITION BY ... ORDER BY ... frame)`. Unlike `GROUP BY`, it doesn't collapse rows, so you can show details and aggregates together. **Ranking** functions: `ROW_NUMBER` gives unique numbers, `RANK` leaves gaps after ties and `DENSE_RANK` doesn't. **Aggregates** such as `SUM` and `COUNT` work as window functions: with `PARTITION BY` they give per-group values on each row; with `ORDER BY` and a frame such as `ROWS UNBOUNDED PRECEDING` they give running totals. **Offset** functions `LAG`, `LEAD`, `FIRST_VALUE` and `LAST_VALUE` read other rows.\n\nGotchas: with `ORDER BY` and no frame, the default is `RANGE ... CURRENT ROW`, which treats ties as one step, so specify `ROWS`. Window functions are evaluated with SELECT, so they can't appear in WHERE; the top-N-per-group pattern computes `ROW_NUMBER` in a CTE and filters it outside. For paging, use `OFFSET ... FETCH` with a unique ORDER BY, and `COUNT(*) OVER ()` for the total; keyset paging scales better for deep pages.",
+    "codeCaption": "Window functions run against SQL Server 2022 from C#: ranking with ties, PARTITION BY, running totals, RANGE vs ROWS, LAG and FIRST_VALUE, the 4108 error and top N per group, and OFFSET/FETCH paging with a total (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using Microsoft.Data.SqlClient;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Exec(Server, \"DROP DATABASE IF EXISTS Shop; CREATE DATABASE Shop;\");\nawait Exec(Db, \"\"\"\n    CREATE TABLE Customers (Id int PRIMARY KEY, Name nvarchar(20) NOT NULL, City nvarchar(20) NOT NULL);\n    CREATE TABLE Orders (Id int PRIMARY KEY, CustomerId int NULL, Total decimal(8, 2) NOT NULL, Status varchar(10) NOT NULL);\n    CREATE TABLE OrderLines (OrderId int NOT NULL, Product nvarchar(20) NOT NULL, Quantity int NOT NULL);\n    CREATE TABLE Employees (Id int PRIMARY KEY, Name nvarchar(20) NOT NULL, ManagerId int NULL);\n    CREATE TABLE Suppliers (Name nvarchar(20) NOT NULL, City nvarchar(20) NOT NULL);\n    INSERT Customers VALUES (1, 'Ana', 'Lisbon'), (2, 'Ben', 'Berlin'), (3, 'Cy', 'Berlin'), (4, 'Di', 'Paris'), (5, 'Eve', 'Lisbon');\n    -- Order 107 is a guest checkout: no customer.\n    INSERT Orders VALUES (101, 1, 120, 'Shipped'), (102, 1, 80, 'Shipped'), (103, 2, 200, 'Shipped'), (104, 2, 50, 'Cancelled'),\n                         (105, 3, 200, 'Shipped'), (106, 4, 30, 'Open'), (107, NULL, 45, 'Shipped'), (108, 1, 60, 'Open');\n    INSERT OrderLines VALUES (101, 'Keyboard', 1), (101, 'Mouse', 2), (102, 'Monitor', 1), (103, 'Laptop', 1), (103, 'Dock', 1),\n                             (103, 'Cable', 3), (104, 'Mouse', 1), (105, 'Laptop', 1), (106, 'Cable', 2), (107, 'Mouse', 1), (108, 'Webcam', 1);\n    INSERT Employees VALUES (1, 'Grace', NULL), (2, 'Hal', 1), (3, 'Ivy', 1), (4, 'Jo', 2), (5, 'Kim', 2), (6, 'Lee', 4);\n    INSERT Suppliers VALUES ('Acme', 'Berlin'), ('Bolt', 'Madrid');\n    \"\"\");\n\n// 1) Ranking functions over the same ORDER BY: they differ only on ties (orders 103 and 105 are both 200).\nawait Show(\"1) ROW_NUMBER, RANK, DENSE_RANK by Total\", \"\"\"\n    SELECT Id, Total,\n           ROW_NUMBER() OVER (ORDER BY Total DESC) AS RowNum,\n           RANK()       OVER (ORDER BY Total DESC) AS Rnk,\n           DENSE_RANK() OVER (ORDER BY Total DESC) AS DenseRnk\n    FROM Orders\n    ORDER BY Total DESC, Id\n    \"\"\");\n\n// 2) An aggregate with OVER keeps every row: no GROUP BY needed to show each order beside its customer's total.\nawait Show(\"2) each order with its customer's total and share\", \"\"\"\n    SELECT Id, CustomerId, Total,\n           SUM(Total) OVER (PARTITION BY CustomerId) AS CustomerTotal,\n           CAST(100 * Total / SUM(Total) OVER (PARTITION BY CustomerId) AS decimal(5, 1)) AS PctOfCustomer\n    FROM Orders\n    WHERE CustomerId IS NOT NULL\n    ORDER BY CustomerId, Id\n    \"\"\");\n\n// 3) A running total: ORDER BY inside OVER plus a frame.\nawait Show(\"3) running total per customer\", \"\"\"\n    SELECT CustomerId, Id, Total,\n           SUM(Total) OVER (PARTITION BY CustomerId ORDER BY Id ROWS UNBOUNDED PRECEDING) AS RunningTotal\n    FROM Orders\n    WHERE CustomerId IN (1, 2)\n    ORDER BY CustomerId, Id\n    \"\"\");\n\n// 4) With ORDER BY and no frame, the default is RANGE: tied rows are summed together.\nawait Show(\"4) default frame (RANGE) vs ROWS with tied values\", \"\"\"\n    SELECT Id, Total,\n           SUM(Total) OVER (ORDER BY Total DESC) AS DefaultRange,\n           SUM(Total) OVER (ORDER BY Total DESC ROWS UNBOUNDED PRECEDING) AS RowsFrame\n    FROM Orders\n    ORDER BY Total DESC, Id\n    \"\"\");\n\n// 5) LAG and LEAD read neighbouring rows; FIRST_VALUE reads the first row of the window.\nawait Show(\"5) previous order and first order per customer\", \"\"\"\n    SELECT CustomerId, Id, Total,\n           LAG(Total) OVER (PARTITION BY CustomerId ORDER BY Id) AS PrevTotal,\n           Total - LAG(Total) OVER (PARTITION BY CustomerId ORDER BY Id) AS Change,\n           FIRST_VALUE(Id) OVER (PARTITION BY CustomerId ORDER BY Id) AS FirstOrder\n    FROM Orders\n    WHERE CustomerId = 1\n    ORDER BY Id\n    \"\"\");\n\n// 6) Window functions are computed in SELECT, so WHERE can't filter on them...\nawait Show(\"6a) window function in WHERE\", \"SELECT Id FROM Orders WHERE ROW_NUMBER() OVER (ORDER BY Id) = 1\");\n// ...so the \"top N per group\" pattern numbers the rows in a CTE and filters outside it.\nawait Show(\"6b) latest order per customer\", \"\"\"\n    WITH numbered AS (\n        SELECT CustomerId, Id, Total,\n               ROW_NUMBER() OVER (PARTITION BY CustomerId ORDER BY Id DESC) AS rn\n        FROM Orders\n        WHERE CustomerId IS NOT NULL\n    )\n    SELECT CustomerId, Id, Total FROM numbered WHERE rn = 1 ORDER BY CustomerId\n    \"\"\");\n\n// 7) Paging: OFFSET/FETCH needs ORDER BY, which must be unique to give stable pages. COUNT(*) OVER () adds the total.\nawait Show(\"7) page 2 of 3 rows, with the total count\", \"\"\"\n    SELECT Id, Total, COUNT(*) OVER () AS TotalRows\n    FROM Orders\n    ORDER BY Total DESC, Id\n    OFFSET 3 ROWS FETCH NEXT 3 ROWS ONLY\n    \"\"\");\n\n// Runs a query and prints its rows.\nstatic async Task Show(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    try\n    {\n        await using var r = await new SqlCommand(sql, c).ExecuteReaderAsync();\n        var rows = new List<string>();\n        while (await r.ReadAsync())\n            rows.Add(string.Join(\" | \", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? \"NULL\" : Convert.ToString(r.GetValue(i)))));\n        Console.WriteLine($\"{label}: {rows.Count} rows\");\n        foreach (var row in rows) Console.WriteLine($\"   {row}\");\n    }\n    catch (SqlException ex)\n    {\n        Console.WriteLine($\"{label}: error {ex.Number}: {ex.Message}\");\n    }\n}\n\nstatic async Task Exec(string cs, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    await new SqlCommand(sql, c).ExecuteNonQueryAsync();\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Relying on the default RANGE frame for running totals, so tied rows share a value.",
+      "Ordering by a non-unique column for ROW_NUMBER or paging, so results change between runs.",
+      "Trying to filter on a window function in WHERE.",
+      "Expecting LAST_VALUE to return the partition's last row with the default frame.",
+      "Using GROUP BY and a join back where a PARTITION BY would keep the details.",
+      "Deep OFFSET paging on large tables instead of keyset paging."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Scores 90, 90, 80. What does DENSE_RANK give, ordered by score descending?",
+      "options": [
+        "1, 2, 3",
+        "1, 1, 3",
+        "1, 1, 2",
+        "1, 2, 2"
+      ],
+      "answer": 2,
+      "explanation": "Ties share a rank and DENSE_RANK leaves no gap."
+    },
+    {
+      "prompt": "How do you get each customer's three most recent orders?",
+      "options": [
+        "GROUP BY CustomerId with TOP 3",
+        "ROW_NUMBER() OVER (PARTITION BY CustomerId ORDER BY Date DESC) in a CTE, then WHERE rn <= 3",
+        "ORDER BY Date DESC OFFSET 3",
+        "MAX(Date) three times"
+      ],
+      "answer": 1,
+      "explanation": "The standard top-N-per-group pattern."
+    },
+    {
+      "prompt": "What's the main difference between `SUM(x) OVER (PARTITION BY g)` and `SUM(x) ... GROUP BY g`?",
+      "options": [
+        "None",
+        "OVER keeps every row; GROUP BY returns one row per group",
+        "OVER is always faster",
+        "GROUP BY can't use SUM"
+      ],
+      "answer": 1,
+      "explanation": "Window functions don't collapse rows."
+    },
+    {
+      "prompt": "Which frame gives a correct running total when ORDER BY values tie?",
+      "options": [
+        "The default",
+        "RANGE UNBOUNDED PRECEDING",
+        "ROWS UNBOUNDED PRECEDING, with a unique ORDER BY",
+        "No frame"
+      ],
+      "answer": 2,
+      "explanation": "ROWS counts physical rows; RANGE groups peers."
+    }
+  ]
+}
