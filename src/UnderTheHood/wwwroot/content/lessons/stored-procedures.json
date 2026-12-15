@@ -1,0 +1,450 @@
+{
+  "id": "stored-procedures",
+  "title": "Raw SQL and stored procedures",
+  "intro": "LINQ covers most queries, but sometimes you need SQL that EF Core can't generate: a hand-tuned query, a database feature, or an existing stored procedure. EF Core gives you `FromSql`, `SqlQuery` and `ExecuteSql` for that. Used correctly they're parameterised and composable; used carelessly they open SQL injection holes. This lesson runs each against SQL Server and prints the SQL that actually reached the server.",
+  "caseStudy": {
+    "title": "The search box that returned every customer",
+    "question": "An admin screen filters customers by country with `db.Customers.FromSqlRaw(\"SELECT * FROM Customers WHERE Country = '\" + country + \"'\")`. A tester types `XX' OR 1=1 --` into the country box and gets every customer in the database. The code uses EF Core, so how did SQL injection get in, and what's the fix?",
+    "answer": "`FromSqlRaw` sends the string **as SQL**. Concatenating user input into it makes the input part of the statement: the server received `WHERE Country = 'XX' OR 1=1 --'`, and in our run it returned **all 3** customers. EF Core only parameterises values it is given **separately**.\n\nUse **`FromSql`** with an **interpolated string**, `FromSql($\"... WHERE Country = {country}\")`: EF turns each interpolated value into a `DbParameter`, so the server received `WHERE Country = @p0` and returned only the matching customers. Keep `FromSqlRaw` for SQL with no user input, or pass values as explicit parameters."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "slate",
+        "label": "your C#"
+      },
+      {
+        "tone": "green",
+        "label": "safe and as intended"
+      },
+      {
+        "tone": "red",
+        "label": "injected"
+      },
+      {
+        "tone": "amber",
+        "label": "watch out"
+      }
+    ],
+    "elements": [
+      {
+        "id": "cs",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 250,
+        "h": 400,
+        "label": "Your C#",
+        "tone": "slate"
+      },
+      {
+        "id": "fs",
+        "kind": "box",
+        "x": 35,
+        "y": 58,
+        "w": 220,
+        "h": 46,
+        "label": "FromSql($\"…{country}\")",
+        "sub": "interpolated: parameters",
+        "tone": "slate"
+      },
+      {
+        "id": "raw",
+        "kind": "box",
+        "x": 35,
+        "y": 116,
+        "w": 220,
+        "h": 46,
+        "label": "FromSqlRaw(\"…\" + input)",
+        "sub": "concatenated: input is SQL",
+        "tone": "red"
+      },
+      {
+        "id": "comp",
+        "kind": "box",
+        "x": 35,
+        "y": 174,
+        "w": 220,
+        "h": 46,
+        "label": "FromSql + Where, OrderBy",
+        "sub": "composed in SQL",
+        "tone": "slate"
+      },
+      {
+        "id": "proc",
+        "kind": "box",
+        "x": 35,
+        "y": 232,
+        "w": 220,
+        "h": 60,
+        "label": "FromSql($\"EXEC …\")",
+        "sub": "stored procedure",
+        "tone": "slate"
+      },
+      {
+        "id": "sq",
+        "kind": "box",
+        "x": 35,
+        "y": 304,
+        "w": 220,
+        "h": 46,
+        "label": "SqlQuery<T>, ExecuteSql",
+        "sub": "values, DTOs, writes",
+        "tone": "slate"
+      },
+      {
+        "id": "eu",
+        "kind": "box",
+        "x": 35,
+        "y": 362,
+        "w": 220,
+        "h": 46,
+        "label": "ExecuteUpdate(…)",
+        "sub": "set-based, still LINQ",
+        "tone": "slate"
+      },
+      {
+        "id": "srv",
+        "kind": "zone",
+        "x": 290,
+        "y": 20,
+        "w": 490,
+        "h": 400,
+        "label": "SQL that reached the server",
+        "tone": "blue",
+        "sprite": "request"
+      },
+      {
+        "id": "s-fs",
+        "kind": "chip",
+        "x": 305,
+        "y": 67,
+        "w": 460,
+        "h": 28,
+        "label": "WHERE Country = @p0 → Ana, Cy",
+        "tone": "green"
+      },
+      {
+        "id": "s-raw",
+        "kind": "chip",
+        "x": 305,
+        "y": 125,
+        "w": 460,
+        "h": 28,
+        "label": "WHERE Country = 'XX' OR 1=1 --' → all 3",
+        "tone": "red"
+      },
+      {
+        "id": "s-comp",
+        "kind": "chip",
+        "x": 305,
+        "y": 183,
+        "w": 460,
+        "h": 28,
+        "label": "FROM (your SQL) AS [c] WHERE Spent > 100",
+        "tone": "green"
+      },
+      {
+        "id": "s-proc",
+        "kind": "chip",
+        "x": 305,
+        "y": 232,
+        "w": 460,
+        "h": 28,
+        "label": "EXEC TopCustomers @Count = @p0 → Ana, Ben",
+        "tone": "green"
+      },
+      {
+        "id": "s-proc2",
+        "kind": "chip",
+        "x": 305,
+        "y": 266,
+        "w": 460,
+        "h": 28,
+        "label": "+ .Where(): InvalidOperationException",
+        "tone": "amber"
+      },
+      {
+        "id": "s-sq",
+        "kind": "chip",
+        "x": 305,
+        "y": 304,
+        "w": 460,
+        "h": 28,
+        "label": "SqlQuery: 2 in PT; NG = 300, PT = 950",
+        "tone": "green"
+      },
+      {
+        "id": "s-ex",
+        "kind": "chip",
+        "x": 305,
+        "y": 338,
+        "w": 460,
+        "h": 28,
+        "label": "ExecuteSql: 2 rows; tracked Ana still 900",
+        "tone": "amber"
+      },
+      {
+        "id": "s-eu",
+        "kind": "chip",
+        "x": 305,
+        "y": 372,
+        "w": 460,
+        "h": 28,
+        "label": "UPDATE [c] SET … WHERE Spent < 200: 1 row",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Interpolation becomes parameters",
+      "kind": "setup",
+      "text": "`FromSql($\"SELECT * FROM Customers WHERE Country = {country}\")` looks like string interpolation, but `FromSql` takes a **`FormattableString`**: EF Core sees the SQL template and the values separately, and turns each value into a **`DbParameter`**.\n\nThe server received `WHERE Country = @p0`, with `'PT'` sent as a parameter, and returned **Ana, Cy**. The value can never change the shape of the statement, and the plan can be reused for other countries.",
+      "show": [
+        "cs",
+        "fs",
+        "srv",
+        "s-fs"
+      ],
+      "focus": [
+        "fs",
+        "s-fs"
+      ],
+      "metrics": [
+        {
+          "label": "Sent as",
+          "value": "@p0",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "FromSqlRaw and SQL injection",
+      "kind": "insight",
+      "text": "`FromSqlRaw` takes a plain string. We concatenated the input `XX' OR 1=1 --` into it, and the server received **`WHERE Country = 'XX' OR 1=1 --'`**: the quote ended the literal, `OR 1=1` matched every row, and `--` commented out the rest. **All 3** customers came back.\n\nIf you need `FromSqlRaw` (for example, a dynamic column name you validate against a fixed list), pass values as parameters: `FromSqlRaw(\"... WHERE Country = {0}\", country)` or an explicit `SqlParameter`. Never concatenate input.",
+      "show": [
+        "raw",
+        "s-raw"
+      ],
+      "focus": [
+        "raw",
+        "s-raw"
+      ],
+      "metrics": [
+        {
+          "label": "Rows returned",
+          "value": "3 of 3",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Interpolated `FromSql` and `ExecuteSql` parameterise values; concatenating input into `FromSqlRaw` turns it into SQL.",
+      "question": {
+        "prompt": "Which call is safe with user input in `name`?",
+        "options": [
+          "`FromSqlRaw(\"... WHERE Name = '\" + name + \"'\")`",
+          "`FromSql($\"... WHERE Name = {name}\")`",
+          "`FromSqlRaw($\"... WHERE Name = '{name}'\")`",
+          "All of them, because EF escapes strings"
+        ],
+        "answer": 1,
+        "explanation": "Only `FromSql` receives the value separately; an interpolated string passed to `FromSqlRaw` is already plain text."
+      }
+    },
+    {
+      "title": "Composing LINQ over your SQL",
+      "kind": "insight",
+      "text": "`FromSql` returns an `IQueryable`, so LINQ can continue. We added `.Where(c => c.Spent > 100).OrderBy(c => c.Name).Select(c => c.Name)`, and EF wrapped our SQL as a **subquery**: `SELECT [c].[Name] FROM ( SELECT * FROM Customers WHERE Country = @p0 ) AS [c] WHERE [c].[Spent] > 100.0 ORDER BY [c].[Name]`. Result: **Ana**.\n\nFor this to work the SQL must be composable (a `SELECT` SQL Server accepts as a subquery) and must return columns matching the entity's mapped names.",
+      "show": [
+        "comp",
+        "s-comp"
+      ],
+      "focus": [
+        "comp",
+        "s-comp"
+      ],
+      "metrics": [
+        {
+          "label": "Composed in",
+          "value": "the database",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Stored procedures",
+      "kind": "insight",
+      "text": "`FromSql($\"EXEC TopCustomers @Count = {2}\")` ran the procedure with a parameter and mapped its rows to `Customer`: **Ana, Ben**.\n\nBut SQL Server can't use `EXEC` inside a subquery, so adding `.Where(...)` threw **`InvalidOperationException`**: \"'FromSql' or 'SqlQuery' was called with non-composable SQL and with a query composing over it. Consider calling 'AsEnumerable' after the method...\". Call **`AsEnumerable()`** first to filter in memory, or put the filter in the procedure.",
+      "show": [
+        "proc",
+        "s-proc",
+        "s-proc2"
+      ],
+      "focus": [
+        "proc",
+        "s-proc",
+        "s-proc2"
+      ],
+      "metrics": [
+        {
+          "label": "Composing on EXEC",
+          "value": "throws",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "How do you filter the results of `FromSql($\"EXEC GetOrders\")` by status?",
+        "options": [
+          "Add `.Where(...)`; EF wraps it in a subquery",
+          "Call `.AsEnumerable()` first and filter in memory, or add a parameter to the procedure",
+          "Use `FromSqlRaw` instead",
+          "It's impossible"
+        ],
+        "answer": 1,
+        "explanation": "EXEC isn't composable in SQL Server, so composition must happen client-side or inside the procedure."
+      }
+    },
+    {
+      "title": "Queries that aren't entities",
+      "kind": "insight",
+      "text": "**`Database.SqlQuery<T>`** returns scalars or unmapped types. `SqlQuery<int>($\"SELECT COUNT(*) AS Value ...\")` gave **2**; naming the column `Value` lets EF compose `.Single()` over it (it sent `SELECT TOP(2) [s].[Value] FROM (...) AS [s]`). `SqlQuery<CountryTotal>` mapped a `GROUP BY` into records: **NG = 300, PT = 950**.\n\nScalar queries arrived in EF Core 7 and unmapped types in EF Core 8, which removed most reasons to reach for a separate micro-ORM just for reporting queries.",
+      "show": [
+        "sq",
+        "s-sq"
+      ],
+      "focus": [
+        "sq",
+        "s-sq"
+      ],
+      "metrics": [
+        {
+          "label": "PT customers",
+          "value": "2",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Writes that bypass the tracker",
+      "kind": "insight",
+      "text": "`ExecuteSql($\"UPDATE Customers SET Spent = Spent + 100 WHERE Country = {country}\")` updated **2** rows in one statement. But it doesn't touch the change tracker: the `Ana` we had already loaded still said **900**, while the database said **1000**. Reload, or use a new context, after raw writes.\n\nFor set-based updates you can often stay in LINQ: **`ExecuteUpdate`** sent `UPDATE [c] SET [c].[Country] = N'XX' FROM [Customers] AS [c] WHERE [c].[Spent] < 200.0` and changed **1** row, typed and checked by the compiler.",
+      "show": [
+        "eu",
+        "s-ex",
+        "s-eu"
+      ],
+      "focus": [
+        "s-ex",
+        "eu",
+        "s-eu"
+      ],
+      "metrics": [
+        {
+          "label": "Tracked Ana",
+          "value": "900 (stale)",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Database",
+          "value": "1000"
+        }
+      ],
+      "question": {
+        "prompt": "After `ExecuteSql` updates rows, what happens to entities the context already tracks?",
+        "options": [
+          "They're refreshed automatically",
+          "They keep their old values until you reload them",
+          "They're detached",
+          "SaveChanges overwrites the update"
+        ],
+        "answer": 1,
+        "explanation": "Raw SQL and ExecuteUpdate bypass the change tracker."
+      }
+    },
+    {
+      "title": "When to drop below LINQ",
+      "kind": "recap",
+      "text": "Use **`FromSql`** (interpolated) for entity queries LINQ can't express, and compose LINQ on top when the SQL allows it. Use **stored procedures** via `FromSql`/`ExecuteSql`, remembering `EXEC` can't be composed. Use **`SqlQuery<T>`** for scalars and DTOs, and **`ExecuteSql`** or `ExecuteUpdate`/`ExecuteDelete` for set-based writes, which bypass tracking.\n\nNever concatenate input into SQL, and check the SQL EF actually sends.",
+      "focus": [
+        "fs",
+        "s-raw",
+        "s-proc2",
+        "s-ex"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "parameters, never concatenation",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "EF Core supports raw SQL when LINQ isn't enough. `FromSql` (and `FromSqlInterpolated`) takes a `FormattableString`, so interpolated values become `DbParameter`s and are safe from injection; `FromSqlRaw` takes a plain string and must only be given parameters separately (`{0}` placeholders or `SqlParameter`), never concatenated input. Results map to entity types, and if the SQL is composable EF wraps it as a subquery so LINQ operators like `Where` and `OrderBy` still run in the database. Stored procedures are called with `FromSql($\"EXEC ...\")` or `ExecuteSql`, but `EXEC` can't be composed in SQL Server, so further filtering needs `AsEnumerable()` or a procedure parameter.\n\n`Database.SqlQuery<T>` returns scalars (EF 7+) and unmapped types (EF 8+), and `Database.ExecuteSql` runs commands and returns the number of affected rows. Raw writes, like `ExecuteUpdate`/`ExecuteDelete`, bypass the change tracker, so tracked entities can be stale afterwards. Drop below LINQ for performance-critical or database-specific SQL, existing procedures, or set-based operations, and verify the generated SQL in logs.",
+    "codeCaption": "FromSql with parameters, an injection through FromSqlRaw, composition over raw SQL, a stored procedure that can't be composed, SqlQuery for scalars and DTOs, and ExecuteSql vs ExecuteUpdate (needs the Microsoft.EntityFrameworkCore.SqlServer package and a SQL Server instance)",
+    "code": "using Microsoft.EntityFrameworkCore;\nusing Microsoft.EntityFrameworkCore.Diagnostics;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Cs = \"Server=localhost;Database=RawShop;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nvar options = new DbContextOptionsBuilder<ShopContext>()\n    .UseSqlServer(Cs)\n    .LogTo(log => Console.WriteLine(\"     SQL: \" + string.Join(\" \", log.Split('\\n').Skip(2).Select(l => l.Trim()))),\n           [RelationalEventId.CommandExecuted])\n    .Options;\nvar quiet = new DbContextOptionsBuilder<ShopContext>().UseSqlServer(Cs).Options;\n\nusing (var setup = new ShopContext(quiet))\n{\n    setup.Database.EnsureDeleted();\n    setup.Database.EnsureCreated();\n    setup.Customers.AddRange(new Customer { Name = \"Ana\", Country = \"PT\", Spent = 900 },\n                             new Customer { Name = \"Ben\", Country = \"NG\", Spent = 300 },\n                             new Customer { Name = \"Cy\", Country = \"PT\", Spent = 50 });\n    setup.SaveChanges();\n    setup.Database.ExecuteSql($\"\"\"\n        CREATE PROCEDURE TopCustomers @Count int AS\n        SELECT TOP (@Count) Id, Name, Country, Spent FROM Customers ORDER BY Spent DESC\n        \"\"\");\n}\n\nusing var db = new ShopContext(options);\n\n// 1) FromSql with an interpolated string: values become parameters, never SQL text.\nstring country = \"PT\";\nvar fromPt = db.Customers.FromSql($\"SELECT * FROM Customers WHERE Country = {country}\").ToList();\nConsole.WriteLine($\"1) FromSql: {string.Join(\", \", fromPt.Select(c => c.Name))}\");\n\n// 2) FromSqlRaw with string concatenation: input becomes SQL.\nstring input = \"XX' OR 1=1 --\";\nvar injected = db.Customers.FromSqlRaw(\"SELECT * FROM Customers WHERE Country = '\" + input + \"'\").ToList();\nConsole.WriteLine($\"2) concatenated input returned {injected.Count} customers: {string.Join(\", \", injected.Select(c => c.Name))}\");\n\n// 3) Composing LINQ on top: EF wraps your SQL in a subquery.\nvar rich = db.Customers.FromSql($\"SELECT * FROM Customers WHERE Country = {country}\")\n    .Where(c => c.Spent > 100).OrderBy(c => c.Name).Select(c => c.Name).ToList();\nConsole.WriteLine($\"3) composed: {string.Join(\", \", rich)}\");\n\n// 4) A stored procedure: fine on its own, but SQL Server can't use EXEC as a subquery.\nvar top = db.Customers.FromSql($\"EXEC TopCustomers @Count = {2}\").AsNoTracking().AsEnumerable().ToList();\nConsole.WriteLine($\"4) stored procedure: {string.Join(\", \", top.Select(c => c.Name))}\");\ntry\n{\n    db.Customers.FromSql($\"EXEC TopCustomers @Count = {2}\").Where(c => c.Country == \"PT\").ToList();\n}\ncatch (Exception ex) { Console.WriteLine($\"   composing on EXEC: {ex.GetType().Name}: {ex.Message.Split('\\n')[0]}\"); }\n\n// 5) SqlQuery for values that aren't entities.\nint ptCount = db.Database.SqlQuery<int>($\"SELECT COUNT(*) AS Value FROM Customers WHERE Country = {country}\").Single();\nvar totals = db.Database.SqlQuery<CountryTotal>($\"SELECT Country, SUM(Spent) AS Total FROM Customers GROUP BY Country\").ToList();\nConsole.WriteLine($\"5) SqlQuery: {ptCount} in PT; totals {string.Join(\", \", totals.Select(t => $\"{t.Country}={t.Total}\"))}\");\n\n// 6) ExecuteSql writes directly and bypasses the change tracker.\nCustomer ana = db.Customers.Single(c => c.Name == \"Ana\");\nint rows = db.Database.ExecuteSql($\"UPDATE Customers SET Spent = Spent + 100 WHERE Country = {country}\");\nConsole.WriteLine($\"6) ExecuteSql updated {rows} rows; the tracked Ana still says {ana.Spent}, the database says {db.Customers.AsNoTracking().Single(c => c.Name == \"Ana\").Spent}\");\n\n// 7) The LINQ alternative for set-based updates.\nint updated = db.Customers.Where(c => c.Spent < 200).ExecuteUpdate(s => s.SetProperty(c => c.Country, \"XX\"));\nConsole.WriteLine($\"7) ExecuteUpdate changed {updated} row\");\n\npublic class Customer\n{\n    public int Id { get; set; }\n    public string Name { get; set; } = \"\";\n    public string Country { get; set; } = \"\";\n    public decimal Spent { get; set; }\n}\n\npublic record CountryTotal(string Country, decimal Total);\n\npublic class ShopContext(DbContextOptions<ShopContext> options) : DbContext(options)\n{\n    public DbSet<Customer> Customers => Set<Customer>();\n    protected override void OnModelCreating(ModelBuilder b) => b.Entity<Customer>().Property(c => c.Spent).HasPrecision(10, 2);\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Concatenating or interpolating user input into `FromSqlRaw` or `ExecuteSqlRaw`.",
+      "Composing LINQ over `EXEC` and getting `InvalidOperationException`.",
+      "Returning columns that don't match the entity's mapped names.",
+      "Expecting tracked entities to reflect an `ExecuteSql` or `ExecuteUpdate`.",
+      "Moving logic into stored procedures by default, making it harder to test and version.",
+      "Writing raw SQL for queries LINQ handles well, losing type checking."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why is `FromSql($\"... {x}\")` safe from injection?",
+      "options": [
+        "EF escapes quotes",
+        "It receives a FormattableString and sends each value as a DbParameter",
+        "SQL Server blocks injection",
+        "It only allows numbers"
+      ],
+      "answer": 1,
+      "explanation": "The value never becomes part of the SQL text."
+    },
+    {
+      "prompt": "What does EF do when you add `.Where(...)` after a composable `FromSql`?",
+      "options": [
+        "Filters in memory",
+        "Wraps your SQL in a subquery and filters in SQL",
+        "Throws",
+        "Runs two queries"
+      ],
+      "answer": 1,
+      "explanation": "That's composition."
+    },
+    {
+      "prompt": "Which API returns a list of a DTO type that isn't in the model?",
+      "options": [
+        "`DbSet.FromSql`",
+        "`Database.SqlQuery<T>`",
+        "`Database.ExecuteSql`",
+        "`Find`"
+      ],
+      "answer": 1,
+      "explanation": "Supported for unmapped types since EF Core 8."
+    },
+    {
+      "prompt": "What does `Database.ExecuteSql` return?",
+      "options": [
+        "The entities changed",
+        "The number of rows affected",
+        "A DataTable",
+        "Nothing"
+      ],
+      "answer": 1,
+      "explanation": "It runs a command, not a query."
+    }
+  ]
+}
