@@ -1,0 +1,527 @@
+{
+  "id": "redis-data-structures",
+  "title": "Redis data structures",
+  "intro": "Redis isn't just a key-value cache: each key holds a typed structure with its own commands, and choosing the right one turns application code into a single atomic command. This lesson uses StackExchange.Redis against redis-server 7.0 to measure **strings** and counters, **hashes** for objects, **lists** as queues, **sets** for uniqueness, **sorted sets** for leaderboards and time windows, and **HyperLogLog** for counting at scale, then looks at what key names, encodings and TTLs cost.",
+  "caseStudy": {
+    "title": "The leaderboard that ranked by query",
+    "question": "A game stores scores in SQL and computes a player's rank with `SELECT COUNT(*) FROM scores WHERE score > @mine` on every profile view. With 100,000 players and frequent score updates, the database is busy all day. What does Redis offer instead?",
+    "answer": "A **sorted set** keeps members ordered by score at all times (a skip list plus a hash table), so rank queries are logarithmic and updates re-sort automatically. With **100,001** players, `ZREVRANK` returned Ana's rank, **49,727**, in **0.11 ms**; `ZINCRBY` added 400,000 points and her rank became **9,944** immediately; `ZREVRANGE 0 2 WITHSCORES` gave the top 3 and `ZCOUNT` how many scored over 900,000.\n\nThe whole leaderboard took **10 MB**. Keep SQL as the source of truth if you need it, and update the sorted set on each score change."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "strings / hashes"
+      },
+      {
+        "tone": "teal",
+        "label": "lists / sets"
+      },
+      {
+        "tone": "violet",
+        "label": "sorted sets / HLL"
+      },
+      {
+        "tone": "amber",
+        "label": "keys and memory"
+      },
+      {
+        "tone": "green",
+        "label": "big win"
+      },
+      {
+        "tone": "red",
+        "label": "limitation"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Strings and hashes",
+        "tone": "blue"
+      },
+      {
+        "id": "s-incr",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "INCRBY page:views 5 -> 5 (int)",
+        "tone": "blue"
+      },
+      {
+        "id": "s-nx",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "SET lock NX: True, then False",
+        "tone": "blue"
+      },
+      {
+        "id": "s-mget",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "100 GETs 10.4 ms vs one MGET 0.25 ms",
+        "tone": "green"
+      },
+      {
+        "id": "s-hash",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "hash: HINCRBY stock, no JSON round trip",
+        "tone": "blue"
+      },
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Lists and sets",
+        "tone": "teal"
+      },
+      {
+        "id": "l-queue",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "LPUSH + RPOP: first in, first out",
+        "tone": "teal"
+      },
+      {
+        "id": "l-block",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "BRPOP waited 204 ms for a job",
+        "tone": "teal"
+      },
+      {
+        "id": "l-trim",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "LPUSH + LTRIM 0 4: last 5 views",
+        "tone": "teal"
+      },
+      {
+        "id": "l-set",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "10,000 SADDs: SCARD 1,000 unique",
+        "tone": "teal"
+      },
+      {
+        "id": "zz",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Sorted sets and HyperLogLog",
+        "tone": "violet"
+      },
+      {
+        "id": "z-top",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "100,001 players: top 3 by score",
+        "tone": "violet"
+      },
+      {
+        "id": "z-rank",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "ZREVRANK: 0.11 ms, rank 49,727",
+        "tone": "green"
+      },
+      {
+        "id": "z-incr",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "ZINCRBY 400000: now rank 9,944",
+        "tone": "violet"
+      },
+      {
+        "id": "z-hll",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "HLL: 992,924 of 1M in 14 KB (set 46 MB)",
+        "tone": "violet"
+      },
+      {
+        "id": "zk",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Keys, encodings and TTLs",
+        "tone": "amber"
+      },
+      {
+        "id": "k-enc",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "513th hash field: 7 KB becomes 33 KB",
+        "tone": "amber"
+      },
+      {
+        "id": "k-name",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "long key name: 104 vs 48 bytes",
+        "tone": "amber"
+      },
+      {
+        "id": "k-ttl",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "TTL is per key, not per field",
+        "tone": "amber"
+      },
+      {
+        "id": "k-hexp",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "HEXPIRE: unknown on 7.0 (7.4+)",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Strings, counters and round trips",
+      "kind": "setup",
+      "text": "A **string** holds any bytes up to 512 MB: text, JSON, serialized objects, numbers. Numbers are stored compactly (`INCRBY page:views 5` gave **5**, encoding **int**) and `INCR` is atomic. `SET key value NX EX 30` creates a key only if it's missing: the first `SET lock:order:42` returned **True**, the second **False**, the basis of simple locks and idempotency keys.\n\nEvery command costs a round trip, so batch reads: 100 `GET`s took **10.4 ms**, one `MGET` of the same 100 keys **0.25 ms**, about **40×** faster. StackExchange.Redis's `StringGet(RedisKey[])` sends `MGET`.",
+      "show": [
+        "zs",
+        "s-incr",
+        "s-nx",
+        "s-mget"
+      ],
+      "focus": [
+        "s-nx",
+        "s-mget"
+      ],
+      "metrics": [
+        {
+          "label": "100 GETs",
+          "value": "10.4 ms"
+        },
+        {
+          "label": "One MGET",
+          "value": "0.25 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Hashes for objects",
+      "kind": "insight",
+      "text": "A **hash** stores field-value pairs under one key, like a small object. Our product as a hash took **136** bytes, the same as the JSON string, but you can read or change one field without loading the rest: `HINCRBY product:42:h stock -1` returned **11** atomically, and `HGET price` returned **89.90** with no JSON round trip.\n\nSmall hashes use a compact **listpack** encoding. Past `hash-max-listpack-entries` (**512** on this server) Redis converts to a real hash table: **7,216** bytes at 512 fields became **32,920** at 513. Many small hashes are cheaper than one huge one.",
+      "show": [
+        "s-hash",
+        "zk",
+        "k-enc"
+      ],
+      "focus": [
+        "s-hash",
+        "k-enc"
+      ],
+      "metrics": [
+        {
+          "label": "Hash vs JSON",
+          "value": "136 B both"
+        },
+        {
+          "label": "513 fields",
+          "value": "4.6× memory",
+          "tone": "warn",
+          "icon": "heap"
+        }
+      ],
+      "question": {
+        "prompt": "You need to decrement a product's stock safely while other fields stay untouched. Which is best?",
+        "options": [
+          "GET the JSON, change it, SET it back",
+          "HINCRBY on a hash field",
+          "DEL and re-add the key",
+          "A sorted set"
+        ],
+        "answer": 1,
+        "explanation": "One atomic command, no read-modify-write."
+      }
+    },
+    {
+      "title": "Lists: queues and recent items",
+      "kind": "insight",
+      "text": "A **list** is a linked sequence with fast pushes and pops at both ends. `LPUSH` three emails, then `RPOP`, returned **mail-1**: first in, first out. `BRPOP` **blocks** until an item arrives: a consumer waited **204 ms** and received `resize-image-7` as soon as the producer pushed it, with no polling.\n\n`LPUSH` plus `LTRIM 0 4` keeps a capped list: after 50 views, length **5**, newest first. Lists make simple work queues, but a popped item is gone if the consumer crashes; for acknowledgements and consumer groups use **streams** or a real broker.",
+      "show": [
+        "zl",
+        "l-queue",
+        "l-block",
+        "l-trim"
+      ],
+      "focus": [
+        "l-block",
+        "l-trim"
+      ],
+      "metrics": [
+        {
+          "label": "BRPOP wait",
+          "value": "204 ms, no polling"
+        },
+        {
+          "label": "Capped list",
+          "value": "5 items"
+        }
+      ]
+    },
+    {
+      "title": "Sets: uniqueness and set algebra",
+      "kind": "insight",
+      "text": "A **set** holds unique members. 10,000 `SADD`s drawing from 1,000 possible users left **1,000** members: deduplication is free. `SISMEMBER` checks membership in constant time, and `SINTER`, `SUNION` and `SDIFF` combine sets on the server: the users both Ana and Ben follow are **cy, eli**.\n\nUse sets for tags, permissions, 'who liked this' and online users. Avoid `SMEMBERS` on huge sets (it returns everything in one blocking command); use `SSCAN` or `SCARD`.",
+      "show": [
+        "l-set"
+      ],
+      "focus": [
+        "l-set"
+      ],
+      "metrics": [
+        {
+          "label": "10,000 adds",
+          "value": "1,000 members"
+        },
+        {
+          "label": "Common follows",
+          "value": "cy, eli"
+        }
+      ]
+    },
+    {
+      "title": "Sorted sets: leaderboards and windows",
+      "kind": "insight",
+      "text": "A **sorted set** gives each member a score and keeps them ordered. With **100,001** players, `ZREVRANGE 0 2 WITHSCORES` returned the top 3; `ZREVRANK` found Ana at **49,727** in **0.11 ms**; after `ZINCRBY 400000` she was **9,944**. `ZCOUNT 900000 +inf` counted **9,944** high scorers. The set used **10 MB** (encoding **skiplist**).\n\nScores can be timestamps too: add each request with the current time and `ZREMRANGEBYSCORE` older entries for a **sliding-window rate limiter**, or schedule delayed jobs by due time.",
+      "show": [
+        "zz",
+        "z-top",
+        "z-rank",
+        "z-incr"
+      ],
+      "focus": [
+        "z-rank",
+        "z-incr"
+      ],
+      "metrics": [
+        {
+          "label": "Rank lookup",
+          "value": "0.11 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Players",
+          "value": "100,001"
+        },
+        {
+          "label": "Memory",
+          "value": "10 MB",
+          "icon": "heap"
+        }
+      ]
+    },
+    {
+      "title": "HyperLogLog: counting at scale",
+      "kind": "insight",
+      "text": "To count distinct visitors exactly you must remember them all: a set of **1,000,000** ids took **46.1 MB**. A **HyperLogLog** estimates the count in a fixed ~12 KB: `PFCOUNT` returned **992,924**, **0.71%** off, in **14.1 KB**.\n\nUse it for unique visitors, distinct search terms or daily active users, where 1% error is fine; `PFMERGE` combines days into weeks. Redis also has **bitmaps** (one bit per user id for daily flags), **streams**, **geo** indexes and JSON and search modules (Redis Stack).",
+      "show": [
+        "z-hll"
+      ],
+      "focus": [
+        "z-hll"
+      ],
+      "metrics": [
+        {
+          "label": "Exact set",
+          "value": "46.1 MB"
+        },
+        {
+          "label": "HyperLogLog",
+          "value": "14.1 KB, 0.71% off",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "You need daily unique visitors for millions of users and can accept 1% error. Which structure?",
+        "options": [
+          "A set per day",
+          "A HyperLogLog per day",
+          "A list",
+          "A string per visitor"
+        ],
+        "answer": 1,
+        "explanation": "About 12 KB per day instead of tens of MB."
+      }
+    },
+    {
+      "title": "Key names, memory and TTLs",
+      "kind": "insight",
+      "text": "Name keys like `entity:id:field` (`cart:42:items`): readable, scannable by prefix, and good for cluster hash tags. Names cost memory too: the same value under a 60-character key took **104** bytes against **48** for `u:42:c`. Across millions of keys, that adds up.\n\nTTLs apply to **whole keys**: `EXPIRE` on the hash gave the entire object **600 s**. Per-field expiry (`HEXPIRE`) only arrived in Redis **7.4**; on 7.0 it's **ERR unknown command**. If parts of an object expire at different times, give them separate keys.",
+      "show": [
+        "k-name",
+        "k-ttl",
+        "k-hexp"
+      ],
+      "focus": [
+        "k-name",
+        "k-ttl",
+        "k-hexp"
+      ],
+      "metrics": [
+        {
+          "label": "Long key name",
+          "value": "104 vs 48 B",
+          "icon": "heap"
+        },
+        {
+          "label": "Field TTLs",
+          "value": "Redis 7.4+",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Redis data structures, in one picture",
+      "kind": "recap",
+      "text": "Pick the structure that makes the operation one command: **strings** for values and atomic counters (`MGET` was 40× faster than 100 `GET`s), **hashes** for objects with field updates, **lists** for queues (`BRPOP` waits without polling), **sets** for uniqueness, **sorted sets** for rankings and time windows (rank in **0.11 ms**), and **HyperLogLog** for approximate counts (**14 KB** instead of **46 MB**).\n\nKeep names short and structured, keep hashes small enough to stay compact, and remember TTLs are per key.",
+      "focus": [
+        "s-mget",
+        "s-hash",
+        "l-block",
+        "z-rank",
+        "z-hll"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "one structure, one atomic command",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Redis values are typed structures. **Strings** hold text, serialized objects or numbers, with atomic `INCR` for counters and `SET NX EX` for locks and idempotency keys; `MGET` and `MSET` batch round trips. **Hashes** store objects as fields, so I can `HGET` or `HINCRBY` one field atomically instead of rewriting JSON; small hashes use a compact listpack encoding. **Lists** are double-ended sequences: `LPUSH`/`RPOP` for FIFO queues, `BRPOP` to block until work arrives, `LTRIM` for capped recent-item lists (streams are better when you need acknowledgements). **Sets** store unique members with set algebra (`SINTER`, `SUNION`). **Sorted sets** order members by score, ideal for leaderboards (`ZREVRANK`, `ZINCRBY`), time-windowed rate limiting and delayed jobs.\n\nFor counting distinct items at scale, **HyperLogLog** gives about 1% error in 12 KB. I name keys `entity:id:field`, keep them short, use TTLs on cache keys (they apply to the whole key; per-field TTLs need Redis 7.4), and avoid commands that return huge collections in one go.",
+    "codeCaption": "StackExchange.Redis against redis-server 7.0: strings, INCR and SET NX, GET vs MGET, hashes and their encoding threshold, lists with BRPOP and LTRIM, sets, a 100,000-player sorted-set leaderboard, HyperLogLog vs an exact set, key-name size and TTLs (references the StackExchange.Redis package; needs a Redis server on port 6380)",
+    "code": "// Redis data structures from .NET: strings and counters, hashes, lists as queues, sets,\n// sorted-set leaderboards, HyperLogLog, and what key names and encodings cost in memory.\nusing System.Diagnostics;\nusing System.Text.Json;\nusing StackExchange.Redis;\n\nusing var mux = ConnectionMultiplexer.Connect(\"localhost:6380,allowAdmin=true\");\nvar db = mux.GetDatabase();\nvar server = mux.GetServer(\"localhost\", 6380);\nserver.FlushDatabase();\nlong Mem(string key) => (long)db.Execute(\"MEMORY\", \"USAGE\", key);\nstring Enc(string key) => (string)db.Execute(\"OBJECT\", \"ENCODING\", key)!;\n\n// 1) Strings: values, counters, many keys in one round trip\nvar product = new { Id = 42, Name = \"Trail shoes\", Price = 89.90m, Stock = 12, Category = \"outdoor\" };\ndb.StringSet(\"product:42\", JsonSerializer.Serialize(product));\nConsole.WriteLine($\"1) product:42 as a JSON string: {Mem(\"product:42\")} bytes, encoding {Enc(\"product:42\")}\");\ndb.StringSet(\"page:views\", 0);\ndb.StringIncrement(\"page:views\", 5);\nConsole.WriteLine($\"1) INCRBY page:views 5 -> {db.StringGet(\"page:views\")}, encoding {Enc(\"page:views\")}\");\nConsole.WriteLine($\"1) SET lock:order:42 NX: first {db.StringSet(\"lock:order:42\", \"worker-1\", TimeSpan.FromSeconds(30), When.NotExists)}, second {db.StringSet(\"lock:order:42\", \"worker-2\", TimeSpan.FromSeconds(30), When.NotExists)}\");\nfor (int i = 0; i < 100; i++) db.StringSet($\"price:{i}\", i * 1.5);\nfor (int w = 0; w < 50; w++) { db.StringGet(\"price:0\"); db.StringGet(new RedisKey[] { \"price:0\", \"price:1\" }); }   // warm up\nvar priceKeys = Enumerable.Range(0, 100).Select(i => (RedisKey)$\"price:{i}\").ToArray();\nvar sw = Stopwatch.StartNew();\nfor (int r = 0; r < 100; r++) foreach (var k in priceKeys) db.StringGet(k);\nvar oneByOne = sw.Elapsed.TotalMilliseconds / 100;\nRedisValue[] all = [];\nsw.Restart();\nfor (int r = 0; r < 100; r++) all = db.StringGet(priceKeys);\nConsole.WriteLine($\"1) 100 prices (average of 100 runs): 100 GETs {oneByOne:F1} ms, one MGET {sw.Elapsed.TotalMilliseconds / 100:F2} ms ({all.Length} values)\");\n\n// 2) Hashes: objects with fields you can read and update one at a time\ndb.HashSet(\"product:42:h\", [new(\"name\", \"Trail shoes\"), new(\"price\", \"89.90\"), new(\"stock\", 12), new(\"category\", \"outdoor\")]);\nConsole.WriteLine($\"2) product:42 as a hash: {Mem(\"product:42:h\")} bytes, encoding {Enc(\"product:42:h\")}\");\nConsole.WriteLine($\"2) HINCRBY stock -1 -> {db.HashIncrement(\"product:42:h\", \"stock\", -1)}; HGET price -> {db.HashGet(\"product:42:h\", \"price\")} (no JSON round trip)\");\nvar limit = int.Parse(server.ConfigGet(\"hash-max-listpack-entries\")[0].Value);\nfor (int i = 0; i < limit; i++) db.HashSet(\"big:h\", $\"field{i}\", \"v\");\nvar before = Mem(\"big:h\"); var encBefore = Enc(\"big:h\");\ndb.HashSet(\"big:h\", $\"field{limit}\", \"v\");\nConsole.WriteLine($\"2) hash-max-listpack-entries {limit}: with {limit} fields {encBefore}, {before:N0} bytes; with {limit + 1}: {Enc(\"big:h\")}, {Mem(\"big:h\"):N0} bytes\");\n\n// 3) Lists: queues and capped recent-activity lists\ndb.ListLeftPush(\"queue:emails\", [\"mail-1\", \"mail-2\", \"mail-3\"]);\nConsole.WriteLine($\"3) LPUSH 3, RPOP -> {db.ListRightPop(\"queue:emails\")} (first in, first out), {db.ListLength(\"queue:emails\")} left\");\nusing var consumer = ConnectionMultiplexer.Connect(\"localhost:6380\");\nvar waited = Stopwatch.StartNew();\nvar pop = Task.Run(() => consumer.GetDatabase().Execute(\"BRPOP\", \"queue:jobs\", 5));\nawait Task.Delay(200);\ndb.ListLeftPush(\"queue:jobs\", \"resize-image-7\");\nvar popped = (RedisResult[])(await pop)!;\nConsole.WriteLine($\"3) BRPOP waited {waited.ElapsedMilliseconds} ms for a producer, got {popped[1]}\");\nfor (int i = 1; i <= 50; i++) { db.ListLeftPush(\"recent:ana\", $\"viewed product {i}\"); db.ListTrim(\"recent:ana\", 0, 4); }\nConsole.WriteLine($\"3) 50 LPUSH + LTRIM 0 4: length {db.ListLength(\"recent:ana\")}, newest {db.ListGetByIndex(\"recent:ana\", 0)}\");\n\n// 4) Sets: uniqueness and set algebra\nvar rnd = new Random(1);\nfor (int i = 0; i < 10_000; i++) db.SetAdd(\"visitors:today\", $\"user:{rnd.Next(1000)}\");\nConsole.WriteLine($\"4) 10,000 SADDs of 1,000 possible users: SCARD {db.SetLength(\"visitors:today\")}\");\ndb.SetAdd(\"follows:ana\", [\"ben\", \"cy\", \"dee\", \"eli\"]);\ndb.SetAdd(\"follows:ben\", [\"cy\", \"eli\", \"fay\"]);\nConsole.WriteLine($\"4) SINTER follows:ana follows:ben -> {string.Join(\", \", db.SetCombine(SetOperation.Intersect, \"follows:ana\", \"follows:ben\").Select(v => v.ToString()).Order())}; SISMEMBER ana cy {db.SetContains(\"follows:ana\", \"cy\")}\");\n\n// 5) Sorted sets: leaderboards and ranges\nvar players = Enumerable.Range(0, 100_000).Select(i => new SortedSetEntry($\"player:{i}\", rnd.Next(1_000_000))).ToArray();\nforeach (var chunk in players.Chunk(10_000)) db.SortedSetAdd(\"leaderboard\", chunk);\ndb.SortedSetAdd(\"leaderboard\", \"player:ana\", 500_000);\nvar top = db.SortedSetRangeByRankWithScores(\"leaderboard\", 0, 2, Order.Descending);\nConsole.WriteLine($\"5) 100,001 players; top 3: {string.Join(\", \", top.Select(e => $\"{e.Element} {e.Score:N0}\"))}\");\nvar rank = db.SortedSetRank(\"leaderboard\", \"player:ana\", Order.Descending);\nsw.Restart();\nfor (int i = 0; i < 1000; i++) db.SortedSetRank(\"leaderboard\", \"player:ana\", Order.Descending);\nvar rankMs = sw.Elapsed.TotalMilliseconds / 1000;\ndb.SortedSetIncrement(\"leaderboard\", \"player:ana\", 400_000);\nConsole.WriteLine($\"5) ZREVRANK player:ana -> {rank + 1:N0} ({rankMs:F2} ms); after ZINCRBY 400000 -> {db.SortedSetRank(\"leaderboard\", \"player:ana\", Order.Descending) + 1:N0}\");\nConsole.WriteLine($\"5) ZCOUNT 900000..+inf -> {db.SortedSetLength(\"leaderboard\", 900_000, double.PositiveInfinity):N0}; leaderboard memory {Mem(\"leaderboard\") / 1024 / 1024.0:F1} MB, encoding {Enc(\"leaderboard\")}\");\n\n// 6) HyperLogLog: approximate distinct counts in 12 KB\nvar ids = Enumerable.Range(0, 1_000_000).Select(i => (RedisValue)$\"visitor-{i}\").ToArray();\nforeach (var chunk in ids.Chunk(10_000)) { db.HyperLogLogAdd(\"uniques:hll\", chunk); db.SetAdd(\"uniques:set\", chunk); }\nvar est = db.HyperLogLogLength(\"uniques:hll\");\nConsole.WriteLine($\"6) 1,000,000 distinct visitors: PFCOUNT {est:N0} ({Math.Abs(est - 1_000_000) / 10_000.0:F2}% off) in {Mem(\"uniques:hll\") / 1024.0:F1} KB; exact set {Mem(\"uniques:set\") / 1024 / 1024.0:F1} MB\");\n\n// 7) Key names and TTLs\ndb.StringSet(\"u:42:c\", \"3\");\ndb.StringSet(\"application:shop:customer:00000042:shopping-cart:item-count\", \"3\");\nConsole.WriteLine($\"7) short key {Mem(\"u:42:c\")} bytes vs long key {Mem(\"application:shop:customer:00000042:shopping-cart:item-count\")} bytes for the same value\");\ndb.KeyExpire(\"product:42:h\", TimeSpan.FromMinutes(10));\nConsole.WriteLine($\"7) EXPIRE on a hash: TTL applies to the whole key ({db.KeyTimeToLive(\"product:42:h\")?.TotalSeconds:F0} s)\");\ntry { db.Execute(\"HEXPIRE\", \"product:42:h\", 60, \"FIELDS\", 1, \"price\"); Console.WriteLine(\"7) HEXPIRE (per-field TTL): supported\"); }\ncatch (RedisServerException e) { Console.WriteLine($\"7) HEXPIRE (per-field TTL) on Redis {server.Version}: {e.Message.Split(',')[0]}\"); }\nserver.FlushDatabase();",
+    "codeStandalone": false,
+    "traps": [
+      "Storing objects as JSON strings and updating them with read-modify-write.",
+      "One GET per key in a loop instead of MGET or a pipeline.",
+      "Using a list as a reliable queue when lost messages matter.",
+      "SMEMBERS, HGETALL or LRANGE 0 -1 on huge collections.",
+      "Computing rankings in SQL on every request instead of a sorted set.",
+      "Exact sets for unique counts in the millions when an estimate would do.",
+      "Expecting EXPIRE to work per hash field (needs HEXPIRE, Redis 7.4+).",
+      "Very long key names multiplied across millions of keys."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which structure gives a player's rank among 100,000 in about 0.1 ms?",
+      "options": [
+        "A list",
+        "A sorted set with ZREVRANK",
+        "A hash",
+        "A HyperLogLog"
+      ],
+      "answer": 1,
+      "explanation": "It stays ordered by score."
+    },
+    {
+      "prompt": "How do you avoid 100 round trips to read 100 keys?",
+      "options": [
+        "Increase the timeout",
+        "Use MGET (StringGet with an array of keys)",
+        "Use KEYS",
+        "Use a bigger server"
+      ],
+      "answer": 1,
+      "explanation": "0.25 ms instead of 10.4 ms."
+    },
+    {
+      "prompt": "What does BRPOP add over RPOP?",
+      "options": [
+        "Priority",
+        "It blocks until an item arrives, so consumers don't poll",
+        "Acknowledgements",
+        "Persistence"
+      ],
+      "answer": 1,
+      "explanation": "The consumer waited 204 ms and got the job immediately."
+    },
+    {
+      "prompt": "What does a HyperLogLog trade for its tiny size?",
+      "options": [
+        "Speed",
+        "Exactness: counts are estimates with about 1% error",
+        "Durability",
+        "Nothing"
+      ],
+      "answer": 1,
+      "explanation": "992,924 for 1,000,000, in 14 KB."
+    }
+  ]
+}
