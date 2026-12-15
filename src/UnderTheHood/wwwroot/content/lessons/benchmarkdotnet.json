@@ -1,0 +1,532 @@
+{
+  "id": "benchmarkdotnet",
+  "title": "Benchmarking with BenchmarkDotNet",
+  "intro": "\"Which is faster?\" is easy to ask and easy to measure wrongly. A `Stopwatch` around one call measures JIT compilation, cache warm-up and noise as much as your code. **BenchmarkDotNet** is the standard .NET tool: it builds in Release, runs each benchmark in a **separate process**, warms up, takes many measurements and reports **statistics**, time and **allocations**. The numbers here come from running the sample at the end on the .NET 10 runtime in a shared cloud container, so they're noisy in places, and the lesson shows how to tell.",
+  "caseStudy": {
+    "title": "The 30x speed-up that wasn't",
+    "question": "A developer times a new parsing method with a `Stopwatch`: the old method's single call took 1.2 ms, and the new one, run right after it, took 40 µs. They report a 30x improvement. In production, nothing changes. What went wrong?",
+    "answer": "The first call of any method includes **JIT compilation** and cold caches, and one sample tells you nothing about variance. In our run, the first call of a string-building method took **1,258 µs**, and the next ten calls took between **9.6 and 35.4 µs**: the same code, with more than a 100x spread.\n\nBenchmarkDotNet handles this: a separate Release process, jitting and pilot runs, warm-up iterations, then about 100 measured iterations, with the mean, error, standard deviation and outliers reported. Compare **baselines** in the same run, check whether the difference is bigger than the error, and look at allocations too."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "red",
+        "label": "misleading"
+      },
+      {
+        "tone": "blue",
+        "label": "BenchmarkDotNet"
+      },
+      {
+        "tone": "green",
+        "label": "clear win"
+      },
+      {
+        "tone": "amber",
+        "label": "check the noise"
+      },
+      {
+        "tone": "slate",
+        "label": "note"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 300,
+        "h": 170,
+        "label": "Stopwatch by hand",
+        "tone": "red"
+      },
+      {
+        "id": "first",
+        "kind": "chip",
+        "x": 35,
+        "y": 58,
+        "w": 270,
+        "h": 28,
+        "label": "first call: 1,258 µs",
+        "tone": "red"
+      },
+      {
+        "id": "next",
+        "kind": "chip",
+        "x": 35,
+        "y": 94,
+        "w": 270,
+        "h": 28,
+        "label": "next 10: 9.6 to 35.4 µs",
+        "tone": "amber"
+      },
+      {
+        "id": "one",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 270,
+        "h": 28,
+        "label": "includes JIT; no statistics",
+        "tone": "slate"
+      },
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 340,
+        "y": 20,
+        "w": 440,
+        "h": 170,
+        "label": "A BenchmarkDotNet run",
+        "tone": "blue"
+      },
+      {
+        "id": "p1",
+        "kind": "chip",
+        "x": 355,
+        "y": 58,
+        "w": 76,
+        "h": 28,
+        "label": "Release",
+        "tone": "blue"
+      },
+      {
+        "id": "p2",
+        "kind": "chip",
+        "x": 439,
+        "y": 58,
+        "w": 76,
+        "h": 28,
+        "label": "jit, pilot",
+        "tone": "blue"
+      },
+      {
+        "id": "p3",
+        "kind": "chip",
+        "x": 523,
+        "y": 58,
+        "w": 76,
+        "h": 28,
+        "label": "warmup",
+        "tone": "blue"
+      },
+      {
+        "id": "p4",
+        "kind": "chip",
+        "x": 607,
+        "y": 58,
+        "w": 76,
+        "h": 28,
+        "label": "measure",
+        "tone": "blue"
+      },
+      {
+        "id": "p5",
+        "kind": "chip",
+        "x": 691,
+        "y": 58,
+        "w": 74,
+        "h": 28,
+        "label": "stats",
+        "tone": "blue"
+      },
+      {
+        "id": "proc",
+        "kind": "chip",
+        "x": 355,
+        "y": 94,
+        "w": 410,
+        "h": 28,
+        "label": "a separate process per benchmark",
+        "tone": "slate"
+      },
+      {
+        "id": "dbg",
+        "kind": "chip",
+        "x": 355,
+        "y": 130,
+        "w": 410,
+        "h": 28,
+        "label": "Debug build: refused, \"non-optimized\"",
+        "tone": "red"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 20,
+        "y": 210,
+        "w": 380,
+        "h": 210,
+        "label": "Build a string, N = 100",
+        "tone": "green"
+      },
+      {
+        "id": "plus",
+        "kind": "chip",
+        "x": 35,
+        "y": 248,
+        "w": 350,
+        "h": 28,
+        "label": "+= : 3,953 ns, 20,856 B",
+        "tone": "red"
+      },
+      {
+        "id": "sb",
+        "kind": "chip",
+        "x": 35,
+        "y": 284,
+        "w": 350,
+        "h": 28,
+        "label": "StringBuilder: 667 ns, 1,280 B",
+        "tone": "green"
+      },
+      {
+        "id": "join",
+        "kind": "chip",
+        "x": 35,
+        "y": 320,
+        "w": 350,
+        "h": 28,
+        "label": "string.Join: 921 ns, 448 B",
+        "tone": "green"
+      },
+      {
+        "id": "ratio",
+        "kind": "chip",
+        "x": 35,
+        "y": 368,
+        "w": 350,
+        "h": 28,
+        "label": "Ratio 0.17 and 0.23 vs baseline",
+        "tone": "slate"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 420,
+        "y": 210,
+        "w": 360,
+        "h": 210,
+        "label": "Contains, [Params(10, 1000)]",
+        "tone": "amber"
+      },
+      {
+        "id": "c10",
+        "kind": "chip",
+        "x": 435,
+        "y": 248,
+        "w": 330,
+        "h": 28,
+        "label": "10 items: 3.8 vs 3.4 ns",
+        "tone": "amber"
+      },
+      {
+        "id": "err",
+        "kind": "chip",
+        "x": 435,
+        "y": 284,
+        "w": 330,
+        "h": 28,
+        "label": "StdDev about 0.9 ns: no real gap",
+        "tone": "amber"
+      },
+      {
+        "id": "c1k",
+        "kind": "chip",
+        "x": 435,
+        "y": 320,
+        "w": 330,
+        "h": 28,
+        "label": "1,000 items: 61.9 vs 2.2 ns",
+        "tone": "green"
+      },
+      {
+        "id": "modal",
+        "kind": "chip",
+        "x": 435,
+        "y": 368,
+        "w": 330,
+        "h": 28,
+        "label": "warning: MultimodalDistribution",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Measuring by hand",
+      "kind": "setup",
+      "text": "The obvious approach: start a `Stopwatch`, call the method, print the time. We timed a method that builds a 100-number string with `+=`: the first call took **1,258 µs**, and the next ten took **9.6 to 35.4 µs**.\n\nThe first call includes **JIT compilation** of the method and everything it calls; later calls vary with caches, the GC, tiered compilation and whatever else the machine is doing. One number from one run tells you very little.",
+      "show": [
+        "zs",
+        "first",
+        "next",
+        "one"
+      ],
+      "focus": [
+        "first",
+        "next"
+      ],
+      "metrics": [
+        {
+          "label": "First call",
+          "value": "1,258 µs",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Later calls",
+          "value": "9.6-35.4 µs"
+        }
+      ]
+    },
+    {
+      "title": "How BenchmarkDotNet measures",
+      "kind": "insight",
+      "text": "Mark methods with **`[Benchmark]`** and call `BenchmarkRunner.Run<T>()` or `BenchmarkSwitcher`. BenchmarkDotNet then **builds a Release copy** and runs each benchmark in its **own process**, so one benchmark's JIT or GC state can't affect another. It jits, runs a **pilot** to choose how many calls make one iteration, **warms up**, takes the **measured iterations** (100 in our runs), removes outliers and computes statistics.\n\nRun from a Debug build and it refuses: **\"Assembly bdn which defines benchmarks is non-optimized\"**. Our whole run of 7 benchmarks took about 9.5 minutes; accurate measurement isn't instant.",
+      "show": [
+        "zb",
+        "p1",
+        "p2",
+        "p3",
+        "p4",
+        "p5",
+        "proc",
+        "dbg"
+      ],
+      "focus": [
+        "p1",
+        "p2",
+        "p3",
+        "p4",
+        "p5",
+        "dbg"
+      ],
+      "metrics": [
+        {
+          "label": "Measured iterations",
+          "value": "100",
+          "icon": "gauge"
+        },
+        {
+          "label": "Debug build",
+          "value": "refused",
+          "tone": "risk"
+        }
+      ],
+      "keyIdea": "Benchmark in Release, in a separate process, after warm-up, with many iterations and statistics: that's what BenchmarkDotNet automates.",
+      "question": {
+        "prompt": "Why does the first Stopwatch measurement of a method often look much slower?",
+        "options": [
+          "The CPU is cold",
+          "It includes JIT compilation of the method",
+          "Stopwatch is inaccurate",
+          "Release builds are slow at first"
+        ],
+        "answer": 1,
+        "explanation": "BenchmarkDotNet jits and warms up before measuring."
+      }
+    },
+    {
+      "title": "Baselines and allocations",
+      "kind": "insight",
+      "text": "`[Benchmark(Baseline = true)]` makes the **Ratio** column relative to one method, and **`[MemoryDiagnoser]`** adds **Gen0** collections and **Allocated** bytes per call.\n\nBuilding a 100-number string: `+=` took **3,953 ns** and allocated **20,856 B** (a new string every time); `StringBuilder` took **667 ns** (ratio **0.17**) with 1,280 B; `string.Join` took **921 ns** (0.23) but allocated only **448 B**. The fastest and the leanest aren't the same method, and in a busy server, allocations cost GC time later.",
+      "show": [
+        "zt",
+        "plus",
+        "sb",
+        "join",
+        "ratio"
+      ],
+      "focus": [
+        "plus",
+        "sb",
+        "join"
+      ],
+      "metrics": [
+        {
+          "label": "+=",
+          "value": "3,953 ns",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "StringBuilder",
+          "value": "667 ns",
+          "tone": "ok"
+        },
+        {
+          "label": "Allocated",
+          "value": "20,856 B vs 1,280 B"
+        }
+      ]
+    },
+    {
+      "title": "Params and reading the statistics",
+      "kind": "insight",
+      "text": "**`[Params(10, 1000)]`** runs every benchmark at each size; `[GlobalSetup]` builds the data **outside** the measured code. `List.Contains` vs `HashSet.Contains` for the last element:\n\n- **10 items:** 3.8 ns vs 3.4 ns, but with a **StdDev of about 0.9 ns** and a 99.9% **Error** of about 0.3 ns. Treat that as no real difference.\n- **1,000 items:** **61.9 ns vs 2.2 ns** (ratio 0.04). The O(n) scan against the O(1) hash shows only at size.\n\nSo always test realistic sizes, and compare the gap with the Error and StdDev columns before declaring a winner.",
+      "show": [
+        "zc",
+        "c10",
+        "err",
+        "c1k"
+      ],
+      "focus": [
+        "c10",
+        "err",
+        "c1k"
+      ],
+      "metrics": [
+        {
+          "label": "10 items",
+          "value": "no real gap",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "1,000 items",
+          "value": "28x faster",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Two benchmarks differ by 0.4 ns with a standard deviation of 0.9 ns. What should you conclude?",
+        "options": [
+          "The faster one wins",
+          "The difference is within the noise; no conclusion",
+          "The benchmark is broken",
+          "Use a Stopwatch instead"
+        ],
+        "answer": 1,
+        "explanation": "Compare differences with the error and spread."
+      }
+    },
+    {
+      "title": "Dead code and setup",
+      "kind": "insight",
+      "text": "Two mistakes make a benchmark measure the wrong thing:\n\n- **Dead code:** if a benchmark computes a value and throws it away, the JIT may remove the work and you measure an empty method. **Return the result** (BenchmarkDotNet consumes it), as every benchmark here does.\n- **Setup in the benchmark:** building the list inside the method measures the list building. Put it in `[GlobalSetup]` (once) or `[IterationSetup]` (before each iteration, for state the benchmark changes).\n\nOur `LookupBench` builds its list and set in `[GlobalSetup]` and returns the `bool` from `Contains`.",
+      "focus": [
+        "c1k"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "return results",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "A benchmark computes a sum but never uses it, and reports 0.1 ns. What's the likely cause?",
+        "options": [
+          "The code is very fast",
+          "The JIT removed the unused computation as dead code",
+          "BenchmarkDotNet is broken",
+          "The CPU cached the answer"
+        ],
+        "answer": 1,
+        "explanation": "Return the value so it can't be eliminated."
+      }
+    },
+    {
+      "title": "Noise and context",
+      "kind": "insight",
+      "text": "BenchmarkDotNet warns when a result looks suspicious: our `Contains` runs got **MultimodalDistribution**, meaning the timings fell into separate groups, which is typical of a noisy shared machine. Rerun on a quiet machine with no debugger attached before trusting those numbers.\n\nKeep results in context too. Compare only results from the same run on the same machine, and remember that a 3 ns difference rarely matters next to a 5 ms database call: **profile first** to find what's worth benchmarking.",
+      "show": [
+        "modal"
+      ],
+      "focus": [
+        "modal"
+      ],
+      "metrics": [
+        {
+          "label": "Warning",
+          "value": "MultimodalDistribution",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Benchmarking in one picture",
+      "kind": "recap",
+      "text": "Don't time code by hand. BenchmarkDotNet builds in **Release**, isolates each benchmark in its **own process**, **warms up**, measures many iterations and reports **mean, error, StdDev, ratio and allocations**.\n\nUse **baselines**, realistic **params**, and setup outside the measurement; return results; read the warnings; and only trust differences bigger than the noise.",
+      "focus": [
+        "p4",
+        "sb",
+        "c1k",
+        "err"
+      ],
+      "metrics": [
+        {
+          "label": "Trust",
+          "value": "differences beyond the noise",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I use **BenchmarkDotNet** rather than a `Stopwatch`, because a hand-timed call includes JIT compilation and cold caches, and gives one noisy sample. BenchmarkDotNet builds the benchmarks in **Release**, runs each in a **separate process**, does jitting, pilot and **warm-up** runs, then many measured iterations, and reports the **mean, error, standard deviation, outliers and percentiles**. With `[MemoryDiagnoser]` it also reports **allocations** and GC counts.\n\nI mark one method as the **baseline** to get ratios, use **`[Params]`** for realistic input sizes, build data in `[GlobalSetup]` so setup isn't measured, and **return results** so the JIT can't eliminate the work as dead code. I only trust differences larger than the error and spread, take its warnings, like multimodal distributions, seriously, and compare results from the same machine and run. Before micro-benchmarking anything, I'd profile the real application to find where the time actually goes.",
+    "codeCaption": "A naive Stopwatch timing, then BenchmarkDotNet benchmarks with a baseline, [Params], [GlobalSetup] and [MemoryDiagnoser] (needs the BenchmarkDotNet package; run with dotnet run -c Release)",
+    "code": "using System.Diagnostics;\nusing System.Text;\nusing BenchmarkDotNet.Attributes;\nusing BenchmarkDotNet.Running;\n\nif (args is [\"naive\"])\n{\n    // A hand-rolled measurement: the first call includes JIT compilation.\n    var sw = Stopwatch.StartNew();\n    StringBench.Concat(100);\n    Console.WriteLine($\"first call: {sw.Elapsed.TotalMicroseconds:0} µs\");\n    var samples = new List<double>();\n    for (var i = 0; i < 10; i++)\n    {\n        sw.Restart();\n        StringBench.Concat(100);\n        samples.Add(sw.Elapsed.TotalMicroseconds);\n    }\n    Console.WriteLine($\"next 10 calls: {string.Join(\", \", samples.Select(s => s.ToString(\"0.0\")))} µs\");\n    return;\n}\n\nBenchmarkSwitcher.FromAssembly(typeof(StringBench).Assembly).Run(args);\n\n[MemoryDiagnoser]\npublic class StringBench\n{\n    [Params(100)] public int N;\n\n    public static string Concat(int n)\n    {\n        var s = \"\";\n        for (var i = 0; i < n; i++) s += i;\n        return s;\n    }\n\n    [Benchmark(Baseline = true)] public string PlusEquals() => Concat(N);\n\n    [Benchmark]\n    public string Builder()\n    {\n        var sb = new StringBuilder();\n        for (var i = 0; i < N; i++) sb.Append(i);\n        return sb.ToString();\n    }\n\n    [Benchmark]\n    public string Join() => string.Join(\"\", Enumerable.Range(0, N));\n}\n\n[MemoryDiagnoser]\npublic class LookupBench\n{\n    private List<int> _list = null!;\n    private HashSet<int> _set = null!;\n\n    [Params(10, 1000)] public int Size;\n\n    [GlobalSetup]\n    public void Setup()\n    {\n        _list = Enumerable.Range(0, Size).ToList();\n        _set = _list.ToHashSet();\n    }\n\n    // Return the result so the JIT can't treat the work as dead code.\n    [Benchmark(Baseline = true)] public bool ListContains() => _list.Contains(Size - 1);\n    [Benchmark] public bool HashSetContains() => _set.Contains(Size - 1);\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Timing code once with a Stopwatch, including JIT compilation.",
+      "Running benchmarks from a Debug build or with a debugger attached.",
+      "Not returning or consuming the result, so the JIT removes the work.",
+      "Doing setup inside the measured method.",
+      "Declaring a winner when the difference is within the error.",
+      "Testing only tiny inputs where O(n) and O(1) look the same.",
+      "Ignoring allocations: the fastest method may allocate the most."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why does BenchmarkDotNet run each benchmark in a separate process?",
+      "options": [
+        "For security",
+        "So JIT, GC and other state from one benchmark can't affect another",
+        "To use more cores",
+        "It doesn't"
+      ],
+      "answer": 1,
+      "explanation": "Isolation makes results repeatable."
+    },
+    {
+      "prompt": "What does [MemoryDiagnoser] add to the results?",
+      "options": [
+        "Memory leaks",
+        "Allocated bytes per operation and GC collection counts",
+        "Peak working set",
+        "Heap dumps"
+      ],
+      "answer": 1,
+      "explanation": "It shows allocations alongside time."
+    },
+    {
+      "prompt": "Why should a benchmark method return its result?",
+      "options": [
+        "Style",
+        "So the JIT can't treat the computation as dead code and remove it",
+        "BenchmarkDotNet requires void methods",
+        "To print it"
+      ],
+      "answer": 1,
+      "explanation": "BenchmarkDotNet consumes returned values."
+    },
+    {
+      "prompt": "Where should test data for a benchmark be created?",
+      "options": [
+        "Inside the benchmark method",
+        "In a [GlobalSetup] method",
+        "In the constructor of Program",
+        "In a static field initializer only"
+      ],
+      "answer": 1,
+      "explanation": "Setup outside the measured code."
+    }
+  ]
+}
