@@ -1,0 +1,510 @@
+{
+  "id": "repository-unit-of-work",
+  "title": "Repository and Unit of Work",
+  "intro": "The **repository** pattern hides storage behind a collection-like interface; the **unit of work** tracks changes and commits them together. They're classic answers for data access, and a classic interview follow-up is: \"doesn't EF Core already do this?\" It does. This lesson shows what EF Core gives you, two common ways wrappers break it, and when a repository still earns its place.",
+  "caseStudy": {
+    "title": "The order that was saved without its payment",
+    "question": "A checkout service uses `IOrderRepository` and `IPaymentRepository`, each with an `Add` method that calls `SaveChanges()` internally. When the payment insert fails a database constraint, the customer sees an error, but the **order is still in the database**, with no payment. Support has to clean these up by hand. What went wrong?",
+    "answer": "Each repository committed its own work, so one business operation became **two transactions**. The order was committed before the payment failed. In our run, the same mistake left 1 order without its payment.\n\nThe repositories share one `DbContext`, which is already a **unit of work**. Repositories should only `Add`; the service, or a unit-of-work wrapper, should call `SaveChanges()` **once**, at the end of the operation. Then EF Core writes both rows in one transaction, and a failure saves neither: 0 orders in our run."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "EF Core"
+      },
+      {
+        "tone": "slate",
+        "label": "your code"
+      },
+      {
+        "tone": "red",
+        "label": "pitfall"
+      },
+      {
+        "tone": "green",
+        "label": "good fit"
+      }
+    ],
+    "elements": [
+      {
+        "id": "yz",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 230,
+        "h": 400,
+        "label": "Your code",
+        "tone": "slate"
+      },
+      {
+        "id": "ez",
+        "kind": "zone",
+        "x": 270,
+        "y": 20,
+        "w": 270,
+        "h": 400,
+        "label": "DbContext = unit of work",
+        "tone": "blue",
+        "sprite": "heap"
+      },
+      {
+        "id": "dz",
+        "kind": "zone",
+        "x": 560,
+        "y": 20,
+        "w": 220,
+        "h": 400,
+        "label": "Database",
+        "tone": "teal"
+      },
+      {
+        "id": "svc",
+        "kind": "box",
+        "x": 35,
+        "y": 62,
+        "w": 200,
+        "h": 50,
+        "label": "PlaceOrder()",
+        "sub": "one business operation",
+        "tone": "slate"
+      },
+      {
+        "id": "r1",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 200,
+        "h": 28,
+        "label": "orders.Add(order)",
+        "tone": "slate"
+      },
+      {
+        "id": "r2",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 200,
+        "h": 28,
+        "label": "payments.Add(payment)",
+        "tone": "slate"
+      },
+      {
+        "id": "s1",
+        "kind": "chip",
+        "x": 285,
+        "y": 62,
+        "w": 240,
+        "h": 28,
+        "label": "DbSet<Order>: a repository",
+        "tone": "blue"
+      },
+      {
+        "id": "s2",
+        "kind": "chip",
+        "x": 285,
+        "y": 98,
+        "w": 240,
+        "h": 28,
+        "label": "DbSet<Payment>: a repository",
+        "tone": "blue"
+      },
+      {
+        "id": "ct",
+        "kind": "box",
+        "x": 285,
+        "y": 140,
+        "w": 240,
+        "h": 56,
+        "label": "Change tracker",
+        "sub": "Added: order, payment",
+        "tone": "blue"
+      },
+      {
+        "id": "sv",
+        "kind": "box",
+        "x": 285,
+        "y": 212,
+        "w": 240,
+        "h": 50,
+        "label": "SaveChanges()",
+        "sub": "one transaction",
+        "tone": "blue"
+      },
+      {
+        "id": "a-r1",
+        "kind": "arrow",
+        "from": "r1",
+        "to": "ct"
+      },
+      {
+        "id": "a-ct",
+        "kind": "arrow",
+        "from": "ct",
+        "to": "sv"
+      },
+      {
+        "id": "db",
+        "kind": "box",
+        "x": 575,
+        "y": 140,
+        "w": 190,
+        "h": 56,
+        "label": "Orders · Payments",
+        "sub": "failure → 0 orders saved",
+        "tone": "teal"
+      },
+      {
+        "id": "a-sv",
+        "kind": "arrow",
+        "from": "sv",
+        "to": "db"
+      },
+      {
+        "id": "split",
+        "kind": "chip",
+        "x": 285,
+        "y": 276,
+        "w": 240,
+        "h": 28,
+        "label": "SaveChanges in each repo",
+        "tone": "red"
+      },
+      {
+        "id": "partial",
+        "kind": "chip",
+        "x": 575,
+        "y": 210,
+        "w": 190,
+        "h": 28,
+        "label": "order already committed",
+        "tone": "red"
+      },
+      {
+        "id": "gen",
+        "kind": "box",
+        "x": 35,
+        "y": 250,
+        "w": 200,
+        "h": 56,
+        "label": "GenericRepository<T>",
+        "sub": "IEnumerable<T> GetAll()",
+        "tone": "red"
+      },
+      {
+        "id": "q1",
+        "kind": "chip",
+        "x": 575,
+        "y": 264,
+        "w": 190,
+        "h": 28,
+        "label": "SELECT … FROM Orders",
+        "tone": "red"
+      },
+      {
+        "id": "a-gen",
+        "kind": "arrow",
+        "from": "gen",
+        "to": "q1"
+      },
+      {
+        "id": "spec",
+        "kind": "box",
+        "x": 35,
+        "y": 320,
+        "w": 200,
+        "h": 56,
+        "label": "IOrderRepository",
+        "sub": "GetLargeOrders(min)",
+        "tone": "green"
+      },
+      {
+        "id": "q2",
+        "kind": "chip",
+        "x": 575,
+        "y": 334,
+        "w": 190,
+        "h": 28,
+        "label": "COUNT … WHERE Total > 300",
+        "tone": "green"
+      },
+      {
+        "id": "a-spec",
+        "kind": "arrow",
+        "from": "spec",
+        "to": "q2"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Two classic patterns",
+      "kind": "setup",
+      "text": "A **repository** makes stored data look like an in-memory collection: `Add`, `Remove`, `GetById`, a few query methods. Callers don't see SQL or connection details.\n\nA **unit of work** tracks everything changed during one business operation, such as \"place an order and record its payment\", and commits it all **together**, or nothing.",
+      "show": [
+        "yz",
+        "svc",
+        "r1",
+        "r2"
+      ],
+      "focus": [
+        "svc",
+        "r1",
+        "r2"
+      ],
+      "metrics": [
+        {
+          "label": "Transactions",
+          "value": "?",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "EF Core already implements both",
+      "kind": "insight",
+      "text": "A **`DbSet<T>`** is a repository: `Add`, `Remove`, `Find`, and LINQ queries. A **`DbContext`** is a unit of work: its **change tracker** records what you added, modified or removed, and **`SaveChanges()`** writes it all in **one transaction**.\n\nIn our run, an order and an invalid payment were added and saved together. `SaveChanges` failed, and **0 orders** were saved, which is exactly the all-or-nothing you want.",
+      "show": [
+        "ez",
+        "dz",
+        "s1",
+        "s2",
+        "ct",
+        "sv",
+        "a-r1",
+        "a-ct",
+        "db",
+        "a-sv"
+      ],
+      "focus": [
+        "ct",
+        "sv",
+        "db"
+      ],
+      "metrics": [
+        {
+          "label": "Transactions",
+          "value": "1",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Orders after failure",
+          "value": "0",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "In EF Core, which type plays the unit-of-work role?",
+        "options": [
+          "`DbSet<T>`",
+          "`DbContext`, through its change tracker and `SaveChanges()`",
+          "`IQueryable<T>`",
+          "`DbConnection`"
+        ],
+        "answer": 1,
+        "explanation": "`DbSet<T>` is the repository; `DbContext` tracks and commits changes together."
+      }
+    },
+    {
+      "title": "Trap 1: saving inside each repository",
+      "kind": "insight",
+      "text": "A common wrapper gives every repository an `Add` that calls `SaveChanges()` itself. Now one business operation is **several transactions**. The order commits; then the payment fails. In our run that left **1 order with no payment**.\n\nRepositories should record changes. **One** `SaveChanges()` per business operation, called by the service or a unit-of-work object, keeps it atomic.",
+      "show": [
+        "split",
+        "partial"
+      ],
+      "focus": [
+        "split",
+        "partial"
+      ],
+      "change": [
+        {
+          "id": "db",
+          "sub": "1 order, no payment",
+          "tone": "red"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Transactions",
+          "value": "2",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Orders after failure",
+          "value": "1",
+          "tone": "risk"
+        }
+      ],
+      "keyIdea": "One business operation, one `SaveChanges()`. Repositories add and remove; they don't commit."
+    },
+    {
+      "title": "Trap 2: the generic IEnumerable repository",
+      "kind": "insight",
+      "text": "`GenericRepository<T>.GetAll()` returning **`IEnumerable<T>`** looks harmless. But `repo.GetAll().Count(o => o.Total > 300)` binds to `Enumerable.Count`: EF Core sends `SELECT Id, Total FROM Orders`, loading **every row**, and filters in memory (module 4's IQueryable lesson).\n\n`db.Orders.Count(...)` sent `SELECT COUNT(*) … WHERE Total > 300` instead. Returning `IQueryable<T>` fixes the SQL, but then the repository hides nothing.",
+      "hide": [
+        "split",
+        "partial"
+      ],
+      "show": [
+        "gen",
+        "q1",
+        "a-gen"
+      ],
+      "focus": [
+        "gen",
+        "q1"
+      ],
+      "change": [
+        {
+          "id": "db",
+          "sub": "failure → 0 orders saved",
+          "tone": "teal"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Rows loaded",
+          "value": "all",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why does `repo.GetAll().Where(o => o.Total > 300)` load the whole table when `GetAll()` returns `IEnumerable<Order>`?",
+        "options": [
+          "EF Core ignores `Where`",
+          "The static type is `IEnumerable`, so `Enumerable.Where` runs in memory after a query with no filter",
+          "SQLite doesn't support `WHERE`",
+          "The repository caches all rows"
+        ],
+        "answer": 1,
+        "explanation": "The filter never reaches the query provider."
+      }
+    },
+    {
+      "title": "When a repository helps",
+      "kind": "insight",
+      "text": "A repository earns its place when its methods say **what the domain needs**: `GetLargeOrders(min)`, `GetWithLines(orderId)`. Each one returns materialized results from a query written once, with the right filter, includes and projection.\n\nIt also helps when the domain layer must not depend on EF Core (clean architecture, DDD aggregates with one repository per aggregate root), or when the data source really varies. A thin generic wrapper over `DbSet<T>` usually adds code without adding meaning.",
+      "show": [
+        "spec",
+        "q2",
+        "a-spec"
+      ],
+      "focus": [
+        "spec",
+        "q2"
+      ],
+      "metrics": [
+        {
+          "label": "Rows loaded",
+          "value": "only matches",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "What about testing?",
+      "kind": "insight",
+      "text": "\"So we can mock it\" is the usual reason for a repository. Mocks make unit tests fast, but they can't catch **query bugs**: a mocked `GetLargeOrders` never runs SQL, so a missing filter or a query EF can't translate slips through.\n\nFor data-access code, test against a **real provider**: SQLite in-memory, as in this lesson's sample, or the real database engine in a container. The EF Core in-memory provider isn't relational and is discouraged for this.",
+      "focus": [
+        "spec",
+        "db"
+      ],
+      "question": {
+        "prompt": "What's a weakness of testing a service only with mocked repositories?",
+        "options": [
+          "Tests are slow",
+          "Queries never run, so translation and filtering bugs aren't caught",
+          "Mocks can't return lists",
+          "It needs a real network"
+        ],
+        "answer": 1,
+        "explanation": "Mocked repositories test the service's logic, not the SQL."
+      }
+    },
+    {
+      "title": "Repository and Unit of Work in one picture",
+      "kind": "recap",
+      "text": "EF Core already gives you both: **`DbSet<T>`** is a repository and **`DbContext`** is a unit of work, with one transaction per `SaveChanges()`. Wrappers go wrong when they **commit per repository** or **return `IEnumerable`**.\n\nAdd repositories for **intention-revealing queries** and to keep EF out of the domain. Keep one `SaveChanges()` per business operation, and test queries against a real relational provider.",
+      "focus": [
+        "ct",
+        "sv",
+        "spec"
+      ],
+      "metrics": [
+        {
+          "label": "SaveChanges",
+          "value": "once per operation",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "The **repository** pattern abstracts storage behind a collection-like interface, and the **unit of work** tracks changes made during a business operation and commits them atomically. In EF Core, **`DbSet<T>` is already a repository** and **`DbContext` is already a unit of work**: the change tracker records changes and `SaveChanges()` writes them in a single transaction, so a failure rolls everything back.\n\nWrapping EF Core in a generic repository often adds little and can cause harm: calling `SaveChanges()` inside each repository breaks atomicity, and returning `IEnumerable<T>` moves filtering into memory. Repositories are worth it when they expose **domain-specific queries** (`GetOverdueInvoices()`), keep EF Core out of the domain layer in clean architecture or DDD (one per aggregate root), or hide a data source that genuinely varies. Keep one `SaveChanges()` per operation, and test queries against a relational provider (SQLite or the real database in a container), not only against mocks.",
+    "codeCaption": "EF Core as unit of work, a save-per-repository bug, and a generic GetAll() that loads every row (needs the EF Core SQLite package)",
+    "code": "using Microsoft.Data.Sqlite;\nusing Microsoft.EntityFrameworkCore;\n\nusing var connection = new SqliteConnection(\"Data Source=:memory:\");\nconnection.Open();\nvar options = new DbContextOptionsBuilder<ShopContext>()\n    .UseSqlite(connection)\n    .LogTo(Console.WriteLine, [DbLoggerCategory.Database.Command.Name])   // shows the SQL each query sends\n    .Options;\nusing (var setup = new ShopContext(options)) setup.Database.EnsureCreated();\n\n// 1) DbContext is the unit of work: one SaveChanges, one transaction, all or nothing.\nusing (var db = new ShopContext(options))\n{\n    db.Orders.Add(new Order { Total = 120m });\n    db.Payments.Add(new Payment { Reference = null! });         // violates NOT NULL\n    try { db.SaveChanges(); } catch (DbUpdateException) { Console.WriteLine(\"SaveChanges failed\"); }\n}\nusing (var db = new ShopContext(options)) Console.WriteLine($\"unit of work: {db.Orders.Count()} orders saved\");\n\n// 2) Repositories that each call SaveChanges split the work: the first write sticks.\nusing (var db = new ShopContext(options))\n{\n    var orders = new SavingRepository<Order>(db);\n    var payments = new SavingRepository<Payment>(db);\n    orders.Add(new Order { Total = 120m });                       // saved immediately\n    try { payments.Add(new Payment { Reference = null! }); } catch (DbUpdateException) { Console.WriteLine(\"payment failed\"); }\n}\nusing (var db = new ShopContext(options)) Console.WriteLine($\"save-per-repository: {db.Orders.Count()} order saved without its payment\");\n\n// 3) A generic repository returning IEnumerable<T> filters in memory.\nusing (var db = new ShopContext(options))\n{\n    db.Orders.AddRange(Enumerable.Range(1, 5).Select(i => new Order { Total = i * 100m }));\n    db.SaveChanges();\n    var repo = new GenericRepository<Order>(db);\n    int big = repo.GetAll().Count(o => o.Total > 300m);\n    Console.WriteLine($\"GetAll().Count(...) = {big}\");          // SQL: SELECT Id, Total FROM Orders (every row)\n    int big2 = db.Orders.Count(o => o.Total > 300m);\n    Console.WriteLine($\"db.Orders.Count(...) = {big2}\");        // SQL: SELECT COUNT(*) FROM Orders WHERE Total > 300\n}\n\nclass GenericRepository<T>(DbContext db) where T : class\n{\n    public IEnumerable<T> GetAll() => db.Set<T>();                // IEnumerable: the filter can't reach SQL\n}\nclass SavingRepository<T>(DbContext db) where T : class\n{\n    public void Add(T entity) { db.Set<T>().Add(entity); db.SaveChanges(); }\n}\npublic class Order { public int Id { get; set; } public decimal Total { get; set; } }\npublic class Payment { public int Id { get; set; } public string Reference { get; set; } = \"\"; }\npublic class ShopContext(DbContextOptions<ShopContext> options) : DbContext(options)\n{\n    public DbSet<Order> Orders => Set<Order>();\n    public DbSet<Payment> Payments => Set<Payment>();\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Calling `SaveChanges()` inside each repository method, splitting one operation into several transactions.",
+      "A generic repository returning `IEnumerable<T>`, so every filter runs in memory.",
+      "Returning `IQueryable<T>` from a repository and calling it an abstraction: EF Core details leak to every caller.",
+      "Wrapping `DbContext` in a unit-of-work class that just forwards `SaveChanges()` and adds nothing.",
+      "Testing data access only with mocks or the EF Core in-memory provider, which isn't relational.",
+      "Sharing one `DbContext` across threads or requests: it isn't thread-safe and is meant to be short-lived."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What makes `DbContext.SaveChanges()` a unit of work?",
+      "options": [
+        "It opens a new connection per entity",
+        "It writes all tracked changes in one transaction, all or nothing",
+        "It caches queries",
+        "It validates models"
+      ],
+      "answer": 1,
+      "explanation": "If any statement fails, the whole transaction rolls back."
+    },
+    {
+      "prompt": "Two repositories each call `SaveChanges()` in their `Add`. The second insert fails. What's in the database?",
+      "options": [
+        "Nothing",
+        "The first entity, committed by its own `SaveChanges()`",
+        "Both entities",
+        "It depends on the GC"
+      ],
+      "answer": 1,
+      "explanation": "Two commits: the first already succeeded."
+    },
+    {
+      "prompt": "When does a custom repository add real value over `DbSet<T>`?",
+      "options": [
+        "Always: every entity needs one",
+        "When it exposes domain-specific queries or keeps EF Core out of the domain layer",
+        "When it returns `IEnumerable<T>` for everything",
+        "When it calls `SaveChanges()` for you"
+      ],
+      "answer": 1,
+      "explanation": "Meaningful queries and dependency boundaries are the good reasons."
+    },
+    {
+      "prompt": "Which is the best way to test a repository's queries?",
+      "options": [
+        "Mock the `DbSet`",
+        "Run them against a real relational provider, such as SQLite or the production engine in a container",
+        "Use only the EF Core in-memory provider",
+        "Don't test queries"
+      ],
+      "answer": 1,
+      "explanation": "Only a relational provider exercises translation and SQL behaviour."
+    }
+  ]
+}
