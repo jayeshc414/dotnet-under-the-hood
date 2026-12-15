@@ -1,0 +1,667 @@
+{
+  "id": "transactions-isolation",
+  "title": "Transactions and isolation levels",
+  "intro": "A transaction makes several statements **all-or-nothing**. Its **isolation level** decides what it can see of other transactions running at the same time, and how much they block each other. This lesson runs two connections against a real SQL Server at each level and records what one saw while the other was mid-change, and how long anything waited.",
+  "caseStudy": {
+    "title": "The report that counted money twice",
+    "question": "A finance report sums account balances with `WITH (NOLOCK)` \"to avoid blocking\". Occasionally the total is off by thousands, or includes a transfer that later failed and was rolled back. Running the same query again gives the right number. What's going on, and what should the report use instead?",
+    "answer": "`NOLOCK` is **READ UNCOMMITTED**: it reads rows other transactions haven't committed, so it can see changes that are later **rolled back** (dirty reads), and under concurrent page movement it can even skip or double-count rows. In our run a READ UNCOMMITTED reader saw Ana's balance as **0** during a transfer that was then rolled back; the real value was 500.\n\nTo avoid blocking without reading uncommitted data, use **row versioning**: turn on **READ_COMMITTED_SNAPSHOT** for the database, or run the report under **SNAPSHOT** isolation. Our snapshot reader got the last committed value (450) in 1 ms while a writer still held the lock."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "isolation level"
+      },
+      {
+        "tone": "red",
+        "label": "anomaly seen"
+      },
+      {
+        "tone": "green",
+        "label": "prevented"
+      },
+      {
+        "tone": "violet",
+        "label": "row versioning"
+      }
+    ],
+    "elements": [
+      {
+        "id": "grid",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 540,
+        "h": 330,
+        "label": "What each level allowed",
+        "tone": "slate"
+      },
+      {
+        "id": "h1",
+        "kind": "chip",
+        "x": 195,
+        "y": 58,
+        "w": 110,
+        "h": 28,
+        "label": "dirty read",
+        "tone": "slate"
+      },
+      {
+        "id": "h2",
+        "kind": "chip",
+        "x": 315,
+        "y": 58,
+        "w": 110,
+        "h": 28,
+        "label": "changed value",
+        "tone": "slate"
+      },
+      {
+        "id": "h3",
+        "kind": "chip",
+        "x": 435,
+        "y": 58,
+        "w": 110,
+        "h": 28,
+        "label": "phantom row",
+        "tone": "slate"
+      },
+      {
+        "id": "ru",
+        "kind": "box",
+        "x": 35,
+        "y": 96,
+        "w": 150,
+        "h": 40,
+        "label": "Read uncommitted",
+        "tone": "blue"
+      },
+      {
+        "id": "ru1",
+        "kind": "chip",
+        "x": 195,
+        "y": 102,
+        "w": 110,
+        "h": 28,
+        "label": "saw 0",
+        "tone": "red"
+      },
+      {
+        "id": "ru2",
+        "kind": "chip",
+        "x": 315,
+        "y": 102,
+        "w": 110,
+        "h": 28,
+        "label": "possible",
+        "tone": "red"
+      },
+      {
+        "id": "ru3",
+        "kind": "chip",
+        "x": 435,
+        "y": 102,
+        "w": 110,
+        "h": 28,
+        "label": "possible",
+        "tone": "red"
+      },
+      {
+        "id": "rc",
+        "kind": "box",
+        "x": 35,
+        "y": 146,
+        "w": 150,
+        "h": 40,
+        "label": "Read committed",
+        "tone": "blue"
+      },
+      {
+        "id": "rc1",
+        "kind": "chip",
+        "x": 195,
+        "y": 152,
+        "w": 110,
+        "h": 28,
+        "label": "waited 1 s",
+        "tone": "green"
+      },
+      {
+        "id": "rc2",
+        "kind": "chip",
+        "x": 315,
+        "y": 152,
+        "w": 110,
+        "h": 28,
+        "label": "300 → 400",
+        "tone": "red"
+      },
+      {
+        "id": "rc3",
+        "kind": "chip",
+        "x": 435,
+        "y": 152,
+        "w": 110,
+        "h": 28,
+        "label": "possible",
+        "tone": "amber"
+      },
+      {
+        "id": "rr",
+        "kind": "box",
+        "x": 35,
+        "y": 196,
+        "w": 150,
+        "h": 40,
+        "label": "Repeatable read",
+        "tone": "blue"
+      },
+      {
+        "id": "rr1",
+        "kind": "chip",
+        "x": 195,
+        "y": 202,
+        "w": 110,
+        "h": 28,
+        "label": "no",
+        "tone": "green"
+      },
+      {
+        "id": "rr2",
+        "kind": "chip",
+        "x": 315,
+        "y": 202,
+        "w": 110,
+        "h": 28,
+        "label": "400, 400",
+        "tone": "green"
+      },
+      {
+        "id": "rr3",
+        "kind": "chip",
+        "x": 435,
+        "y": 202,
+        "w": 110,
+        "h": 28,
+        "label": "2 → 3 rows",
+        "tone": "red"
+      },
+      {
+        "id": "se",
+        "kind": "box",
+        "x": 35,
+        "y": 246,
+        "w": 150,
+        "h": 40,
+        "label": "Serializable",
+        "tone": "blue"
+      },
+      {
+        "id": "se1",
+        "kind": "chip",
+        "x": 195,
+        "y": 252,
+        "w": 110,
+        "h": 28,
+        "label": "no",
+        "tone": "green"
+      },
+      {
+        "id": "se2",
+        "kind": "chip",
+        "x": 315,
+        "y": 252,
+        "w": 110,
+        "h": 28,
+        "label": "no",
+        "tone": "green"
+      },
+      {
+        "id": "se3",
+        "kind": "chip",
+        "x": 435,
+        "y": 252,
+        "w": 110,
+        "h": 28,
+        "label": "3, 3 rows",
+        "tone": "green"
+      },
+      {
+        "id": "sn",
+        "kind": "box",
+        "x": 35,
+        "y": 296,
+        "w": 150,
+        "h": 40,
+        "label": "Snapshot",
+        "tone": "blue"
+      },
+      {
+        "id": "sn1",
+        "kind": "chip",
+        "x": 195,
+        "y": 302,
+        "w": 110,
+        "h": 28,
+        "label": "no",
+        "tone": "green"
+      },
+      {
+        "id": "sn2",
+        "kind": "chip",
+        "x": 315,
+        "y": 302,
+        "w": 110,
+        "h": 28,
+        "label": "no",
+        "tone": "green"
+      },
+      {
+        "id": "sn3",
+        "kind": "chip",
+        "x": 435,
+        "y": 302,
+        "w": 110,
+        "h": 28,
+        "label": "no",
+        "tone": "green"
+      },
+      {
+        "id": "ver",
+        "kind": "zone",
+        "x": 580,
+        "y": 20,
+        "w": 200,
+        "h": 330,
+        "label": "Versions, not locks",
+        "tone": "violet",
+        "sprite": "heap"
+      },
+      {
+        "id": "snap",
+        "kind": "box",
+        "x": 595,
+        "y": 62,
+        "w": 170,
+        "h": 50,
+        "label": "SNAPSHOT",
+        "sub": "read 450, waited 1 ms",
+        "tone": "violet"
+      },
+      {
+        "id": "conflict",
+        "kind": "chip",
+        "x": 595,
+        "y": 126,
+        "w": 170,
+        "h": 28,
+        "label": "update conflict 3960",
+        "tone": "red"
+      },
+      {
+        "id": "rcsi",
+        "kind": "box",
+        "x": 595,
+        "y": 178,
+        "w": 170,
+        "h": 50,
+        "label": "RCSI",
+        "sub": "read committed, no wait",
+        "tone": "violet"
+      },
+      {
+        "id": "tempdb",
+        "kind": "chip",
+        "x": 595,
+        "y": 244,
+        "w": 170,
+        "h": 28,
+        "label": "versions in tempdb",
+        "tone": "slate"
+      },
+      {
+        "id": "locks",
+        "kind": "zone",
+        "x": 20,
+        "y": 364,
+        "w": 760,
+        "h": 56,
+        "label": "Between transactions",
+        "tone": "red"
+      },
+      {
+        "id": "dead",
+        "kind": "chip",
+        "x": 200,
+        "y": 380,
+        "w": 270,
+        "h": 28,
+        "label": "deadlock: error 1205",
+        "tone": "red"
+      },
+      {
+        "id": "pool",
+        "kind": "chip",
+        "x": 485,
+        "y": 380,
+        "w": 280,
+        "h": 28,
+        "label": "pooled connection kept level 1",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Isolation is a trade-off",
+      "kind": "setup",
+      "text": "A transaction is **atomic**: all its changes commit, or none do. When transactions overlap, the **isolation level** decides which anomalies are possible: a **dirty read** (seeing uncommitted data), a **changed value** when the same row is read twice (a non-repeatable read), and a **phantom** row appearing in a repeated query.\n\nStricter levels prevent more anomalies but hold more locks, so others wait longer. We'll fill this table from real runs on SQL Server.",
+      "show": [
+        "grid",
+        "h1",
+        "h2",
+        "h3",
+        "ru",
+        "rc",
+        "rr",
+        "se",
+        "sn"
+      ],
+      "focus": [
+        "h1",
+        "h2",
+        "h3"
+      ],
+      "metrics": [
+        {
+          "label": "Levels",
+          "value": "5",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Read uncommitted: dirty reads",
+      "kind": "insight",
+      "text": "A writer set Ana's balance from 500 to **0** inside an open transaction. A reader at **READ UNCOMMITTED** saw **0**. Then the writer rolled back, and the balance was **500** again: the reader had used a value that never existed.\n\n`WITH (NOLOCK)` is the same thing as a table hint. It avoids waiting, but results can include rolled-back data and, in SQL Server, even rows skipped or read twice.",
+      "show": [
+        "ru",
+        "ru1",
+        "ru2",
+        "ru3"
+      ],
+      "focus": [
+        "ru",
+        "ru1"
+      ],
+      "metrics": [
+        {
+          "label": "Reader saw",
+          "value": "0 (rolled back)",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "What does `WITH (NOLOCK)` allow?",
+        "options": [
+          "Faster reads with no downside",
+          "Reading uncommitted data that may later be rolled back",
+          "Reading only committed data without locks",
+          "Writing without locks"
+        ],
+        "answer": 1,
+        "explanation": "NOLOCK means READ UNCOMMITTED for that table."
+      }
+    },
+    {
+      "title": "Read committed: waits, then values can change",
+      "kind": "insight",
+      "text": "**READ COMMITTED** is SQL Server's default. With its classic locking behaviour, our reader hit a row the writer had locked and **waited 1,006 ms** until the writer committed, then saw 450: no dirty read, but blocking.\n\nIt only holds read locks while reading, so a value can change between two reads in one transaction: Ben read **300**, another connection added 100 and committed in 5 ms, and the second read returned **400**. New matching rows (phantoms) can appear too.",
+      "show": [
+        "rc",
+        "rc1",
+        "rc2",
+        "rc3"
+      ],
+      "focus": [
+        "rc",
+        "rc1",
+        "rc2"
+      ],
+      "metrics": [
+        {
+          "label": "Reader waited",
+          "value": "1,006 ms",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Ben",
+          "value": "300 → 400"
+        }
+      ],
+      "question": {
+        "prompt": "Under READ COMMITTED (locking), a reader hits a row another transaction has updated but not committed. What happens?",
+        "options": [
+          "It reads the uncommitted value",
+          "It waits until the other transaction commits or rolls back",
+          "It fails immediately",
+          "It reads an older version"
+        ],
+        "answer": 1,
+        "explanation": "It waits on the lock. (With RCSI turned on, it would read the last committed version instead.)"
+      }
+    },
+    {
+      "title": "Repeatable read and serializable",
+      "kind": "insight",
+      "text": "**REPEATABLE READ** keeps shared locks on rows it read until it commits. Ben read **400 twice**, and the other connection's `UPDATE` had to **wait 514 ms** for our commit. But it doesn't lock rows that don't exist yet: counting balances ≥ 100 gave **2, then 3**, because an `INSERT` slipped in after 4 ms. That's a **phantom**.\n\n**SERIALIZABLE** also locks the **range** the query covered: the count stayed **3, 3**, and the `INSERT` waited **500 ms**. Each step up prevents more anomalies and blocks more.",
+      "show": [
+        "rr",
+        "rr1",
+        "rr2",
+        "rr3",
+        "se",
+        "se1",
+        "se2",
+        "se3"
+      ],
+      "focus": [
+        "rr2",
+        "rr3",
+        "se3"
+      ],
+      "metrics": [
+        {
+          "label": "Repeatable read",
+          "value": "2 → 3 rows",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Serializable",
+          "value": "INSERT waited 500 ms"
+        }
+      ],
+      "keyIdea": "Locking levels prevent anomalies by making other transactions wait; each stricter level waits on more.",
+      "question": {
+        "prompt": "Which anomaly does REPEATABLE READ still allow in SQL Server?",
+        "options": [
+          "Dirty reads",
+          "Changed values on re-read",
+          "Phantom rows",
+          "Lost commits"
+        ],
+        "answer": 2,
+        "explanation": "It locks the rows it read, not the gaps where new rows could be inserted."
+      }
+    },
+    {
+      "title": "Row versioning: snapshot and RCSI",
+      "kind": "insight",
+      "text": "With **SNAPSHOT** isolation, SQL Server keeps older row versions in tempdb. Our snapshot reader read Ana as **450**, the last committed value, in **1 ms** while a writer held the lock. Readers don't block writers and writers don't block readers. If a snapshot transaction then updates a row someone else changed since it started, it fails with **error 3960** (update conflict), so be ready to retry.\n\n**READ_COMMITTED_SNAPSHOT** (RCSI) makes the default level use versions too: a READ COMMITTED read returned **50** in 2 ms instead of waiting. It's on by default in Azure SQL Database, but off in SQL Server.",
+      "show": [
+        "sn",
+        "sn1",
+        "sn2",
+        "sn3",
+        "ver",
+        "snap",
+        "conflict",
+        "rcsi",
+        "tempdb"
+      ],
+      "focus": [
+        "snap",
+        "conflict",
+        "rcsi"
+      ],
+      "metrics": [
+        {
+          "label": "Snapshot read",
+          "value": "450 in 1 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Write conflict",
+          "value": "error 3960",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "What's the main cost of snapshot isolation and RCSI?",
+        "options": [
+          "Dirty reads",
+          "Row versions stored in tempdb, plus update conflicts to handle under SNAPSHOT",
+          "They block all writers",
+          "They disable indexes"
+        ],
+        "answer": 1,
+        "explanation": "Versioning trades tempdb space and conflict handling for less blocking."
+      }
+    },
+    {
+      "title": "Deadlocks, and a pooling trap",
+      "kind": "insight",
+      "text": "Two transfers locked accounts in **opposite order**: one updated account 1 then 2, the other 2 then 1. Each waited for the other, and SQL Server chose a victim: one transfer failed with **error 1205** and was rolled back, the other committed. Access rows in a **consistent order**, keep transactions short, and **retry** the whole transaction on 1205.\n\nA trap we hit while writing this lesson: after the READ UNCOMMITTED step, two reused connections from the pool reported levels **2 and 1**. The isolation level stayed on the pooled connection, so later plain queries on it ran READ UNCOMMITTED. Always set the level explicitly with `BeginTransaction(level)`.",
+      "show": [
+        "locks",
+        "dead",
+        "pool"
+      ],
+      "focus": [
+        "dead",
+        "pool"
+      ],
+      "metrics": [
+        {
+          "label": "Deadlock victim",
+          "value": "error 1205",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Reused connection",
+          "value": "level 1",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "Two transactions update the same two rows in opposite order and deadlock. What should the application do?",
+        "options": [
+          "Nothing; SQL Server retries for you",
+          "Catch error 1205 and retry the whole transaction, and access rows in a consistent order",
+          "Switch to READ UNCOMMITTED",
+          "Increase the command timeout"
+        ],
+        "answer": 1,
+        "explanation": "The victim's transaction was rolled back and must be run again."
+      }
+    },
+    {
+      "title": "Isolation levels in one picture",
+      "kind": "recap",
+      "text": "**Read uncommitted** shows rolled-back data. **Read committed** (the default) waits on locks, but values can change between reads. **Repeatable read** keeps row locks, but phantoms appear. **Serializable** locks ranges and blocks the most. **Snapshot** and **RCSI** read committed versions without blocking, at the cost of tempdb and, for snapshot, update conflicts.\n\nIn EF Core, `SaveChanges` already runs in a transaction; use `Database.BeginTransaction(IsolationLevel.X)` when several operations must be isolated together, and handle deadlocks with retries.",
+      "focus": [
+        "ru1",
+        "rc2",
+        "rr3",
+        "snap",
+        "dead"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "lowest level that's still correct",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A transaction groups statements atomically; its isolation level controls what it sees of concurrent transactions. **Read uncommitted** (`NOLOCK`) allows dirty reads of data that may be rolled back. **Read committed**, SQL Server's default, prevents dirty reads; with locking it makes readers wait for writers, and values can still change between two reads. **Repeatable read** holds shared locks until commit so re-reads return the same values, but phantom rows can still appear. **Serializable** adds range locks to prevent phantoms, at the cost of the most blocking and more deadlocks.\n\nRow-versioning alternatives avoid reader/writer blocking: **snapshot** isolation sees a consistent view as of the transaction start and fails with an update conflict (3960) if it writes a row changed since; **READ_COMMITTED_SNAPSHOT** makes read committed use the last committed version. Both store versions in tempdb. Deadlocks (1205) are resolved by killing one transaction, which should be retried; consistent lock ordering and short transactions reduce them. In EF Core, `SaveChanges` is transactional, and `BeginTransaction(IsolationLevel)` sets a level explicitly.",
+    "codeCaption": "Two connections against SQL Server at each isolation level: a dirty read, blocking, a changed value, phantoms, snapshot reads and conflicts, RCSI, a deadlock and an isolation level left on a pooled connection (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using System.Data;\nusing System.Diagnostics;\nusing Microsoft.Data.SqlClient;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Bank;\";\n\nawait Run(Server, \"IF DB_ID('Bank') IS NOT NULL BEGIN ALTER DATABASE Bank SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE Bank; END; CREATE DATABASE Bank;\");\nawait Run(Db, \"CREATE TABLE Accounts (Id int PRIMARY KEY, Owner nvarchar(20), Balance int); INSERT INTO Accounts VALUES (1, 'Ana', 500), (2, 'Ben', 300), (3, 'Cy', 50);\");\n\n// 1) Dirty read: READ UNCOMMITTED sees a change that is later rolled back.\nawait using (var writer = await Open())\n{\n    var tx = writer.BeginTransaction();\n    await Exec(writer, tx, \"UPDATE Accounts SET Balance = 0 WHERE Id = 1\");\n    await using var reader = await Open();\n    var readTx = reader.BeginTransaction(IsolationLevel.ReadUncommitted);\n    Console.WriteLine($\"1) READ UNCOMMITTED sees Ana = {await Scalar(reader, readTx, \"SELECT Balance FROM Accounts WHERE Id = 1\")}\");\n    readTx.Commit();\n    tx.Rollback();\n    Console.WriteLine($\"   after the writer rolls back, Ana = {await Scalar(reader, null, \"SELECT Balance FROM Accounts WHERE Id = 1\")}\");\n}\n\n// 1b) The pooled connection keeps the last isolation level it used.\nawait using (var first = await Open())\nawait using (var second = await Open())\n{\n    // Both come from the pool: the two connections step 1 just closed.\n    const string LevelSql = \"SELECT CAST(transaction_isolation_level AS int) FROM sys.dm_exec_sessions WHERE session_id = @@SPID\";\n    Console.WriteLine($\"1b) reused connections run at levels {await Scalar(first, null, LevelSql)} and {await Scalar(second, null, LevelSql)} (1 = READ UNCOMMITTED, 2 = READ COMMITTED)\");\n}\n\n// 2) READ COMMITTED (locking): the reader waits for the writer's lock.\nawait using (var writer = await Open())\n{\n    var tx = writer.BeginTransaction();\n    await Exec(writer, tx, \"UPDATE Accounts SET Balance = 450 WHERE Id = 1\");\n    var commitLater = Task.Run(async () => { await Task.Delay(1000); tx.Commit(); });\n    await using var reader = await Open();\n    var readTx = reader.BeginTransaction(IsolationLevel.ReadCommitted);\n    var sw = Stopwatch.StartNew();\n    int seen = await Scalar(reader, readTx, \"SELECT Balance FROM Accounts WHERE Id = 1\");\n    readTx.Commit();\n    Console.WriteLine($\"2) READ COMMITTED waited {sw.ElapsedMilliseconds} ms, then saw Ana = {seen}\");\n    await commitLater;\n}\n\n// 3) Non-repeatable read under READ COMMITTED, prevented by REPEATABLE READ.\nforeach (var level in new[] { IsolationLevel.ReadCommitted, IsolationLevel.RepeatableRead })\n{\n    await using var reader = await Open();\n    var tx = reader.BeginTransaction(level);\n    int first = await Scalar(reader, tx, \"SELECT Balance FROM Accounts WHERE Id = 2\");\n    var sw = Stopwatch.StartNew();\n    var update = Task.Run(async () => { await Run(Db, \"UPDATE Accounts SET Balance = Balance + 100 WHERE Id = 2\"); return sw.ElapsedMilliseconds; });\n    await Task.Delay(500);\n    int second = await Scalar(reader, tx, \"SELECT Balance FROM Accounts WHERE Id = 2\");\n    tx.Commit();\n    Console.WriteLine($\"3) {level}: Ben read {first}, then {second}; the other UPDATE finished after {await update} ms\");\n}\n\n// 4) Phantoms: REPEATABLE READ still lets new rows appear; SERIALIZABLE blocks the insert.\nint nextId = 10;\nforeach (var level in new[] { IsolationLevel.RepeatableRead, IsolationLevel.Serializable })\n{\n    await using var reader = await Open();\n    var tx = reader.BeginTransaction(level);\n    int first = await Scalar(reader, tx, \"SELECT COUNT(*) FROM Accounts WHERE Balance >= 100\");\n    var sw = Stopwatch.StartNew();\n    int id = nextId++;\n    var insert = Task.Run(async () => { await Run(Db, $\"INSERT INTO Accounts VALUES ({id}, 'New', 1000)\"); return sw.ElapsedMilliseconds; });\n    await Task.Delay(500);\n    int second = await Scalar(reader, tx, \"SELECT COUNT(*) FROM Accounts WHERE Balance >= 100\");\n    tx.Commit();\n    Console.WriteLine($\"4) {level}: counted {first}, then {second}; the INSERT finished after {await insert} ms\");\n}\n\n// 5) SNAPSHOT: readers see the last committed version without waiting; write conflicts fail.\nawait Run(Server, \"ALTER DATABASE Bank SET ALLOW_SNAPSHOT_ISOLATION ON\");\nawait using (var writer = await Open())\n{\n    var tx = writer.BeginTransaction();\n    await Exec(writer, tx, \"UPDATE Accounts SET Balance = 999 WHERE Id = 1\");\n    await using var reader = await Open();\n    var snap = reader.BeginTransaction(IsolationLevel.Snapshot);\n    var sw = Stopwatch.StartNew();\n    int seen = await Scalar(reader, snap, \"SELECT Balance FROM Accounts WHERE Id = 1\");\n    Console.WriteLine($\"5) SNAPSHOT read Ana = {seen} after {sw.ElapsedMilliseconds} ms, while the writer still holds its lock\");\n    tx.Commit();\n    try { await Exec(reader, snap, \"UPDATE Accounts SET Balance = Balance - 10 WHERE Id = 1\"); }\n    catch (SqlException ex) { Console.WriteLine($\"   SNAPSHOT update of the same row: error {ex.Number}: {ex.Message[..90]}...\"); }\n}\n\n// 5b) READ_COMMITTED_SNAPSHOT: the default level stops blocking readers too.\nawait Run(Server, \"ALTER DATABASE Bank SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE\");\nawait using (var writer = await Open())\n{\n    var tx = writer.BeginTransaction();\n    await Exec(writer, tx, \"UPDATE Accounts SET Balance = 1 WHERE Id = 3\");\n    await using var reader = await Open();\n    var readTx = reader.BeginTransaction(IsolationLevel.ReadCommitted);\n    var sw = Stopwatch.StartNew();\n    int seen = await Scalar(reader, readTx, \"SELECT Balance FROM Accounts WHERE Id = 3\");\n    Console.WriteLine($\"5b) READ COMMITTED with RCSI read Cy = {seen} after {sw.ElapsedMilliseconds} ms (no waiting)\");\n    readTx.Commit();\n    tx.Rollback();\n}\n\n// 6) Deadlock: two transactions lock rows in opposite order; SQL Server kills one.\nvar t1 = Transfer(1, 2, \"A\");\nvar t2 = Transfer(2, 1, \"B\");\nawait Task.WhenAll(t1, t2);\n\nasync Task Transfer(int from, int to, string name)\n{\n    await using var conn = await Open();\n    var tx = conn.BeginTransaction();\n    try\n    {\n        await Exec(conn, tx, $\"UPDATE Accounts SET Balance = Balance - 1 WHERE Id = {from}\");\n        await Task.Delay(300);\n        await Exec(conn, tx, $\"UPDATE Accounts SET Balance = Balance + 1 WHERE Id = {to}\");\n        tx.Commit();\n        Console.WriteLine($\"6) transfer {name} committed\");\n    }\n    catch (SqlException ex) { Console.WriteLine($\"6) transfer {name}: error {ex.Number} (deadlock victim, rolled back)\"); }\n}\n\nstatic async Task<SqlConnection> Open() { var c = new SqlConnection(Db); await c.OpenAsync(); return c; }\n\n// Runs one statement on its own connection (autocommit).\nstatic async Task Run(string connectionString, string sql)\n{\n    await using var c = new SqlConnection(connectionString);\n    await c.OpenAsync();\n    await new SqlCommand(sql, c).ExecuteNonQueryAsync();\n}\n\nstatic Task Exec(SqlConnection c, SqlTransaction? tx, string sql) => new SqlCommand(sql, c, tx).ExecuteNonQueryAsync();\n\nstatic async Task<int> Scalar(SqlConnection c, SqlTransaction? tx, string sql) => (int)(await new SqlCommand(sql, c, tx).ExecuteScalarAsync())!;",
+    "codeStandalone": false,
+    "traps": [
+      "Using `NOLOCK` to fix blocking and getting rolled-back or double-counted data.",
+      "Assuming READ COMMITTED means a value can't change within your transaction.",
+      "Raising everything to SERIALIZABLE and then fighting deadlocks.",
+      "Not retrying transactions that fail with deadlock 1205 or snapshot conflict 3960.",
+      "Updating rows in different orders in different code paths.",
+      "Leaving an isolation level set on a pooled connection and affecting later queries.",
+      "Holding transactions open across slow work such as HTTP calls."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which anomaly does READ COMMITTED prevent?",
+      "options": [
+        "Dirty reads",
+        "Phantoms",
+        "Changed values on re-read",
+        "Deadlocks"
+      ],
+      "answer": 0,
+      "explanation": "It only reads committed data; the other anomalies remain possible."
+    },
+    {
+      "prompt": "What does SERIALIZABLE add over REPEATABLE READ?",
+      "options": [
+        "Dirty reads",
+        "Range locks that prevent phantom rows",
+        "Row versioning",
+        "Automatic retries"
+      ],
+      "answer": 1,
+      "explanation": "Inserts into the range a query read must wait."
+    },
+    {
+      "prompt": "How does SNAPSHOT isolation avoid blocking readers?",
+      "options": [
+        "It reads uncommitted data",
+        "It reads row versions kept in tempdb",
+        "It disables locks for writers",
+        "It caches query results"
+      ],
+      "answer": 1,
+      "explanation": "Readers see the committed state as of their start."
+    },
+    {
+      "prompt": "What should you do with a transaction that failed as a deadlock victim?",
+      "options": [
+        "Ignore it",
+        "Retry the whole transaction",
+        "Retry only the last statement",
+        "Switch to NOLOCK"
+      ],
+      "answer": 1,
+      "explanation": "It was rolled back completely."
+    }
+  ]
+}
