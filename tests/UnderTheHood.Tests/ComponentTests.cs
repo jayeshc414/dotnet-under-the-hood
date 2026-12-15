@@ -119,6 +119,15 @@ public class ComponentTests : BunitTestBase
 
         buttons[3].Click();
         Assert.Equal(4, selected);
+
+        Assert.Equal("Step 2 of 3", cut.Find(".tl-count").TextContent);
+        Assert.Equal("2", buttons[1].TextContent);
+        Assert.Equal("Step 2: Two", buttons[1].GetAttribute("aria-label"));
+        var items = cut.FindAll(".timeline li");
+        Assert.Contains("visited", items[0].ClassName);
+        Assert.Contains("at", items[1].ClassName);
+        Assert.DoesNotContain("visited", items[2].ClassName);
+        Assert.Equal("Garbage collector", StepTimeline.ShortLabel("Garbage collector: who frees memory"));
     }
 
     [Fact]
