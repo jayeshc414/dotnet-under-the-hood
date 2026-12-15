@@ -250,4 +250,17 @@ public class LessonPageTests : BunitTestBase
         Assert.Equal("Boxing: object o = n;", UnderTheHood.Services.StepPanel.ShortTitle("Boxing: `object o = n;`"));
         Assert.Equal("The garbage collector…", UnderTheHood.Services.StepPanel.ShortTitle("The garbage collector manages memory"));
     }
+
+    [Fact]
+    public void Below_the_lesson_comes_the_curriculum_and_faq()
+    {
+        var cut = RenderLesson("boxing", 1);
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find("section#curriculum")));
+        var cur = cut.Find("section#curriculum");
+        Assert.StartsWith("14 modules · ", cur.QuerySelector(".eyebrow")!.TextContent);
+        Assert.Equal(14, cur.QuerySelectorAll(".cur-card").Length);
+        Assert.Equal("page", cur.QuerySelector("a[href='#/boxing/1']")!.GetAttribute("aria-current"));
+        Assert.True(cur.QuerySelectorAll(".cur-lessons .planned").Length > 0);
+        Assert.True(cur.QuerySelectorAll(".faq details summary h3").Length >= 4);
+    }
 }
