@@ -1,0 +1,544 @@
+{
+  "id": "jwt-auth",
+  "title": "JWT authentication",
+  "intro": "Most ASP.NET Core APIs authenticate callers with a **JSON Web Token** sent as `Authorization: Bearer ...`. The API never looks the token up anywhere: it checks the **signature**, the **issuer**, the **audience** and the **expiry**, then trusts the claims inside. This lesson issues real tokens, forges and expires some, and sends seven requests to show exactly when you get a 200, a 401 or a 403.",
+  "caseStudy": {
+    "title": "The token that couldn't be revoked",
+    "question": "A support agent leaves the company. Their account is disabled in the identity system within minutes, but logs show their requests to the refund API still succeeding for the rest of the day. The API validates JWTs correctly. Why does it still accept them, and what should change?",
+    "answer": "A JWT is **self-contained**: the API checks the signature and `exp` and never asks the identity provider whether the user is still active. Disabling the account stops **new** tokens, but a token issued with a 24-hour lifetime stays valid until it expires.\n\nUse **short-lived access tokens** (minutes, not hours) with **refresh tokens** that the identity provider can refuse. In our sample the access token lasts 15 minutes, and an expired one was rejected with `SecurityTokenExpiredException`. For instant cut-off on sensitive operations, add a server-side check, such as a revocation list or a session lookup."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "teal",
+        "label": "token"
+      },
+      {
+        "tone": "blue",
+        "label": "authentication"
+      },
+      {
+        "tone": "amber",
+        "label": "authorization"
+      },
+      {
+        "tone": "red",
+        "label": "rejected"
+      },
+      {
+        "tone": "green",
+        "label": "allowed"
+      }
+    ],
+    "elements": [
+      {
+        "id": "tok",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "The token",
+        "tone": "teal"
+      },
+      {
+        "id": "hdr",
+        "kind": "chip",
+        "x": 35,
+        "y": 62,
+        "w": 210,
+        "h": 28,
+        "label": "header: alg HS256",
+        "tone": "teal"
+      },
+      {
+        "id": "pay",
+        "kind": "box",
+        "x": 35,
+        "y": 102,
+        "w": 210,
+        "h": 56,
+        "label": "payload: readable",
+        "sub": "sub, iss, aud, exp",
+        "tone": "amber"
+      },
+      {
+        "id": "sig",
+        "kind": "chip",
+        "x": 35,
+        "y": 170,
+        "w": 210,
+        "h": 28,
+        "label": "signature over both",
+        "tone": "violet"
+      },
+      {
+        "id": "key",
+        "kind": "box",
+        "x": 35,
+        "y": 222,
+        "w": 210,
+        "h": 52,
+        "label": "Signing key",
+        "sub": "never inside the token",
+        "tone": "violet"
+      },
+      {
+        "id": "forge",
+        "kind": "box",
+        "x": 35,
+        "y": 292,
+        "w": 210,
+        "h": 52,
+        "label": "sub: user-42 → admin",
+        "sub": "edited without re-signing",
+        "tone": "red"
+      },
+      {
+        "id": "authn",
+        "kind": "zone",
+        "x": 280,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "Authentication: who?",
+        "tone": "blue"
+      },
+      {
+        "id": "mw",
+        "kind": "box",
+        "x": 295,
+        "y": 62,
+        "w": 210,
+        "h": 46,
+        "label": "UseAuthentication",
+        "sub": "reads the Bearer header",
+        "tone": "blue"
+      },
+      {
+        "id": "c-sig",
+        "kind": "chip",
+        "x": 295,
+        "y": 124,
+        "w": 210,
+        "h": 28,
+        "label": "signature",
+        "tone": "blue"
+      },
+      {
+        "id": "c-aud",
+        "kind": "chip",
+        "x": 295,
+        "y": 160,
+        "w": 210,
+        "h": 28,
+        "label": "issuer and audience",
+        "tone": "blue"
+      },
+      {
+        "id": "c-exp",
+        "kind": "chip",
+        "x": 295,
+        "y": 196,
+        "w": 210,
+        "h": 28,
+        "label": "lifetime, plus clock skew",
+        "tone": "blue"
+      },
+      {
+        "id": "principal",
+        "kind": "box",
+        "x": 295,
+        "y": 244,
+        "w": 210,
+        "h": 50,
+        "label": "ClaimsPrincipal",
+        "sub": "sub = user-42",
+        "tone": "green"
+      },
+      {
+        "id": "fail",
+        "kind": "chip",
+        "x": 295,
+        "y": 312,
+        "w": 210,
+        "h": 28,
+        "label": "any check fails → 401",
+        "tone": "red"
+      },
+      {
+        "id": "authz",
+        "kind": "zone",
+        "x": 540,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "Authorization: allowed?",
+        "tone": "amber"
+      },
+      {
+        "id": "policy",
+        "kind": "box",
+        "x": 555,
+        "y": 62,
+        "w": 210,
+        "h": 56,
+        "label": "Policy CanRefund",
+        "sub": "role + scope claims",
+        "tone": "amber"
+      },
+      {
+        "id": "r-none",
+        "kind": "chip",
+        "x": 555,
+        "y": 134,
+        "w": 210,
+        "h": 28,
+        "label": "no token: 401",
+        "tone": "red"
+      },
+      {
+        "id": "r-ok",
+        "kind": "chip",
+        "x": 555,
+        "y": 172,
+        "w": 210,
+        "h": 28,
+        "label": "valid: 200",
+        "tone": "green"
+      },
+      {
+        "id": "r-forged",
+        "kind": "chip",
+        "x": 555,
+        "y": 210,
+        "w": 210,
+        "h": 28,
+        "label": "forged: 401",
+        "tone": "red"
+      },
+      {
+        "id": "r-exp",
+        "kind": "chip",
+        "x": 555,
+        "y": 248,
+        "w": 210,
+        "h": 28,
+        "label": "expired: 401",
+        "tone": "red"
+      },
+      {
+        "id": "r-aud",
+        "kind": "chip",
+        "x": 555,
+        "y": 286,
+        "w": 210,
+        "h": 28,
+        "label": "wrong audience: 401",
+        "tone": "red"
+      },
+      {
+        "id": "r-403",
+        "kind": "chip",
+        "x": 555,
+        "y": 324,
+        "w": 210,
+        "h": 28,
+        "label": "refund, no role: 403",
+        "tone": "amber"
+      },
+      {
+        "id": "r-200",
+        "kind": "chip",
+        "x": 555,
+        "y": 362,
+        "w": 210,
+        "h": 28,
+        "label": "refund, support: 200",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Three parts, none of them secret",
+      "kind": "setup",
+      "text": "A JWT is `header.payload.signature`, each part **base64url-encoded**. Decoding ours gave the header `{\"alg\":\"HS256\",\"typ\":\"JWT\"}` and the payload `{\"aud\":\"orders-api\",\"iss\":\"https://auth.example.com\",\"exp\":...,\"sub\":\"user-42\"}`.\n\nEncoding isn't encryption: **anyone holding the token can read the claims**. Never put passwords, personal data you wouldn't show the user, or other secrets in a JWT payload.",
+      "show": [
+        "tok",
+        "hdr",
+        "pay",
+        "sig"
+      ],
+      "focus": [
+        "hdr",
+        "pay",
+        "sig"
+      ],
+      "metrics": [
+        {
+          "label": "Payload encrypted?",
+          "value": "no, only encoded",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "The signature makes it trustworthy",
+      "kind": "insight",
+      "text": "The issuer signs the header and payload with a **key**. Change one character and the signature no longer matches. We changed `sub` from `user-42` to `admin` without re-signing, and the API rejected it with **401** (the handler reported `SecurityTokenSignatureKeyNotFoundException`: no configured key validated that signature).\n\nOur demo uses **HS256**, a shared secret, so anyone who can verify can also sign. Production APIs usually trust an identity provider that signs with a **private key** (RS256 or ES256); setting `options.Authority` makes the API download the **public keys** from the provider's metadata.",
+      "show": [
+        "key",
+        "forge"
+      ],
+      "focus": [
+        "sig",
+        "key",
+        "forge"
+      ],
+      "metrics": [
+        {
+          "label": "Forged token",
+          "value": "401",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why do most APIs prefer RS256 or ES256 over HS256 when tokens come from an identity provider?",
+        "options": [
+          "They're shorter",
+          "The API only needs the public key, so it can verify tokens but never create them",
+          "HS256 isn't supported in .NET",
+          "They encrypt the payload"
+        ],
+        "answer": 1,
+        "explanation": "With a shared HS256 secret, every API that validates tokens could also mint them."
+      }
+    },
+    {
+      "title": "Authentication builds the user",
+      "kind": "insight",
+      "text": "`AddAuthentication().AddJwtBearer(...)` registers the handler, and **`UseAuthentication`** runs it for each request. It reads the `Authorization: Bearer` header, validates the token, and turns its claims into a **`ClaimsPrincipal`** on `HttpContext.User`. The valid token got **200 \"orders for user-42\"**.\n\nWith no token, the user is simply anonymous, and the endpoint's `RequireAuthorization()` produced a **401** with a `WWW-Authenticate: Bearer` header. We set `MapInboundClaims = false` so claims keep their JWT names (`sub`, `role`) instead of being renamed to long XML-schema URIs.",
+      "show": [
+        "authn",
+        "mw",
+        "principal",
+        "authz",
+        "r-none",
+        "r-ok"
+      ],
+      "focus": [
+        "mw",
+        "principal",
+        "r-none",
+        "r-ok"
+      ],
+      "metrics": [
+        {
+          "label": "Valid token",
+          "value": "200, user-42",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "No token",
+          "value": "401",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "What gets validated",
+      "kind": "insight",
+      "text": "By default the handler checks the **signature**, the **issuer** (`iss`), the **audience** (`aud`) and the **lifetime** (`exp`, `nbf`). A token for `billing-api` was rejected here with `SecurityTokenInvalidAudienceException`, so a token stolen from another API is useless against this one. A token that expired 2 minutes earlier failed with `SecurityTokenExpiredException`.\n\nLifetime checks allow **`ClockSkew`**, **5 minutes by default**, for clocks that drift between servers. We cut it to 30 seconds. With the default, that same expired token got a **200**.",
+      "show": [
+        "c-sig",
+        "c-aud",
+        "c-exp",
+        "fail",
+        "r-forged",
+        "r-exp",
+        "r-aud"
+      ],
+      "focus": [
+        "c-sig",
+        "c-aud",
+        "c-exp",
+        "r-exp",
+        "r-aud"
+      ],
+      "metrics": [
+        {
+          "label": "Default clock skew",
+          "value": "5 minutes",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "The API trusts a JWT only after checking signature, issuer, audience and lifetime; it never asks anyone whether the token is still wanted.",
+      "question": {
+        "prompt": "With default settings, a token's `exp` was 3 minutes ago. What happens?",
+        "options": [
+          "401, it's expired",
+          "It's accepted, because the default clock skew is 5 minutes",
+          "500",
+          "The handler refreshes it"
+        ],
+        "answer": 1,
+        "explanation": "`ClockSkew` defaults to 5 minutes; lower it if you rely on short lifetimes."
+      }
+    },
+    {
+      "title": "Authorization: 401 versus 403",
+      "kind": "insight",
+      "text": "**Authentication** answers *who are you?*; **authorization** answers *may you do this?* Our refund endpoint requires the **`CanRefund` policy**: role `support` **and** scope `orders.refund`.\n\nThe ordinary valid token got **403 Forbidden**: the user is known but lacks the claims. A token carrying both claims got **200 \"refunded 9\"**. Policies are declared once with `AddAuthorizationBuilder().AddPolicy(...)` and applied with `RequireAuthorization(\"CanRefund\")` or `[Authorize(Policy = \"CanRefund\")]`.",
+      "show": [
+        "policy",
+        "r-403",
+        "r-200"
+      ],
+      "focus": [
+        "policy",
+        "r-403",
+        "r-200"
+      ],
+      "metrics": [
+        {
+          "label": "No role",
+          "value": "403",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "support + scope",
+          "value": "200",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A request has a valid token, but the user lacks the role the policy requires. What status code is correct?",
+        "options": [
+          "401 Unauthorized",
+          "403 Forbidden",
+          "400 Bad Request",
+          "404 Not Found"
+        ],
+        "answer": 1,
+        "explanation": "401 means not authenticated; 403 means authenticated but not allowed."
+      }
+    },
+    {
+      "title": "Lifetimes, revocation and storage",
+      "kind": "insight",
+      "text": "Because validation is offline, a signed token stays valid until **`exp`**, even if the user is disabled. Keep **access tokens short-lived** (minutes) and use **refresh tokens**, which the identity provider can refuse, to get new ones.\n\nAlways send tokens over **HTTPS**. In browsers, tokens in `localStorage` can be stolen by any XSS bug; many apps keep tokens on the server and give the browser an **HttpOnly cookie** instead (the backend-for-frontend pattern). Never ship signing secrets in source code; ours is a demo.",
+      "show": [],
+      "focus": [
+        "pay",
+        "key",
+        "c-exp"
+      ],
+      "metrics": [
+        {
+          "label": "Revocation",
+          "value": "not built in",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "How do you limit the damage of a stolen access token?",
+        "options": [
+          "Make it long-lived so users re-login less",
+          "Keep access tokens short-lived and use refresh tokens the server can refuse",
+          "Encrypt the payload with base64",
+          "Put the user's password in it to verify later"
+        ],
+        "answer": 1,
+        "explanation": "A stolen token is only useful until it expires."
+      }
+    },
+    {
+      "title": "JWT authentication in one picture",
+      "kind": "recap",
+      "text": "A JWT is **readable, signed** claims. `UseAuthentication` validates **signature, issuer, audience and lifetime** (with a 5-minute default skew) and builds a `ClaimsPrincipal`; any failure is a **401**. `UseAuthorization` checks **policies** against the claims; a known user without them gets a **403**.\n\nPrefer asymmetric keys from an identity provider, keep access tokens short-lived, and keep secrets out of the payload.",
+      "focus": [
+        "sig",
+        "mw",
+        "policy",
+        "r-403"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "401 = who?, 403 = not allowed",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A JWT has three base64url parts: a header (algorithm), a payload of claims such as `sub`, `iss`, `aud` and `exp`, and a signature over both. The payload is encoded, not encrypted, so it must not contain secrets. In ASP.NET Core, `AddAuthentication().AddJwtBearer()` plus `UseAuthentication` reads the bearer token, validates the signature, issuer, audience and lifetime (with a default 5-minute clock skew), and builds a `ClaimsPrincipal`. Usually you set `Authority` so the API fetches the identity provider's public signing keys (RS256/ES256), rather than sharing an HS256 secret.\n\n`UseAuthorization` then enforces policies, defined with `AddAuthorizationBuilder().AddPolicy(...)` and requirements such as roles or scope claims. Failing authentication is a 401; an authenticated user who fails a policy gets a 403. JWTs can't be revoked by default because validation is offline, so access tokens should be short-lived with refresh tokens, sent only over HTTPS and stored carefully in browsers.",
+    "codeCaption": "Issuing tokens, decoding one, and seven requests: missing, valid, forged, expired and wrong-audience tokens, plus a policy that returns 403 or 200 (needs the Microsoft.AspNetCore.Authentication.JwtBearer and Microsoft.AspNetCore.TestHost packages)",
+    "code": "using System.Net.Http.Headers;\nusing System.Security.Claims;\nusing System.Text;\nusing Microsoft.AspNetCore.Authentication.JwtBearer;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.IdentityModel.JsonWebTokens;\nusing Microsoft.IdentityModel.Tokens;\n\n// Demo key only: real apps load it from a secret store, or use an identity provider's public keys.\nvar key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(\"demo-signing-key-that-is-at-least-32-bytes!\"));\nconst string Issuer = \"https://auth.example.com\";\nconst string Audience = \"orders-api\";\n\nvar builder = WebApplication.CreateBuilder(args);\nbuilder.WebHost.UseTestServer();\nbuilder.Logging.ClearProviders();\nbuilder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)\n    .AddJwtBearer(options =>\n    {\n        options.MapInboundClaims = false; // keep \"sub\", \"role\" and \"scope\" as they are in the token\n        options.TokenValidationParameters = new TokenValidationParameters\n        {\n            ValidIssuer = Issuer,\n            ValidAudience = Audience,\n            IssuerSigningKey = key,\n            RoleClaimType = \"role\",\n            ClockSkew = TimeSpan.FromSeconds(30), // the default is 5 minutes\n        };\n        options.Events = new JwtBearerEvents\n        {\n            OnAuthenticationFailed = context =>\n            {\n                Console.WriteLine($\"  rejected: {context.Exception.GetType().Name}\");\n                return Task.CompletedTask;\n            }\n        };\n    });\nbuilder.Services.AddAuthorizationBuilder()\n    .AddPolicy(\"CanRefund\", policy => policy.RequireRole(\"support\").RequireClaim(\"scope\", \"orders.refund\"));\n\nvar app = builder.Build();\napp.UseAuthentication();\napp.UseAuthorization();\n\napp.MapGet(\"/orders\", (ClaimsPrincipal user) => $\"orders for {user.FindFirstValue(\"sub\")}\").RequireAuthorization();\napp.MapPost(\"/orders/{id}/refund\", (int id) => $\"refunded {id}\").RequireAuthorization(\"CanRefund\");\n\nawait app.StartAsync();\nvar client = app.GetTestClient();\n\nstring Token(string audience = Audience, int expiresInMinutes = 15, params Claim[] extra)\n{\n    var claims = new List<Claim> { new(\"sub\", \"user-42\") };\n    claims.AddRange(extra);\n    return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor\n    {\n        Issuer = Issuer,\n        Audience = audience,\n        Subject = new ClaimsIdentity(claims),\n        NotBefore = DateTime.UtcNow.AddMinutes(-60),\n        Expires = DateTime.UtcNow.AddMinutes(expiresInMinutes),\n        SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256),\n    });\n}\n\n// A JWT is three base64url parts: header.payload.signature. The payload is readable by anyone.\nstring token = Token();\nstring[] parts = token.Split('.');\nConsole.WriteLine($\"parts: {parts.Length}\");\nConsole.WriteLine($\"header:  {Encoding.UTF8.GetString(Base64UrlEncoder.DecodeBytes(parts[0]))}\");\nConsole.WriteLine($\"payload: {Encoding.UTF8.GetString(Base64UrlEncoder.DecodeBytes(parts[1]))}\");\n\n// Change one claim without re-signing.\nstring forgedPayload = Base64UrlEncoder.Encode(Encoding.UTF8.GetString(Base64UrlEncoder.DecodeBytes(parts[1])).Replace(\"user-42\", \"admin\"));\nstring forged = $\"{parts[0]}.{forgedPayload}.{parts[2]}\";\n\nawait Send(\"no token\", HttpMethod.Get, \"/orders\", null);\nawait Send(\"valid token\", HttpMethod.Get, \"/orders\", token);\nawait Send(\"forged payload\", HttpMethod.Get, \"/orders\", forged);\nawait Send(\"expired\", HttpMethod.Get, \"/orders\", Token(expiresInMinutes: -2));\nawait Send(\"wrong audience\", HttpMethod.Get, \"/orders\", Token(audience: \"billing-api\"));\nawait Send(\"refund, no role\", HttpMethod.Post, \"/orders/9/refund\", token);\nawait Send(\"refund, support\", HttpMethod.Post, \"/orders/9/refund\",\n    Token(extra: [new Claim(\"role\", \"support\"), new Claim(\"scope\", \"orders.refund\")]));\n\nasync Task Send(string label, HttpMethod method, string url, string? bearer)\n{\n    Console.WriteLine(label);\n    var request = new HttpRequestMessage(method, url);\n    if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue(\"Bearer\", bearer);\n    HttpResponseMessage response = await client.SendAsync(request);\n    string challenge = string.Join(\" \", response.Headers.WwwAuthenticate);\n    Console.WriteLine($\"  -> {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}{(challenge.Length > 0 ? $\" [{challenge}]\" : \"\")}\");\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Treating the payload as secret; it's only base64url-encoded.",
+      "Disabling issuer or audience validation to \"make it work\".",
+      "Forgetting the default 5-minute `ClockSkew` when testing short lifetimes.",
+      "Long-lived access tokens with no way to revoke them.",
+      "Hard-coding an HS256 secret in source control, or sharing it between services.",
+      "Mixing up 401 (not authenticated) and 403 (authenticated, not allowed).",
+      "Putting `UseAuthorization` before `UseAuthentication`, so the user is always anonymous."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which part of a JWT stops a client from changing its claims?",
+      "options": [
+        "The header",
+        "The payload",
+        "The signature",
+        "The base64url encoding"
+      ],
+      "answer": 2,
+      "explanation": "Any change to header or payload makes the signature invalid."
+    },
+    {
+      "prompt": "What does audience validation protect against?",
+      "options": [
+        "Expired tokens",
+        "A token issued for a different API being replayed against yours",
+        "XSS",
+        "Weak passwords"
+      ],
+      "answer": 1,
+      "explanation": "The `aud` claim must name this API."
+    },
+    {
+      "prompt": "A user with a valid token lacks the required role. What status do they get?",
+      "options": [
+        "401",
+        "403",
+        "404",
+        "500"
+      ],
+      "answer": 1,
+      "explanation": "They're authenticated but not authorized."
+    },
+    {
+      "prompt": "Why can't a plain JWT be revoked immediately?",
+      "options": [
+        "It's encrypted",
+        "The API validates it offline and only checks `exp`, not the issuer's current state",
+        "Revocation is a .NET 10 feature",
+        "Tokens have no expiry"
+      ],
+      "answer": 1,
+      "explanation": "Hence short lifetimes and refresh tokens."
+    }
+  ]
+}
