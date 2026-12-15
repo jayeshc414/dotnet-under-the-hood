@@ -1,0 +1,603 @@
+{
+  "id": "state-machines",
+  "title": "State and state machines",
+  "intro": "Orders, payments, support tickets and approvals all move through **states**, and only some moves are legal: you can cancel a paid order, but not a shipped one. When each method checks the status its own way, an illegal move eventually slips through. This lesson models an order's lifecycle four ways, from a plain enum to the **Stateless** library, and then persists it safely when two requests act at once.",
+  "caseStudy": {
+    "title": "Refunds for orders already shipped",
+    "question": "Support notices refunds going out for orders that were already shipped. The `Cancel` method checks that the order isn't new before refunding, and sets the status to Cancelled. Each method was reviewed and looked fine. What's the design problem?",
+    "answer": "The rules about which moves are allowed are **scattered across methods**, each checking only what its author thought of. `Cancel` never considered Shipped, so Pay, Ship, Cancel ended in **Cancelled with a refund issued**. No single place lists the legal transitions, so no one could review them.\n\nMake the lifecycle explicit: a **transition table**, state classes, or a library such as Stateless, where every legal move is declared once and everything else is rejected. Our table had **5** legal transitions out of 20 state and trigger pairs, and rejected Shipped + Cancel. Then guard against two requests moving the same order at once with a **version** (optimistic concurrency)."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "states"
+      },
+      {
+        "tone": "amber",
+        "label": "cancel"
+      },
+      {
+        "tone": "violet",
+        "label": "guards / storage"
+      },
+      {
+        "tone": "green",
+        "label": "allowed"
+      },
+      {
+        "tone": "red",
+        "label": "illegal"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zg",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 760,
+        "h": 230,
+        "label": "Order lifecycle",
+        "tone": "blue"
+      },
+      {
+        "id": "sNew",
+        "kind": "box",
+        "x": 40,
+        "y": 70,
+        "w": 120,
+        "h": 44,
+        "label": "New",
+        "sub": "",
+        "tone": "slate"
+      },
+      {
+        "id": "sPaid",
+        "kind": "box",
+        "x": 240,
+        "y": 70,
+        "w": 120,
+        "h": 44,
+        "label": "Paid",
+        "sub": "OnEntry: receipt",
+        "tone": "blue"
+      },
+      {
+        "id": "sShip",
+        "kind": "box",
+        "x": 440,
+        "y": 70,
+        "w": 120,
+        "h": 44,
+        "label": "Shipped",
+        "sub": "OnEntry: email",
+        "tone": "blue"
+      },
+      {
+        "id": "sDel",
+        "kind": "box",
+        "x": 640,
+        "y": 70,
+        "w": 120,
+        "h": 44,
+        "label": "Delivered",
+        "sub": "",
+        "tone": "green"
+      },
+      {
+        "id": "sCan",
+        "kind": "box",
+        "x": 240,
+        "y": 180,
+        "w": 120,
+        "h": 44,
+        "label": "Cancelled",
+        "sub": "",
+        "tone": "amber"
+      },
+      {
+        "id": "tPay",
+        "kind": "arrow",
+        "from": "sNew",
+        "to": "sPaid",
+        "label": "Pay",
+        "tone": "blue"
+      },
+      {
+        "id": "tShip",
+        "kind": "arrow",
+        "from": "sPaid",
+        "to": "sShip",
+        "label": "Ship",
+        "tone": "blue"
+      },
+      {
+        "id": "tDel",
+        "kind": "arrow",
+        "from": "sShip",
+        "to": "sDel",
+        "label": "Deliver",
+        "tone": "green"
+      },
+      {
+        "id": "tCan1",
+        "kind": "arrow",
+        "from": "sNew",
+        "to": "sCan",
+        "label": "Cancel",
+        "tone": "amber"
+      },
+      {
+        "id": "tCan2",
+        "kind": "arrow",
+        "from": "sPaid",
+        "to": "sCan",
+        "label": "Cancel",
+        "tone": "amber"
+      },
+      {
+        "id": "tBad",
+        "kind": "arrow",
+        "from": "sShip",
+        "to": "sCan",
+        "label": "Cancel ✗",
+        "tone": "red",
+        "dashed": true
+      },
+      {
+        "id": "g-guard",
+        "kind": "chip",
+        "x": 440,
+        "y": 176,
+        "w": 320,
+        "h": 28,
+        "label": "guard: Ship needs an address",
+        "tone": "violet"
+      },
+      {
+        "id": "g-perm",
+        "kind": "chip",
+        "x": 440,
+        "y": 210,
+        "w": 320,
+        "h": 28,
+        "label": "Paid without address: Cancel only",
+        "tone": "violet"
+      },
+      {
+        "id": "zn",
+        "kind": "zone",
+        "x": 20,
+        "y": 262,
+        "w": 240,
+        "h": 162,
+        "label": "Plain enum",
+        "tone": "red"
+      },
+      {
+        "id": "n-run",
+        "kind": "chip",
+        "x": 35,
+        "y": 296,
+        "w": 210,
+        "h": 28,
+        "label": "Pay, Ship, Cancel: Cancelled",
+        "tone": "red"
+      },
+      {
+        "id": "n-refund",
+        "kind": "chip",
+        "x": 35,
+        "y": 332,
+        "w": 210,
+        "h": 28,
+        "label": "refund issued: True",
+        "tone": "red"
+      },
+      {
+        "id": "n-scatter",
+        "kind": "chip",
+        "x": 35,
+        "y": 368,
+        "w": 210,
+        "h": 28,
+        "label": "checks scattered in methods",
+        "tone": "slate"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 275,
+        "y": 262,
+        "w": 240,
+        "h": 162,
+        "label": "Table and state classes",
+        "tone": "teal"
+      },
+      {
+        "id": "t-count",
+        "kind": "chip",
+        "x": 290,
+        "y": 296,
+        "w": 210,
+        "h": 28,
+        "label": "5 legal of 20 pairs",
+        "tone": "teal"
+      },
+      {
+        "id": "t-rej",
+        "kind": "chip",
+        "x": 290,
+        "y": 332,
+        "w": 210,
+        "h": 28,
+        "label": "Shipped + Cancel: rejected",
+        "tone": "green"
+      },
+      {
+        "id": "t-class",
+        "kind": "chip",
+        "x": 290,
+        "y": 368,
+        "w": 210,
+        "h": 28,
+        "label": "ShippedState rejects Cancel",
+        "tone": "green"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 530,
+        "y": 262,
+        "w": 250,
+        "h": 162,
+        "label": "Persisted, version 0",
+        "tone": "violet"
+      },
+      {
+        "id": "p-a",
+        "kind": "chip",
+        "x": 545,
+        "y": 296,
+        "w": 220,
+        "h": 28,
+        "label": "A: Paid to Shipped, saved",
+        "tone": "green"
+      },
+      {
+        "id": "p-b",
+        "kind": "chip",
+        "x": 545,
+        "y": 332,
+        "w": 220,
+        "h": 28,
+        "label": "B: Paid to Cancelled, refused",
+        "tone": "red"
+      },
+      {
+        "id": "p-stored",
+        "kind": "chip",
+        "x": 545,
+        "y": 368,
+        "w": 220,
+        "h": 28,
+        "label": "stored: Shipped",
+        "tone": "violet"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "An order's lifecycle",
+      "kind": "setup",
+      "text": "An order starts **New**. Paying makes it **Paid**; shipping makes it **Shipped**, and delivery makes it **Delivered**. A New or Paid order can be **Cancelled**. That's 5 states, 4 triggers and 5 legal transitions.\n\nDrawn like this, it's a **finite state machine**: the system is always in exactly one state, and a trigger either moves it along a declared transition or is rejected. The question is whether the code says so as clearly as the diagram does.",
+      "show": [
+        "zg",
+        "sNew",
+        "sPaid",
+        "sShip",
+        "sDel",
+        "sCan",
+        "tPay",
+        "tShip",
+        "tDel",
+        "tCan1",
+        "tCan2"
+      ],
+      "focus": [
+        "sNew",
+        "sPaid",
+        "sShip",
+        "sDel",
+        "sCan"
+      ],
+      "metrics": [
+        {
+          "label": "States",
+          "value": "5"
+        },
+        {
+          "label": "Triggers",
+          "value": "4"
+        },
+        {
+          "label": "Legal transitions",
+          "value": "5",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Status as a plain enum",
+      "kind": "insight",
+      "text": "The usual first version is an enum property set by methods: `Pay()` sets Paid, `Ship()` checks for Paid, `Cancel()` refunds unless the order is New. Each method looks reasonable on its own.\n\nRun Pay, Ship, Cancel: the order ended **Cancelled** with **a refund issued**, after it had shipped. The illegal transition (red) exists because nothing lists the legal ones; every method holds a piece of the rules, and the gaps between them are bugs.",
+      "show": [
+        "zn",
+        "n-run",
+        "n-refund",
+        "n-scatter",
+        "tBad"
+      ],
+      "focus": [
+        "n-run",
+        "n-refund",
+        "tBad"
+      ],
+      "metrics": [
+        {
+          "label": "Final state",
+          "value": "Cancelled",
+          "tone": "risk"
+        },
+        {
+          "label": "Refund issued",
+          "value": "yes",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ],
+      "question": {
+        "prompt": "Why did the plain enum version allow cancelling a shipped order?",
+        "options": [
+          "Enums are mutable",
+          "The allowed transitions were spread across methods, and Cancel didn't check Shipped",
+          "Cancel ran twice",
+          "The order wasn't saved"
+        ],
+        "answer": 1,
+        "explanation": "No single place listed the legal moves."
+      }
+    },
+    {
+      "title": "A transition table",
+      "kind": "insight",
+      "text": "List the legal moves as data: a `Dictionary<(Status, Trigger), Status>` with **5** entries. There are 20 state and trigger pairs; the other 15 are illegal by default. Applying a trigger is one lookup: New + Pay went to Paid, Paid + Ship to Shipped, and Shipped + Cancel was **rejected**.\n\nThe table also answers questions for free: from Paid, the allowed triggers are **Ship, Cancel**, which is what a UI needs to show the right buttons. It's easy to review, test and even load from configuration.",
+      "show": [
+        "zt",
+        "t-count",
+        "t-rej"
+      ],
+      "focus": [
+        "t-count",
+        "t-rej"
+      ],
+      "metrics": [
+        {
+          "label": "Legal",
+          "value": "5 of 20",
+          "icon": "steps"
+        },
+        {
+          "label": "Shipped + Cancel",
+          "value": "rejected",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Declare the legal transitions in one place and reject everything else by default."
+    },
+    {
+      "title": "The state pattern",
+      "kind": "insight",
+      "text": "The GoF **state pattern** gives each state its own class. A base `OrderState` rejects every action; `NewState` overrides `Pay` and `Cancel`, `PaidState` overrides `Ship` and `Cancel`, and `ShippedState` overrides nothing. The order delegates each call to its current state object and swaps it for the one returned.\n\nCancelling a shipped order threw **Cancel is not allowed when Shipped**. The pattern shines when behaviour differs a lot per state, not just which moves are allowed; for a pure 'which transitions are legal' question, a table is simpler.",
+      "show": [
+        "t-class"
+      ],
+      "focus": [
+        "t-class"
+      ],
+      "metrics": [
+        {
+          "label": "Classes",
+          "value": "one per state"
+        },
+        {
+          "label": "Cancel when Shipped",
+          "value": "throws",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "When does the state pattern fit better than a transition table?",
+        "options": [
+          "When there are only two states",
+          "When each state has substantially different behaviour, not just different allowed moves",
+          "When states are stored in a database",
+          "Never"
+        ],
+        "answer": 1,
+        "explanation": "Otherwise a table is simpler."
+      }
+    },
+    {
+      "title": "Stateless: guards",
+      "kind": "insight",
+      "text": "The **Stateless** library declares the machine fluently: `Configure(\"New\").Permit(Trigger.Pay, \"Paid\")`. **Guards** make a transition conditional: `PermitIf(Trigger.Ship, \"Shipped\", () => o.Address is not null, \"has a delivery address\")`.\n\nWith no address, `CanFire(Ship)` was **False** and the permitted triggers from Paid were just **Cancel**; firing Ship anyway threw an `InvalidOperationException` saying the guard condition wasn't met. Once the address was set, Ship worked.",
+      "show": [
+        "g-guard",
+        "g-perm"
+      ],
+      "focus": [
+        "tShip",
+        "g-guard",
+        "g-perm"
+      ],
+      "metrics": [
+        {
+          "label": "CanFire(Ship)",
+          "value": "False",
+          "tone": "warn"
+        },
+        {
+          "label": "Permitted",
+          "value": "Cancel",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Entry actions and your own storage",
+      "kind": "insight",
+      "text": "`OnEntry` runs code whenever a state is entered, from any transition: Paid sends a **receipt**, Shipped a **shipping email**. After Pay, Ship and Deliver, the emails were **receipt 7, shipped 7**. Side effects tied to states live in one place instead of in every method that might reach them.\n\nThe machine doesn't own the state: `new StateMachine<string, Trigger>(() => o.State, s => o.State = s)` reads and writes the entity's own `State` property, so EF Core saves it like any column. `UmlDotGraph.Format(machine.GetInfo())` exports the configured machine as a Graphviz diagram for documentation.",
+      "show": [],
+      "focus": [
+        "sPaid",
+        "sShip",
+        "sDel"
+      ],
+      "metrics": [
+        {
+          "label": "Emails",
+          "value": "receipt 7, shipped 7"
+        },
+        {
+          "label": "State stored",
+          "value": "on the entity",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Two requests, one order",
+      "kind": "insight",
+      "text": "A state machine protects one object in one request. Two requests can still load the same **Paid** order: A ships it, B cancels it. Each transition is legal from Paid, so both machines agree.\n\nPersistence decides. With a **version** column (`UPDATE ... WHERE Id = @id AND Version = @loaded`, or EF Core's concurrency tokens and SQL Server `rowversion`), A saved and B's save was **refused**: the stored state stayed **Shipped**. B then reloads, sees Shipped, and its Cancel is rejected by the machine.",
+      "show": [
+        "zp",
+        "p-a",
+        "p-b",
+        "p-stored"
+      ],
+      "focus": [
+        "p-a",
+        "p-b",
+        "p-stored"
+      ],
+      "metrics": [
+        {
+          "label": "Save A",
+          "value": "succeeded",
+          "tone": "ok"
+        },
+        {
+          "label": "Save B",
+          "value": "refused",
+          "tone": "warn",
+          "icon": "alert"
+        }
+      ],
+      "keyIdea": "A state machine guards each transition; optimistic concurrency guards the stored state between requests.",
+      "question": {
+        "prompt": "Two requests load a Paid order; one ships it, one cancels it. What prevents both from being saved?",
+        "options": [
+          "The state machine alone",
+          "Optimistic concurrency: a version check when saving",
+          "A static lock",
+          "Saving twice"
+        ],
+        "answer": 1,
+        "explanation": "The second save sees a changed version and fails."
+      }
+    },
+    {
+      "title": "State machines, in one picture",
+      "kind": "recap",
+      "text": "Scattered status checks let a shipped order be **cancelled and refunded**. Declare the lifecycle in one place: a **transition table** (5 legal of 20 pairs), **state classes** when behaviour differs per state, or **Stateless** for guards, entry actions and permitted triggers with state stored on your entity.\n\nThen protect the stored state with a **version**, so two requests can't both move the order from the same state.",
+      "focus": [
+        "tBad",
+        "t-count",
+        "g-guard",
+        "p-b"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "legal moves declared once",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Entities with a lifecycle, such as orders or tickets, are **finite state machines**: a set of states, triggers, and the legal transitions between them. If the rules are spread across methods as status checks, gaps appear; in the example, a shipped order could still be cancelled and refunded. I'd make transitions explicit: for simple cases a **transition table** keyed by (state, trigger), which rejects everything not listed and can answer 'what can happen next?'; the GoF **state pattern** when behaviour differs a lot per state; or a library such as **Stateless**, which adds guard conditions (`PermitIf`), entry and exit actions, permitted-trigger queries, external state storage on the entity, and graph export.\n\nFinally, the state is persisted, so concurrency matters: two requests can load the same state and apply different legal transitions. Optimistic concurrency, a version or `rowversion` column checked on update, makes the second save fail, and that request reloads and re-evaluates.",
+    "codeCaption": "An order lifecycle as a plain enum (with a refund bug), a transition table, state-pattern classes, a Stateless machine with a guard, entry actions and external storage, and a version check that refuses a conflicting save (needs the Stateless package)",
+    "code": "using Stateless;\nusing Stateless.Graph;\n\n// 1) Status as a plain enum, checked (or not) wherever it's changed.\nvar naive = new NaiveOrder();\nnaive.Pay(); naive.Ship(); naive.Cancel();           // nothing stops cancelling a shipped order\nConsole.WriteLine($\"1) naive: Pay, Ship, Cancel -> {naive.Status}; refund issued {naive.Refunded}\");\n\n// 2) A transition table: every legal move listed in one place; everything else is rejected.\nvar table = new Dictionary<(Status, Trigger), Status>\n{\n    [(Status.New, Trigger.Pay)] = Status.Paid,\n    [(Status.New, Trigger.Cancel)] = Status.Cancelled,\n    [(Status.Paid, Trigger.Ship)] = Status.Shipped,\n    [(Status.Paid, Trigger.Cancel)] = Status.Cancelled,\n    [(Status.Shipped, Trigger.Deliver)] = Status.Delivered,\n};\nvar possible = Enum.GetValues<Status>().Length * Enum.GetValues<Trigger>().Length;\nConsole.WriteLine($\"2) table: {table.Count} legal transitions of {possible} state/trigger pairs\");\nvar state = Status.New;\nforeach (var t in new[] { Trigger.Pay, Trigger.Ship, Trigger.Cancel })\n    Console.WriteLine($\"2) {state} + {t}: {(table.TryGetValue((state, t), out var next) ? $\"-> {state = next}\" : \"rejected\")}\");\nConsole.WriteLine($\"2) allowed from Paid: {string.Join(\", \", table.Keys.Where(k => k.Item1 == Status.Paid).Select(k => k.Item2))}\");\n\n// 3) The state pattern: each state is a class that knows which triggers it accepts.\nvar order = new StatefulOrder();\norder.Pay(); order.Ship();\ntry { order.Cancel(); } catch (InvalidOperationException ex) { Console.WriteLine($\"3) state pattern: {ex.Message}\"); }\nConsole.WriteLine($\"3) state pattern: current {order.State.Name}\");\n\n// 4) Stateless: transitions, guards and entry actions declared in one place; state stored on our entity.\nvar entity = new OrderEntity { Id = 7, State = \"New\" };\nvar emails = new List<string>();\nvar machine = Configure(entity, emails);\nmachine.Fire(Trigger.Pay);\nConsole.WriteLine($\"4) Stateless: after Pay {entity.State}; can Ship without an address: {machine.CanFire(Trigger.Ship)}; permitted: {string.Join(\", \", machine.GetPermittedTriggers())}\");\ntry { machine.Fire(Trigger.Ship); } catch (InvalidOperationException ex) { Console.WriteLine($\"4) Fire(Ship): {ex.Message.Split('.')[0]}\"); }\nentity.Address = \"Damrak 1, Amsterdam\";\nmachine.Fire(Trigger.Ship);\nmachine.Fire(Trigger.Deliver);\nConsole.WriteLine($\"4) after Ship and Deliver: {entity.State}; emails: {string.Join(\", \", emails)}\");\nvar dot = UmlDotGraph.Format(Configure(new OrderEntity { State = \"New\" }, []).GetInfo());\nConsole.WriteLine($\"4) DOT graph: {dot.Split('\\n').Count(l => l.Contains(\"->\"))} edges\");\n\n// 5) Persisting: the state is a column; a version number stops two requests both moving from the same state.\nvar store = new OrderStore();\nstore.Save(new OrderEntity { Id = 9, State = \"Paid\", Address = \"Coolsingel 40, Rotterdam\" }, expectedVersion: -1);\nvar copyA = store.Load(9); var copyB = store.Load(9);        // two requests load version 0\nConfigure(copyA, emails).Fire(Trigger.Ship);                // request A: ship\nConfigure(copyB, emails).Fire(Trigger.Cancel);              // request B: cancel, from the same Paid state\nConsole.WriteLine($\"5) save A (Shipped): {store.TrySave(copyA)}; save B (Cancelled): {store.TrySave(copyB)}; stored {store.Load(9).State}\");\n\nstatic StateMachine<string, Trigger> Configure(OrderEntity o, List<string> emails)\n{\n    var m = new StateMachine<string, Trigger>(() => o.State, s => o.State = s);   // external state storage\n    m.Configure(\"New\").Permit(Trigger.Pay, \"Paid\").Permit(Trigger.Cancel, \"Cancelled\");\n    m.Configure(\"Paid\")\n        .PermitIf(Trigger.Ship, \"Shipped\", () => o.Address is not null, \"has a delivery address\")\n        .Permit(Trigger.Cancel, \"Cancelled\")\n        .OnEntry(() => emails.Add($\"receipt {o.Id}\"));\n    m.Configure(\"Shipped\").Permit(Trigger.Deliver, \"Delivered\").OnEntry(() => emails.Add($\"shipped {o.Id}\"));\n    m.Configure(\"Cancelled\").OnEntry(() => emails.Add($\"cancelled {o.Id}\"));\n    return m;\n}\n\nenum Status { New, Paid, Shipped, Delivered, Cancelled }\nenum Trigger { Pay, Ship, Deliver, Cancel }\n\nclass NaiveOrder\n{\n    public Status Status { get; private set; } = Status.New;\n    public bool Refunded { get; private set; }\n    public void Pay() => Status = Status.Paid;\n    public void Ship() { if (Status == Status.Paid) Status = Status.Shipped; }\n    public void Cancel() { if (Status != Status.New) Refunded = true; Status = Status.Cancelled; }   // forgot to check Shipped\n}\n\nabstract class OrderState\n{\n    public string Name => GetType().Name.Replace(\"State\", \"\");\n    public virtual OrderState Pay() => Reject(\"Pay\");\n    public virtual OrderState Ship() => Reject(\"Ship\");\n    public virtual OrderState Cancel() => Reject(\"Cancel\");\n    protected OrderState Reject(string action) => throw new InvalidOperationException($\"{action} is not allowed when {Name}\");\n}\nclass NewState : OrderState { public override OrderState Pay() => new PaidState(); public override OrderState Cancel() => new CancelledState(); }\nclass PaidState : OrderState { public override OrderState Ship() => new ShippedState(); public override OrderState Cancel() => new CancelledState(); }\nclass ShippedState : OrderState { }\nclass CancelledState : OrderState { }\nclass StatefulOrder\n{\n    public OrderState State { get; private set; } = new NewState();\n    public void Pay() => State = State.Pay();\n    public void Ship() => State = State.Ship();\n    public void Cancel() => State = State.Cancel();\n}\n\nclass OrderEntity { public int Id { get; set; } public string State { get; set; } = \"New\"; public string? Address { get; set; } public int Version { get; set; } }\n\nclass OrderStore\n{\n    private readonly Dictionary<int, OrderEntity> _rows = [];\n    public OrderEntity Load(int id) { var r = _rows[id]; return new() { Id = r.Id, State = r.State, Address = r.Address, Version = r.Version }; }\n    public void Save(OrderEntity o, int expectedVersion) => _rows[o.Id] = new() { Id = o.Id, State = o.State, Address = o.Address, Version = expectedVersion + 1 };\n    // Like UPDATE ... WHERE Id = @id AND Version = @loadedVersion: 0 rows means someone else changed it first.\n    public bool TrySave(OrderEntity o)\n    {\n        if (_rows[o.Id].Version != o.Version) return false;\n        Save(o, o.Version);\n        return true;\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Setting a status property directly from many places.",
+      "Listing illegal transitions instead of legal ones.",
+      "Putting side effects such as emails in every method that might reach a state, instead of on entry to the state.",
+      "Using the state pattern when only the allowed moves differ.",
+      "Firing triggers without checking CanFire, then showing users raw exceptions.",
+      "Keeping the state only inside the state machine object instead of on the persisted entity.",
+      "Ignoring concurrent requests that move the same entity from the same state."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does a transition table contain?",
+      "options": [
+        "Every illegal move",
+        "The legal (state, trigger) pairs and the state each leads to",
+        "The database schema",
+        "Log entries"
+      ],
+      "answer": 1,
+      "explanation": "Everything else is rejected by default."
+    },
+    {
+      "prompt": "In Stateless, what does PermitIf add?",
+      "options": [
+        "A logging hook",
+        "A guard condition that must be true for the transition",
+        "A new state",
+        "A parallel state"
+      ],
+      "answer": 1,
+      "explanation": "CanFire returns false while the guard fails."
+    },
+    {
+      "prompt": "Where should 'send a receipt when an order becomes Paid' go?",
+      "options": [
+        "In every method that sets Paid",
+        "In an OnEntry action for the Paid state",
+        "In the controller",
+        "In a database trigger"
+      ],
+      "answer": 1,
+      "explanation": "One place, whichever transition led there."
+    },
+    {
+      "prompt": "What protects persisted state from two concurrent transitions?",
+      "options": [
+        "A larger enum",
+        "Optimistic concurrency with a version column",
+        "A retry loop",
+        "Async methods"
+      ],
+      "answer": 1,
+      "explanation": "The second save fails and that request re-evaluates."
+    }
+  ]
+}
