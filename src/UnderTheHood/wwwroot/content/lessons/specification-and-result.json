@@ -1,0 +1,613 @@
+{
+  "id": "specification-and-result",
+  "title": "Specification and Result patterns",
+  "intro": "Two patterns come up whenever business rules grow. The **specification** pattern gives a query rule a name, so 'priority order' is defined once and reused in database queries and in-memory checks. The **Result** pattern returns expected failures as values instead of throwing, so callers can't ignore them and the HTTP layer maps them to status codes in one place. Both were run against EF Core 9 with an in-memory SQLite database of 1,000 orders.",
+  "caseStudy": {
+    "title": "The query that loaded the whole table",
+    "question": "A repository method accepts `Func<Order, bool> filter` so callers can pass any rule, and calls `db.Orders.Where(filter).ToList()`. It returns the right rows, but the endpoint gets slower as the table grows. What's going on?",
+    "answer": "`Func<Order, bool>` is a compiled delegate, so `Where` binds to **Enumerable.Where**, not `Queryable.Where`. EF Core can't see inside a delegate: it sends a query with **no WHERE clause**, materializes every row, and the filter runs in memory. With 1,000 orders, the Func version loaded **1,000** entities to return 59; the same rule as an `Expression<Func<Order, bool>>` produced a SQL WHERE clause and loaded **59**.\n\nAccept `Expression<Func<T, bool>>` (or a specification object that wraps one) in anything that queries a database. A specification class also gives the rule a name, so it can be tested and reused."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "rules"
+      },
+      {
+        "tone": "teal",
+        "label": "in memory"
+      },
+      {
+        "tone": "amber",
+        "label": "results"
+      },
+      {
+        "tone": "blue",
+        "label": "HTTP"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "costly"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 200,
+        "label": "Specifications",
+        "tone": "violet"
+      },
+      {
+        "id": "s-open",
+        "kind": "chip",
+        "x": 35,
+        "y": 52,
+        "w": 340,
+        "h": 28,
+        "label": "open: Status = 'Open'",
+        "tone": "violet"
+      },
+      {
+        "id": "s-big",
+        "kind": "chip",
+        "x": 35,
+        "y": 84,
+        "w": 340,
+        "h": 28,
+        "label": "big: Total >= 250",
+        "tone": "violet"
+      },
+      {
+        "id": "s-nl",
+        "kind": "chip",
+        "x": 35,
+        "y": 116,
+        "w": 340,
+        "h": 28,
+        "label": "dutch: Country = 'NL'",
+        "tone": "violet"
+      },
+      {
+        "id": "s-and",
+        "kind": "chip",
+        "x": 35,
+        "y": 148,
+        "w": 340,
+        "h": 28,
+        "label": "open.And(big.Or(dutch))",
+        "tone": "blue"
+      },
+      {
+        "id": "s-sql",
+        "kind": "chip",
+        "x": 35,
+        "y": 180,
+        "w": 340,
+        "h": 28,
+        "label": "one WHERE clause: 59 rows loaded",
+        "tone": "green"
+      },
+      {
+        "id": "zf",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 200,
+        "label": "Expression or Func",
+        "tone": "teal"
+      },
+      {
+        "id": "f-expr",
+        "kind": "chip",
+        "x": 425,
+        "y": 56,
+        "w": 340,
+        "h": 28,
+        "label": "Expression<Func<T, bool>>: 59 loaded",
+        "tone": "green"
+      },
+      {
+        "id": "f-func",
+        "kind": "chip",
+        "x": 425,
+        "y": 96,
+        "w": 340,
+        "h": 28,
+        "label": "Func<T, bool>: 1,000 loaded",
+        "tone": "red"
+      },
+      {
+        "id": "f-mem",
+        "kind": "chip",
+        "x": 425,
+        "y": 136,
+        "w": 340,
+        "h": 28,
+        "label": "IsSatisfiedBy(order): True",
+        "tone": "teal"
+      },
+      {
+        "id": "f-not",
+        "kind": "chip",
+        "x": 425,
+        "y": 176,
+        "w": 340,
+        "h": 28,
+        "label": "Not().IsSatisfiedBy(order): False",
+        "tone": "teal"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Result<T> and Bind",
+        "tone": "amber"
+      },
+      {
+        "id": "r-place",
+        "kind": "chip",
+        "x": 35,
+        "y": 258,
+        "w": 340,
+        "h": 28,
+        "label": "Place(): ok, email, quantity, blocked",
+        "tone": "amber"
+      },
+      {
+        "id": "r-v",
+        "kind": "box",
+        "x": 35,
+        "y": 296,
+        "w": 100,
+        "h": 36,
+        "label": "Validate",
+        "sub": "",
+        "tone": "amber"
+      },
+      {
+        "id": "r-r",
+        "kind": "box",
+        "x": 150,
+        "y": 296,
+        "w": 100,
+        "h": 36,
+        "label": "Reserve",
+        "sub": "",
+        "tone": "amber"
+      },
+      {
+        "id": "r-c",
+        "kind": "box",
+        "x": 265,
+        "y": 296,
+        "w": 110,
+        "h": 36,
+        "label": "Charge",
+        "sub": "",
+        "tone": "amber"
+      },
+      {
+        "id": "ra1",
+        "kind": "arrow",
+        "from": "r-v",
+        "to": "r-r"
+      },
+      {
+        "id": "ra2",
+        "kind": "arrow",
+        "from": "r-r",
+        "to": "r-c"
+      },
+      {
+        "id": "r-rail",
+        "kind": "chip",
+        "x": 35,
+        "y": 342,
+        "w": 340,
+        "h": 28,
+        "label": "qty 0: 1 step run · qty 3: all 3",
+        "tone": "green"
+      },
+      {
+        "id": "r-cost",
+        "kind": "chip",
+        "x": 35,
+        "y": 380,
+        "w": 340,
+        "h": 28,
+        "label": "100,000 failures: 589 ms vs 3.0 ms",
+        "tone": "amber"
+      },
+      {
+        "id": "zh",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "At the HTTP edge",
+        "tone": "blue"
+      },
+      {
+        "id": "h-200",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "ok → 200 Ok",
+        "tone": "green"
+      },
+      {
+        "id": "h-400",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "validation → 400 ValidationProblem",
+        "tone": "blue"
+      },
+      {
+        "id": "h-404",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "not_found → 404 NotFound",
+        "tone": "blue"
+      },
+      {
+        "id": "h-409",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "blocked → 409 Conflict",
+        "tone": "blue"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "A rule with a name",
+      "kind": "setup",
+      "text": "A **specification** wraps one business rule: `new Spec<Order>(o => o.Status == \"Open\")`. Its core is an `Expression<Func<T, bool>>`, an expression tree that a LINQ provider such as EF Core can translate into SQL, rather than a compiled delegate.\n\nInstead of the same `Where(o => ...)` lambda copied into five queries, there's one `open`, one `big` (total of 250 or more) and one `dutch` (country NL), each testable on its own. Libraries such as Ardalis.Specification add includes, ordering and paging to the idea.",
+      "show": [
+        "zs",
+        "s-open",
+        "s-big",
+        "s-nl"
+      ],
+      "focus": [
+        "s-open",
+        "s-big",
+        "s-nl"
+      ],
+      "metrics": [
+        {
+          "label": "Rules",
+          "value": "3 named specs"
+        },
+        {
+          "label": "Core type",
+          "value": "Expression<Func<T, bool>>",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Composing specifications",
+      "kind": "insight",
+      "text": "`And`, `Or` and `Not` build a new expression tree from two others. The only subtle part: each lambda has its own parameter `o`, so before joining the bodies, an `ExpressionVisitor` rewrites the second one to use the first one's parameter.\n\n`open.And(big.Or(dutch))` became a single SQL statement: `WHERE Status = 'Open' AND (Total >= 250 OR Country = 'NL')`. EF Core with SQLite wraps the decimal comparison in its `ef_compare` function. It returned **59** orders and loaded **59** entities.",
+      "show": [
+        "s-and",
+        "s-sql"
+      ],
+      "focus": [
+        "s-and",
+        "s-sql"
+      ],
+      "metrics": [
+        {
+          "label": "SQL statements",
+          "value": "1"
+        },
+        {
+          "label": "Entities loaded",
+          "value": "59",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why does combining two expression specifications need a parameter replacement?",
+        "options": [
+          "For performance",
+          "Each lambda has its own parameter object, and the combined body must refer to one",
+          "SQL needs it",
+          "To compile the expression"
+        ],
+        "answer": 1,
+        "explanation": "An ExpressionVisitor rewrites the second body to use the first parameter."
+      }
+    },
+    {
+      "title": "Expression or Func: the costly difference",
+      "kind": "insight",
+      "text": "Write the same rule as a `Func<Order, bool>` and call `db.Orders.Where(rule)`. It compiles and returns the same **59** orders. But `Where` now binds to `Enumerable.Where`: EF Core ran `SELECT ... FROM Orders` with no filter and loaded **1,000** entities, then filtered in memory.\n\nNothing warns you. The difference is visible in the method signature, in `ToQueryString()`, and in the SQL log. Anything that queries a database should take an `Expression<Func<T, bool>>` or a specification.",
+      "show": [
+        "zf",
+        "f-expr",
+        "f-func"
+      ],
+      "focus": [
+        "f-expr",
+        "f-func"
+      ],
+      "metrics": [
+        {
+          "label": "Expression",
+          "value": "59 loaded",
+          "tone": "ok"
+        },
+        {
+          "label": "Func",
+          "value": "1,000 loaded",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Expressions are translated to SQL; delegates run in memory after every row has been loaded.",
+      "question": {
+        "prompt": "`db.Orders.Where(funcFilter)` where funcFilter is a Func<Order, bool>. What happens?",
+        "options": [
+          "EF Core translates it to SQL",
+          "All rows are loaded and filtered in memory",
+          "It doesn't compile",
+          "It throws at run time"
+        ],
+        "answer": 1,
+        "explanation": "It binds to Enumerable.Where."
+      }
+    },
+    {
+      "title": "One rule, two uses",
+      "kind": "insight",
+      "text": "The same specification also checks a single object: `IsSatisfiedBy` compiles the expression once and runs it. An open Dutch order with a total of 10 satisfied `priority` (**True**); `priority.Not()` said **False**.\n\nSo the rule used to query priority orders can also validate a new order or drive a UI badge, with no second copy to drift. Keep specifications to rules that EF Core can translate: method calls it doesn't know will fail at query time.",
+      "show": [
+        "f-mem",
+        "f-not"
+      ],
+      "focus": [
+        "f-mem",
+        "f-not"
+      ],
+      "metrics": [
+        {
+          "label": "IsSatisfiedBy",
+          "value": "True"
+        },
+        {
+          "label": "Not()",
+          "value": "False"
+        }
+      ]
+    },
+    {
+      "title": "Result instead of exceptions",
+      "kind": "insight",
+      "text": "Some failures are part of the business: an empty email, a quantity of 0, a blocked customer. A `Result<T>` holds either a value or an `Error` with a kind and a code, and the method signature says failure is possible. `Place` returned **ok order 1**, **email**, **quantity** and **blocked** for four inputs, without a single exception.\n\nKeep exceptions for the unexpected: a lost database connection or a bug. Implicit conversions from `T` and from `Error` keep the code readable: `return Error.Validation(...)` or `return order`.",
+      "show": [
+        "zr",
+        "r-place"
+      ],
+      "focus": [
+        "r-place"
+      ],
+      "metrics": [
+        {
+          "label": "Expected failures",
+          "value": "values, not throws"
+        },
+        {
+          "label": "Unexpected failures",
+          "value": "exceptions",
+          "icon": "alert"
+        }
+      ],
+      "question": {
+        "prompt": "Which failure suits a Result value rather than an exception?",
+        "options": [
+          "The database server is down",
+          "A customer enters a quantity of 0",
+          "Out of memory",
+          "A null reference bug"
+        ],
+        "answer": 1,
+        "explanation": "It's expected and the caller should handle it."
+      }
+    },
+    {
+      "title": "Railway-style steps",
+      "kind": "insight",
+      "text": "`Bind` runs the next step only if the current result succeeded; otherwise it passes the error along untouched, like a train switched onto a failure track. `Validate(...).Bind(Reserve).Bind(Charge)` with quantity **0** ran only **validate**, and the result was the `quantity` error. With quantity **3** it ran **validate > reserve > charge**.\n\n`Map` does the same for steps that can't fail. The happy path reads top to bottom with no nested `if`s. Don't overdo it in C#: two or three steps read well, a long chain with lambdas everywhere doesn't.",
+      "show": [
+        "r-v",
+        "r-r",
+        "r-c",
+        "ra1",
+        "ra2",
+        "r-rail"
+      ],
+      "focus": [
+        "r-v",
+        "r-r",
+        "r-c",
+        "r-rail"
+      ],
+      "metrics": [
+        {
+          "label": "Quantity 0",
+          "value": "1 step run",
+          "tone": "warn"
+        },
+        {
+          "label": "Quantity 3",
+          "value": "3 steps run",
+          "tone": "ok",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "What exceptions cost",
+      "kind": "insight",
+      "text": "Throwing captures a stack trace and unwinds frames. 100,000 validation failures as **thrown and caught exceptions** took **589 ms**, about 6 µs each, in a Release build. The same failures as **Result values** took **3.0 ms**.\n\nOne exception per request won't matter. It matters when failures are common, such as validating a large import file, checking stock in a loop, or an endpoint that rejects most of its traffic. And a Result can't be silently ignored the way an undocumented exception can.",
+      "show": [
+        "r-cost"
+      ],
+      "focus": [
+        "r-cost"
+      ],
+      "metrics": [
+        {
+          "label": "Exceptions",
+          "value": "589 ms",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Results",
+          "value": "3.0 ms",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Mapping results to HTTP",
+      "kind": "insight",
+      "text": "The domain returns error **kinds**, not status codes. One function at the edge maps them: success to `TypedResults.Ok` (**200**), validation to `ValidationProblem` (**400**, a problem details body with field errors), not found to **404**, and a conflict such as a blocked customer to **409**.\n\nEvery endpoint then reports errors the same way, and the domain stays free of HTTP. Minimal APIs' `Results<Ok<T>, NotFound, Conflict<string>>` return type even documents the possible responses in OpenAPI.",
+      "show": [
+        "zh",
+        "h-200",
+        "h-400",
+        "h-404",
+        "h-409"
+      ],
+      "focus": [
+        "h-200",
+        "h-400",
+        "h-404",
+        "h-409"
+      ],
+      "metrics": [
+        {
+          "label": "Mapping",
+          "value": "one switch at the edge",
+          "icon": "steps"
+        },
+        {
+          "label": "Codes",
+          "value": "200, 400, 404, 409"
+        }
+      ]
+    },
+    {
+      "title": "Specifications and results, in one picture",
+      "kind": "recap",
+      "text": "**Specifications** name query rules as expression trees, combine with And, Or and Not into one WHERE clause (**59** rows loaded), and check single objects too. Take expressions, not `Func`s, or EF Core loads the whole table (**1,000** rows).\n\n**Result<T>** returns expected failures as values: `Bind` chains steps and stops at the first error, it's far cheaper than exceptions (**3.0 ms** against 589 ms for 100,000 failures), and one mapping turns error kinds into 400, 404 and 409.",
+      "focus": [
+        "s-sql",
+        "f-func",
+        "r-rail",
+        "r-cost",
+        "h-400"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "Expression in, Result out",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "The **specification pattern** encapsulates a business rule, such as 'priority order', as an object, usually wrapping an `Expression<Func<T, bool>>`. Specifications can be combined with And, Or and Not by merging expression trees, passed to EF Core so the rule becomes SQL, and compiled to check single objects in memory. The key detail is using expressions, not delegates: a `Func<T, bool>` passed to `Where` runs in memory after loading every row.\n\nThe **Result pattern** returns success or a typed error from operations whose failures are expected, such as validation, not found or business conflicts, instead of throwing. It makes failure part of the signature, composes with `Bind` and `Map` (railway-oriented style) so the first error short-circuits later steps, and is much cheaper than exceptions when failures are frequent. Exceptions stay for truly exceptional problems. At the API edge, one mapping turns error kinds into status codes and problem details: 400 for validation, 404, 409 for conflicts.",
+    "codeCaption": "Composable specifications translated by EF Core into one SQL query, the same rule as a Func loading the whole table, a Result type with Bind, exceptions against results for 100,000 failures, and mapping results to HTTP status codes (needs the Microsoft.EntityFrameworkCore.Sqlite package and the ASP.NET Core shared framework)",
+    "code": "using System.Diagnostics;\nusing System.Linq.Expressions;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.AspNetCore.Http.HttpResults;\nusing Microsoft.Data.Sqlite;\nusing Microsoft.EntityFrameworkCore;\n\n// A SQLite database in memory with 1,000 orders.\nusing var connection = new SqliteConnection(\"Data Source=:memory:\");\nconnection.Open();\nvar options = new DbContextOptionsBuilder<Shop>().UseSqlite(connection).Options;\nusing (var db = new Shop(options))\n{\n    db.Database.EnsureCreated();\n    db.Orders.AddRange(Enumerable.Range(1, 1000).Select(i => new Order\n    {\n        Id = i, Country = i % 4 == 0 ? \"NL\" : \"DE\", Total = i % 300, Status = i % 10 == 0 ? \"Open\" : \"Shipped\"\n    }));\n    db.SaveChanges();\n}\n\n// 1) Specifications: named, reusable query rules as expression trees, composed with And / Or / Not.\nvar bigOrder = new Spec<Order>(o => o.Total >= 250);\nvar open = new Spec<Order>(o => o.Status == \"Open\");\nvar dutch = new Spec<Order>(o => o.Country == \"NL\");\nvar priority = open.And(bigOrder.Or(dutch));\nusing (var db = new Shop(options))\n{\n    var query = db.Orders.Where(priority.Expression);\n    Console.WriteLine($\"1) SQL: {query.ToQueryString().Replace(\"\\n\", \" \")}\");\n    var rows = query.ToList();\n    Console.WriteLine($\"1) priority orders: {rows.Count}; entities loaded {db.ChangeTracker.Entries().Count()}\");\n}\n\n// 2) The same rule as a Func<T, bool>: it binds to Enumerable.Where, so EF Core loads every row and filters in memory.\nFunc<Order, bool> priorityFunc = o => o.Status == \"Open\" && (o.Total >= 250 || o.Country == \"NL\");\nusing (var db = new Shop(options))\n{\n    var rows = db.Orders.Where(priorityFunc).ToList();\n    Console.WriteLine($\"2) Func rule: priority orders {rows.Count}; entities loaded {db.ChangeTracker.Entries().Count()}\");\n}\n\n// 3) The same specification checks a single object in memory too.\nvar order = new Order { Id = 5000, Country = \"NL\", Total = 10, Status = \"Open\" };\nConsole.WriteLine($\"3) IsSatisfiedBy(open NL order, total 10): {priority.IsSatisfiedBy(order)}; with Not(): {priority.Not().IsSatisfiedBy(order)}\");\n\n// 4) Result instead of exceptions for expected failures: the caller must look at it, and it's cheap.\nvar service = new OrderService();\nConsole.WriteLine($\"4) results: {Show(service.Place(\"ana@example.com\", 2))} | {Show(service.Place(\"\", 2))} | {Show(service.Place(\"ana@example.com\", 0))} | {Show(service.Place(\"blocked@example.com\", 1))}\");\n\n// 5) Railway style: Bind runs the next step only on success; the first error short-circuits the rest.\nvar steps = new List<string>();\nvar flow = Validate(\"ana@example.com\", 0, steps).Bind(o => Reserve(o, steps)).Bind(o => Charge(o, steps));\nConsole.WriteLine($\"5) railway with quantity 0: {Show(flow)}; steps run: {string.Join(\", \", steps)}\");\nsteps.Clear();\nflow = Validate(\"ana@example.com\", 3, steps).Bind(o => Reserve(o, steps)).Bind(o => Charge(o, steps));\nConsole.WriteLine($\"5) railway with quantity 3: {Show(flow)}; steps run: {string.Join(\", \", steps)}\");\n\n// 6) Cost of 100,000 expected failures: exceptions against results.\nvar sw = Stopwatch.StartNew();\nvar failures = 0;\nfor (var i = 0; i < 100_000; i++)\n{\n    try { service.PlaceOrThrow(\"\", 1); } catch (ValidationException) { failures++; }\n}\nvar exceptionMs = sw.Elapsed.TotalMilliseconds;\nsw.Restart();\nfor (var i = 0; i < 100_000; i++) if (!service.Place(\"\", 1).IsSuccess) failures++;\nConsole.WriteLine($\"6) 100,000 failures: exceptions {exceptionMs:F0} ms, results {sw.Elapsed.TotalMilliseconds:F1} ms ({failures:N0} failures counted)\");\n\n// 7) Mapping results to HTTP at the edge: one switch decides the status codes.\nforeach (var r in new[] { service.Place(\"ana@example.com\", 2), service.Place(\"\", 2), service.Place(\"blocked@example.com\", 1), service.Find(99) })\n{\n    var http = ToHttp(r);\n    Console.WriteLine($\"7) {Show(r)} -> {((IStatusCodeHttpResult)http).StatusCode}\");\n}\n\nstatic string Show<T>(Result<T> r) => r.IsSuccess ? $\"ok {r.Value}\" : $\"{r.Error!.Code}\";\n\nstatic IResult ToHttp<T>(Result<T> r) => r.IsSuccess\n    ? TypedResults.Ok(r.Value)\n    : r.Error!.Kind switch\n    {\n        ErrorKind.Validation => TypedResults.ValidationProblem(new Dictionary<string, string[]> { [r.Error.Code] = [r.Error.Message] }),\n        ErrorKind.NotFound => TypedResults.NotFound(),\n        ErrorKind.Conflict => TypedResults.Conflict(r.Error.Message),\n        _ => TypedResults.Problem(r.Error.Message)\n    };\n\nstatic Result<PlacedOrder> Validate(string email, int qty, List<string> steps)\n{\n    steps.Add(\"validate\");\n    return qty > 0 ? new PlacedOrder(1, email, qty) : Error.Validation(\"quantity\", \"Quantity must be positive\");\n}\nstatic Result<PlacedOrder> Reserve(PlacedOrder o, List<string> steps) { steps.Add(\"reserve\"); return o; }\nstatic Result<PlacedOrder> Charge(PlacedOrder o, List<string> steps) { steps.Add(\"charge\"); return o; }\n\nclass Order { public int Id { get; set; } public string Country { get; set; } = \"\"; public decimal Total { get; set; } public string Status { get; set; } = \"\"; }\nclass Shop(DbContextOptions<Shop> options) : DbContext(options) { public DbSet<Order> Orders => Set<Order>(); }\n\nclass Spec<T>(Expression<Func<T, bool>> expression)\n{\n    private Func<T, bool>? _compiled;\n    public Expression<Func<T, bool>> Expression { get; } = expression;\n    public bool IsSatisfiedBy(T item) => (_compiled ??= Expression.Compile())(item);\n    public Spec<T> And(Spec<T> other) => Combine(other, System.Linq.Expressions.Expression.AndAlso);\n    public Spec<T> Or(Spec<T> other) => Combine(other, System.Linq.Expressions.Expression.OrElse);\n    public Spec<T> Not() => new(System.Linq.Expressions.Expression.Lambda<Func<T, bool>>(System.Linq.Expressions.Expression.Not(Expression.Body), Expression.Parameters));\n    // Both lambdas must share one parameter, so the other body is rewritten to use ours.\n    private Spec<T> Combine(Spec<T> other, Func<Expression, Expression, BinaryExpression> op)\n    {\n        var parameter = Expression.Parameters[0];\n        var otherBody = new Replace(other.Expression.Parameters[0], parameter).Visit(other.Expression.Body);\n        return new(System.Linq.Expressions.Expression.Lambda<Func<T, bool>>(op(Expression.Body, otherBody), parameter));\n    }\n    private sealed class Replace(ParameterExpression from, ParameterExpression to) : ExpressionVisitor\n    {\n        protected override Expression VisitParameter(ParameterExpression node) => node == from ? to : node;\n    }\n}\n\nenum ErrorKind { Validation, NotFound, Conflict }\nrecord Error(ErrorKind Kind, string Code, string Message)\n{\n    public static Error Validation(string code, string message) => new(ErrorKind.Validation, code, message);\n}\nrecord PlacedOrder(int Id, string Email, int Quantity) { public override string ToString() => $\"order {Id}\"; }\n\nreadonly struct Result<T>\n{\n    public T? Value { get; }\n    public Error? Error { get; }\n    public bool IsSuccess => Error is null;\n    private Result(T? value, Error? error) { Value = value; Error = error; }\n    public static implicit operator Result<T>(T value) => new(value, null);\n    public static implicit operator Result<T>(Error error) => new(default, error);\n    public Result<TNext> Bind<TNext>(Func<T, Result<TNext>> next) => IsSuccess ? next(Value!) : Error!;\n    public Result<TNext> Map<TNext>(Func<T, TNext> map) => IsSuccess ? map(Value!) : Error!;\n}\n\nclass ValidationException(string message) : Exception(message);\n\nclass OrderService\n{\n    public Result<PlacedOrder> Place(string email, int quantity)\n    {\n        if (string.IsNullOrEmpty(email)) return Error.Validation(\"email\", \"Email is required\");\n        if (quantity <= 0) return Error.Validation(\"quantity\", \"Quantity must be positive\");\n        if (email.StartsWith(\"blocked\")) return new Error(ErrorKind.Conflict, \"blocked\", \"Customer is blocked\");\n        return new PlacedOrder(1, email, quantity);\n    }\n    public Result<PlacedOrder> Find(int id) => id == 1 ? new PlacedOrder(1, \"ana@example.com\", 2) : new Error(ErrorKind.NotFound, \"not_found\", $\"Order {id} not found\");\n    public PlacedOrder PlaceOrThrow(string email, int quantity)\n    {\n        if (string.IsNullOrEmpty(email)) throw new ValidationException(\"Email is required\");\n        return new PlacedOrder(1, email, quantity);\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Accepting Func<T, bool> in repository methods that query a database.",
+      "Copying the same query lambda into many places instead of naming the rule.",
+      "Forgetting to replace the parameter when combining expression trees.",
+      "Putting rules EF Core can't translate into specifications used for queries.",
+      "Using exceptions for validation failures in hot paths.",
+      "Returning Result for truly unexpected errors and hiding bugs.",
+      "Mapping errors to HTTP status codes inside the domain layer."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does a specification usually wrap so that EF Core can use it?",
+      "options": [
+        "A Func<T, bool>",
+        "An Expression<Func<T, bool>>",
+        "A SQL string",
+        "A stored procedure"
+      ],
+      "answer": 1,
+      "explanation": "Expression trees can be translated to SQL."
+    },
+    {
+      "prompt": "In railway-style code, what does Bind do when the current result is a failure?",
+      "options": [
+        "Runs the next step anyway",
+        "Skips the next step and passes the error on",
+        "Throws the error",
+        "Retries"
+      ],
+      "answer": 1,
+      "explanation": "The first failure short-circuits the chain."
+    },
+    {
+      "prompt": "Why can Result be preferable to exceptions for validation?",
+      "options": [
+        "Exceptions can't carry messages",
+        "Failure becomes explicit in the signature, and it's much cheaper when failures are common",
+        "Results are thread-safe",
+        "Exceptions are deprecated"
+      ],
+      "answer": 1,
+      "explanation": "589 ms vs 3.0 ms for 100,000 failures in our test."
+    },
+    {
+      "prompt": "Which HTTP status suits a 'customer is blocked' business conflict?",
+      "options": [
+        "200",
+        "404",
+        "409",
+        "500"
+      ],
+      "answer": 2,
+      "explanation": "409 Conflict; validation errors use 400."
+    }
+  ]
+}
