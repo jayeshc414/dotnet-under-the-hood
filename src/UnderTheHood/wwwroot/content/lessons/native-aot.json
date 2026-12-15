@@ -1,0 +1,529 @@
+{
+  "id": "native-aot",
+  "title": "Native AOT in practice",
+  "intro": "Normally .NET ships IL and compiles it to machine code at run time with the **JIT**. **Native AOT** compiles the whole app ahead of time into one native executable: no JIT, no IL, and only the code the app can be shown to use. The pay-off is **startup time, memory and size**, which matter for serverless functions, containers and command-line tools. The price is that anything **dynamic** (reflection over unknown types, generating code at run time) is limited. Every number here comes from publishing one small .NET 9 console app four ways on Linux x64.",
+  "caseStudy": {
+    "title": "The function that worked until it was AOT-compiled",
+    "question": "A team moves a serverless function to Native AOT to cut cold starts. It publishes with a few yellow warnings, starts in milliseconds, and then fails in production: JSON serialization throws, and a plugin loaded by type name comes back `null`. Locally, with `dotnet run`, everything works. Why?",
+    "answer": "`dotnet run` uses the **JIT** and the full framework, where reflection works. Native AOT **trims** everything it can't prove is used and **can't generate code at run time**. The publish warnings were predicting exactly this: **IL2026** and **IL3050** for reflection-based `JsonSerializer.Serialize`, and **IL2057** for `Type.GetType(string)`.\n\nIn our AOT build, reflection-based JSON threw **InvalidOperationException** (\"Reflection-based serialization has been disabled\"), and `Type.GetType(\"System.Net.Http.HttpClient, System.Net.Http\")` returned **null**: the type had been trimmed away. The source-generated `JsonSerializerContext` worked, and a type passed through a `[DynamicallyAccessedMembers]` generic parameter was kept. Treat trim and AOT warnings as errors."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "JIT"
+      },
+      {
+        "tone": "amber",
+        "label": "trimmed"
+      },
+      {
+        "tone": "green",
+        "label": "Native AOT / works"
+      },
+      {
+        "tone": "red",
+        "label": "breaks"
+      },
+      {
+        "tone": "slate",
+        "label": "note"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zj",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 240,
+        "h": 214,
+        "label": "Self-contained, JIT",
+        "tone": "blue"
+      },
+      {
+        "id": "j1",
+        "kind": "chip",
+        "x": 35,
+        "y": 58,
+        "w": 210,
+        "h": 28,
+        "label": "79.7 MB, 189 files",
+        "tone": "blue"
+      },
+      {
+        "id": "j2",
+        "kind": "chip",
+        "x": 35,
+        "y": 94,
+        "w": 210,
+        "h": 28,
+        "label": "startup: 94 ms",
+        "tone": "blue"
+      },
+      {
+        "id": "j3",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 210,
+        "h": 28,
+        "label": "peak memory: 35 MB",
+        "tone": "blue"
+      },
+      {
+        "id": "j4",
+        "kind": "chip",
+        "x": 35,
+        "y": 166,
+        "w": 210,
+        "h": 28,
+        "label": "everything works",
+        "tone": "slate"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 280,
+        "y": 20,
+        "w": 240,
+        "h": 214,
+        "label": "Trimmed",
+        "tone": "amber"
+      },
+      {
+        "id": "t1",
+        "kind": "chip",
+        "x": 295,
+        "y": 58,
+        "w": 210,
+        "h": 28,
+        "label": "23.5 MB, 40 files",
+        "tone": "amber"
+      },
+      {
+        "id": "t2",
+        "kind": "chip",
+        "x": 295,
+        "y": 94,
+        "w": 210,
+        "h": 28,
+        "label": "startup: 171 ms",
+        "tone": "red"
+      },
+      {
+        "id": "t3",
+        "kind": "chip",
+        "x": 295,
+        "y": 130,
+        "w": 210,
+        "h": 28,
+        "label": "peak memory: 24 MB",
+        "tone": "amber"
+      },
+      {
+        "id": "t4",
+        "kind": "chip",
+        "x": 295,
+        "y": 166,
+        "w": 210,
+        "h": 28,
+        "label": "+ ReadyToRun: 56 ms",
+        "tone": "green"
+      },
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 540,
+        "y": 20,
+        "w": 240,
+        "h": 214,
+        "label": "Native AOT",
+        "tone": "green"
+      },
+      {
+        "id": "a1",
+        "kind": "chip",
+        "x": 555,
+        "y": 58,
+        "w": 210,
+        "h": 28,
+        "label": "2.7 MB, one file",
+        "tone": "green"
+      },
+      {
+        "id": "a2",
+        "kind": "chip",
+        "x": 555,
+        "y": 94,
+        "w": 210,
+        "h": 28,
+        "label": "startup: 4 ms",
+        "tone": "green"
+      },
+      {
+        "id": "a3",
+        "kind": "chip",
+        "x": 555,
+        "y": 130,
+        "w": 210,
+        "h": 28,
+        "label": "peak memory: 13 MB",
+        "tone": "green"
+      },
+      {
+        "id": "a4",
+        "kind": "chip",
+        "x": 555,
+        "y": 166,
+        "w": 210,
+        "h": 28,
+        "label": "dynamic code: False",
+        "tone": "slate"
+      },
+      {
+        "id": "zw",
+        "kind": "zone",
+        "x": 20,
+        "y": 254,
+        "w": 760,
+        "h": 166,
+        "label": "What the warnings predicted",
+        "tone": "red"
+      },
+      {
+        "id": "w1",
+        "kind": "chip",
+        "x": 35,
+        "y": 292,
+        "w": 355,
+        "h": 28,
+        "label": "IL2026 + IL3050: reflection JSON",
+        "tone": "amber"
+      },
+      {
+        "id": "f1",
+        "kind": "chip",
+        "x": 410,
+        "y": 292,
+        "w": 355,
+        "h": 28,
+        "label": "trimmed + AOT: InvalidOperationException",
+        "tone": "red"
+      },
+      {
+        "id": "w2",
+        "kind": "chip",
+        "x": 35,
+        "y": 328,
+        "w": 355,
+        "h": 28,
+        "label": "IL2057: Type.GetType(string)",
+        "tone": "amber"
+      },
+      {
+        "id": "f2",
+        "kind": "chip",
+        "x": 410,
+        "y": 328,
+        "w": 355,
+        "h": 28,
+        "label": "HttpClient by name: null (trimmed)",
+        "tone": "red"
+      },
+      {
+        "id": "ok1",
+        "kind": "chip",
+        "x": 35,
+        "y": 374,
+        "w": 355,
+        "h": 28,
+        "label": "source-generated JSON: works",
+        "tone": "green"
+      },
+      {
+        "id": "ok2",
+        "kind": "chip",
+        "x": 410,
+        "y": 374,
+        "w": 355,
+        "h": 28,
+        "label": "[DynamicallyAccessedMembers]: kept",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "The normal way: IL and the JIT",
+      "kind": "setup",
+      "text": "A normal .NET app ships **IL**, and the **JIT** compiles methods to machine code as they're first called. Published self-contained, our small app was **79.7 MB in 189 files**: the whole runtime and framework. The framework assemblies are **ReadyToRun** (partly precompiled) to help startup, and the JIT finishes the job.\n\nMedian startup over 20 runs: **94 ms**; peak memory: **35 MB**. Everything works, including reflection over any type.",
+      "show": [
+        "zj",
+        "j1",
+        "j2",
+        "j3",
+        "j4"
+      ],
+      "focus": [
+        "j1",
+        "j2",
+        "j3"
+      ],
+      "metrics": [
+        {
+          "label": "Size",
+          "value": "79.7 MB",
+          "icon": "gauge"
+        },
+        {
+          "label": "Startup",
+          "value": "94 ms"
+        }
+      ]
+    },
+    {
+      "title": "Trimming",
+      "kind": "insight",
+      "text": "`PublishTrimmed=true` runs the **trimmer**: starting from `Main`, it keeps only code it can prove is reachable and removes the rest. The app dropped to **23.5 MB and 40 files**, and peak memory to **24 MB**.\n\nBut median startup *rose* to **171 ms**. Trimming rewrites the framework assemblies, which drops their ReadyToRun code, so more methods had to be JIT-compiled. With **`PublishReadyToRun=true`** as well, startup fell to **56 ms** (27.4 MB). Measure instead of assuming.",
+      "show": [
+        "zt",
+        "t1",
+        "t2",
+        "t3",
+        "t4"
+      ],
+      "focus": [
+        "t1",
+        "t2",
+        "t4"
+      ],
+      "metrics": [
+        {
+          "label": "Size",
+          "value": "23.5 MB",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Startup",
+          "value": "171 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "With R2R",
+          "value": "56 ms",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Native AOT",
+      "kind": "insight",
+      "text": "`PublishAot=true` trims the app and then compiles **all of it** to native code ahead of time, producing one executable with a small runtime built in (it needs the platform's C toolchain, here clang). There's no JIT and no IL at run time.\n\nThe result: **2.7 MB in one file** (plus a separate 4.7 MB `.dbg` symbol file you don't ship), median startup **4 ms**, peak memory **13 MB**. `RuntimeFeature.IsDynamicCodeSupported` reported **False**.",
+      "show": [
+        "za",
+        "a1",
+        "a2",
+        "a3",
+        "a4"
+      ],
+      "focus": [
+        "a1",
+        "a2",
+        "a3",
+        "a4"
+      ],
+      "metrics": [
+        {
+          "label": "Size",
+          "value": "2.7 MB",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Startup",
+          "value": "4 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "Memory",
+          "value": "13 MB",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Native AOT trades run-time flexibility for startup, memory and size: everything is compiled and trimmed before the app runs."
+    },
+    {
+      "title": "The warnings are the contract",
+      "kind": "insight",
+      "text": "The trimmer and AOT compiler analyse your code and **warn** where they can't guarantee correctness:\n\n- **IL2026** (`RequiresUnreferencedCode`): reflection-based `JsonSerializer.Serialize` needs members the trimmer may remove.\n- **IL3050** (`RequiresDynamicCode`): it may also generate code at run time, which AOT can't do.\n- **IL2057**: `Type.GetType(typeName)` with a non-constant string; the trimmer can't know which type to keep.\n\nA trimmed or AOT app with **no warnings** is expected to behave like the JIT version. With warnings, it may not.",
+      "show": [
+        "zw",
+        "w1",
+        "w2"
+      ],
+      "focus": [
+        "w1",
+        "w2"
+      ],
+      "metrics": [
+        {
+          "label": "Warnings",
+          "value": "IL2026, IL3050, IL2057",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "What does warning IL3050 mean?",
+        "options": [
+          "The code is slow",
+          "The code may need run-time code generation, which Native AOT doesn't support",
+          "A type is unused",
+          "The app is too large"
+        ],
+        "answer": 1,
+        "explanation": "It comes from RequiresDynamicCode."
+      }
+    },
+    {
+      "title": "What actually broke",
+      "kind": "insight",
+      "text": "The JIT build ran everything. In the trimmed and AOT builds:\n\n- Reflection-based JSON threw **InvalidOperationException**: \"Reflection-based serialization has been disabled for this application\". The SDK turns it off when trimming because it can't be made safe.\n- `Type.GetType(\"System.Net.Http.HttpClient, System.Net.Http\")` returned **null**: nothing referenced `HttpClient`, so it was trimmed. (Our own `DiscountPlugin` was still found, because the app's own assembly is kept whole by default. Don't rely on that.)\n\nThese failures happen **at run time**, which is why the warnings matter.",
+      "show": [
+        "f1",
+        "f2"
+      ],
+      "focus": [
+        "f1",
+        "f2"
+      ],
+      "metrics": [
+        {
+          "label": "Reflection JSON",
+          "value": "throws",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Type by name",
+          "value": "null",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Why did Type.GetType(\"System.Net.Http.HttpClient, ...\") return null in the AOT build?",
+        "options": [
+          "HttpClient isn't supported on Linux",
+          "Nothing in the app referenced it, so the trimmer removed it",
+          "Type names are case-sensitive",
+          "AOT doesn't support Type.GetType"
+        ],
+        "answer": 1,
+        "explanation": "The trimmer keeps only what it can see being used."
+      }
+    },
+    {
+      "title": "Writing AOT-friendly code",
+      "kind": "insight",
+      "text": "Replace run-time discovery with **compile-time knowledge**:\n\n- **Source generators**: `JsonSerializerContext` serialized our order correctly in every build; also `[GeneratedRegex]`, `[LoggerMessage]`, the configuration binder generator and `CreateSlimBuilder` for minimal APIs.\n- **Annotations**: `CreateKnown<[DynamicallyAccessedMembers(PublicParameterlessConstructor)] T>()` told the trimmer to keep `TaxPlugin`'s constructor.\n- Set **`IsAotCompatible`** on libraries to get the analyzers during normal builds.\n\nLimits remain: no `Reflection.Emit` or loading plugin assemblies at run time, not every library is compatible (EF Core's support is still limited), one build per OS and CPU, and no tiered JIT or dynamic PGO, so peak throughput can be lower.",
+      "show": [
+        "ok1",
+        "ok2"
+      ],
+      "focus": [
+        "ok1",
+        "ok2"
+      ],
+      "metrics": [
+        {
+          "label": "Fix",
+          "value": "source generators + annotations",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Native AOT in one picture",
+      "kind": "recap",
+      "text": "**JIT**: biggest and most flexible. **Trimmed**: smaller, but add ReadyToRun if startup matters. **Native AOT**: one small native file, millisecond startup, low memory, and **no run-time code generation**.\n\nChoose AOT for cold-start-sensitive workloads (functions, CLIs, sidecars), keep the build **warning-free**, and use **source generators** where you would have used reflection.",
+      "focus": [
+        "j2",
+        "t4",
+        "a2",
+        "ok1"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "no warnings, no surprises",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Native AOT compiles a .NET app ahead of time into a single native executable. The trimmer first removes everything it can't prove is reachable, then the whole program is compiled to machine code, so there's no JIT or IL at run time. The benefits are **fast startup, low memory and small size**: in my test, 4 ms and 13 MB versus 94 ms and 35 MB for the JIT build, and 2.7 MB versus 79.7 MB on disk. That suits serverless functions, containers that scale to zero, and CLIs.\n\nThe constraints come from trimming and from having no run-time code generation. Reflection over types that aren't statically referenced, `Type.GetType` with dynamic strings, `Reflection.Emit`, loading assemblies at run time, and reflection-based serializers don't work or need annotations. The compiler reports these as **IL2026, IL3050 and IL2057**-style warnings, and an app with no warnings should behave like its JIT version. So I use **source generators** (System.Text.Json contexts, `[GeneratedRegex]`, `[LoggerMessage]`, the configuration binder), `[DynamicallyAccessedMembers]` annotations, and `IsAotCompatible` for libraries. Trade-offs include per-platform builds, libraries that aren't compatible yet, and possibly lower peak throughput without tiered JIT and dynamic PGO. Trimming alone also strips ReadyToRun code, so I'd measure startup.",
+    "codeCaption": "One console app published as self-contained JIT, trimmed, trimmed with ReadyToRun and Native AOT, with source-generated and reflection-based JSON, a type loaded by name and an annotated generic (needs the System.Text.Json source generator and, for AOT, clang on Linux)",
+    "code": "using System.Diagnostics;\nusing System.Diagnostics.CodeAnalysis;\nusing System.Text.Json;\nusing System.Text.Json.Serialization;\n\nvar start = Process.GetCurrentProcess().StartTime.ToUniversalTime();\nvar order = new Order(42, \"KB-1\", 49.5m);\n\n// 1) Source-generated JSON: safe with trimming and AOT.\nConsole.WriteLine($\"1) source-generated JSON: {JsonSerializer.Serialize(order, AppJson.Default.Order)}\");\n\n// 2) Reflection-based JSON: warns at publish time (IL2026, IL3050), fails when AOT-compiled.\ntry { Console.WriteLine($\"2) reflection JSON: {SerializeWithReflection(order)}\"); }\ncatch (Exception ex) { Console.WriteLine($\"2) reflection JSON: {ex.GetType().Name}: {ex.Message.Split('.')[0]}\"); }\n\n// 3) Creating a type from a string: the trimmer can't see it, so it may be removed.\nvar typeName = args.Length > 0 ? args[0] : \"DiscountPlugin\";\ntry\n{\n    var type = Type.GetType(typeName);\n    Console.WriteLine($\"3) Type.GetType(\\\"{typeName}\\\"): {(type is null ? \"null (trimmed away)\" : \"found \" + type.Name)}\");\n}\ncatch (Exception ex) { Console.WriteLine($\"3) {ex.GetType().Name}: {ex.Message}\"); }\n\n// 4) The same with a type the compiler can see: annotated, so it is kept.\nConsole.WriteLine($\"4) CreateKnown<TaxPlugin>(): {CreateKnown<TaxPlugin>().Describe()}\");\n\n// 5) Runtime facts.\nConsole.WriteLine($\"5) dynamic code supported: {System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported}; \" +\n                  $\"working set {Environment.WorkingSet / 1024 / 1024} MB; \" +\n                  $\"startup to here {(DateTime.UtcNow - start).TotalMilliseconds:0} ms\");\n\n[RequiresUnreferencedCode(\"Uses reflection-based serialization.\")]\n[RequiresDynamicCode(\"Uses reflection-based serialization.\")]\nstatic string SerializeWithReflection(Order o) => JsonSerializer.Serialize(o);\n\nstatic T CreateKnown<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] T>() where T : IPlugin\n    => Activator.CreateInstance<T>();\n\npublic record Order(int Id, string Sku, decimal Total);\n\n[JsonSerializable(typeof(Order))]\npublic partial class AppJson : JsonSerializerContext;\n\npublic interface IPlugin { string Describe(); }\npublic class TaxPlugin : IPlugin { public string Describe() => \"TaxPlugin created\"; }\npublic class DiscountPlugin : IPlugin { public string Describe() => \"DiscountPlugin created\"; }\n\n// aot.csproj: net9.0 console app with <InvariantGlobalization>true</InvariantGlobalization>\n// Published three ways (Linux x64):\n//   dotnet publish -c Release -r linux-x64 --self-contained -o out/jit\n//   dotnet publish -c Release -r linux-x64 --self-contained -p:PublishTrimmed=true -o out/trim\n//   dotnet publish -c Release -r linux-x64 --self-contained -p:PublishTrimmed=true -p:PublishReadyToRun=true -o out/trimr2r\n//   dotnet publish -c Release -r linux-x64 -p:PublishAot=true -o out/aot\n// Then: ./out/aot/aot \"System.Net.Http.HttpClient, System.Net.Http\"",
+    "codeStandalone": false,
+    "traps": [
+      "Ignoring trim and AOT warnings because the app seems to work with dotnet run.",
+      "Using reflection-based JSON instead of a JsonSerializerContext.",
+      "Loading types or assemblies by name at run time.",
+      "Assuming trimming always speeds up startup: it strips ReadyToRun code unless you add it back.",
+      "Expecting AOT to beat the JIT on long-running throughput.",
+      "Shipping the .dbg symbol file, or building on one OS for another."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does Native AOT remove at run time?",
+      "options": [
+        "The garbage collector",
+        "The JIT compiler and IL",
+        "Exceptions",
+        "Generics"
+      ],
+      "answer": 1,
+      "explanation": "Everything is compiled to native code ahead of time."
+    },
+    {
+      "prompt": "Why does reflection-based JsonSerializer.Serialize fail in an AOT app?",
+      "options": [
+        "JSON isn't supported",
+        "It needs metadata the trimmer may remove and code generation AOT can't do",
+        "AOT apps can't write strings",
+        "It's too slow"
+      ],
+      "answer": 1,
+      "explanation": "Use a source-generated JsonSerializerContext."
+    },
+    {
+      "prompt": "In the test, why was the trimmed build slower to start than the untrimmed one?",
+      "options": [
+        "Trimming adds code",
+        "Trimming stripped the framework's ReadyToRun code, so more JIT work was needed",
+        "The files were larger",
+        "Trimming disables the GC"
+      ],
+      "answer": 1,
+      "explanation": "Adding PublishReadyToRun brought it to 56 ms."
+    },
+    {
+      "prompt": "What does [DynamicallyAccessedMembers] do?",
+      "options": [
+        "Speeds up reflection",
+        "Tells the trimmer which members of a type must be kept",
+        "Marks a method as dynamic",
+        "Disables AOT"
+      ],
+      "answer": 1,
+      "explanation": "It makes reflection over known types trim-safe."
+    }
+  ]
+}
