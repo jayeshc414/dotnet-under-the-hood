@@ -1,0 +1,386 @@
+{
+  "id": "dictionary-internals",
+  "title": "Inside Dictionary<TKey, TValue>",
+  "intro": "`Dictionary` lookups are \"O(1)\", but why, and when aren't they? Inside are just **two arrays**: buckets and entries. We'll add keys, cause a collision, remove one and trigger a resize.",
+  "diagram": {
+    "width": 800,
+    "height": 450,
+    "elements": [
+      {
+        "id": "key",
+        "kind": "box",
+        "x": 30,
+        "y": 30,
+        "w": 170,
+        "h": 56,
+        "label": "key \"cat\"",
+        "sub": "GetHashCode() → say 1931",
+        "tone": "violet"
+      },
+      {
+        "id": "mod",
+        "kind": "chip",
+        "x": 240,
+        "y": 42,
+        "w": 230,
+        "h": 32,
+        "label": "1931 % 7 = 6 → bucket 6",
+        "tone": "violet"
+      },
+      {
+        "id": "a-k-m",
+        "kind": "arrow",
+        "from": "key",
+        "to": "mod",
+        "tone": "violet"
+      },
+      {
+        "id": "bz",
+        "kind": "zone",
+        "x": 30,
+        "y": 115,
+        "w": 740,
+        "h": 95,
+        "label": "_buckets: int[7] (prime size; 0 = empty)",
+        "tone": "slate"
+      },
+      {
+        "id": "b0",
+        "kind": "chip",
+        "x": 50,
+        "y": 160,
+        "w": 86,
+        "h": 34,
+        "label": "0: –",
+        "tone": "slate"
+      },
+      {
+        "id": "b2",
+        "kind": "chip",
+        "x": 150,
+        "y": 160,
+        "w": 86,
+        "h": 34,
+        "label": "2: –",
+        "tone": "slate"
+      },
+      {
+        "id": "b3",
+        "kind": "chip",
+        "x": 250,
+        "y": 160,
+        "w": 86,
+        "h": 34,
+        "label": "3: –",
+        "tone": "slate"
+      },
+      {
+        "id": "b6",
+        "kind": "chip",
+        "x": 650,
+        "y": 160,
+        "w": 100,
+        "h": 34,
+        "label": "6 → [0]",
+        "tone": "blue"
+      },
+      {
+        "id": "ez",
+        "kind": "zone",
+        "x": 30,
+        "y": 235,
+        "w": 740,
+        "h": 140,
+        "label": "_entries: Entry[7] (hashCode, next, key, value)",
+        "tone": "slate"
+      },
+      {
+        "id": "e0",
+        "kind": "box",
+        "x": 50,
+        "y": 280,
+        "w": 170,
+        "h": 76,
+        "label": "[0] \"cat\" = 1",
+        "sub": "hash 1931 · next −1",
+        "tone": "green"
+      },
+      {
+        "id": "e1",
+        "kind": "box",
+        "x": 240,
+        "y": 280,
+        "w": 170,
+        "h": 76,
+        "label": "[1] \"dog\" = 2",
+        "sub": "hash 527 · next −1",
+        "tone": "green",
+        "visible": false
+      },
+      {
+        "id": "e2",
+        "kind": "box",
+        "x": 430,
+        "y": 280,
+        "w": 170,
+        "h": 76,
+        "label": "[2] \"cow\" = 3",
+        "sub": "hash 1077 · next 0",
+        "tone": "amber",
+        "visible": false
+      },
+      {
+        "id": "a-b6",
+        "kind": "arrow",
+        "from": "b6",
+        "to": "e0",
+        "tone": "blue",
+        "curve": 40
+      },
+      {
+        "id": "a-chain",
+        "kind": "arrow",
+        "from": "e2",
+        "to": "e0",
+        "dashed": true,
+        "label": "next",
+        "tone": "amber",
+        "curve": 50
+      },
+      {
+        "id": "free",
+        "kind": "chip",
+        "x": 620,
+        "y": 300,
+        "w": 140,
+        "h": 34,
+        "label": "free list → [1]",
+        "tone": "red"
+      },
+      {
+        "id": "grow",
+        "kind": "chip",
+        "x": 30,
+        "y": 395,
+        "w": 740,
+        "h": 36,
+        "label": "count == entries.Length → resize to a prime ≥ 2× (here 17), rehash every entry: O(n) once",
+        "tone": "pink"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Hash the key, pick a bucket",
+      "text": "`dict[\"cat\"] = 1` first asks the key's comparer for a **hash code** (`EqualityComparer<string>.Default`, unless you passed one). The bucket is `hash % buckets.Length`. Sizes are **prime numbers**, which spreads poor hash codes more evenly: this dictionary was created with capacity 5, which rounds up to the prime 7.\n\nString hash codes are randomized per process, so 1931 is just an example.",
+      "show": [
+        "key",
+        "mod",
+        "a-k-m"
+      ],
+      "focus": [
+        "key",
+        "mod"
+      ],
+      "flow": [
+        "a-k-m"
+      ]
+    },
+    {
+      "title": "Two flat arrays, no node objects",
+      "text": "The dictionary holds **`_buckets`** (an `int[]`) and **`_entries`** (a struct array). Each entry stores the cached hash code, the key, the value and a `next` index.\n\nThe entry goes into the next free slot, `[0]`, and bucket 6 records that index (stored as index + 1, so 0 can mean empty). No per-item heap objects, which keeps the GC happy and the data cache-friendly.",
+      "show": [
+        "bz",
+        "b0",
+        "b2",
+        "b3",
+        "b6",
+        "ez",
+        "e0",
+        "a-b6"
+      ],
+      "focus": [
+        "b6",
+        "e0"
+      ],
+      "flow": [
+        "a-b6"
+      ]
+    },
+    {
+      "title": "A lookup",
+      "text": "`dict[\"cat\"]` repeats the hash, jumps to bucket 6, follows it to entry `[0]`, and checks **hash code first, then `Equals`**. Comparing cached ints first means `Equals` (which may be expensive) only runs on likely matches.\n\nThat's constant work regardless of size: the source of O(1).",
+      "focus": [
+        "b6",
+        "e0",
+        "key"
+      ],
+      "flow": [
+        "a-b6"
+      ]
+    },
+    {
+      "title": "A second key",
+      "text": "`\"dog\"` hashes to 527, so bucket 527 % 7 = 2, and takes entry `[1]`. Entries are appended in order, so a dictionary with no removals happens to enumerate in insertion order. **Don't rely on that**: it isn't documented, and removals break it.",
+      "show": [
+        "e1"
+      ],
+      "change": [
+        {
+          "id": "b2",
+          "label": "2 → [1]",
+          "tone": "blue"
+        }
+      ],
+      "focus": [
+        "e1",
+        "b2"
+      ]
+    },
+    {
+      "title": "A collision",
+      "text": "`\"cow\"` hashes to 1077, and 1077 % 7 is also 6. It goes into entry `[2]`, its `next` points at the old head `[0]`, and bucket 6 now points at `[2]`. This is **separate chaining**, using indices inside the entries array.\n\nLookups in bucket 6 now walk a chain of two. If many keys share a bucket (a bad `GetHashCode`), lookups degrade towards **O(n)**.",
+      "show": [
+        "e2",
+        "a-chain"
+      ],
+      "change": [
+        {
+          "id": "b6",
+          "label": "6 → [2]"
+        }
+      ],
+      "focus": [
+        "e2",
+        "e0",
+        "b6"
+      ],
+      "flow": [
+        "a-chain"
+      ],
+      "question": {
+        "prompt": "Every key's `GetHashCode()` returns 42. What happens to lookups as the dictionary grows?",
+        "options": [
+          "Still O(1): the prime size fixes it",
+          "They degrade towards O(n), since all keys share one chain",
+          "The dictionary throws",
+          "Lookups get faster because of caching"
+        ],
+        "answer": 1,
+        "explanation": "Equal hash codes all land in one bucket, so every lookup walks the same long chain calling `Equals`."
+      }
+    },
+    {
+      "title": "Removing leaves a hole",
+      "text": "`Remove(\"dog\")` unlinks entry `[1]` from bucket 2's chain and puts the slot on a **free list**. The next `Add` reuses `[1]` before growing the array. Entries never shift.\n\nThis is also why enumeration order after removals can surprise you.",
+      "change": [
+        {
+          "id": "e1",
+          "label": "[1] (free)",
+          "sub": "on the free list",
+          "tone": "slate"
+        },
+        {
+          "id": "b2",
+          "label": "2: –",
+          "tone": "slate"
+        }
+      ],
+      "show": [
+        "free"
+      ],
+      "focus": [
+        "e1",
+        "free"
+      ]
+    },
+    {
+      "title": "Growing",
+      "text": "When the entries array is full, the dictionary **resizes**: it picks a prime at least double the size, allocates new arrays and re-buckets every entry using the cached hash codes. That's O(n), but rare, so adds stay **amortized O(1)**.\n\nIf you know the size, pass a capacity (`new Dictionary<K, V>(10_000)`) or call `EnsureCapacity` to skip the intermediate resizes.",
+      "show": [
+        "grow"
+      ],
+      "focus": [
+        "grow"
+      ],
+      "question": {
+        "prompt": "You will insert about 1 million items. What avoids repeated resizing?",
+        "options": [
+          "Calling `TrimExcess()` first",
+          "Passing an initial capacity of about 1 million",
+          "Using `SortedDictionary` instead",
+          "Overriding `Equals`"
+        ],
+        "answer": 1,
+        "explanation": "An initial capacity sizes the arrays once, avoiding a series of O(n) rehashes and the garbage from old arrays."
+      }
+    },
+    {
+      "title": "Rules that follow from this",
+      "text": "**Keys must not change** in a way that changes their hash code while they're in the dictionary: the entry stays in the old bucket and becomes unfindable.\n\n`Equals` and `GetHashCode` must agree: equal keys must return equal hash codes.\n\n`Dictionary` is **not thread-safe** for writes. Concurrent writers can corrupt the chains; use `ConcurrentDictionary` or a lock. Frozen, read-only lookups can use `FrozenDictionary` (.NET 8+), which is optimised at creation time for fast reads.",
+      "focus": [
+        "e0",
+        "e2"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A `Dictionary<TKey, TValue>` is a hash table built from two arrays: an `int[]` of **buckets** and an array of **entry structs** holding the cached hash code, key, value and a `next` index. Adding hashes the key, takes `hash % size` (sizes are primes) to choose a bucket, stores the entry in the next free slot and links it at the head of the bucket's chain. Lookups hash, jump to the bucket and walk the chain, comparing cached hash codes before calling `Equals`.\n\nThat gives O(1) average lookups; collisions chain through `next`, and a bad hash function degrades it towards O(n). Removed slots go on a free list. When full it resizes to a prime at least twice as big and rehashes, which is O(n) but amortized O(1) per add, so pre-sizing helps. Keys must keep a stable hash code and `Equals`/`GetHashCode` must be consistent. It's not thread-safe for writes; use `ConcurrentDictionary`, and for read-mostly data consider `FrozenDictionary`.",
+    "codeCaption": "Good keys, bad keys and pre-sizing",
+    "code": "var counts = new Dictionary<string, int>(capacity: 1_000, StringComparer.OrdinalIgnoreCase);\nforeach (var word in \"the cat and THE dog\".Split(' '))\n{\n    counts[word] = counts.GetValueOrDefault(word) + 1;\n}\nConsole.WriteLine(counts[\"the\"]); // 2, thanks to the comparer\n\n// A mutable key whose hash changes after insertion gets lost.\nvar point = new MutablePoint { X = 1, Y = 2 };\nvar places = new Dictionary<MutablePoint, string> { [point] = \"home\" };\npoint.X = 99;\nConsole.WriteLine(places.ContainsKey(point)); // False: its hash code changed\n\n// Records give value equality with consistent Equals/GetHashCode.\nvar grid = new Dictionary<Cell, char> { [new Cell(0, 0)] = '#' };\nConsole.WriteLine(grid[new Cell(0, 0)]); // #\n\npublic sealed class MutablePoint\n{\n    public int X { get; set; }\n    public int Y { get; set; }\n    public override bool Equals(object? obj) => obj is MutablePoint p && p.X == X && p.Y == Y;\n    public override int GetHashCode() => HashCode.Combine(X, Y);\n}\n\npublic readonly record struct Cell(int Row, int Column);",
+    "traps": [
+      "Saying lookups are always O(1). They're O(1) on average; many collisions make them O(n).",
+      "Mutating a key after inserting it, so its hash code changes and the entry can't be found.",
+      "Overriding `Equals` without `GetHashCode` (or making them disagree).",
+      "Relying on enumeration order. It isn't guaranteed; use `SortedDictionary` or `OrderedDictionary<TKey, TValue>` (.NET 9) when order matters.",
+      "Writing to a `Dictionary` from several threads. Use `ConcurrentDictionary` or synchronise.",
+      "Using a custom struct as a key without implementing `IEquatable<T>`: the default comparer then boxes and falls back to `ValueType.Equals`, which can be slow."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does a `Dictionary` compare first when walking a bucket's chain?",
+      "options": [
+        "The keys with `Equals`",
+        "The cached hash codes",
+        "The values",
+        "Object references"
+      ],
+      "answer": 1,
+      "explanation": "Cheap int comparison filters out most non-matches before `Equals` runs."
+    },
+    {
+      "prompt": "How does `Dictionary` handle two keys landing in the same bucket?",
+      "options": [
+        "It throws a collision exception",
+        "It chains entries through a `next` index in the entries array",
+        "It probes the next bucket (linear probing)",
+        "It overwrites the first key"
+      ],
+      "answer": 1,
+      "explanation": "The .NET dictionary uses separate chaining with indices inside one entries array."
+    },
+    {
+      "prompt": "Why is `Add` described as amortized O(1)?",
+      "options": [
+        "It never resizes",
+        "Occasional O(n) resizes double the capacity, so their cost spread over all adds is constant",
+        "It uses a tree",
+        "The GC does the work"
+      ],
+      "answer": 1,
+      "explanation": "Geometric growth makes the total resize cost proportional to the number of adds."
+    },
+    {
+      "prompt": "Which type suits many threads adding and reading at the same time?",
+      "options": [
+        "`Dictionary<K, V>`",
+        "`ConcurrentDictionary<K, V>`",
+        "`SortedList<K, V>`",
+        "`Hashtable` with no lock"
+      ],
+      "answer": 1,
+      "explanation": "`ConcurrentDictionary` is designed for concurrent reads and writes."
+    }
+  ]
+}
