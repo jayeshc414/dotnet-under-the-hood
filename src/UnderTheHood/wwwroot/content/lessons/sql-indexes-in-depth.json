@@ -1,0 +1,704 @@
+{
+  "id": "sql-indexes-in-depth",
+  "title": "Indexes in depth",
+  "intro": "The module 10 lesson on indexes covered seeks, covering indexes and sargable predicates. This one goes further into how SQL Server stores tables and indexes, and the decisions that matter on real tables: heap or clustered, which clustered key, when key lookups stop paying, column order, filtered and columnstore indexes, and finding indexes that cost more than they give. Everything was measured on **SQL Server 2022**, mostly on a **million-row** Orders table.",
+  "caseStudy": {
+    "title": "Switching to Guid.CreateVersion7()",
+    "question": "A team uses `Guid.NewGuid()` for the clustered primary key of a busy table, and inserts have become slower while the table keeps growing faster than its row count. Someone suggests the new .NET 9 `Guid.CreateVersion7()`, which embeds a timestamp so ids sort by creation time. Will that fix the problem in SQL Server?",
+    "answer": "No, at least not as a `uniqueidentifier` key. Random GUIDs land all over the clustered index, splitting pages: after 200,000 inserts, a `NEWID()` key was **99.5% fragmented**, with pages only **68% full** and **4,516 pages** instead of 2,817 for an IDENTITY key. Version 7 GUIDs from C# did the same: **99.2%** and **4,523 pages**. SQL Server doesn't sort `uniqueidentifier` values the way .NET does: it compares the **last six bytes first**, so a timestamp at the start of the GUID doesn't make inserts sequential.\n\nUse an `int` or `bigint` IDENTITY (or a SEQUENCE) as the clustered key, or `NEWSEQUENTIALID()` (**2.4%** fragmented, 3,125 pages) if it must be a GUID. EF Core's default client-side GUID generator for SQL Server also produces values in SQL Server's order. Or keep the GUID as a nonclustered unique key and cluster on something sequential."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "storage"
+      },
+      {
+        "tone": "violet",
+        "label": "clustered key"
+      },
+      {
+        "tone": "teal",
+        "label": "lookups"
+      },
+      {
+        "tone": "pink",
+        "label": "composite / filtered"
+      },
+      {
+        "tone": "green",
+        "label": "efficient"
+      },
+      {
+        "tone": "red",
+        "label": "costly"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zh",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 250,
+        "h": 190,
+        "label": "Heap vs clustered",
+        "tone": "blue"
+      },
+      {
+        "id": "h-scan",
+        "kind": "chip",
+        "x": 35,
+        "y": 56,
+        "w": 220,
+        "h": 28,
+        "label": "heap scan: 55 reads",
+        "tone": "blue"
+      },
+      {
+        "id": "h-fwd",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 220,
+        "h": 28,
+        "label": "9,673 rows forwarded",
+        "tone": "amber"
+      },
+      {
+        "id": "h-after",
+        "kind": "chip",
+        "x": 35,
+        "y": 128,
+        "w": 220,
+        "h": 28,
+        "label": "heap scan: 10,131 reads",
+        "tone": "red"
+      },
+      {
+        "id": "h-clu",
+        "kind": "chip",
+        "x": 35,
+        "y": 164,
+        "w": 220,
+        "h": 28,
+        "label": "clustered: 438 reads",
+        "tone": "green"
+      },
+      {
+        "id": "zk",
+        "kind": "zone",
+        "x": 285,
+        "y": 20,
+        "w": 240,
+        "h": 190,
+        "label": "Clustered key, 200,000 rows",
+        "tone": "violet"
+      },
+      {
+        "id": "k-id",
+        "kind": "chip",
+        "x": 300,
+        "y": 56,
+        "w": 210,
+        "h": 28,
+        "label": "IDENTITY: 2,817 pages",
+        "tone": "green"
+      },
+      {
+        "id": "k-seq",
+        "kind": "chip",
+        "x": 300,
+        "y": 92,
+        "w": 210,
+        "h": 28,
+        "label": "NEWSEQUENTIALID: 3,125",
+        "tone": "green"
+      },
+      {
+        "id": "k-rnd",
+        "kind": "chip",
+        "x": 300,
+        "y": 128,
+        "w": 210,
+        "h": 28,
+        "label": "NEWID / v7: 4,516+ · 68%",
+        "tone": "red"
+      },
+      {
+        "id": "k-reb",
+        "kind": "chip",
+        "x": 300,
+        "y": 164,
+        "w": 210,
+        "h": 28,
+        "label": "after REBUILD: 3,126 · 99%",
+        "tone": "green"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 540,
+        "y": 20,
+        "w": 240,
+        "h": 190,
+        "label": "Key lookups, 1M rows",
+        "tone": "teal"
+      },
+      {
+        "id": "t-100",
+        "kind": "chip",
+        "x": 555,
+        "y": 56,
+        "w": 210,
+        "h": 28,
+        "label": "100 rows: 318 reads",
+        "tone": "green"
+      },
+      {
+        "id": "t-4000",
+        "kind": "chip",
+        "x": 555,
+        "y": 92,
+        "w": 210,
+        "h": 28,
+        "label": "4,000 rows: 12,272 (seek)",
+        "tone": "amber"
+      },
+      {
+        "id": "t-5000",
+        "kind": "chip",
+        "x": 555,
+        "y": 128,
+        "w": 210,
+        "h": 28,
+        "label": "5,000 rows: scan 18,517",
+        "tone": "red"
+      },
+      {
+        "id": "t-type",
+        "kind": "chip",
+        "x": 555,
+        "y": 164,
+        "w": 210,
+        "h": 28,
+        "label": "datetime bound: 2,049 vs 3",
+        "tone": "red"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 20,
+        "y": 226,
+        "w": 370,
+        "h": 198,
+        "label": "Composite and filtered indexes",
+        "tone": "pink"
+      },
+      {
+        "id": "c-range",
+        "kind": "chip",
+        "x": 35,
+        "y": 258,
+        "w": 340,
+        "h": 28,
+        "label": "(CreatedAt, CustomerId): 1,439 reads",
+        "tone": "red"
+      },
+      {
+        "id": "c-eq",
+        "kind": "chip",
+        "x": 35,
+        "y": 292,
+        "w": 340,
+        "h": 28,
+        "label": "(CustomerId, CreatedAt): 4 reads",
+        "tone": "green"
+      },
+      {
+        "id": "f-size",
+        "kind": "chip",
+        "x": 35,
+        "y": 326,
+        "w": 340,
+        "h": 28,
+        "label": "filtered on 'Open': 42 pages vs 4,713",
+        "tone": "green"
+      },
+      {
+        "id": "f-lit",
+        "kind": "chip",
+        "x": 35,
+        "y": 360,
+        "w": 340,
+        "h": 28,
+        "label": "WHERE Status = 'Open': 38 reads",
+        "tone": "green"
+      },
+      {
+        "id": "f-par",
+        "kind": "chip",
+        "x": 35,
+        "y": 394,
+        "w": 340,
+        "h": 28,
+        "label": "WHERE Status = @s: 18,517 reads",
+        "tone": "red"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 410,
+        "y": 226,
+        "w": 370,
+        "h": 198,
+        "label": "Columnstore and upkeep",
+        "tone": "slate"
+      },
+      {
+        "id": "s-row",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "per month, rowstore: 18,517 reads",
+        "tone": "amber"
+      },
+      {
+        "id": "s-col",
+        "kind": "chip",
+        "x": 425,
+        "y": 302,
+        "w": 340,
+        "h": 28,
+        "label": "per month, columnstore: 2,682 LOB reads",
+        "tone": "green"
+      },
+      {
+        "id": "s-size",
+        "kind": "chip",
+        "x": 425,
+        "y": 342,
+        "w": 340,
+        "h": 28,
+        "label": "2 columns: 1,334 pages vs 18,251",
+        "tone": "green"
+      },
+      {
+        "id": "s-unused",
+        "kind": "chip",
+        "x": 425,
+        "y": 382,
+        "w": 340,
+        "h": 28,
+        "label": "IX_Orders_Notes: 0 reads, 50 writes",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Heaps and forwarded records",
+      "kind": "setup",
+      "text": "A table without a clustered index is a **heap**: rows sit wherever there was space, and nonclustered indexes point to them by physical row id. Our 20,000-row notes table scanned in **55 reads**.\n\nThen we grew half the rows from a few bytes to 300. Rows that no longer fit their page were moved, leaving a **forwarding pointer**: **9,673 forwarded records**. The same scan now took **10,131 reads**, because it follows each pointer to the moved row and back. With a clustered index on the same data, the scan read **438** pages. Use heaps only for special cases such as staging tables that are loaded and read once.",
+      "show": [
+        "zh",
+        "h-scan",
+        "h-fwd",
+        "h-after",
+        "h-clu"
+      ],
+      "focus": [
+        "h-fwd",
+        "h-after",
+        "h-clu"
+      ],
+      "metrics": [
+        {
+          "label": "Heap scan before",
+          "value": "55 reads"
+        },
+        {
+          "label": "After forwarding",
+          "value": "10,131 reads",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Clustered",
+          "value": "438 reads",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Choosing the clustered key",
+      "kind": "insight",
+      "text": "The clustered key decides where each new row goes. An **ever-increasing** key (IDENTITY, a SEQUENCE, `NEWSEQUENTIALID()`) appends at the end of the index. A **random** key inserts into the middle, and when a page is full it **splits** in two, half-empty.\n\nAfter 200 insert batches of 1,000 rows: IDENTITY used **2,817 pages**, 99% full; `NEWSEQUENTIALID()` used 3,125 (a GUID is 16 bytes, not 4). `NEWID()` used **4,516 pages, 68% full** and **99.5% fragmented**. Version 7 GUIDs from .NET 9 behaved like random ones (**4,523** pages), because SQL Server compares the last bytes of a GUID first. A good clustered key is narrow, unique, stable and increasing; it's also copied into every nonclustered index.",
+      "show": [
+        "zk",
+        "k-id",
+        "k-seq",
+        "k-rnd"
+      ],
+      "focus": [
+        "k-id",
+        "k-seq",
+        "k-rnd"
+      ],
+      "metrics": [
+        {
+          "label": "IDENTITY",
+          "value": "2,817 pages",
+          "tone": "ok"
+        },
+        {
+          "label": "Random GUID",
+          "value": "4,516 pages, 68% full",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Cluster on a narrow, unique, ever-increasing key. Random GUIDs, including .NET's version 7 GUIDs in SQL Server, split pages everywhere.",
+      "question": {
+        "prompt": "Why does a random GUID clustered key make a table bigger?",
+        "options": [
+          "GUIDs are compressed badly",
+          "Inserts land in the middle of full pages and split them, leaving pages partly empty",
+          "GUIDs need two indexes",
+          "SQL Server stores GUIDs as text"
+        ],
+        "answer": 1,
+        "explanation": "Page splits leave pages around half full."
+      }
+    },
+    {
+      "title": "Fragmentation and maintenance",
+      "kind": "insight",
+      "text": "`sys.dm_db_index_physical_stats` reports two things: **logical fragmentation** (pages out of order) and **page density** (how full they are). On SSDs, out-of-order pages matter far less than they did on spinning disks; low **density** still matters, because 68% full pages mean about 45% more pages to read and to keep in memory.\n\n`ALTER INDEX ... REBUILD` rewrote the random-GUID index into **3,126 pages, 99% full**. Rebuild or `REORGANIZE` based on measured density and real query cost, not on a nightly habit; a `FILLFACTOR` below 100 leaves room for random inserts. Keeping **statistics** current usually matters more than defragmenting.",
+      "show": [
+        "k-reb"
+      ],
+      "focus": [
+        "k-rnd",
+        "k-reb"
+      ],
+      "metrics": [
+        {
+          "label": "Before rebuild",
+          "value": "4,516 pages",
+          "tone": "warn"
+        },
+        {
+          "label": "After rebuild",
+          "value": "3,126 pages",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "On modern SSD storage, which index statistic usually matters most for performance?",
+        "options": [
+          "Logical fragmentation percentage",
+          "Page density: how full the pages are",
+          "The index name",
+          "The number of columns"
+        ],
+        "answer": 1,
+        "explanation": "Half-empty pages mean more pages to read and cache."
+      }
+    },
+    {
+      "title": "Key lookups and the tipping point",
+      "kind": "insight",
+      "text": "A nonclustered index on `CreatedAt` that doesn't include `Total` needs a **key lookup** into the clustered index for every matching row, about 3 reads each. On a million orders (18,517 pages), 100 rows cost **318 reads** and 4,000 rows **12,272**.\n\nAt **5,000 rows**, about **0.5%** of the table, the optimizer switched to scanning the whole clustered index: **18,517 reads**, because many random lookups are costed higher than one sequential scan. That **tipping point** comes surprisingly early. If a query regularly returns more than a few thousand rows, make the index **covering** (`INCLUDE (Total)`) so there are no lookups at all.",
+      "show": [
+        "zt",
+        "t-100",
+        "t-4000",
+        "t-5000"
+      ],
+      "focus": [
+        "t-100",
+        "t-4000",
+        "t-5000"
+      ],
+      "metrics": [
+        {
+          "label": "4,000 rows",
+          "value": "seek + lookups"
+        },
+        {
+          "label": "5,000 rows",
+          "value": "full scan",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Tipping point",
+          "value": "~0.5% of rows"
+        }
+      ],
+      "question": {
+        "prompt": "Why does SQL Server switch from an index seek with key lookups to a table scan as more rows match?",
+        "options": [
+          "Indexes have a row limit",
+          "Each lookup is a random read; past a point, one sequential scan is estimated cheaper",
+          "Scans are always faster",
+          "Statistics expire"
+        ],
+        "answer": 1,
+        "explanation": "A covering index avoids the lookups entirely."
+      }
+    },
+    {
+      "title": "Mismatched types defeat seeks",
+      "kind": "insight",
+      "text": "While measuring the tipping point we hit a trap. `CreatedAt < DATEADD(minute, 100, '2025-03-01')` looks harmless, but `DATEADD` on a string returns **datetime**, and the column is **datetime2**. The seek had to start from a range computed for the wrong type and read **2,049 pages** to return 100 rows. Casting the literal to `datetime2` gave a tight seek: **3 reads**.\n\nThe same happens when parameter types don't match columns: an `nvarchar` parameter against a `varchar` column, or `datetime` against `datetime2`. In ADO.NET, set `SqlDbType` (and size) explicitly instead of relying on `AddWithValue`.",
+      "show": [
+        "t-type"
+      ],
+      "focus": [
+        "t-type"
+      ],
+      "metrics": [
+        {
+          "label": "datetime bound",
+          "value": "2,049 reads",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "datetime2 bound",
+          "value": "3 reads",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Compare columns with values of exactly their type. A mismatched date or string type can turn a 3-read seek into thousands of reads.",
+      "question": {
+        "prompt": "A `varchar` column is filtered with an `nvarchar` parameter. What can happen?",
+        "options": [
+          "Nothing",
+          "An implicit conversion that can prevent an efficient index seek",
+          "A syntax error",
+          "The index is rebuilt"
+        ],
+        "answer": 1,
+        "explanation": "Match parameter types to column types."
+      }
+    },
+    {
+      "title": "Column order: equality first",
+      "kind": "insight",
+      "text": "For `WHERE CustomerId = 4242 AND CreatedAt` in a one-year range, both column orders are usable, but not equally. With **(CreatedAt, CustomerId)**, the seek covers the whole year of dates and checks CustomerId on each entry: **1,439 reads**. With **(CustomerId, CreatedAt)**, it jumps to customer 4242 and reads just that customer's dates: **4 reads**.\n\nThe rule: columns compared with `=` first, then the one range column. Anything after a range column can only be checked, not sought. Then add `INCLUDE` columns to cover what the query returns.",
+      "show": [
+        "zc",
+        "c-range",
+        "c-eq"
+      ],
+      "focus": [
+        "c-range",
+        "c-eq"
+      ],
+      "metrics": [
+        {
+          "label": "Range first",
+          "value": "1,439 reads",
+          "tone": "risk"
+        },
+        {
+          "label": "Equality first",
+          "value": "4 reads",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Queries filter `WHERE TenantId = @t AND CreatedAt >= @from`. Which index fits best?",
+        "options": [
+          "(CreatedAt, TenantId)",
+          "(TenantId, CreatedAt)",
+          "(CreatedAt) only",
+          "(TenantId) INCLUDE (CreatedAt) only"
+        ],
+        "answer": 1,
+        "explanation": "Equality column first, then the range column."
+      }
+    },
+    {
+      "title": "Filtered indexes and parameters",
+      "kind": "insight",
+      "text": "A **filtered index** indexes only rows matching a WHERE clause. Only 1% of orders are open, so `... WHERE Status = 'Open'` produced an index of **42 pages**, against 4,713 for the same columns over all rows. Querying open orders with a literal read **38 pages**.\n\nThe catch: with a **parameter**, `WHERE Status = @s`, the plan must work for any value of `@s`, so the optimizer can't use an index that only holds open orders. It scanned the table: **18,517 reads**. Filtered indexes fit queries with literal values (or `OPTION (RECOMPILE)`); for parameterized queries, a normal index on (Status, ...) is usually the better choice.",
+      "show": [
+        "f-size",
+        "f-lit",
+        "f-par"
+      ],
+      "focus": [
+        "f-size",
+        "f-lit",
+        "f-par"
+      ],
+      "metrics": [
+        {
+          "label": "Filtered index",
+          "value": "42 pages",
+          "tone": "ok"
+        },
+        {
+          "label": "Literal",
+          "value": "38 reads",
+          "tone": "ok"
+        },
+        {
+          "label": "Parameter",
+          "value": "18,517 reads",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why couldn't `WHERE Status = @s` use an index filtered on `Status = 'Open'`?",
+        "options": [
+          "Filtered indexes are read-only",
+          "The cached plan must be valid for any @s, and the index lacks other statuses",
+          "Parameters disable all indexes",
+          "The index was too small"
+        ],
+        "answer": 1,
+        "explanation": "Use a literal, OPTION (RECOMPILE) or an unfiltered index."
+      }
+    },
+    {
+      "title": "Columnstore, and indexes nobody uses",
+      "kind": "insight",
+      "text": "A **columnstore** index stores each column separately, compressed, and is read in batches. Revenue per month over a million orders read **18,517 pages** from the clustered index; with a nonclustered columnstore on `(CreatedAt, Total)` it read **2,682 LOB pages**, and the columnstore took **1,334 pages** against 18,251 for the table. SQL Server 2019+ also uses batch mode on rowstore, so the CPU gap was smaller than the read gap. Use columnstore for analytics over many rows, not for single-row lookups.\n\nEvery index is maintained on every write. `sys.dm_db_index_usage_stats` showed `IX_Orders_Notes` with **0 reads and 50 writes**: pure cost. Review usage over a full business cycle before dropping anything.",
+      "show": [
+        "zs",
+        "s-row",
+        "s-col",
+        "s-size",
+        "s-unused"
+      ],
+      "focus": [
+        "s-col",
+        "s-size",
+        "s-unused"
+      ],
+      "metrics": [
+        {
+          "label": "Rowstore",
+          "value": "18,517 reads"
+        },
+        {
+          "label": "Columnstore",
+          "value": "2,682 LOB reads",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Unused index",
+          "value": "0 reads, 50 writes",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Which workload suits a columnstore index best?",
+        "options": [
+          "Fetching one order by id",
+          "Aggregating a few columns over millions of rows",
+          "Frequent single-row updates",
+          "Full-text search"
+        ],
+        "answer": 1,
+        "explanation": "Column-wise compression and batch mode shine on scans and aggregates."
+      }
+    },
+    {
+      "title": "Indexes in depth, in one picture",
+      "kind": "recap",
+      "text": "Prefer a **clustered** table to a heap (10,131 reads with forwarded records vs 438). Cluster on a narrow, increasing key; random GUIDs, version 7 included, left pages **68% full**. Judge maintenance by page density and real cost.\n\nKey lookups stop paying at around **0.5%** of rows, so cover hot queries. Match types (**2,049 vs 3** reads), put equality columns before the range (**1,439 vs 4**), use filtered indexes with literals rather than parameters, columnstore for analytics, and drop indexes that are only written (**0 reads, 50 writes**).",
+      "focus": [
+        "h-after",
+        "k-rnd",
+        "t-5000",
+        "t-type",
+        "c-eq",
+        "f-par",
+        "s-unused"
+      ],
+      "metrics": [
+        {
+          "label": "Measure with",
+          "value": "STATISTICS IO, DMVs",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A table is either a **heap** or a **clustered index** whose leaf level holds the rows in key order. Heaps suffer from forwarded records when rows grow, so most tables should be clustered. The clustered key should be narrow, unique, static and ever-increasing (IDENTITY, SEQUENCE or `NEWSEQUENTIALID()`); random GUIDs cause page splits, low page density and fragmentation, and .NET's version 7 GUIDs don't help because SQL Server orders `uniqueidentifier` by its last bytes. The clustered key is also stored in every nonclustered index.\n\nNonclustered indexes that don't cover a query need a **key lookup** per row, and past a small fraction of the table (around half a percent in our test) the optimizer prefers a full scan, so cover frequent queries with `INCLUDE`. In composite indexes put equality columns first, then one range column. Make parameter and literal types match the column, or seeks degrade. **Filtered indexes** are small and fast for literal predicates but can't be used by generic parameterized plans. **Columnstore** indexes suit analytical scans. Maintain based on page density and statistics rather than fragmentation alone, and use `sys.dm_db_index_usage_stats` to find indexes that are written but never read.",
+    "codeCaption": "Indexes measured on SQL Server 2022: a heap with forwarded records, four clustered key types including .NET 9 version 7 GUIDs, the key-lookup tipping point on a million rows, a datetime/datetime2 mismatch, column order, a filtered index with a literal and a parameter, columnstore, and index usage statistics (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using System.Text.RegularExpressions;\nusing Microsoft.Data.SqlClient;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Exec(Server, \"DROP DATABASE IF EXISTS Shop; CREATE DATABASE Shop;\");\nconst string Numbers = \"WITH n AS (SELECT TOP (1000000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b CROSS JOIN sys.all_objects c)\";\n\n// 1) A heap (no clustered index): rows that grow are moved and leave a forwarding pointer behind.\nawait Exec(Db, $\"\"\"\n    CREATE TABLE Notes (Id int NOT NULL, Body varchar(4000) NOT NULL);\n    {Numbers} INSERT Notes SELECT i, 'short' FROM n WHERE i <= 20000;\n    \"\"\");\nawait Measure(\"1a) heap, full scan\", \"SELECT COUNT(*) FROM Notes WHERE Body <> ''\");\nawait Exec(Db, \"UPDATE Notes SET Body = REPLICATE('x', 300) WHERE Id % 2 = 0;\");\nawait Show(\"1b) forwarded records\", \"SELECT forwarded_record_count, page_count FROM sys.dm_db_index_physical_stats(DB_ID(), OBJECT_ID('Notes'), 0, NULL, 'DETAILED')\");\nawait Measure(\"1c) heap, full scan after the update\", \"SELECT COUNT(*) FROM Notes WHERE Body <> ''\");\nawait Exec(Db, \"ALTER TABLE Notes ADD CONSTRAINT PK_Notes PRIMARY KEY CLUSTERED (Id);\");\nawait Measure(\"1d) same data with a clustered index\", \"SELECT COUNT(*) FROM Notes WHERE Body <> ''\");\n\n// 2) The clustered key decides where new rows go: random GUIDs split pages all over the index.\nforeach (var (name, type, def) in new[] {\n    (\"KeyIdentity\", \"int IDENTITY\", \"\"),\n    (\"KeySequentialGuid\", \"uniqueidentifier\", \"DEFAULT NEWSEQUENTIALID()\"),\n    (\"KeyRandomGuid\", \"uniqueidentifier\", \"DEFAULT NEWID()\") })\n{\n    await Exec(Db, $\"CREATE TABLE {name} (Id {type} {def} PRIMARY KEY CLUSTERED, Payload char(100) NOT NULL DEFAULT '');\");\n    for (var batch = 0; batch < 200; batch++)   // 200 separate inserts of 1,000 rows, like an app inserting over time\n        await Exec(Db, $\"INSERT {name} (Payload) SELECT TOP (1000) 'x' FROM sys.all_objects;\");\n    await Show($\"2) {name}: fragmentation %, pages, page fullness %\",\n        $\"SELECT CAST(avg_fragmentation_in_percent AS decimal(5, 1)), page_count, CAST(avg_page_space_used_in_percent AS decimal(5, 1)) FROM sys.dm_db_index_physical_stats(DB_ID(), OBJECT_ID('{name}'), 1, NULL, 'DETAILED') WHERE index_level = 0\");\n}\n// 2c) .NET 9's Guid.CreateVersion7() is time-ordered, but SQL Server sorts uniqueidentifier by its last 6 bytes first.\nawait Exec(Db, \"CREATE TABLE KeyGuidV7 (Id uniqueidentifier PRIMARY KEY CLUSTERED, Payload char(100) NOT NULL DEFAULT '');\");\nfor (var batch = 0; batch < 200; batch++)\n{\n    var values = string.Join(\",\", Enumerable.Range(0, 1000).Select(_ => $\"('{Guid.CreateVersion7()}')\"));\n    await Exec(Db, $\"INSERT KeyGuidV7 (Id) VALUES {values};\");\n}\nawait Show(\"2) KeyGuidV7: fragmentation %, pages, page fullness %\", \"SELECT CAST(avg_fragmentation_in_percent AS decimal(5, 1)), page_count, CAST(avg_page_space_used_in_percent AS decimal(5, 1)) FROM sys.dm_db_index_physical_stats(DB_ID(), OBJECT_ID('KeyGuidV7'), 1, NULL, 'DETAILED') WHERE index_level = 0\");\nawait Exec(Db, \"ALTER INDEX ALL ON KeyRandomGuid REBUILD;\");\nawait Show(\"2d) KeyRandomGuid after REBUILD\", \"SELECT CAST(avg_fragmentation_in_percent AS decimal(5, 1)), page_count, CAST(avg_page_space_used_in_percent AS decimal(5, 1)) FROM sys.dm_db_index_physical_stats(DB_ID(), OBJECT_ID('KeyRandomGuid'), 1, NULL, 'DETAILED') WHERE index_level = 0\");\n\n// A million orders for the rest.\nawait Exec(Db, $\"\"\"\n    CREATE TABLE Orders (Id int PRIMARY KEY, CustomerId int NOT NULL, Status varchar(10) NOT NULL,\n                         Total decimal(10, 2) NOT NULL, CreatedAt datetime2 NOT NULL, Notes char(100) NOT NULL DEFAULT '');\n    {Numbers} INSERT Orders (Id, CustomerId, Status, Total, CreatedAt)\n    SELECT i, i % 10000, CASE WHEN i % 100 = 0 THEN 'Open' ELSE 'Shipped' END, i % 500, DATEADD(minute, i, '2025-01-01') FROM n;\n    CREATE INDEX IX_Orders_CreatedAt ON Orders (CreatedAt);\n    \"\"\");\n\n// 3) Types matter: DATEADD on a string literal returns datetime, which doesn't match the datetime2 column.\nawait Measure(\"3a) 100 rows, bound computed as datetime\", \"SELECT COUNT(*) FROM Orders WITH (INDEX(IX_Orders_CreatedAt)) WHERE CreatedAt >= '2025-03-01' AND CreatedAt < DATEADD(minute, 100, '2025-03-01')\");\nawait Measure(\"3b) 100 rows, bound computed as datetime2\", \"SELECT COUNT(*) FROM Orders WITH (INDEX(IX_Orders_CreatedAt)) WHERE CreatedAt >= '2025-03-01' AND CreatedAt < DATEADD(minute, 100, CAST('2025-03-01' AS datetime2))\");\n\n// 3c) The tipping point: seek + one key lookup per row, until scanning the whole table is cheaper.\nforeach (var minutes in new[] { 100, 1000, 3000, 4000, 5000, 10000 })\n    await Measure($\"3c) CreatedAt range of {minutes} rows, returning Total\",\n        $\"SELECT SUM(Total) FROM Orders WHERE CreatedAt >= '2025-03-01' AND CreatedAt < DATEADD(minute, {minutes}, CAST('2025-03-01' AS datetime2))\");\n\n// 4) Column order in a composite index: equality column first, then the range.\nconst string ByCustomerAndDate = \"SELECT COUNT(*) FROM Orders WHERE CustomerId = 4242 AND CreatedAt >= '2025-01-01' AND CreatedAt < '2026-01-01'\";\nawait Exec(Db, \"CREATE INDEX IX_Range_First ON Orders (CreatedAt, CustomerId);\");\nawait Measure(\"4a) (CreatedAt, CustomerId): range first\", ByCustomerAndDate + \" OPTION (TABLE HINT(Orders, INDEX(IX_Range_First)))\");\nawait Exec(Db, \"CREATE INDEX IX_Equality_First ON Orders (CustomerId, CreatedAt);\");\nawait Measure(\"4b) (CustomerId, CreatedAt): equality first\", ByCustomerAndDate + \" OPTION (TABLE HINT(Orders, INDEX(IX_Equality_First)))\");\n\n// 5) A filtered index covers only some rows: small, but a parameterized query can't rely on it.\nawait Exec(Db, \"CREATE INDEX IX_Orders_Open ON Orders (CreatedAt) INCLUDE (Total) WHERE Status = 'Open';\");\nawait Exec(Db, \"CREATE INDEX IX_Orders_Status_All ON Orders (Status, CreatedAt) INCLUDE (Total);\");\nawait Show(\"5a) index sizes in pages: filtered, full\", \"SELECT SUM(CASE WHEN i.name = 'IX_Orders_Open' THEN s.used_page_count END), SUM(CASE WHEN i.name = 'IX_Orders_Status_All' THEN s.used_page_count END) FROM sys.dm_db_partition_stats s JOIN sys.indexes i ON i.object_id = s.object_id AND i.index_id = s.index_id WHERE s.object_id = OBJECT_ID('Orders')\");\nawait Exec(Db, \"DROP INDEX IX_Orders_Status_All ON Orders;\");\nawait Measure(\"5b) Status = 'Open' (literal)\", \"SELECT SUM(Total) FROM Orders WHERE Status = 'Open'\");\nawait Measure(\"5c) Status = @s (parameter)\", \"EXEC sp_executesql N'SELECT SUM(Total) FROM Orders WHERE Status = @s', N'@s varchar(10)', @s = 'Open'\");\n\n// 6) Columnstore: column-wise, compressed, processed in batches. Revenue per month over a million rows.\nconst string PerMonth = \"SELECT DATETRUNC(month, CreatedAt) AS Month, SUM(Total) FROM Orders GROUP BY DATETRUNC(month, CreatedAt)\";\nawait Measure(\"6a) rowstore (clustered B-tree)\", PerMonth);\nawait Exec(Db, \"CREATE NONCLUSTERED COLUMNSTORE INDEX NCCI_Orders ON Orders (CreatedAt, Total);\");\nawait Measure(\"6b) nonclustered columnstore\", PerMonth);\nawait Show(\"6c) sizes in pages: table, columnstore\", \"SELECT SUM(CASE WHEN i.index_id = 1 THEN s.used_page_count END), SUM(CASE WHEN i.name = 'NCCI_Orders' THEN s.used_page_count END) FROM sys.dm_db_partition_stats s JOIN sys.indexes i ON i.object_id = s.object_id AND i.index_id = s.index_id WHERE s.object_id = OBJECT_ID('Orders')\");\n\n// 7) Indexes nobody reads: the usage DMV shows seeks and scans against the writes they cost.\nawait Exec(Db, \"DROP INDEX NCCI_Orders ON Orders; CREATE INDEX IX_Orders_Notes ON Orders (Notes);\");\nfor (var k = 0; k < 50; k++)\n    await Exec(Db, $\"UPDATE Orders SET Notes = 'n{k}', Total = Total + 1 WHERE Id = {k + 1};\");\nawait Show(\"7) usage since restart: index, reads (seeks+scans+lookups), writes\", \"\"\"\n    SELECT i.name, u.user_seeks + u.user_scans + u.user_lookups, u.user_updates\n    FROM sys.dm_db_index_usage_stats u JOIN sys.indexes i ON i.object_id = u.object_id AND i.index_id = u.index_id\n    WHERE u.database_id = DB_ID() AND u.object_id = OBJECT_ID('Orders') AND i.name IN ('IX_Orders_Notes', 'IX_Orders_CreatedAt')\n    ORDER BY i.name\n    \"\"\");\n\n// Runs a query with STATISTICS IO, TIME and the actual plan; prints logical reads (row and LOB), CPU time and plan operators.\nstatic async Task Measure(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    long reads = 0, lob = 0, cpu = 0;\n    c.InfoMessage += (_, e) =>\n    {\n        foreach (Match m in Regex.Matches(e.Message, @\", logical reads (\\d+)\")) reads += long.Parse(m.Groups[1].Value);\n        foreach (Match m in Regex.Matches(e.Message, @\"lob logical reads (\\d+)\")) lob += long.Parse(m.Groups[1].Value);\n        foreach (Match m in Regex.Matches(e.Message, @\"CPU time = (\\d+) ms\")) cpu += long.Parse(m.Groups[1].Value);\n    };\n    await new SqlCommand(\"SET STATISTICS IO ON; SET STATISTICS TIME ON; SET STATISTICS XML ON;\", c).ExecuteNonQueryAsync();\n    await using var r = await new SqlCommand(sql, c) { CommandTimeout = 300 }.ExecuteReaderAsync();\n    string plan = \"\";\n    do while (await r.ReadAsync()) if (r.FieldCount == 1 && r.GetName(0).StartsWith(\"Microsoft SQL Server\")) plan += r.GetString(0);\n    while (await r.NextResultAsync());\n    await r.CloseAsync();\n    var ops = Regex.Matches(plan, @\"PhysicalOp=\"\"([^\"\"]+)\"\"\").Select(m => m.Groups[1].Value).Distinct();\n    var batch = plan.Contains(@\"ActualExecutionMode=\"\"Batch\"\"\") ? \" (batch mode)\" : \"\";\n    Console.WriteLine($\"{label}: reads {reads}, lob reads {lob}, cpu {cpu} ms; plan: {string.Join(\" + \", ops)}{batch}\");\n}\n\nstatic async Task Show(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    await using var r = await new SqlCommand(sql, c) { CommandTimeout = 300 }.ExecuteReaderAsync();\n    var rows = new List<string>();\n    while (await r.ReadAsync())\n        rows.Add(string.Join(\" | \", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? \"NULL\" : Convert.ToString(r.GetValue(i)))));\n    Console.WriteLine($\"{label}: {string.Join(\"; \", rows)}\");\n}\n\nstatic async Task Exec(string cs, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    try { await new SqlCommand(sql, c) { CommandTimeout = 300 }.ExecuteNonQueryAsync(); }\n    catch (SqlException ex) { Console.WriteLine($\"   error {ex.Number}: {ex.Message.Split('\\n')[0]}\"); }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Leaving busy tables as heaps.",
+      "Clustering on random GUIDs, and assuming .NET version 7 GUIDs are sequential in SQL Server.",
+      "Rebuilding every index nightly by fragmentation percentage alone.",
+      "Expecting a non-covering index to be used for queries that return many rows.",
+      "Comparing columns with values of a different type, such as datetime against datetime2.",
+      "Putting a range column before equality columns in a composite index.",
+      "Creating filtered indexes for queries that use parameters.",
+      "Keeping indexes that are written on every change but never read."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What is a forwarded record?",
+      "options": [
+        "A row copied to a backup",
+        "A heap row moved to another page because it grew, leaving a pointer behind",
+        "A row in a filtered index",
+        "A row waiting for a lock"
+      ],
+      "answer": 1,
+      "explanation": "Scans and lookups must follow the pointer."
+    },
+    {
+      "prompt": "Which makes the best clustered key for an insert-heavy table?",
+      "options": [
+        "NEWID()",
+        "A random string",
+        "An ever-increasing bigint IDENTITY",
+        "A wide composite natural key"
+      ],
+      "answer": 2,
+      "explanation": "Narrow, unique and sequential."
+    },
+    {
+      "prompt": "In a composite index for `WHERE A = @a AND B > @b`, which order is best?",
+      "options": [
+        "(B, A)",
+        "(A, B)",
+        "Either is identical",
+        "Two separate indexes"
+      ],
+      "answer": 1,
+      "explanation": "Equality first, then the range."
+    },
+    {
+      "prompt": "What does sys.dm_db_index_usage_stats help you find?",
+      "options": [
+        "Missing statistics",
+        "Indexes that are maintained on writes but rarely or never read",
+        "Blocking sessions",
+        "Query text"
+      ],
+      "answer": 1,
+      "explanation": "Compare seeks, scans and lookups with updates."
+    }
+  ]
+}
