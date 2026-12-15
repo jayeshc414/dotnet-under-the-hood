@@ -94,6 +94,18 @@ All five lessons are written in the redesigned format, so modules 1–7 are comp
 
 Also: 10 new glossary terms for module 7 (and "Closure" and "Expression tree" now link to the new lessons), a test that module 7 is complete, and the "planned lesson" tests now use module 8.
 
+## Module 8 complete: design patterns
+
+All five lessons are written in the redesigned format, so modules 1–8 are complete (41 of 75 lessons). Each code sample was run, and the numbers the lessons quote come from those runs. The BCL-only samples compile in the test suite; the two that need packages (EF Core with SQLite, and Microsoft.Extensions Hosting/Options) are marked `codeStandalone: false` and were built and run in a scratch project.
+
+- **Creational patterns:** factory method, abstract factory (`DbProviderFactory`), builder (`WebApplication.CreateBuilder`) and singleton. Measured: eight threads created 8 instances of a `??=` singleton in every run, and 1 with `Lazy<T>`. DI's `AddSingleton` as the modern owner. Case study: a config cache loaded several times after each deploy.
+- **Structural patterns:** adapter, stacked decorators (5 requests logged, 1 call to the slow source), a lazy proxy, a facade and a composite (gift bundle priced 10), with BCL examples (`Stream` wrappers, `DelegatingHandler`, `File.ReadAllText`). Case study: adding caching, logging and retries without touching the client.
+- **Behavioral patterns:** strategy, observer (`IObservable<T>` with disposable subscriptions), command with undo, chain of responsibility (401/429/200, like middleware) and template method (`BackgroundService`). Case study: a 400-line pricing switch.
+- **Repository and Unit of Work:** checked with EF Core on in-memory SQLite: a failed `SaveChanges` saved 0 orders, saving inside each repository left 1 order without its payment, and a generic `IEnumerable` `GetAll()` sent SQL with no `WHERE` while `db.Orders.Count(...)` sent `COUNT … WHERE`. When repositories add value, and testing against a relational provider.
+- **Options and Mediator:** after a configuration reload `IOptions` still read 10 while `IOptionsMonitor` and `IOptionsSnapshot` read 25 and `OnChange` fired; resolving the snapshot from the root failed scope validation; `ValidateOnStart` rejected a bad value at startup. A small mediator with a logging behaviour, and the lifetime bug we hit (a singleton mediator couldn't resolve a handler needing a scoped service).
+
+Also: 11 glossary terms for module 8, a test that module 8 is complete, and the "planned lesson" tests now use module 9 (which has 7 lessons, so the badge count changed to 7).
+
 ## Next
 
-- Module 8 (design patterns).
+- Module 9 (ASP.NET Core).
