@@ -5,6 +5,17 @@ public sealed record Diagram
     public double Width { get; set; } = 800;
     public double Height { get; set; } = 450;
     public List<DiagramElement> Elements { get; set; } = [];
+
+    /// <summary>What the colours mean in this diagram, shown under the stage.</summary>
+    public List<LegendItem> Legend { get; set; } = [];
+}
+
+/// <summary>One legend entry: a swatch in a tone ("box"), or a solid or dashed connector ("arrow", "dashed").</summary>
+public sealed record LegendItem
+{
+    public string Kind { get; set; } = "box";
+    public string Tone { get; set; } = "slate";
+    public string Label { get; set; } = "";
 }
 
 /// <summary>

@@ -1,0 +1,45 @@
+using UnderTheHood.Models;
+using UnderTheHood.Services;
+
+namespace UnderTheHood.Tests;
+
+public class StageInfoTests
+{
+    private static Lesson Sample() => new()
+    {
+        Diagram = new Diagram
+        {
+            Legend = [new LegendItem { Tone = "blue", Label = "reference" }],
+            Elements =
+            [
+                new DiagramElement { Id = "a" }, new DiagramElement { Id = "b" },
+                new DiagramElement { Id = "ab", Kind = "arrow", From = "a", To = "b" },
+                new DiagramElement { Id = "ba", Kind = "arrow", From = "b", To = "a", Dashed = true },
+            ],
+        },
+        Steps =
+        [
+            new LessonStep { Metrics = [new StageMetric { Label = "Objects", Value = "0" }] },
+            new LessonStep(),
+            new LessonStep { Metrics = [new StageMetric { Label = "Objects", Value = "1", Tone = "warn" }], Flow = ["ab"] },
+        ],
+    };
+
+    [Fact]
+    public void Metrics_carry_forward_until_a_step_sets_new_ones()
+    {
+        var lesson = Sample();
+        Assert.Equal("0", StageInfo.MetricsAt(lesson, 1)[0].Value);
+        Assert.Equal("0", StageInfo.MetricsAt(lesson, 2)[0].Value);
+        Assert.Equal("1", StageInfo.MetricsAt(lesson, 3)[0].Value);
+        Assert.Empty(StageInfo.MetricsAt(new Lesson { Steps = [new LessonStep()] }, 1));
+    }
+
+    [Fact]
+    public void Legend_adds_the_connector_styles_the_diagram_uses()
+    {
+        var legend = StageInfo.Legend(Sample());
+        Assert.Equal(["box", "arrow", "dashed", "packet"], legend.Select(l => l.Kind));
+        Assert.Equal("reference", legend[0].Label);
+    }
+}

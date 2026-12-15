@@ -3,7 +3,38 @@
    (fade and slide in, staggered), and new arrows draw themselves along their path through a mask. *@
 @using System.Globalization
 
-<figure class="diagram-card">
+<figure class="@($"stage diagram-card{(_paused ? " paused" : "")}")" id="@Uid">
+    <div class="stage-top">
+        @if (Metrics.Count > 0)
+        {
+            <ul class="stage-metrics" aria-label="Readouts">
+                @foreach (var m in Metrics)
+                {
+                    <li class="@($"metric{(string.IsNullOrEmpty(m.Tone) ? "" : " metric-" + m.Tone)}")">
+                        <span class="metric-label">@if (!string.IsNullOrEmpty(m.Icon)) { <Icon Name="@m.Icon" /> }@m.Label</span>
+                        <span class="metric-value">@m.Value</span>
+                    </li>
+                }
+            </ul>
+        }
+        <div class="stage-tools" role="toolbar" aria-label="Diagram controls">
+            <button type="button" class="tool" aria-pressed="@(_zoomed ? "true" : "false")" @onclick="ToggleZoom" title="@(_zoomed ? "Fit" : "Zoom in")">
+                <Icon Name="@(_zoomed ? "fit" : "zoom-in")" /><span class="lbl">@(_zoomed ? "Fit" : "Zoom in")</span>
+            </button>
+            @if (OnReplay.HasDelegate)
+            {
+                <button type="button" class="tool" @onclick="OnReplay" title="Replay">
+                    <Icon Name="replay" /><span class="lbl">Replay</span>
+                </button>
+            }
+            <button type="button" class="tool" aria-pressed="@(_paused ? "true" : "false")" @onclick="TogglePauseAsync" title="@(_paused ? "Play" : "Pause")">
+                <Icon Name="@(_paused ? "play" : "pause")" /><span class="lbl">@(_paused ? "Play" : "Pause")</span>
+            </button>
+            <button type="button" class="tool tool-full" @onclick="FullScreenAsync" aria-label="Show the diagram full screen" title="Full screen">
+                <Icon Name="expand" />
+            </button>
+        </div>
+    </div>
     <div class="diagram-scroll">
         <svg viewBox="@($"0 0 {N(Diagram.Width)} {N(Diagram.Height)}")"
              class="@(Instant ? "instant" : null)"
@@ -12,8 +43,9 @@
             <title id="@($"{Uid}-title")">@Caption</title>
             <desc id="@($"{Uid}-desc")">@Description</desc>
             <defs>
-                <pattern id="@($"{Uid}-dots")" width="24" height="24" patternUnits="userSpaceOnUse">
-                    <circle cx="12" cy="12" r="0.9" class="dg-dot" />
+                @* Isometric 30° grid: a rhombus tile 48 wide, 27.7 tall (tan 30° × 24 × 2). *@
+                <pattern id="@($"{Uid}-iso")" width="48" height="27.713" patternUnits="userSpaceOnUse">
+                    <path class="dg-iso" d="M0 13.856 L24 0 L48 13.856 L24 27.713 Z M0 13.856 L-24 27.713 M48 13.856 L72 0" />
                 </pattern>
                 @foreach (var tone in DiagramElement.Tones)
                 {
@@ -22,7 +54,7 @@
                     </marker>
                 }
             </defs>
-            <rect width="100%" height="100%" fill="@($"url(#{Uid}-dots)")" />
+            <g class="grid"><rect width="100%" height="100%" fill="@($"url(#{Uid}-iso)")" /></g>
 
             @foreach (var el in Frame.Elements)
             {
@@ -106,12 +138,34 @@
             }
         </svg>
     </div>
-    <figcaption class="diagram-toolbar">
-        <span class="grow">@Caption</span>
-        <button type="button" class="icon-btn" @onclick="ZoomOut" disabled="@(_zoomIndex == 0)" aria-label="Zoom out" title="Zoom out"><Icon Name="zoom-out" /></button>
-        <span class="zoom-val" aria-live="polite">@($"{Zoom * 100:0}%")</span>
-        <button type="button" class="icon-btn" @onclick="ZoomIn" disabled="@(_zoomIndex == ZoomLevels.Length - 1)" aria-label="Zoom in" title="Zoom in"><Icon Name="zoom-in" /></button>
-        <button type="button" class="icon-btn" @onclick="ResetZoom" aria-label="Reset zoom" title="Reset zoom"><Icon Name="fit" /></button>
+    <figcaption class="stage-legend">
+        <span class="sr-only">@Caption.</span>
+        @if (Legend.Count > 0)
+        {
+            <ul aria-label="Legend">
+                @foreach (var item in Legend)
+                {
+                    <li>
+                        @switch (item.Kind)
+                        {
+                            case "arrow":
+                                <svg class="lg-line" viewBox="0 0 22 10" aria-hidden="true"><path d="M1 5h17M14 1.5l4.5 3.5-4.5 3.5" /></svg>
+                                break;
+                            case "dashed":
+                                <svg class="lg-line dashed" viewBox="0 0 22 10" aria-hidden="true"><path d="M1 5h17M14 1.5l4.5 3.5-4.5 3.5" /></svg>
+                                break;
+                            case "packet":
+                                <svg class="lg-packet" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" /></svg>
+                                break;
+                            default:
+                                <span class="@($"lg-swatch tone-{item.Tone}")" aria-hidden="true"></span>
+                                break;
+                        }
+                        <span>@item.Label</span>
+                    </li>
+                }
+            </ul>
+        }
     </figcaption>
 </figure>
 
@@ -119,19 +173,27 @@
     [Parameter, EditorRequired] public Diagram Diagram { get; set; } = new();
     [Parameter, EditorRequired] public DiagramFrame Frame { get; set; } = new([]);
     [Parameter] public string Caption { get; set; } = "";
+    [Parameter] public IReadOnlyList<StageMetric> Metrics { get; set; } = [];
+    [Parameter] public IReadOnlyList<LegendItem> Legend { get; set; } = [];
+
+    /// <summary>Replays the current step; the Replay button only shows when this is set.</summary>
+    [Parameter] public EventCallback OnReplay { get; set; }
+
+    [Inject] private IJSRuntime JS { get; set; } = default!;
 
     /// <summary>When true, the frame is applied without transitions (used to rewind before a replay).</summary>
     [Parameter] public bool Instant { get; set; }
 
-    internal static readonly double[] ZoomLevels = [0.75, 1, 1.25, 1.5, 2];
-    private int _zoomIndex = 1;
+    internal const double ZoomedScale = 1.6;
+    private bool _zoomed;
+    private bool _paused;
     private readonly string Uid = "dg" + Guid.NewGuid().ToString("N")[..8];
 
     // Which elements became visible in the current frame, and in what order (for the stagger).
     private DiagramFrame? _lastFrame;
     private Dictionary<string, int> _entering = [];
 
-    internal double Zoom => ZoomLevels[_zoomIndex];
+    internal double Zoom => _zoomed ? ZoomedScale : 1;
 
     protected override void OnParametersSet()
     {
@@ -158,9 +220,26 @@
         el.Visible && (el.Element.Kind != "arrow"
                        || ((frame[el.Element.From]?.Visible ?? false) && (frame[el.Element.To]?.Visible ?? false)));
 
-    private void ZoomIn() => _zoomIndex = Math.Min(_zoomIndex + 1, ZoomLevels.Length - 1);
-    private void ZoomOut() => _zoomIndex = Math.Max(_zoomIndex - 1, 0);
-    private void ResetZoom() => _zoomIndex = 1;
+    private void ToggleZoom() => _zoomed = !_zoomed;
+
+    private async Task TogglePauseAsync()
+    {
+        _paused = !_paused;
+        await TryJs("uth.pauseScene", "#" + Uid, _paused);
+    }
+
+    private Task FullScreenAsync() => TryJs("uth.fullScreen", "#" + Uid, null);
+
+    private async Task TryJs(string fn, string selector, bool? arg)
+    {
+        try
+        {
+            if (arg is null) await JS.InvokeVoidAsync(fn, selector);
+            else await JS.InvokeVoidAsync(fn, selector, arg.Value);
+        }
+        catch (JSException) { }
+        catch (InvalidOperationException) { }
+    }
 
     private bool AnyFocus => Frame.Elements.Any(e => e.Focused && e.Visible);
 

@@ -36,6 +36,19 @@ window.uth = (function () {
             var menu = document.querySelector('.menu-btn');
             if (menu) { menu.click(); }
         },
+        // Pause or resume the scene's SVG and CSS animations.
+        pauseScene: function (selector, paused) {
+            var root = document.querySelector(selector);
+            if (!root) { return; }
+            var svg = root.querySelector('svg[role="img"]');
+            if (svg && svg.pauseAnimations) { if (paused) { svg.pauseAnimations(); } else { svg.unpauseAnimations(); } }
+        },
+        fullScreen: function (selector) {
+            var el = document.querySelector(selector);
+            if (!el) { return; }
+            if (document.fullscreenElement) { document.exitFullscreen(); }
+            else if (el.requestFullscreen) { el.requestFullscreen().catch(function () { }); }
+        },
         scrollTop: function () { window.scrollTo({ top: 0, behavior: 'instant' }); },
         focus: function (selector) {
             var el = document.querySelector(selector);

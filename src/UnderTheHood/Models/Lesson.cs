@@ -33,6 +33,25 @@ public sealed record LessonStep
     public List<ElementChange> Change { get; set; } = [];
 
     public Question? Question { get; set; }
+
+    /// <summary>Two or three readouts shown on the stage from this step on (until a later step sets new ones).</summary>
+    public List<StageMetric> Metrics { get; set; } = [];
+}
+
+/// <summary>A small card on the diagram stage, such as "Heap allocations: 1".</summary>
+public sealed record StageMetric
+{
+    public string Label { get; set; } = "";
+    public string Value { get; set; } = "";
+
+    /// <summary>"risk", "ok", "warn", or empty for a neutral card.</summary>
+    public string Tone { get; set; } = "";
+
+    /// <summary>An <c>Icon</c> name, or empty.</summary>
+    public string Icon { get; set; } = "";
+
+    public static readonly IReadOnlySet<string> Tones =
+        new HashSet<string>(StringComparer.Ordinal) { "", "risk", "ok", "warn" };
 }
 
 /// <summary>Changes one element: move it, relabel it or change its colour.</summary>

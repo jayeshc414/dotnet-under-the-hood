@@ -122,7 +122,7 @@ public class ComponentTests : BunitTestBase
     }
 
     [Fact]
-    public void DiagramView_zoom_buttons_change_the_scale()
+    public void DiagramView_zoom_toggles_between_fit_and_zoomed()
     {
         var lesson = new Lesson
         {
@@ -133,16 +133,51 @@ public class ComponentTests : BunitTestBase
             .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0))
             .Add(x => x.Caption, "Test"));
 
-        Assert.Equal("100%", cut.Find(".zoom-val").TextContent);
-        cut.Find("[aria-label='Zoom in']").Click();
-        Assert.Equal("125%", cut.Find(".zoom-val").TextContent);
-        Assert.Contains("width: 125%", cut.Find(".diagram-scroll svg").GetAttribute("style"));
-        cut.Find("[aria-label='Zoom out']").Click();
-        cut.Find("[aria-label='Zoom out']").Click();
-        Assert.Equal("75%", cut.Find(".zoom-val").TextContent);
-        Assert.True(cut.Find("[aria-label='Zoom out']").HasAttribute("disabled"));
-        cut.Find("[aria-label='Reset zoom']").Click();
-        Assert.Equal("100%", cut.Find(".zoom-val").TextContent);
+        var zoom = cut.Find(".stage-tools .tool");
+        Assert.Equal("false", zoom.GetAttribute("aria-pressed"));
+        Assert.Contains("Zoom in", zoom.TextContent);
+        zoom.Click();
+        Assert.Equal("true", cut.Find(".stage-tools .tool").GetAttribute("aria-pressed"));
+        Assert.Contains("Fit", cut.Find(".stage-tools .tool").TextContent);
+        Assert.Contains("width: 160%", cut.Find(".diagram-scroll svg").GetAttribute("style"));
+        cut.Find(".stage-tools .tool").Click();
+        Assert.Contains("width: 100%", cut.Find(".diagram-scroll svg").GetAttribute("style"));
+    }
+
+    [Fact]
+    public void DiagramView_stage_shows_metrics_legend_and_pause()
+    {
+        var lesson = new Lesson
+        {
+            Diagram = new Diagram { Elements = [new DiagramElement { Id = "a", Label = "A", Visible = true }] },
+        };
+        var replays = 0;
+        var cut = RenderComponent<DiagramView>(p => p
+            .Add(x => x.Diagram, lesson.Diagram)
+            .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0))
+            .Add(x => x.Metrics, [new StageMetric { Label = "Heap objects", Value = "1", Tone = "risk" }, new StageMetric { Label = "Copies", Value = "0" }])
+            .Add(x => x.Legend, [new LegendItem { Tone = "blue", Label = "reference" }, new LegendItem { Kind = "dashed", Label = "weaker link" }])
+            .Add(x => x.OnReplay, () => replays++));
+
+        var metrics = cut.FindAll(".stage-metrics .metric");
+        Assert.Equal(2, metrics.Count);
+        Assert.Contains("metric-risk", metrics[0].ClassName);
+        Assert.DoesNotContain("metric-", metrics[1].ClassName);
+        Assert.Equal("1", metrics[0].QuerySelector(".metric-value")!.TextContent);
+
+        Assert.Equal(2, cut.FindAll(".stage-legend li").Count);
+        Assert.NotNull(cut.Find(".stage-legend .lg-swatch.tone-blue"));
+        Assert.NotNull(cut.Find(".stage-legend .lg-line.dashed"));
+        Assert.NotNull(cut.Find("svg[role=img] .grid"));
+
+        cut.FindAll(".stage-tools .tool").Single(b => b.TextContent.Contains("Replay")).Click();
+        Assert.Equal(1, replays);
+
+        cut.FindAll(".stage-tools .tool").Single(b => b.TextContent.Contains("Pause")).Click();
+        Assert.Contains("paused", cut.Find("figure.stage").ClassName);
+        Assert.Equal("true", cut.FindAll(".stage-tools .tool").Single(b => b.TextContent.Contains("Play")).GetAttribute("aria-pressed"));
+        JSInterop.VerifyInvoke("uth.pauseScene");
+        Assert.NotNull(cut.Find("[aria-label='Show the diagram full screen']"));
     }
 
     [Fact]

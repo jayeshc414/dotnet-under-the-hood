@@ -119,6 +119,18 @@ public class ContentValidationTests
         {
             Assert.False(string.IsNullOrWhiteSpace(e.Id));
             Assert.Contains(e.Kind, DiagramElement.Kinds);
+            foreach (var l in lesson.Diagram.Legend)
+            {
+                Assert.True(DiagramElement.Tones.Contains(l.Tone), $"{id}: legend tone '{l.Tone}'");
+                Assert.Contains(l.Kind, new[] { "box", "arrow", "dashed", "packet" });
+                Assert.False(string.IsNullOrWhiteSpace(l.Label));
+            }
+            foreach (var m in lesson.Steps.SelectMany(st => st.Metrics))
+            {
+                Assert.True(StageMetric.Tones.Contains(m.Tone), $"{id}: metric tone '{m.Tone}'");
+                Assert.False(string.IsNullOrWhiteSpace(m.Label));
+            }
+            Assert.All(lesson.Steps, st => Assert.True(st.Metrics.Count <= 3, $"{id}: at most 3 metrics per step"));
             Assert.True(DiagramElement.Tones.Contains(e.Tone), $"{id}/{e.Id}: unknown tone '{e.Tone}'");
             if (e.Kind == "arrow")
             {
