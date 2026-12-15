@@ -3,7 +3,9 @@
    (fade and slide in, staggered), and new arrows draw themselves along their path through a mask. *@
 @using System.Globalization
 
-<figure class="@($"stage diagram-card{(_paused ? " paused" : "")}")" id="@Uid">
+<figure class="@($"stage diagram-card{(_paused ? " paused" : "")}{(_full ? " full" : "")}")" id="@Uid"
+        role="@(_full ? "dialog" : null)" aria-modal="@(_full ? "true" : null)" aria-label="@(_full ? "Diagram, full screen" : null)"
+        @onkeydown="OnStageKey">
     <div class="stage-top">
         @if (Metrics.Count > 0)
         {
@@ -30,8 +32,9 @@
             <button type="button" class="tool" aria-pressed="@(_paused ? "true" : "false")" @onclick="TogglePauseAsync" title="@(_paused ? "Play" : "Pause")">
                 <Icon Name="@(_paused ? "play" : "pause")" /><span class="lbl">@(_paused ? "Play" : "Pause")</span>
             </button>
-            <button type="button" class="tool tool-full" @onclick="FullScreenAsync" aria-label="Show the diagram full screen" title="Full screen">
-                <Icon Name="expand" />
+            <button type="button" class="tool tool-full" @onclick="ToggleFullAsync"
+                    aria-label="@(_full ? "Exit full screen" : "Show the diagram full screen")" title="@(_full ? "Exit full screen" : "Full screen")">
+                <Icon Name="@(_full ? "close" : "expand")" />
             </button>
         </div>
     </div>
@@ -219,6 +222,18 @@
             </ul>
         }
     </figcaption>
+    @if (_full && !string.IsNullOrEmpty(StepLabel))
+    {
+        <div class="full-bar">
+            <button type="button" class="tool" @onclick="OnBack" disabled="@(!CanBack)" aria-label="Previous step"><Icon Name="back" /></button>
+            <span class="full-step">@StepLabel</span>
+            <button type="button" class="tool" @onclick="OnNext" disabled="@(!CanNext)" aria-label="Next step"><Icon Name="next" /></button>
+        </div>
+    }
+    @if (_toast)
+    {
+        <div class="turn-toast" role="status">Turn sideways for a bigger view</div>
+    }
 </figure>
 
 @code {
@@ -230,6 +245,13 @@
     [Parameter] public string LessonTitle { get; set; } = "";
     [Parameter] public IReadOnlyList<StageMetric> Metrics { get; set; } = [];
     [Parameter] public IReadOnlyList<LegendItem> Legend { get; set; } = [];
+
+    /// <summary>Shown in the full-screen bottom bar, e.g. "STEP 2 / 8 · Boxing".</summary>
+    [Parameter] public string StepLabel { get; set; } = "";
+    [Parameter] public EventCallback OnBack { get; set; }
+    [Parameter] public EventCallback OnNext { get; set; }
+    [Parameter] public bool CanBack { get; set; }
+    [Parameter] public bool CanNext { get; set; }
 
     /// <summary>Replays the current step; the Replay button only shows when this is set.</summary>
     [Parameter] public EventCallback OnReplay { get; set; }
@@ -356,7 +378,34 @@
         catch (InvalidOperationException) { }
     }
 
-    private Task FullScreenAsync() => TryJs("uth.fullScreen", "#" + Uid, null);
+    private bool _full;
+    private bool _toast;
+
+    /// <summary>Full screen is a fixed overlay (works on phones, where the Fullscreen API often doesn't).</summary>
+    private async Task ToggleFullAsync()
+    {
+        _full = !_full;
+        await TryJs("uth.lockScroll", "#" + Uid, _full);
+        if (_full)
+        {
+            bool portrait = false;
+            try { portrait = await JS.InvokeAsync<bool>("uth.isPortrait"); }
+            catch (JSException) { }
+            catch (InvalidOperationException) { }
+            if (portrait)
+            {
+                _toast = true;
+                StateHasChanged();
+                await Task.Delay(2500);
+                _toast = false;
+            }
+        }
+    }
+
+    private async Task OnStageKey(KeyboardEventArgs e)
+    {
+        if (_full && e.Key == "Escape") await ToggleFullAsync();
+    }
 
     private async Task TryJs(string fn, string selector, bool? arg)
     {

@@ -36,31 +36,31 @@ window.uth = (function () {
             var menu = document.querySelector('.menu-btn');
             if (menu) { menu.click(); }
         },
-        // Pause or resume the scene's SVG and CSS animations.
-        pauseScene: function (selector, paused) {
-            var root = document.querySelector(selector);
-            if (!root) { return; }
-            var svg = root.querySelector('svg[role="img"]');
-            if (svg && svg.pauseAnimations) { if (paused) { svg.pauseAnimations(); } else { svg.unpauseAnimations(); } }
-        },
-        fullScreen: function (selector) {
-            var el = document.querySelector(selector);
-            if (!el) { return; }
-            if (document.fullscreenElement) { document.exitFullscreen(); }
-            else if (el.requestFullscreen) { el.requestFullscreen().catch(function () { }); }
-        },
         // Escape anywhere closes the course drawer or an open progress breakdown.
         installEscape: function () {
             if (window.__uthEscape) { return; }
             window.__uthEscape = true;
             document.addEventListener('keydown', function (e) {
                 if (e.key !== 'Escape') { return; }
+                var full = document.querySelector('.stage.full .tool-full');
+                if (full && !full.contains(document.activeElement) && !document.querySelector('.stage.full').contains(document.activeElement)) { full.click(); return; }
                 var drawer = document.querySelector('#course-drawer.open .drawer-close');
                 if (drawer) { drawer.click(); return; }
                 var open = Array.prototype.find.call(document.querySelectorAll('.cn-progress-btn[aria-expanded="true"]'),
                     function (b) { return b.offsetParent !== null; });
                 if (open) { open.click(); open.focus(); }
             });
+        },
+        isPortrait: function () { return matchMedia('(orientation: portrait)').matches; },
+        // While the stage is a full-screen overlay, the page behind it doesn't scroll and focus goes to its close button.
+        lockScroll: function (selector, on) {
+            document.documentElement.classList.toggle('stage-full', !!on);
+            if (on) {
+                setTimeout(function () {
+                    var btn = document.querySelector(selector + ' .tool-full');
+                    if (btn) { btn.focus(); }
+                }, 0);
+            }
         },
         scrollTop: function () { window.scrollTo({ top: 0, behavior: 'instant' }); },
         focus: function (selector) {

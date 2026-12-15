@@ -423,4 +423,28 @@ public class ComponentTests : BunitTestBase
         Assert.NotNull(cut.Find("[data-id=z] use.sp-heap"));
         Assert.Equal(Sprites.All.Count, cut.FindAll("defs symbol").Count);
     }
+
+    [Fact]
+    public void DiagramView_full_screen_is_an_overlay_with_a_step_bar()
+    {
+        var lesson = new Lesson { Diagram = new Diagram { Elements = [new DiagramElement { Id = "a", Label = "A", Visible = true }] } };
+        var nexts = 0;
+        var cut = RenderComponent<DiagramView>(p => p
+            .Add(x => x.Diagram, lesson.Diagram)
+            .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0))
+            .Add(x => x.StepLabel, "STEP 2 / 8 · Boxing")
+            .Add(x => x.CanBack, true).Add(x => x.CanNext, true)
+            .Add(x => x.OnNext, () => nexts++));
+
+        Assert.Empty(cut.FindAll(".full-bar"));
+        cut.InvokeAsync(() => cut.Find("[aria-label='Show the diagram full screen']").Click());
+        cut.WaitForAssertion(() => Assert.Contains("full", cut.Find("figure.stage").ClassName));
+        Assert.Equal("dialog", cut.Find("figure.stage").GetAttribute("role"));
+        Assert.Equal("STEP 2 / 8 · Boxing", cut.Find(".full-step").TextContent);
+        cut.Find(".full-bar [aria-label='Next step']").Click();
+        Assert.Equal(1, nexts);
+
+        cut.Find("figure.stage").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
+        cut.WaitForAssertion(() => Assert.DoesNotContain(" full", cut.Find("figure.stage").ClassName));
+    }
 }
