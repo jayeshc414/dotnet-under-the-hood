@@ -1,0 +1,660 @@
+{
+  "id": "sql-execution-plans",
+  "title": "Execution plans and query tuning",
+  "intro": "When a query is slow, the **execution plan** says why: which indexes it used, how it joined tables, and how many rows the optimizer **expected** at each step compared with how many it **got**. This lesson reads plans on a million-row Orders table in **SQL Server 2022**, where customer 1 placed half of all orders and most customers only a handful. That skew is exactly what makes estimates, statistics and **parameter sniffing** matter.",
+  "caseStudy": {
+    "title": "Fast in SSMS, slow in the app",
+    "question": "A stored procedure takes 2 seconds when called from the .NET API, but when a developer pastes the same call into SSMS it returns instantly. Nothing changed in the code. What is going on, and how do you find out?",
+    "answer": "Most likely **two different cached plans**. SSMS connects with `SET ARITHABORT ON` and ADO.NET with it off, so each gets its own plan cache entry, each compiled for whichever parameter value it saw first. The app's plan may have been compiled for a small customer (seek plus key lookups), then reused for a huge one: in our test that turned **325 reads into 1,578,010**.\n\nCompare the two plans: `sys.dm_exec_query_stats` and **Query Store** show every plan a query has had, with its average reads and duration. Then fix the cause, not the symptom: on SQL Server 2022 at compatibility level 160, **parameter-sensitive plan optimization** keeps separate plans for small and large values; otherwise use `OPTION (RECOMPILE)` for that statement, a better index, or force a known good plan in Query Store. Don't 'fix' it by clearing the whole plan cache."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "plans"
+      },
+      {
+        "tone": "violet",
+        "label": "joins"
+      },
+      {
+        "tone": "teal",
+        "label": "statistics"
+      },
+      {
+        "tone": "pink",
+        "label": "sniffing"
+      },
+      {
+        "tone": "green",
+        "label": "efficient"
+      },
+      {
+        "tone": "red",
+        "label": "costly"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 250,
+        "h": 190,
+        "label": "Reading a plan",
+        "tone": "blue"
+      },
+      {
+        "id": "r-est",
+        "kind": "chip",
+        "x": 35,
+        "y": 56,
+        "w": 220,
+        "h": 28,
+        "label": "estimated: no actual rows",
+        "tone": "blue"
+      },
+      {
+        "id": "r-act",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 220,
+        "h": 28,
+        "label": "actual: est vs act per step",
+        "tone": "blue"
+      },
+      {
+        "id": "r-io",
+        "kind": "chip",
+        "x": 35,
+        "y": 128,
+        "w": 220,
+        "h": 28,
+        "label": "STATISTICS IO and TIME",
+        "tone": "blue"
+      },
+      {
+        "id": "r-dir",
+        "kind": "chip",
+        "x": 35,
+        "y": 164,
+        "w": 220,
+        "h": 28,
+        "label": "data flows right to left",
+        "tone": "slate"
+      },
+      {
+        "id": "zj",
+        "kind": "zone",
+        "x": 285,
+        "y": 20,
+        "w": 240,
+        "h": 190,
+        "label": "Join operators",
+        "tone": "violet"
+      },
+      {
+        "id": "j-nl",
+        "kind": "chip",
+        "x": 300,
+        "y": 56,
+        "w": 210,
+        "h": 28,
+        "label": "nested loops: 50 rows · 103",
+        "tone": "green"
+      },
+      {
+        "id": "j-hash",
+        "kind": "chip",
+        "x": 300,
+        "y": 92,
+        "w": 210,
+        "h": 28,
+        "label": "hash: 1M rows · 18,536 reads",
+        "tone": "violet"
+      },
+      {
+        "id": "j-merge",
+        "kind": "chip",
+        "x": 300,
+        "y": 128,
+        "w": 210,
+        "h": 28,
+        "label": "merge: 200,000 rows · 4,178",
+        "tone": "green"
+      },
+      {
+        "id": "j-rule",
+        "kind": "chip",
+        "x": 300,
+        "y": 164,
+        "w": 210,
+        "h": 28,
+        "label": "chosen from row estimates",
+        "tone": "slate"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 540,
+        "y": 20,
+        "w": 240,
+        "h": 190,
+        "label": "Statistics",
+        "tone": "teal"
+      },
+      {
+        "id": "s-gap",
+        "kind": "chip",
+        "x": 555,
+        "y": 56,
+        "w": 210,
+        "h": 28,
+        "label": "est 1,015 · actual 30,000",
+        "tone": "red"
+      },
+      {
+        "id": "s-bad",
+        "kind": "chip",
+        "x": 555,
+        "y": 92,
+        "w": 210,
+        "h": 28,
+        "label": "stale: 91,955 reads",
+        "tone": "red"
+      },
+      {
+        "id": "s-upd",
+        "kind": "chip",
+        "x": 555,
+        "y": 128,
+        "w": 210,
+        "h": 28,
+        "label": "UPDATE STATISTICS: 19,054",
+        "tone": "green"
+      },
+      {
+        "id": "s-thr",
+        "kind": "chip",
+        "x": 555,
+        "y": 164,
+        "w": 210,
+        "h": 28,
+        "label": "auto update: ~31,600 changes",
+        "tone": "amber"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 226,
+        "w": 370,
+        "h": 198,
+        "label": "Parameter sniffing (level 150)",
+        "tone": "pink"
+      },
+      {
+        "id": "p-small",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "compiled for customer 100: 325 reads",
+        "tone": "green"
+      },
+      {
+        "id": "p-big",
+        "kind": "chip",
+        "x": 35,
+        "y": 302,
+        "w": 340,
+        "h": 28,
+        "label": "reused for customer 1: 1,578,010 reads",
+        "tone": "red"
+      },
+      {
+        "id": "p-big1",
+        "kind": "chip",
+        "x": 35,
+        "y": 342,
+        "w": 340,
+        "h": 28,
+        "label": "compiled for customer 1: scan, 18,780",
+        "tone": "amber"
+      },
+      {
+        "id": "p-small1",
+        "kind": "chip",
+        "x": 35,
+        "y": 382,
+        "w": 340,
+        "h": 28,
+        "label": "reused for customer 100: 18,780 reads",
+        "tone": "red"
+      },
+      {
+        "id": "zf",
+        "kind": "zone",
+        "x": 410,
+        "y": 226,
+        "w": 370,
+        "h": 198,
+        "label": "Fixes",
+        "tone": "green"
+      },
+      {
+        "id": "f-psp",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "level 160 PSP: 325 and 18,780",
+        "tone": "green"
+      },
+      {
+        "id": "f-rec",
+        "kind": "chip",
+        "x": 425,
+        "y": 302,
+        "w": 340,
+        "h": 28,
+        "label": "OPTION (RECOMPILE): 325 reads",
+        "tone": "green"
+      },
+      {
+        "id": "f-unk",
+        "kind": "chip",
+        "x": 425,
+        "y": 342,
+        "w": 340,
+        "h": 28,
+        "label": "OPTIMIZE FOR UNKNOWN: 1,578,010",
+        "tone": "red"
+      },
+      {
+        "id": "f-qs",
+        "kind": "chip",
+        "x": 425,
+        "y": 382,
+        "w": 340,
+        "h": 28,
+        "label": "Query Store forced scan: 18,780",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Estimated and actual plans",
+      "kind": "setup",
+      "text": "The optimizer turns a query into a tree of **operators**: seeks, scans, lookups, joins, sorts, aggregates. Data flows from the leaves on the right towards the result on the left.\n\nAn **estimated plan** (`SET SHOWPLAN_XML ON`, or Ctrl+L in SSMS) compiles the query without running it: it shows only what the optimizer *expects*, such as **1,015 rows**. An **actual plan** (`SET STATISTICS XML ON`, Ctrl+M) runs the query and adds what really happened at each operator: here **30,000 rows**. Pair it with `SET STATISTICS IO, TIME ON` for logical reads and CPU per query. A large gap between estimated and actual rows is the first thing to look for.",
+      "show": [
+        "zr",
+        "r-est",
+        "r-act",
+        "r-io",
+        "r-dir"
+      ],
+      "focus": [
+        "r-est",
+        "r-act"
+      ],
+      "metrics": [
+        {
+          "label": "Estimated",
+          "value": "1,015 rows"
+        },
+        {
+          "label": "Actual",
+          "value": "30,000 rows",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Three ways to join",
+      "kind": "insight",
+      "text": "SQL Server has three physical join operators and picks one per join from the estimated row counts.\n\n**Nested loops** runs the inner side once per outer row: perfect for few rows. Fifty orders with their customers took **103 reads**. **Hash match** builds a hash table from the smaller input and probes it with the larger one: good for big, unsorted inputs. Revenue per country over all **1,000,000** orders used a hash join (**18,536 reads**). **Merge join** walks two inputs already sorted on the join key, like two zippers: 200,000 orders with their lines, both clustered by order id, took **4,178 reads**. SQL Server 2017+ can also use an **adaptive join** in batch mode that chooses between hash and nested loops at run time.",
+      "show": [
+        "zj",
+        "j-nl",
+        "j-hash",
+        "j-merge",
+        "j-rule"
+      ],
+      "focus": [
+        "j-nl",
+        "j-hash",
+        "j-merge"
+      ],
+      "metrics": [
+        {
+          "label": "Nested loops",
+          "value": "103 reads"
+        },
+        {
+          "label": "Hash match",
+          "value": "18,536 reads"
+        },
+        {
+          "label": "Merge join",
+          "value": "4,178 reads"
+        }
+      ],
+      "question": {
+        "prompt": "Which join operator suits joining a handful of rows to a large indexed table?",
+        "options": [
+          "Hash match",
+          "Merge join",
+          "Nested loops",
+          "Cross join"
+        ],
+        "answer": 2,
+        "explanation": "One index seek per outer row is cheap when there are few rows."
+      }
+    },
+    {
+      "title": "Statistics drive the estimates",
+      "kind": "insight",
+      "text": "Estimates come from **statistics**: a histogram of up to 200 steps for the first column of each index, plus density. They are updated automatically after enough changes; for a million-row table at compatibility level 130 and above, that's about **31,600** modified rows (√(1000 × rows)).\n\nWe added **30,000** orders with a new status, 'Hold', just under that threshold. The statistics still said almost no rows were on hold, so the optimizer estimated **1,015 rows** and chose an index seek with key lookups. It got **30,000**, and the lookups cost **91,955 reads**.",
+      "show": [
+        "zs",
+        "s-gap",
+        "s-bad",
+        "s-thr"
+      ],
+      "focus": [
+        "s-gap",
+        "s-bad",
+        "s-thr"
+      ],
+      "metrics": [
+        {
+          "label": "Estimated",
+          "value": "1,015 rows"
+        },
+        {
+          "label": "Actual",
+          "value": "30,000 rows",
+          "tone": "risk"
+        },
+        {
+          "label": "Reads",
+          "value": "91,955",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why did the optimizer choose seeks with key lookups for 30,000 rows?",
+        "options": [
+          "Key lookups are always cheapest",
+          "The statistics were stale, so it expected only about 1,000 rows",
+          "The index was fragmented",
+          "The query had a hint"
+        ],
+        "answer": 1,
+        "explanation": "Wrong estimates lead to plans that suit a different number of rows."
+      }
+    },
+    {
+      "title": "Fixing the estimate",
+      "kind": "insight",
+      "text": "After `UPDATE STATISTICS Orders IX_Orders_Status`, the estimate became **29,472** against 30,000 actual, and the optimizer chose a clustered index scan: **19,054 reads** instead of 91,955.\n\nWhen estimated and actual rows differ by orders of magnitude, check statistics first: their age (`STATS_DATE`), the sample rate, and recent bulk changes. Keep `AUTO_UPDATE_STATISTICS` on, consider `AUTO_UPDATE_STATISTICS_ASYNC` for busy OLTP databases, and update statistics explicitly after large loads. Other causes of bad estimates are functions on columns, mismatched types, table variables and multi-statement functions.",
+      "show": [
+        "s-upd"
+      ],
+      "focus": [
+        "s-gap",
+        "s-upd"
+      ],
+      "metrics": [
+        {
+          "label": "Stale statistics",
+          "value": "91,955 reads",
+          "tone": "risk"
+        },
+        {
+          "label": "Fresh statistics",
+          "value": "19,054 reads",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "A plan is only as good as its row estimates. When estimated and actual rows are far apart, look at statistics first."
+    },
+    {
+      "title": "Parameter sniffing: the small value first",
+      "kind": "insight",
+      "text": "A procedure's plan is compiled for the parameter values of its **first** call, then cached and reused for every later call. That's normally a good thing: compiling is expensive.\n\n`dbo.CustomerOrders @CustomerId = 100` compiled a plan for about 100 rows: seek on `IX_Orders_CustomerId` plus a key lookup per row, **325 reads**. The next call, for customer 1, reused that plan for **514,973 rows**: **1,578,010 reads** and about 2 seconds of CPU, where a scan costs 18,780. We ran this at compatibility level **150** (SQL Server 2019 behaviour).",
+      "show": [
+        "zp",
+        "p-small",
+        "p-big"
+      ],
+      "focus": [
+        "p-small",
+        "p-big"
+      ],
+      "metrics": [
+        {
+          "label": "Customer 100",
+          "value": "325 reads",
+          "tone": "ok"
+        },
+        {
+          "label": "Customer 1, reused plan",
+          "value": "1,578,010 reads",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "What is parameter sniffing?",
+        "options": [
+          "A security attack on parameters",
+          "Compiling a plan for the parameter values of the first call and reusing it for all later calls",
+          "Logging parameter values",
+          "Converting parameters to literals"
+        ],
+        "answer": 1,
+        "explanation": "It's usually helpful, and harmful when data is skewed."
+      }
+    },
+    {
+      "title": "Parameter sniffing: the large value first",
+      "kind": "insight",
+      "text": "Clear the plan cache and call it the other way round. Compiled for customer 1, the plan is a **clustered index scan**: **18,780 reads**, the right choice for half a million rows. Reused for customer 100, the same scan reads all 18,780 pages to return **102 rows**, instead of 325.\n\nSo neither plan is wrong; each is right for one kind of value. Which one you get depends on who happens to call first after a restart, a statistics update or a cache eviction. That's why the symptom is often 'slow sometimes, for no reason'.",
+      "show": [
+        "p-big1",
+        "p-small1"
+      ],
+      "focus": [
+        "p-big1",
+        "p-small1"
+      ],
+      "metrics": [
+        {
+          "label": "Customer 1",
+          "value": "18,780 reads"
+        },
+        {
+          "label": "Customer 100, reused scan",
+          "value": "18,780 reads",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "SQL Server 2022: plans per parameter value",
+      "kind": "insight",
+      "text": "At compatibility level **160**, **parameter-sensitive plan (PSP) optimization** detects skewed predicates from the histogram and keeps up to three plan **variants** for different row-count ranges, picked at run time by a dispatcher. Running the same tests at level 160: customer 100 used a seek plan (**325 reads**) and customer 1 a scan (**18,780**), in either order.\n\nIt needs a histogram that shows the skew. With an earlier test table whose statistics had just two steps (one huge customer, the rest lumped together), PSP didn't kick in at all. Check plans for a `Dispatcher` element, or `PLAN PER VALUE` in the query text.",
+      "show": [
+        "zf",
+        "f-psp"
+      ],
+      "focus": [
+        "f-psp"
+      ],
+      "metrics": [
+        {
+          "label": "Customer 100",
+          "value": "325 reads",
+          "tone": "ok"
+        },
+        {
+          "label": "Customer 1",
+          "value": "18,780 reads",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "On SQL Server 2022 at level 160, PSP optimization can keep separate plans for small and large values automatically.",
+      "question": {
+        "prompt": "What does parameter-sensitive plan optimization do?",
+        "options": [
+          "Recompiles every query",
+          "Caches several plan variants for different parameter value ranges",
+          "Disables plan caching",
+          "Rewrites queries to use literals"
+        ],
+        "answer": 1,
+        "explanation": "A dispatcher picks the variant at run time."
+      }
+    },
+    {
+      "title": "Other fixes, and Query Store",
+      "kind": "insight",
+      "text": "`OPTION (RECOMPILE)` compiles that statement for the actual values every time: **325 reads** for customer 100, at the price of a compile per call. Good for expensive, infrequent queries. `OPTIMIZE FOR UNKNOWN` uses the average density instead (**516 rows** expected), which here chose the seek plan for everyone: customer 1 still took **1,578,010 reads**.\n\n**Query Store**, on by default for new databases in SQL Server 2022, records each query's plans with their runtime stats: it showed our two plans averaging **821,377** and **18,782** reads. `sp_query_store_force_plan` pins one: forcing the scan gave every customer **18,780 reads**, predictable but not ideal for small ones. Query Store is also the place to spot a plan regression after an upgrade or a statistics change.",
+      "show": [
+        "f-rec",
+        "f-unk",
+        "f-qs"
+      ],
+      "focus": [
+        "f-rec",
+        "f-unk",
+        "f-qs"
+      ],
+      "metrics": [
+        {
+          "label": "RECOMPILE",
+          "value": "325 reads",
+          "tone": "ok"
+        },
+        {
+          "label": "OPTIMIZE FOR UNKNOWN",
+          "value": "1,578,010",
+          "tone": "risk"
+        },
+        {
+          "label": "Forced plan",
+          "value": "18,780 for all",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "What does Query Store let you do?",
+        "options": [
+          "Back up the database",
+          "See every plan a query has used with its runtime stats, and force a known good plan",
+          "Create indexes automatically in all editions",
+          "Store query results"
+        ],
+        "answer": 1,
+        "explanation": "It's the history behind plan regressions."
+      }
+    },
+    {
+      "title": "Execution plans, in one picture",
+      "kind": "recap",
+      "text": "Read **actual** plans and compare estimated with actual rows at each operator. Joins are chosen from estimates: **nested loops** for few rows, **hash** for big unsorted inputs, **merge** for sorted ones. Estimates come from **statistics**; stale ones turned a 19,054-read scan into **91,955** reads of lookups.\n\nCached plans are compiled for the first parameter values. On skewed data, that cost us **1,578,010** reads. Fix it with PSP optimization at level 160, `OPTION (RECOMPILE)` for that statement, a covering index, or a plan forced in **Query Store**.",
+      "focus": [
+        "r-act",
+        "j-rule",
+        "s-gap",
+        "p-big",
+        "f-psp",
+        "f-qs"
+      ],
+      "metrics": [
+        {
+          "label": "First look",
+          "value": "estimated vs actual rows",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "An **execution plan** is the tree of operators the optimizer chose: seeks, scans, key lookups, joins, sorts. The **estimated** plan shows only expectations; the **actual** plan adds the real row counts, and a big gap between estimated and actual rows is the usual root cause of a bad plan. Joins are nested loops (few outer rows), hash match (large unsorted inputs) or merge join (inputs sorted on the key), chosen from estimates. Estimates come from **statistics** (histograms and density), which update automatically after about √(1000 × rows) changes on large tables, so after big loads you may need `UPDATE STATISTICS`.\n\nPlans are cached and compiled for the first parameter values: **parameter sniffing**. On skewed data, a seek-and-lookup plan compiled for a small customer can be reused for a huge one; in our test that meant 1.58 million reads instead of 18,780. Fixes: SQL Server 2022's **parameter-sensitive plan optimization** (compatibility level 160), `OPTION (RECOMPILE)` on that statement, `OPTIMIZE FOR` a typical value, better indexes, or forcing a known good plan with **Query Store**, which also records every plan's runtime history for diagnosing regressions.",
+    "codeCaption": "Execution plans measured on SQL Server 2022: three join operators, an estimated plan against an actual one, stale statistics, parameter sniffing at compatibility levels 150 and 160, RECOMPILE and OPTIMIZE FOR UNKNOWN, and plan forcing in Query Store (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using System.Text.RegularExpressions;\nusing System.Xml.Linq;\nusing Microsoft.Data.SqlClient;\n\n// A local SQL Server 2022 in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Exec(Server, \"DROP DATABASE IF EXISTS Shop; CREATE DATABASE Shop;\");\n// A million orders with a long-tailed spread, as in real shops: customer 1 placed half of them, customer 100 about 100.\nawait Exec(Db, \"\"\"\n    CREATE TABLE Customers (Id int PRIMARY KEY, Country char(2) NOT NULL);\n    CREATE TABLE Orders (Id int PRIMARY KEY, CustomerId int NOT NULL, Status varchar(10) NOT NULL,\n                         Total decimal(10, 2) NOT NULL, CreatedAt datetime2 NOT NULL, Notes char(100) NOT NULL DEFAULT '');\n    CREATE TABLE OrderLines (OrderId int NOT NULL, LineNumber int NOT NULL, Qty int NOT NULL, PRIMARY KEY (OrderId, LineNumber));\n    WITH n AS (SELECT TOP (1000000) CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS bigint) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b CROSS JOIN sys.all_objects c)\n    INSERT Orders (Id, CustomerId, Status, Total, CreatedAt)\n    SELECT i, CAST(1.0 / ((i * 7919 % 1000003 + 1) / 1000004.0) AS int), 'Shipped', i % 500, DATEADD(minute, i, '2025-01-01') FROM n;\n    INSERT Customers SELECT Id, CASE Id % 3 WHEN 0 THEN 'NL' WHEN 1 THEN 'DE' ELSE 'FR' END FROM (SELECT DISTINCT CustomerId AS Id FROM Orders) c;\n    INSERT OrderLines SELECT Id, 1, Id % 5 + 1 FROM Orders;\n    CREATE INDEX IX_Orders_CustomerId ON Orders (CustomerId);\n    CREATE INDEX IX_Orders_Status ON Orders (Status);\n    \"\"\");\n\n// 1) Join operators: the optimizer picks one per join from the estimated row counts.\nawait Measure(\"1a) 50 orders with their customer\", \"SELECT o.Id, c.Country FROM Orders o JOIN Customers c ON c.Id = o.CustomerId WHERE o.Id <= 50\");\nawait Measure(\"1b) revenue per country, all orders\", \"SELECT c.Country, SUM(o.Total) FROM Orders o JOIN Customers c ON c.Id = o.CustomerId GROUP BY c.Country\");\nawait Measure(\"1c) orders with lines, both sorted by order id\", \"SELECT SUM(o.Total * l.Qty) FROM Orders o JOIN OrderLines l ON l.OrderId = o.Id WHERE o.Id <= 200000 OPTION (MAXDOP 1)\");\n\n// 2) Stale statistics: 30,000 new 'Hold' orders, fewer changes than the auto-update threshold (about 31,600 for a million rows).\nawait Measure(\"2a) warm up statistics on Status\", \"SELECT COUNT(*) FROM Orders WHERE Status = 'Hold'\");\nawait Exec(Db, \"INSERT Orders (Id, CustomerId, Status, Total, CreatedAt) SELECT Id + 1000000, CustomerId, 'Hold', Total, CreatedAt FROM Orders WHERE Id <= 30000;\");\nawait Estimated(\"2b) estimated plan only\", \"SELECT Id, Total FROM Orders WHERE Status = 'Hold'\");\nawait Measure(\"2c) actual plan, stale statistics\", \"SELECT Id, Total FROM Orders WHERE Status = 'Hold'\");\nawait Exec(Db, \"UPDATE STATISTICS Orders IX_Orders_Status;\");\nawait Measure(\"2d) actual plan, after UPDATE STATISTICS\", \"SELECT Id, Total FROM Orders WHERE Status = 'Hold' OPTION (RECOMPILE)\");\n\n// 3) Parameter sniffing: the plan is compiled for the first value it sees, then reused for every value.\nawait Exec(Db, \"\"\"\n    CREATE PROCEDURE dbo.CustomerOrders @CustomerId int AS\n        SELECT Id, Total, CreatedAt FROM Orders WHERE CustomerId = @CustomerId;\n    \"\"\");\nawait Exec(Server, \"ALTER DATABASE Shop SET QUERY_STORE (QUERY_CAPTURE_MODE = ALL);\");   // the default, AUTO, skips rarely run queries\nforeach (var level in new[] { 150, 160 })\n{\n    await Exec(Db, $\"ALTER DATABASE Shop SET COMPATIBILITY_LEVEL = {level}; ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;\");\n    await Measure($\"3) level {level}: small customer first\", \"EXEC dbo.CustomerOrders @CustomerId = 100\");\n    await Measure($\"3) level {level}: then customer 1, same plan\", \"EXEC dbo.CustomerOrders @CustomerId = 1\");\n    await Exec(Db, \"ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;\");\n    await Measure($\"3) level {level}: customer 1 first\", \"EXEC dbo.CustomerOrders @CustomerId = 1\");\n    await Measure($\"3) level {level}: then small customer, same plan\", \"EXEC dbo.CustomerOrders @CustomerId = 100\");\n}\nawait Exec(Db, \"ALTER DATABASE Shop SET COMPATIBILITY_LEVEL = 150;\");\nawait Measure(\"3e) OPTION (RECOMPILE), customer 100\", \"DECLARE @c int = 100; SELECT Id, Total, CreatedAt FROM Orders WHERE CustomerId = @c OPTION (RECOMPILE)\");\nawait Measure(\"3f) OPTIMIZE FOR UNKNOWN, customer 1\", \"DECLARE @c int = 1; SELECT Id, Total, CreatedAt FROM Orders WHERE CustomerId = @c OPTION (OPTIMIZE FOR UNKNOWN)\");\n\n// 4) Query Store (on by default for new databases in SQL Server 2022) keeps every plan a query has had, with its runtime stats.\nawait Show(\"4a) Query Store state\", \"SELECT actual_state_desc FROM sys.database_query_store_options\");\nconst string StorePlans = \"\"\"\n    SELECT p.plan_id, CAST(SUM(s.count_executions) AS int), CAST(AVG(s.avg_logical_io_reads) AS int), p.is_forced_plan\n    FROM sys.query_store_query_text t JOIN sys.query_store_query q ON q.query_text_id = t.query_text_id\n    JOIN sys.query_store_plan p ON p.query_id = q.query_id JOIN sys.query_store_runtime_stats s ON s.plan_id = p.plan_id\n    WHERE t.query_sql_text LIKE '%SELECT Id, Total, CreatedAt FROM Orders WHERE CustomerId = @CustomerId%' AND q.object_id = OBJECT_ID('dbo.CustomerOrders')\n    GROUP BY p.plan_id, p.is_forced_plan ORDER BY p.plan_id\n    \"\"\";\nawait Show(\"4b) plans for the procedure's query: id, executions, avg reads, forced\", StorePlans);\n// Force the plan with the fewest average reads (the scan), as you would after a regression.\nawait Exec(Db, \"\"\"\n    DECLARE @q bigint, @p bigint;\n    SELECT TOP (1) @q = p.query_id, @p = p.plan_id FROM sys.query_store_plan p JOIN sys.query_store_query q ON q.query_id = p.query_id\n    JOIN sys.query_store_runtime_stats s ON s.plan_id = p.plan_id\n    WHERE q.object_id = OBJECT_ID('dbo.CustomerOrders') GROUP BY p.query_id, p.plan_id ORDER BY AVG(s.avg_logical_io_reads);\n    EXEC sp_query_store_force_plan @q, @p;\n    ALTER DATABASE SCOPED CONFIGURATION CLEAR PROCEDURE_CACHE;\n    \"\"\");\nawait Measure(\"4c) small customer first, with the forced plan\", \"EXEC dbo.CustomerOrders @CustomerId = 100\");\nawait Measure(\"4d) then customer 1, forced plan\", \"EXEC dbo.CustomerOrders @CustomerId = 1\");\nawait Show(\"4e) plans after forcing\", StorePlans);\n\n// Runs a query with STATISTICS IO/TIME and the actual plan; prints reads, CPU and, per operator, estimated vs actual rows.\nstatic async Task Measure(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    long reads = 0, cpu = 0;\n    c.InfoMessage += (_, e) =>\n    {\n        foreach (Match m in Regex.Matches(e.Message, @\", logical reads (\\d+)\")) reads += long.Parse(m.Groups[1].Value);\n        foreach (Match m in Regex.Matches(e.Message, @\"CPU time = (\\d+) ms\")) cpu += long.Parse(m.Groups[1].Value);\n    };\n    await new SqlCommand(\"SET STATISTICS IO ON; SET STATISTICS TIME ON; SET STATISTICS XML ON;\", c).ExecuteNonQueryAsync();\n    var plans = await ReadPlans(c, sql);\n    Console.WriteLine($\"{label}: reads {reads}, cpu {cpu} ms; {Describe(plans.LastOrDefault(), actual: true)}\");\n}\n\n// SET SHOWPLAN_XML ON compiles the query without running it: an estimated plan has no actual row counts.\nstatic async Task Estimated(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    await new SqlCommand(\"SET SHOWPLAN_XML ON;\", c).ExecuteNonQueryAsync();\n    var plans = await ReadPlans(c, sql);\n    Console.WriteLine($\"{label}: {Describe(plans.LastOrDefault(), actual: false)}\");\n}\n\nstatic async Task<List<string>> ReadPlans(SqlConnection c, string sql)\n{\n    var plans = new List<string>();\n    await using var r = await new SqlCommand(sql, c) { CommandTimeout = 300 }.ExecuteReaderAsync();\n    do while (await r.ReadAsync())\n        if (r.FieldCount == 1 && r.GetName(0).StartsWith(\"Microsoft SQL Server\")) plans.Add(r.GetString(0));\n    while (await r.NextResultAsync());\n    return plans;\n}\n\nstatic string Describe(string? xml, bool actual)\n{\n    if (xml is null) return \"no plan\";\n    XNamespace ns = \"http://schemas.microsoft.com/sqlserver/2004/07/showplan\";\n    var parts = new List<string>();\n    foreach (var op in XDocument.Parse(xml).Descendants(ns + \"RelOp\"))\n    {\n        var name = (string)op.Attribute(\"PhysicalOp\")!;\n        if (name is \"Compute Scalar\" or \"Stream Aggregate\" or \"Parallelism\" or \"Hash Match\" && op.Attribute(\"LogicalOp\")?.Value is \"Aggregate\" or \"Partial Aggregate\" or \"Gather Streams\") continue;\n        var est = double.Parse((string)op.Attribute(\"EstimateRows\")!);\n        var execs = double.Parse((string?)op.Attribute(\"EstimateRebinds\") ?? \"0\") + double.Parse((string?)op.Attribute(\"EstimateRewinds\") ?? \"0\") + 1;\n        var text = $\"{name} est {est * execs:N0}\";\n        if (actual)\n        {\n            var counters = op.Element(ns + \"RunTimeInformation\")?.Elements(ns + \"RunTimeCountersPerThread\").ToList() ?? [];\n            text += $\" act {counters.Sum(t => long.Parse((string)t.Attribute(\"ActualRows\")!)):N0}\";\n        }\n        parts.Add(text);\n    }\n    if (xml.Contains(\"Dispatcher\")) parts.Add(\"[parameter-sensitive plan variant]\");\n    return string.Join(\" > \", parts);\n}\n\nstatic async Task Show(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    await using var r = await new SqlCommand(sql, c) { CommandTimeout = 300 }.ExecuteReaderAsync();\n    var rows = new List<string>();\n    while (await r.ReadAsync())\n        rows.Add(string.Join(\" | \", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? \"NULL\" : Convert.ToString(r.GetValue(i)))));\n    Console.WriteLine($\"{label}: {string.Join(\"; \", rows)}\");\n}\n\nstatic async Task Exec(string cs, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    try { await new SqlCommand(sql, c) { CommandTimeout = 300 }.ExecuteNonQueryAsync(); }\n    catch (SqlException ex) { Console.WriteLine($\"   error {ex.Number}: {ex.Message.Split('\\n')[0]}\"); }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Reading only the estimated plan when the problem is a wrong estimate.",
+      "Ignoring a large gap between estimated and actual rows.",
+      "Assuming statistics update after every change: a million-row table needs about 31,600 changes.",
+      "Clearing the whole plan cache to fix one slow query.",
+      "Calling the app slow because SSMS is fast: they can use different cached plans.",
+      "Using OPTIMIZE FOR UNKNOWN as a cure-all; on skewed data it can pick the wrong plan for everyone.",
+      "Adding OPTION (RECOMPILE) to queries that run thousands of times a second.",
+      "Forcing a plan in Query Store and never reviewing it after data or schema changes."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does an actual execution plan show that an estimated plan doesn't?",
+      "options": [
+        "The operators",
+        "Actual row counts and executions per operator",
+        "The index names",
+        "The query text"
+      ],
+      "answer": 1,
+      "explanation": "Compare them with the estimates."
+    },
+    {
+      "prompt": "Which join suits two large inputs already sorted on the join key?",
+      "options": [
+        "Nested loops",
+        "Hash match",
+        "Merge join",
+        "Key lookup"
+      ],
+      "answer": 2,
+      "explanation": "It walks both inputs once, in order."
+    },
+    {
+      "prompt": "A procedure is fast for most customers but very slow for your biggest one. What is a likely cause?",
+      "options": [
+        "Too many indexes",
+        "Parameter sniffing: a plan compiled for a small customer reused for a huge one",
+        "Network latency",
+        "TempDB is full"
+      ],
+      "answer": 1,
+      "explanation": "Compare the cached plan's estimates with the actual rows."
+    },
+    {
+      "prompt": "Which SQL Server 2022 feature keeps several plans for one parameterized query?",
+      "options": [
+        "Query Store hints",
+        "Parameter-sensitive plan optimization",
+        "Adaptive memory grants",
+        "Resumable indexes"
+      ],
+      "answer": 1,
+      "explanation": "It needs compatibility level 160 and a skewed histogram."
+    }
+  ]
+}
