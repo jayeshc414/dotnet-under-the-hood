@@ -120,6 +120,19 @@ All seven lessons are written in the redesigned format, so modules 1–9 are com
 
 Also: 14 glossary terms for module 9 and a test that module 9 is complete.
 
+## Module 10 complete: EF Core and SQL
+
+All six lessons are written in the redesigned format, so modules 1–10 are complete (54 of 75 lessons). Every sample needs packages or a database, so they are marked `codeStandalone: false`. The EF Core samples on SQLite were run in a scratch project. The isolation-level, index and raw-SQL samples were run against SQL Server 2022 in a local container, so their numbers (waits, logical reads, error codes) are real.
+
+- **Change tracking:** snapshots and `DetectChanges` (a property set stayed `Unchanged` until changes were detected), Added/Modified/Deleted turning into one `UPDATE` of only `Price`, identity resolution returning the same instance with unsaved values, `AsNoTracking` (5,002 tracked entries vs 0) and `Update()` writing all 3 columns. Case study: an import job slowing down on one long-lived context.
+- **The N+1 query problem:** an interceptor counted 11 queries for lazy loading over 10 customers, 1 for `Include`, 200 rows from two collection includes vs 3 queries with `AsSplitQuery`, and 1 for a projection. Case study: a page that was fast on a laptop.
+- **Migrations:** generated with the dotnet-ef tool against a SQLite database holding data. Splitting `Name` into `FirstName`/`LastName` was generated as a rename, putting "Ana Silva" in `LastName`; the hand-edited migration moved the data correctly. Also checked: EF Core 9's pending-model-changes error, its migration lock, SQLite's table rebuild for a dropped column, and that idempotent scripts aren't supported on SQLite.
+- **Transactions and isolation levels:** a dirty read of a rolled-back 0, a read-committed reader waiting 1,006 ms, a changed value (300 → 400), a phantom (2 → 3 rows) blocked under serializable, snapshot reads in 1 ms with update-conflict error 3960, RCSI, and a deadlock (1205). Found while writing it: an isolation level stayed on a pooled connection, which the lesson lists as a trap.
+- **Indexes:** logical reads on 200,000 rows: 3 by primary key, 6,085 scanning, 32 with key lookups, 3 covering, 380 with a non-sargable predicate, 5 vs 715 for composite key order, and an insert going from 3 to 31 reads with three extra indexes.
+- **Raw SQL and stored procedures:** `FromSql` parameters vs an injection through concatenated `FromSqlRaw` (all 3 rows), composition as a subquery, `EXEC` not being composable (`InvalidOperationException`), `SqlQuery<T>` for scalars and DTOs, and `ExecuteSql` leaving a tracked entity stale.
+
+Also: 14 glossary terms for module 10, a test that module 10 is complete, and the "planned lesson" tests now use module 11.
+
 ## Next
 
-- Module 10 (EF Core and SQL).
+- Module 11 (Architecture).
