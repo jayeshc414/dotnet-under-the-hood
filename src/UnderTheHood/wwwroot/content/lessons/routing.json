@@ -1,0 +1,519 @@
+{
+  "id": "routing",
+  "title": "Routing",
+  "intro": "Routing turns a URL and HTTP method into **one endpoint** to run. ASP.NET Core does it in two phases: a matcher picks the endpoint early in the pipeline, and the endpoint runs at the end. Between them, middleware such as authorization can see what's about to run. This lesson sends seven requests through one app and shows which endpoint each one hits, and why.",
+  "caseStudy": {
+    "title": "The order lookup that started returning 404",
+    "question": "An API has `MapGet(\"/orders/{id:int}\", ...)`. A partner starts sending order numbers like `ORD-1042`, and every call returns **404 Not Found**, with nothing in the error logs. A developer moves the route to the top of `Program.cs`, which changes nothing. What's going on, and what's the right fix?",
+    "answer": "`{id:int}` is a **route constraint**: a URL whose segment isn't an integer simply **doesn't match** that endpoint. No endpoint matches, so the response is 404 before any of your code runs, which is why nothing is logged. In our run, `GET /invoices/abc` got exactly that: no endpoint selected and a 404.\n\nMoving the line doesn't help because endpoint routing doesn't use **registration order**; it uses **precedence**. Constraints are for telling routes apart, not for validating input. Accept the value as a string (or add a second route for the new format) and return a clear 400 or 404 from the handler."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "matching"
+      },
+      {
+        "tone": "violet",
+        "label": "sees the endpoint"
+      },
+      {
+        "tone": "green",
+        "label": "runs"
+      },
+      {
+        "tone": "red",
+        "label": "no match or error"
+      }
+    ],
+    "elements": [
+      {
+        "id": "pipe",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "Request pipeline",
+        "tone": "slate",
+        "sprite": "request"
+      },
+      {
+        "id": "req",
+        "kind": "chip",
+        "x": 35,
+        "y": 62,
+        "w": 210,
+        "h": 28,
+        "label": "GET /orders/42",
+        "tone": "slate"
+      },
+      {
+        "id": "before",
+        "kind": "box",
+        "x": 35,
+        "y": 104,
+        "w": 210,
+        "h": 46,
+        "label": "Middleware before",
+        "sub": "GetEndpoint() is null",
+        "tone": "slate"
+      },
+      {
+        "id": "matcher",
+        "kind": "box",
+        "x": 35,
+        "y": 170,
+        "w": 210,
+        "h": 46,
+        "label": "UseRouting",
+        "sub": "picks the endpoint",
+        "tone": "blue"
+      },
+      {
+        "id": "after",
+        "kind": "box",
+        "x": 35,
+        "y": 236,
+        "w": 210,
+        "h": 46,
+        "label": "Auth, CORS, rate limits",
+        "sub": "can read the endpoint",
+        "tone": "violet"
+      },
+      {
+        "id": "run",
+        "kind": "box",
+        "x": 35,
+        "y": 302,
+        "w": 210,
+        "h": 46,
+        "label": "Endpoint runs",
+        "sub": "at the end of the pipeline",
+        "tone": "green"
+      },
+      {
+        "id": "a1",
+        "kind": "arrow",
+        "from": "before",
+        "to": "matcher"
+      },
+      {
+        "id": "a2",
+        "kind": "arrow",
+        "from": "matcher",
+        "to": "after"
+      },
+      {
+        "id": "a3",
+        "kind": "arrow",
+        "from": "after",
+        "to": "run"
+      },
+      {
+        "id": "link",
+        "kind": "chip",
+        "x": 35,
+        "y": 372,
+        "w": 210,
+        "h": 28,
+        "label": "LinkGenerator → /invoices/7",
+        "tone": "teal"
+      },
+      {
+        "id": "table",
+        "kind": "zone",
+        "x": 280,
+        "y": 20,
+        "w": 500,
+        "h": 400,
+        "label": "Endpoint table: precedence, not order",
+        "tone": "blue"
+      },
+      {
+        "id": "e-lit",
+        "kind": "box",
+        "x": 295,
+        "y": 62,
+        "w": 300,
+        "h": 44,
+        "label": "/orders/latest",
+        "sub": "literal: most specific",
+        "tone": "blue"
+      },
+      {
+        "id": "e-int",
+        "kind": "box",
+        "x": 295,
+        "y": 116,
+        "w": 300,
+        "h": 44,
+        "label": "/orders/{id:int}",
+        "sub": "parameter with a constraint",
+        "tone": "blue"
+      },
+      {
+        "id": "e-slug",
+        "kind": "box",
+        "x": 295,
+        "y": 170,
+        "w": 300,
+        "h": 44,
+        "label": "/orders/{slug}",
+        "sub": "parameter, no constraint",
+        "tone": "blue"
+      },
+      {
+        "id": "e-all",
+        "kind": "box",
+        "x": 295,
+        "y": 224,
+        "w": 300,
+        "h": 44,
+        "label": "/files/{**path}",
+        "sub": "catch-all: least specific",
+        "tone": "blue"
+      },
+      {
+        "id": "e-inv",
+        "kind": "box",
+        "x": 295,
+        "y": 278,
+        "w": 300,
+        "h": 44,
+        "label": "/invoices/{id:int}",
+        "sub": "named \"GetInvoice\"",
+        "tone": "blue"
+      },
+      {
+        "id": "r-lit",
+        "kind": "chip",
+        "x": 610,
+        "y": 70,
+        "w": 155,
+        "h": 28,
+        "label": "latest → literal",
+        "tone": "green"
+      },
+      {
+        "id": "r-int",
+        "kind": "chip",
+        "x": 610,
+        "y": 124,
+        "w": 155,
+        "h": 28,
+        "label": "42 → id 42",
+        "tone": "green"
+      },
+      {
+        "id": "r-slug",
+        "kind": "chip",
+        "x": 610,
+        "y": 178,
+        "w": 155,
+        "h": 28,
+        "label": "blue-shoes → slug",
+        "tone": "green"
+      },
+      {
+        "id": "r-all",
+        "kind": "chip",
+        "x": 610,
+        "y": 232,
+        "w": 155,
+        "h": 28,
+        "label": "2026/q3/report.pdf",
+        "tone": "green"
+      },
+      {
+        "id": "r-inv",
+        "kind": "chip",
+        "x": 610,
+        "y": 286,
+        "w": 155,
+        "h": 28,
+        "label": "abc → 404",
+        "tone": "red"
+      },
+      {
+        "id": "amb",
+        "kind": "box",
+        "x": 295,
+        "y": 344,
+        "w": 470,
+        "h": 52,
+        "label": "GET /reports mapped twice",
+        "sub": "AmbiguousMatchException on the first request",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Two phases: match, then run",
+      "kind": "setup",
+      "text": "Endpoint routing splits the work. **`UseRouting`** looks at the path and method, picks an endpoint and stores it on the `HttpContext`. The endpoint itself runs at the **end** of the pipeline.\n\nOur first middleware runs before `UseRouting`, and for every request `context.GetEndpoint()` was **null**. The middleware after it saw the chosen endpoint, for example `HTTP: GET /orders/{id:int}`.",
+      "show": [
+        "pipe",
+        "req",
+        "before",
+        "matcher",
+        "after",
+        "run",
+        "a1",
+        "a2",
+        "a3"
+      ],
+      "focus": [
+        "before",
+        "matcher",
+        "run"
+      ],
+      "metrics": [
+        {
+          "label": "Phases",
+          "value": "match, then execute",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Why middleware sits between them",
+      "kind": "insight",
+      "text": "Splitting the phases lets middleware **make decisions based on the endpoint** before it runs. `UseAuthorization` reads the endpoint's `[Authorize]` metadata or `RequireAuthorization()` policy; CORS and rate limiting read their own metadata the same way.\n\nThat's why `UseAuthentication` and `UseAuthorization` go **after** routing. `WebApplication` adds `UseRouting` at the start for you if you don't call it, but if you call it yourself, its position matters.",
+      "show": [],
+      "focus": [
+        "after",
+        "matcher"
+      ],
+      "metrics": [
+        {
+          "label": "Endpoint visible",
+          "value": "after UseRouting",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why must `UseAuthorization` come after `UseRouting`?",
+        "options": [
+          "It needs the request body",
+          "It reads the selected endpoint's authorization metadata, which only exists after matching",
+          "Routing removes the auth header",
+          "It doesn't matter"
+        ],
+        "answer": 1,
+        "explanation": "Before routing, `GetEndpoint()` is null, so there's no policy to check."
+      }
+    },
+    {
+      "title": "Templates and constraints",
+      "kind": "insight",
+      "text": "A **route template** mixes literal segments and `{parameters}`. A **constraint** such as `{id:int}` decides whether a segment **matches at all**. `/orders/42` matched the int route; `/orders/blue-shoes` failed the constraint and fell through to `/orders/{slug}`.\n\n`/invoices/abc` had no fallback, so **no endpoint matched** and the app returned **404**, with no handler run. Constraints are for **telling routes apart**, not for validating input: a 404 hides what the client did wrong.",
+      "show": [
+        "table",
+        "e-int",
+        "e-slug",
+        "e-inv",
+        "r-int",
+        "r-slug",
+        "r-inv"
+      ],
+      "focus": [
+        "e-int",
+        "e-slug",
+        "r-inv"
+      ],
+      "metrics": [
+        {
+          "label": "/invoices/abc",
+          "value": "404, no endpoint",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "`GET /invoices/abc` hits an app whose only invoice route is `/invoices/{id:int}`. What happens?",
+        "options": [
+          "400 Bad Request from model binding",
+          "404, because no endpoint matches",
+          "The handler runs with id = 0",
+          "500, a format exception"
+        ],
+        "answer": 1,
+        "explanation": "The constraint fails, so the route doesn't match, and no handler runs."
+      }
+    },
+    {
+      "title": "Precedence beats registration order",
+      "kind": "insight",
+      "text": "We mapped `/orders/{slug}` **first**, then `{id:int}`, then `/orders/latest`. Yet `/orders/latest` hit the **literal** route and `/orders/42` hit the **int** route.\n\nThe matcher ranks candidates by **specificity**: literal segments beat parameters, constrained parameters beat unconstrained ones, and catch-alls come last. Registration order doesn't decide, unlike the old order-based `MapRoute` table. If you really need to break a tie, set `.WithOrder(n)`.",
+      "show": [
+        "e-lit",
+        "r-lit"
+      ],
+      "focus": [
+        "e-lit",
+        "e-int",
+        "e-slug"
+      ],
+      "metrics": [
+        {
+          "label": "Decided by",
+          "value": "specificity",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Endpoint routing picks the most specific match: literal, then constrained parameter, then plain parameter, then catch-all.",
+      "question": {
+        "prompt": "Routes `/users/{name}` and `/users/me` are both mapped, in that order. Which handles `GET /users/me`?",
+        "options": [
+          "`/users/{name}`, because it was mapped first",
+          "`/users/me`, because a literal segment is more specific",
+          "Neither: it's ambiguous",
+          "Whichever was hit last"
+        ],
+        "answer": 1,
+        "explanation": "Precedence, not order: the literal wins."
+      }
+    },
+    {
+      "title": "Catch-all and optional parameters",
+      "kind": "insight",
+      "text": "A **catch-all** `{**path}` takes the rest of the URL, slashes included: `/files/2026/q3/report.pdf` gave `path = \"2026/q3/report.pdf\"`. (`{*path}` does the same but escapes slashes when generating URLs.) It ranks lowest, so specific routes still win.\n\nOther template features: `{id?}` makes a parameter **optional**, `{page=1}` gives it a **default**, and constraints combine: `{id:int:min(1)}`. Regex constraints exist too, but they cost time on every request.",
+      "show": [
+        "e-all",
+        "r-all"
+      ],
+      "focus": [
+        "e-all",
+        "r-all"
+      ],
+      "metrics": [
+        {
+          "label": "path",
+          "value": "2026/q3/report.pdf",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Ambiguity and link generation",
+      "kind": "insight",
+      "text": "Two endpoints with the **same template and method** have equal precedence, and routing won't guess. The app started fine, but the first `GET /reports` threw **`AmbiguousMatchException`: \"The request matched multiple endpoints.\"** It's a runtime error, so a test that calls each route catches it.\n\nThe reverse job is **link generation**. Naming a route with `.WithName(\"GetInvoice\")` lets `LinkGenerator.GetPathByName` build `/invoices/7`, so URLs don't drift when templates change.",
+      "show": [
+        "amb",
+        "link"
+      ],
+      "focus": [
+        "amb",
+        "link"
+      ],
+      "metrics": [
+        {
+          "label": "GET /reports",
+          "value": "ambiguous match",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Link",
+          "value": "/invoices/7",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "When does a duplicate route (same method and template) fail?",
+        "options": [
+          "At compile time",
+          "At startup, in `Build()`",
+          "When a request matches it: `AmbiguousMatchException`",
+          "Never; the first one wins"
+        ],
+        "answer": 2,
+        "explanation": "Routing reports ambiguity when it can't choose for an actual request."
+      }
+    },
+    {
+      "title": "Routing in one picture",
+      "kind": "recap",
+      "text": "`UseRouting` **selects** the endpoint; middleware after it (auth, CORS, rate limits) can read its metadata; the endpoint **runs** at the end.\n\nThe matcher picks the **most specific** template, not the first registered. Constraints decide matching (a failure is a 404), catch-alls rank last, equal routes throw `AmbiguousMatchException`, and `LinkGenerator` builds URLs from route names.",
+      "focus": [
+        "matcher",
+        "e-lit",
+        "r-inv",
+        "amb"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "most specific match wins",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "ASP.NET Core uses **endpoint routing**, which runs in two phases. `UseRouting` matches the request's path and method against all endpoints and stores the selected one on the `HttpContext`; the endpoint executes at the end of the pipeline. Middleware in between, such as authorization, CORS and rate limiting, reads the endpoint's metadata, which is why `UseAuthorization` must come after `UseRouting`.\n\nTemplates combine literals, parameters (`{id}`), optional parameters (`{id?}`), defaults (`{page=1}`), constraints (`{id:int}`) and catch-alls (`{**path}`). When several match, the most specific wins: literals over constrained parameters over plain parameters over catch-alls; registration order doesn't matter. A failed constraint means no match, so a 404, which is why constraints shouldn't be used for input validation. Two equally specific endpoints throw `AmbiguousMatchException` at request time. `LinkGenerator` builds URLs from route names so links follow template changes.",
+    "codeCaption": "Seven requests through one app: the endpoint before and after UseRouting, precedence, a catch-all, a failed constraint, an ambiguous match and link generation (needs the Microsoft.AspNetCore.TestHost package)",
+    "code": "using Microsoft.AspNetCore.TestHost;\n\nvar builder = WebApplication.CreateBuilder(args);\nbuilder.WebHost.UseTestServer();\nbuilder.Logging.ClearProviders();\nvar app = builder.Build();\n\n// 1) Routing happens in two steps: UseRouting picks the endpoint, the end of the pipeline runs it.\napp.Use(async (context, next) =>\n{\n    Console.WriteLine($\"  before UseRouting: endpoint = {context.GetEndpoint()?.DisplayName ?? \"null\"}\");\n    await next(context);\n});\napp.UseRouting();\napp.Use(async (context, next) =>\n{\n    // Authorization, CORS and rate limiting sit here: they can see which endpoint will run.\n    Console.WriteLine($\"  after UseRouting:  endpoint = {context.GetEndpoint()?.DisplayName ?? \"null (no match)\"}\");\n    await next(context);\n});\n\n// 2) Templates and constraints. Registration order doesn't decide the winner; precedence does.\napp.MapGet(\"/orders/{slug}\", (string slug) => $\"order by slug '{slug}'\");\napp.MapGet(\"/orders/{id:int}\", (int id) => $\"order by id {id}\");\napp.MapGet(\"/orders/latest\", () => \"the latest order\");\napp.MapGet(\"/files/{**path}\", (string path) => $\"file '{path}'\");                     // catch-all\napp.MapGet(\"/invoices/{id:int}\", (int id) => $\"invoice {id}\").WithName(\"GetInvoice\");\n\n// 3) Two endpoints with the same template and method: routing can't choose.\napp.MapGet(\"/reports\", () => \"report A\");\napp.MapGet(\"/reports\", () => \"report B\");\n\n// 4) Generate URLs from route names instead of hard-coding them.\napp.MapGet(\"/link\", (LinkGenerator links) => links.GetPathByName(\"GetInvoice\", new { id = 7 }));\n\nawait app.StartAsync();\nvar client = app.GetTestClient();\nforeach (string url in new[] { \"/orders/42\", \"/orders/blue-shoes\", \"/orders/latest\", \"/files/2026/q3/report.pdf\", \"/invoices/abc\", \"/reports\", \"/link\" })\n{\n    Console.WriteLine($\"GET {url}\");\n    try\n    {\n        HttpResponseMessage response = await client.GetAsync(url);\n        Console.WriteLine($\"  -> {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}\");\n    }\n    catch (Exception ex) // TestServer surfaces unhandled exceptions to the caller\n    {\n        Console.WriteLine($\"  -> {ex.GetType().Name}: {ex.Message.Split('\\n')[0].Trim()}\");\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Using route constraints to validate input, so bad input becomes a silent 404.",
+      "Assuming the first registered route wins; precedence decides.",
+      "Placing `UseAuthorization` before `UseRouting`, so no endpoint metadata is available.",
+      "Mapping two endpoints with the same method and template and only finding out from an `AmbiguousMatchException` in production.",
+      "Hard-coding URLs instead of generating them from named routes.",
+      "Expensive regex constraints that run on every request."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does `UseRouting` do?",
+      "options": [
+        "Runs the endpoint",
+        "Selects the endpoint and stores it on the HttpContext",
+        "Adds controllers",
+        "Redirects to HTTPS"
+      ],
+      "answer": 1,
+      "explanation": "Execution happens at the end of the pipeline."
+    },
+    {
+      "prompt": "Which template is most specific?",
+      "options": [
+        "`/files/{**path}`",
+        "`/files/{name}`",
+        "`/files/{id:int}`",
+        "`/files/readme`"
+      ],
+      "answer": 3,
+      "explanation": "Literal segments beat any parameter."
+    },
+    {
+      "prompt": "A route constraint fails and no other route matches. What does the client get?",
+      "options": [
+        "400",
+        "404",
+        "422",
+        "500"
+      ],
+      "answer": 1,
+      "explanation": "No endpoint matched."
+    },
+    {
+      "prompt": "Why use `LinkGenerator` with named routes?",
+      "options": [
+        "It's faster than strings",
+        "Generated URLs follow template changes, so links don't break",
+        "It validates input",
+        "It's required for minimal APIs"
+      ],
+      "answer": 1,
+      "explanation": "Change the template and every generated link follows."
+    }
+  ]
+}
