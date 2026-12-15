@@ -1,0 +1,460 @@
+{
+  "id": "async-state-machine",
+  "title": "Inside async/await",
+  "intro": "`async` doesn't start a thread, and `await` doesn't block one. The compiler rewrites your method into a **state machine**. It runs **synchronously** until the first `await` on something unfinished, then saves its place, returns a `Task` and frees the thread. A **continuation** picks up where it left off when the work completes.",
+  "caseStudy": {
+    "title": "The async method that still froze the UI",
+    "question": "A desktop app's button handler calls `await BuildReportAsync()`. Inside, the method first calls `var rows = ParseLargeFile(path);` (a synchronous, CPU-heavy parse taking about 5 seconds) and then `await SaveAsync(rows);`. The window freezes for 5 seconds on every click, even though everything is \"async\". Why?",
+    "answer": "An async method runs **synchronously on the caller's thread** until it reaches an `await` whose task isn't finished yet. Here the caller is the UI thread, so the whole 5-second parse runs on it before the first `await` gets a chance to yield. `async` only changes what happens *at* an `await`; it never moves code to another thread.\n\nMove the CPU-bound part off the UI thread with `var rows = await Task.Run(() => ParseLargeFile(path));`, or use genuinely asynchronous I/O for reading the file."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "compiler-generated state machine"
+      },
+      {
+        "tone": "amber",
+        "label": "waiting (no thread used)"
+      },
+      {
+        "tone": "teal",
+        "label": "continuation"
+      }
+    ],
+    "elements": [
+      {
+        "id": "caller",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "Caller's thread",
+        "tone": "slate",
+        "sprite": "stack"
+      },
+      {
+        "id": "heap",
+        "kind": "zone",
+        "x": 280,
+        "y": 20,
+        "w": 270,
+        "h": 400,
+        "label": "Heap",
+        "tone": "blue",
+        "sprite": "heap"
+      },
+      {
+        "id": "pool",
+        "kind": "zone",
+        "x": 570,
+        "y": 20,
+        "w": 210,
+        "h": 400,
+        "label": "Thread pool",
+        "tone": "teal",
+        "sprite": "threads"
+      },
+      {
+        "id": "call",
+        "kind": "chip",
+        "x": 35,
+        "y": 70,
+        "w": 210,
+        "h": 30,
+        "label": "GetOrderAsync(42)",
+        "tone": "slate"
+      },
+      {
+        "id": "sm",
+        "kind": "box",
+        "x": 35,
+        "y": 120,
+        "w": 210,
+        "h": 60,
+        "label": "<GetOrderAsync>d__0",
+        "sub": "struct · state = -1",
+        "tone": "violet"
+      },
+      {
+        "id": "a-call",
+        "kind": "arrow",
+        "from": "call",
+        "to": "sm",
+        "tone": "violet"
+      },
+      {
+        "id": "sync",
+        "kind": "chip",
+        "x": 35,
+        "y": 205,
+        "w": 210,
+        "h": 30,
+        "label": "MoveNext: code before await",
+        "tone": "green"
+      },
+      {
+        "id": "check",
+        "kind": "chip",
+        "x": 35,
+        "y": 250,
+        "w": 210,
+        "h": 30,
+        "label": "IsCompleted? no",
+        "tone": "amber"
+      },
+      {
+        "id": "task",
+        "kind": "box",
+        "x": 300,
+        "y": 260,
+        "w": 230,
+        "h": 56,
+        "label": "Task<Order>",
+        "sub": "not completed yet",
+        "tone": "amber"
+      },
+      {
+        "id": "a-task",
+        "kind": "arrow",
+        "from": "sm",
+        "to": "task",
+        "label": "builder.Task",
+        "dashed": true,
+        "tone": "amber"
+      },
+      {
+        "id": "free",
+        "kind": "chip",
+        "x": 35,
+        "y": 330,
+        "w": 210,
+        "h": 30,
+        "label": "returns Task, thread free",
+        "tone": "green"
+      },
+      {
+        "id": "a-free",
+        "kind": "arrow",
+        "from": "task",
+        "to": "free",
+        "tone": "amber"
+      },
+      {
+        "id": "io",
+        "kind": "chip",
+        "x": 585,
+        "y": 70,
+        "w": 180,
+        "h": 30,
+        "label": "HTTP response arrives",
+        "tone": "amber"
+      },
+      {
+        "id": "worker",
+        "kind": "box",
+        "x": 585,
+        "y": 140,
+        "w": 180,
+        "h": 56,
+        "label": "pool thread",
+        "sub": "calls MoveNext()",
+        "tone": "teal"
+      },
+      {
+        "id": "a-io",
+        "kind": "arrow",
+        "from": "io",
+        "to": "worker",
+        "label": "queue continuation",
+        "tone": "teal"
+      },
+      {
+        "id": "a-resume",
+        "kind": "arrow",
+        "from": "worker",
+        "to": "sm",
+        "label": "resume",
+        "tone": "teal"
+      },
+      {
+        "id": "fast",
+        "kind": "chip",
+        "x": 300,
+        "y": 345,
+        "w": 230,
+        "h": 30,
+        "label": "already done? no suspend",
+        "tone": "green"
+      },
+      {
+        "id": "ex",
+        "kind": "chip",
+        "x": 300,
+        "y": 385,
+        "w": 230,
+        "h": 26,
+        "label": "exception kept in the Task",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "What the compiler generates",
+      "kind": "setup",
+      "text": "For `async Task<Order> GetOrderAsync(int id)`, the compiler emits a hidden **state machine** type with a `MoveNext()` method holding your code, a `state` field, fields for locals that live across an `await`, and a **method builder** (`AsyncTaskMethodBuilder<Order>`).\n\nYour method becomes a small stub. It creates the state machine (a `struct` in Release builds) with `state = -1`, calls `builder.Start`, and returns `builder.Task`.",
+      "show": [
+        "caller",
+        "heap",
+        "pool",
+        "call",
+        "sm",
+        "a-call"
+      ],
+      "focus": [
+        "call",
+        "sm"
+      ],
+      "metrics": [
+        {
+          "label": "State",
+          "value": "-1",
+          "icon": "steps"
+        },
+        {
+          "label": "Threads blocked",
+          "value": "0",
+          "tone": "ok"
+        },
+        {
+          "label": "Heap allocations",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "title": "Synchronous until the first real wait",
+      "kind": "insight",
+      "text": "`Start` calls `MoveNext()` **right away, on the caller's thread**. Your code runs normally until it reaches `await http.GetStringAsync(url)`.\n\nAt the `await`, the generated code calls `GetAwaiter()` and checks **`IsCompleted`**. If the task has already finished, it just takes the result and carries on, still synchronously. Here the HTTP call is still in flight, so the method has to suspend.",
+      "show": [
+        "sync",
+        "check"
+      ],
+      "focus": [
+        "sync",
+        "check"
+      ],
+      "question": {
+        "prompt": "An async method does 2 seconds of CPU work before its first `await`. Which thread runs that work?",
+        "options": [
+          "A new thread created by `async`",
+          "A thread-pool thread",
+          "The caller's thread",
+          "No thread until the method is awaited"
+        ],
+        "answer": 2,
+        "explanation": "Code before the first incomplete `await` runs synchronously inside the call, on whatever thread made it."
+      }
+    },
+    {
+      "title": "Suspend: save state, return a Task",
+      "kind": "insight",
+      "text": "To suspend, `MoveNext` stores `state = 0` (which `await` it stopped at) and the **awaiter**, then calls `builder.AwaitUnsafeOnCompleted`. The first time this happens, the struct state machine is **boxed onto the heap** so it can outlive this stack frame, and it's registered as the continuation of the HTTP task.\n\nThen `MoveNext` **returns**. The stub hands the caller an incomplete `Task<Order>`, and the thread is free to do other work. No thread sits waiting for the network: the OS signals completion when data arrives.",
+      "show": [
+        "task",
+        "a-task",
+        "free",
+        "a-free"
+      ],
+      "hide": [
+        "check"
+      ],
+      "change": [
+        {
+          "id": "sm",
+          "x": 300,
+          "y": 120,
+          "sub": "boxed · state = 0"
+        }
+      ],
+      "focus": [
+        "sm",
+        "task",
+        "free"
+      ],
+      "metrics": [
+        {
+          "label": "State",
+          "value": "0",
+          "icon": "steps"
+        },
+        {
+          "label": "Threads blocked",
+          "value": "0",
+          "tone": "ok"
+        },
+        {
+          "label": "Heap allocations",
+          "value": "1",
+          "tone": "warn"
+        }
+      ],
+      "keyIdea": "`await` doesn't wait. It registers \"the rest of this method\" as a continuation and returns."
+    },
+    {
+      "title": "The continuation is scheduled",
+      "kind": "insight",
+      "text": "When the response arrives, the HTTP task completes and runs its continuations. With no `SynchronizationContext` to return to (the case in ASP.NET Core and console apps), the state machine's `MoveNext` is queued to the **thread pool**.\n\nWhichever pool thread picks it up continues your method. It's usually **not** the thread that started it.",
+      "show": [
+        "io",
+        "worker",
+        "a-io",
+        "a-resume"
+      ],
+      "focus": [
+        "io",
+        "worker"
+      ],
+      "flow": [
+        "a-io",
+        "a-resume"
+      ]
+    },
+    {
+      "title": "Resume where it left off",
+      "kind": "insight",
+      "text": "`MoveNext` switches on `state`, **jumps** to the code just after the `await`, and calls `awaiter.GetResult()`. That returns the string, or **rethrows** the exception if the HTTP call failed.\n\nThe rest of the method runs until the next incomplete `await` (suspending again) or the end. At the end, `builder.SetResult(order)` completes the `Task<Order>` and runs **its** continuations, resuming whoever awaited `GetOrderAsync`.",
+      "change": [
+        {
+          "id": "sm",
+          "sub": "state = -2 (finished)"
+        },
+        {
+          "id": "task",
+          "sub": "RanToCompletion: Order",
+          "tone": "green"
+        }
+      ],
+      "focus": [
+        "sm",
+        "task"
+      ],
+      "flow": [
+        "a-resume"
+      ],
+      "metrics": [
+        {
+          "label": "State",
+          "value": "-2",
+          "icon": "steps"
+        },
+        {
+          "label": "Threads blocked",
+          "value": "0",
+          "tone": "ok"
+        },
+        {
+          "label": "Heap allocations",
+          "value": "1",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Fast paths and exceptions",
+      "kind": "insight",
+      "text": "If every awaited task is already complete (a cache hit, data already buffered), the method never suspends: it runs straight through, nothing is boxed, and the returned task is already finished. Some results, such as `Task.CompletedTask` and completed `Task<bool>`s, are even cached.\n\nAn exception inside an async method doesn't escape the call. It's **stored in the returned Task** (`SetException`) and rethrown, with its original stack trace, at the `await` that observes it.",
+      "show": [
+        "fast",
+        "ex"
+      ],
+      "focus": [
+        "fast",
+        "ex"
+      ],
+      "question": {
+        "prompt": "`Task t = ThrowsAsync();` (the method throws before its first `await`) and nothing awaits `t`. What happens at the call?",
+        "options": [
+          "The exception is thrown at the call",
+          "Nothing: the exception is stored in `t`",
+          "The process crashes immediately",
+          "It deadlocks"
+        ],
+        "answer": 1,
+        "explanation": "Even code that throws before the first `await` reports its exception through the returned Task; it surfaces only when `t` is awaited (or `.Wait()`ed)."
+      }
+    },
+    {
+      "title": "What this means in practice",
+      "kind": "recap",
+      "text": "Async frees threads while waiting for **I/O**; it doesn't make CPU work faster or move it elsewhere (use `Task.Run` for that). Each method that actually suspends costs a heap allocation for its state machine, which is cheap but not free on very hot paths.\n\nAvoid `async void` except for event handlers, because its exceptions can't be caught by the caller. `AsyncLocal<T>` values (via the `ExecutionContext`) flow across awaits automatically.",
+      "focus": [
+        "sm",
+        "worker"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "The compiler turns an async method into a **state machine**: a struct with a `MoveNext` method containing your code split at each `await`, a `state` field, hoisted locals and an `AsyncTaskMethodBuilder`. The method itself becomes a stub that starts the state machine and returns `builder.Task`. `MoveNext` runs **synchronously on the caller's thread** until it awaits something that isn't complete. Then it records the state, stores the awaiter, boxes the state machine onto the heap, registers `MoveNext` as the awaited task's **continuation**, and returns, so the thread is free.\n\nWhen the awaited operation completes, the continuation runs, on the captured `SynchronizationContext` if there is one, otherwise on the thread pool. It jumps back to the right state, calls `GetResult` (which rethrows any exception) and continues. Completing the method calls `SetResult` or `SetException` on the returned task. No thread is blocked during I/O; already-completed awaits take a synchronous fast path; and exceptions are stored in the task and rethrown at the `await`.",
+    "codeCaption": "Watching where an async method runs",
+    "code": "Console.WriteLine($\"Main starts on thread {Environment.CurrentManagedThreadId}\");\n\nTask<int> pending = GetLengthAsync(delayMs: 100);\n// GetLengthAsync ran up to its first incomplete await, then returned:\nConsole.WriteLine($\"returned a Task, IsCompleted = {pending.IsCompleted}\");   // False\nConsole.WriteLine($\"result {await pending}\");\n\nTask<int> quick = GetLengthAsync(delayMs: 0);\nConsole.WriteLine($\"no real await, IsCompleted = {quick.IsCompleted}\");     // True\n\nTask failing = FailAsync();         // no exception here...\ntry\n{\n    await failing;                  // ...it's rethrown at the await\n}\ncatch (InvalidOperationException e)\n{\n    Console.WriteLine($\"caught '{e.Message}' at the await\");\n}\n\nstatic async Task<int> GetLengthAsync(int delayMs)\n{\n    Console.WriteLine($\"  before await: thread {Environment.CurrentManagedThreadId}\");\n    if (delayMs > 0)\n    {\n        await Task.Delay(delayMs);  // incomplete: save state, return, resume later\n    }\n    Console.WriteLine($\"  after await: thread {Environment.CurrentManagedThreadId}\");\n    return delayMs * 2;\n}\n\nstatic async Task FailAsync()\n{\n    if (Environment.ProcessorCount > 0)    // always true: throws before the first await\n    {\n        throw new InvalidOperationException(\"boom\");\n    }\n    await Task.Yield();\n}",
+    "traps": [
+      "Believing `async` runs a method on another thread: code before the first incomplete `await` runs on the caller's thread.",
+      "Believing `await` blocks the thread until the task finishes: it returns, and the rest of the method runs later as a continuation.",
+      "Using `async void` outside event handlers: callers can't await it or catch its exceptions.",
+      "Expecting an exception from an async method at the call site: it's stored in the Task and thrown when awaited.",
+      "Wrapping I/O in `Task.Run` to make it \"async\": that blocks a pool thread instead of using real async I/O.",
+      "Assuming the code after `await` runs on the same thread as the code before it."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does the compiler generate for an async method?",
+      "options": [
+        "A new thread",
+        "A state machine with a `MoveNext` method and a method builder",
+        "A callback delegate per line",
+        "A `Parallel.For` loop"
+      ],
+      "answer": 1,
+      "explanation": "Your code is split at each `await` into states of `MoveNext`, driven by an `AsyncTaskMethodBuilder`."
+    },
+    {
+      "prompt": "What happens when an `await` finds its task already completed?",
+      "options": [
+        "The method always suspends anyway",
+        "It continues synchronously without suspending",
+        "It throws",
+        "It schedules a continuation on the thread pool"
+      ],
+      "answer": 1,
+      "explanation": "`IsCompleted` is checked first; if true, the result is read immediately on the same thread."
+    },
+    {
+      "prompt": "Where does the state machine live while the method is suspended?",
+      "options": [
+        "On the caller's stack",
+        "Boxed on the heap",
+        "In a thread-local slot",
+        "In the task scheduler's queue only"
+      ],
+      "answer": 1,
+      "explanation": "The stack frame is gone, so the first suspension boxes the state machine onto the heap."
+    },
+    {
+      "prompt": "How many threads are blocked while an `await`ed HTTP request is in flight?",
+      "options": [
+        "One per request",
+        "One per CPU core",
+        "None",
+        "Two: caller and callee"
+      ],
+      "answer": 2,
+      "explanation": "The method has returned and the OS notifies completion; no thread is waiting."
+    }
+  ]
+}
