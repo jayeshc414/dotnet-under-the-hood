@@ -1,0 +1,554 @@
+{
+  "id": "oauth-oidc",
+  "title": "OAuth 2.0 and OpenID Connect",
+  "intro": "**OAuth 2.0** lets an app get **access tokens** to call APIs on a user's behalf, without ever seeing the user's password. **OpenID Connect** (OIDC) adds identity on top: an **ID token** that tells the app who signed in, the `openid` scope, and a discovery document. This lesson runs the whole thing in one process: a small authorization server, a web app using ASP.NET Core's real `OpenIdConnect` handler, an API using `JwtBearer`, and a simulated browser carrying cookies between them. Every parameter, status code and size below was measured.",
+  "caseStudy": {
+    "title": "The SPA that sent the wrong token",
+    "question": "A single-page app signs users in with OIDC and receives an ID token and an access token. A developer attaches the **ID token** to calls to the company's orders API because 'it has the user's name and email'. In testing it's rejected; someone suggests turning off audience validation in the API to make it work. Why is the rejection correct?",
+    "answer": "The two tokens are for different readers. The **ID token** is addressed to the client (`aud` = `shop-web`) and proves to the app who signed in. The **access token** is addressed to the API (`aud` = `orders-api`) and carries what the caller may do (`scope`). We measured it: the API returned **200** with the access token and **401** with the ID token.\n\nTurning off audience validation would let the API accept any token from that issuer, including tokens minted for other apps, so one compromised client could call every API. Send access tokens to APIs, use ID tokens only to sign the user into the client, and keep `ValidateAudience` on."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "slate",
+        "label": "user / browser"
+      },
+      {
+        "tone": "blue",
+        "label": "web app"
+      },
+      {
+        "tone": "violet",
+        "label": "authorization server"
+      },
+      {
+        "tone": "teal",
+        "label": "API"
+      },
+      {
+        "tone": "amber",
+        "label": "service client"
+      },
+      {
+        "tone": "green",
+        "label": "attack stopped"
+      }
+    ],
+    "elements": [
+      {
+        "id": "b-browser",
+        "kind": "box",
+        "x": 20,
+        "y": 190,
+        "w": 180,
+        "h": 60,
+        "label": "Browser",
+        "sub": "ana, the resource owner",
+        "tone": "slate"
+      },
+      {
+        "id": "b-app",
+        "kind": "box",
+        "x": 310,
+        "y": 40,
+        "w": 180,
+        "h": 60,
+        "label": "Web app",
+        "sub": "client: OIDC handler",
+        "tone": "blue"
+      },
+      {
+        "id": "b-as",
+        "kind": "box",
+        "x": 600,
+        "y": 190,
+        "w": 180,
+        "h": 60,
+        "label": "login.local",
+        "sub": "authorization server",
+        "tone": "violet"
+      },
+      {
+        "id": "b-api",
+        "kind": "box",
+        "x": 310,
+        "y": 350,
+        "w": 180,
+        "h": 60,
+        "label": "Orders API",
+        "sub": "resource server",
+        "tone": "teal"
+      },
+      {
+        "id": "b-job",
+        "kind": "box",
+        "x": 600,
+        "y": 350,
+        "w": 180,
+        "h": 60,
+        "label": "Nightly job",
+        "sub": "client, no user",
+        "tone": "amber"
+      },
+      {
+        "id": "a-visit",
+        "kind": "arrow",
+        "from": "b-browser",
+        "to": "b-app",
+        "tone": "blue",
+        "label": "GET /account"
+      },
+      {
+        "id": "a-authz",
+        "kind": "arrow",
+        "from": "b-browser",
+        "to": "b-as",
+        "tone": "violet",
+        "label": "authorize + challenge",
+        "curve": 70
+      },
+      {
+        "id": "a-code",
+        "kind": "arrow",
+        "from": "b-as",
+        "to": "b-browser",
+        "tone": "violet",
+        "label": "code (form_post)",
+        "dashed": true,
+        "curve": 60
+      },
+      {
+        "id": "a-redeem",
+        "kind": "arrow",
+        "from": "b-app",
+        "to": "b-as",
+        "tone": "blue",
+        "label": "code + verifier",
+        "dashed": true
+      },
+      {
+        "id": "a-token",
+        "kind": "arrow",
+        "from": "b-app",
+        "to": "b-api",
+        "tone": "teal",
+        "label": "access token"
+      },
+      {
+        "id": "a-cc",
+        "kind": "arrow",
+        "from": "b-job",
+        "to": "b-as",
+        "tone": "amber",
+        "label": "client credentials"
+      },
+      {
+        "id": "a-svc",
+        "kind": "arrow",
+        "from": "b-job",
+        "to": "b-api",
+        "tone": "amber",
+        "label": "token"
+      },
+      {
+        "id": "c-pkce",
+        "kind": "chip",
+        "x": 20,
+        "y": 30,
+        "w": 250,
+        "h": 28,
+        "label": "challenge 43 chars, S256",
+        "tone": "blue"
+      },
+      {
+        "id": "c-state",
+        "kind": "chip",
+        "x": 20,
+        "y": 66,
+        "w": 250,
+        "h": 28,
+        "label": "state 390 · nonce 115 chars",
+        "tone": "blue"
+      },
+      {
+        "id": "c-code",
+        "kind": "chip",
+        "x": 20,
+        "y": 102,
+        "w": 250,
+        "h": 28,
+        "label": "code 43 chars, used once",
+        "tone": "violet"
+      },
+      {
+        "id": "c-id",
+        "kind": "chip",
+        "x": 20,
+        "y": 280,
+        "w": 250,
+        "h": 28,
+        "label": "id_token: aud shop-web",
+        "tone": "slate"
+      },
+      {
+        "id": "c-at",
+        "kind": "chip",
+        "x": 20,
+        "y": 314,
+        "w": 250,
+        "h": 28,
+        "label": "access_token: aud orders-api",
+        "tone": "teal"
+      },
+      {
+        "id": "c-401",
+        "kind": "chip",
+        "x": 20,
+        "y": 348,
+        "w": 250,
+        "h": 28,
+        "label": "id token at the API: 401",
+        "tone": "red"
+      },
+      {
+        "id": "c-disc",
+        "kind": "chip",
+        "x": 20,
+        "y": 382,
+        "w": 250,
+        "h": 28,
+        "label": "discovery + JWKS: fetched once",
+        "tone": "violet"
+      },
+      {
+        "id": "c-steal",
+        "kind": "chip",
+        "x": 530,
+        "y": 30,
+        "w": 250,
+        "h": 28,
+        "label": "stolen code, no verifier: 400",
+        "tone": "green"
+      },
+      {
+        "id": "c-reuse",
+        "kind": "chip",
+        "x": 530,
+        "y": 66,
+        "w": 250,
+        "h": 28,
+        "label": "same code twice: invalid_grant",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Four roles",
+      "kind": "setup",
+      "text": "OAuth has four roles. The **resource owner** is the user (Ana, in her browser). The **client** is the app that wants access: our web app, using `AddOpenIdConnect`. The **authorization server** signs users in and issues tokens: `login.local` here; Entra ID, Auth0 or Duende IdentityServer in real life. The **resource server** is the API that accepts access tokens.\n\nThe key idea: the user types their password only at the authorization server. The client gets **tokens**, not credentials. Clients that can keep a secret (server-side web apps) are **confidential**; SPAs and mobile apps are **public** clients.",
+      "show": [
+        "b-browser",
+        "b-app",
+        "b-as",
+        "b-api"
+      ],
+      "focus": [
+        "b-app",
+        "b-as"
+      ],
+      "metrics": [
+        {
+          "label": "Roles",
+          "value": "4"
+        },
+        {
+          "label": "Password seen by the app",
+          "value": "never",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "The challenge: redirect to /authorize",
+      "kind": "insight",
+      "text": "Ana opened `/account` with no cookie. The OIDC handler answered **302** to `login.local/authorize` with `client_id`, `redirect_uri`, `response_type=code`, `scope=openid profile orders.read`, `response_mode=form_post`, a **PKCE** `code_challenge` (**43** characters, method **S256**), a **nonce** (**115** characters) and a **state** (**390** characters, data-protected, holding the return URL).\n\nIt also set two short-lived cookies, `.AspNetCore.Correlation.…` and `.AspNetCore.OpenIdConnect.Nonce.…`, so it can match the response to this browser. Before redirecting, it fetched the **discovery** document and **JWKS** over the back channel.",
+      "show": [
+        "a-visit",
+        "a-authz",
+        "c-pkce",
+        "c-state"
+      ],
+      "focus": [
+        "a-authz",
+        "c-pkce",
+        "c-state"
+      ],
+      "metrics": [
+        {
+          "label": "Challenge",
+          "value": "43 chars, S256"
+        },
+        {
+          "label": "state",
+          "value": "390 chars"
+        },
+        {
+          "label": "Response mode",
+          "value": "form_post"
+        }
+      ],
+      "question": {
+        "prompt": "What does the PKCE code_challenge sent to /authorize contain?",
+        "options": [
+          "The client secret",
+          "The SHA-256 hash of a random code_verifier the client keeps",
+          "The user's password hash",
+          "The access token"
+        ],
+        "answer": 1,
+        "explanation": "The verifier itself is sent only later, on the back channel, to redeem the code."
+      }
+    },
+    {
+      "title": "The code comes back and is redeemed",
+      "kind": "insight",
+      "text": "After signing Ana in, the authorization server returned a page that auto-posts **code** (**43** characters) and **state** to `/signin-oidc`: that's `form_post`, which keeps the code out of URLs and browser history.\n\nThe handler checked the state and correlation cookie, then redeemed the code on the **back channel**: `POST /token` with the client secret and the PKCE **code_verifier**. It validated the ID token (signature from the JWKS, issuer, audience, **nonce**), built the user from its claims (`sub`, `name`, `email`), and signed Ana in with a cookie: **302** to `/account`, then **200 \"hello ana\"**. With `SaveTokens`, the access token is stored in the cookie for later API calls.",
+      "show": [
+        "a-code",
+        "a-redeem",
+        "c-code"
+      ],
+      "focus": [
+        "a-code",
+        "a-redeem",
+        "c-code"
+      ],
+      "metrics": [
+        {
+          "label": "/signin-oidc",
+          "value": "302 to /account"
+        },
+        {
+          "label": "/account",
+          "value": "200 hello ana",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "The browser only ever carries a short-lived code. Tokens travel server to server."
+    },
+    {
+      "title": "What PKCE, state and single-use codes stop",
+      "kind": "insight",
+      "text": "An attacker who steals the code (from a log, a malicious app or a redirect) can't use it without the verifier: redeeming it with a guessed verifier returned **400 invalid_grant, PKCE verification failed**. Codes are **single-use**: the same code a second time returned **400 invalid_grant**.\n\nA tampered **state** was rejected by the app with `AuthenticationFailureException`: **\"Unable to unprotect the message.State\"**, which stops attackers injecting their own login responses (CSRF on the callback). Handle `OnRemoteFailure` to show a friendly page instead of a 500. PKCE is now recommended for **every** client, confidential ones included, and the implicit flow is deprecated.",
+      "show": [
+        "c-steal",
+        "c-reuse"
+      ],
+      "focus": [
+        "c-steal",
+        "c-reuse"
+      ],
+      "metrics": [
+        {
+          "label": "Stolen code",
+          "value": "400",
+          "tone": "ok"
+        },
+        {
+          "label": "Reused code",
+          "value": "400",
+          "tone": "ok"
+        },
+        {
+          "label": "Tampered state",
+          "value": "rejected",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "An attacker intercepts an authorization code. What stops them redeeming it when PKCE is used?",
+        "options": [
+          "The code expires in 1 second",
+          "They don't have the code_verifier whose hash was sent in the request",
+          "The code is encrypted",
+          "The state parameter"
+        ],
+        "answer": 1,
+        "explanation": "The server compares SHA-256(verifier) with the stored challenge."
+      }
+    },
+    {
+      "title": "ID token versus access token",
+      "kind": "insight",
+      "text": "Both are JWTs from the same issuer, for different readers. The **ID token** had `aud` **shop-web** and claims `sub, name, email, nonce`: it tells the client who signed in. The **access token** had `aud` **orders-api** and claims `sub, client_id, scope`: it tells the API what the caller may do.\n\nThe API returned **200 \"orders for u-42\"** with the access token and **401** with the ID token. **Scopes** (`orders.read`) are permissions the client asked for and the user consented to; **claims** are facts about the user. An API should check both the audience and the scope.",
+      "show": [
+        "a-token",
+        "c-id",
+        "c-at",
+        "c-401"
+      ],
+      "focus": [
+        "c-id",
+        "c-at",
+        "c-401"
+      ],
+      "metrics": [
+        {
+          "label": "Access token at API",
+          "value": "200",
+          "tone": "ok"
+        },
+        {
+          "label": "ID token at API",
+          "value": "401",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Which token should a client send to an API?",
+        "options": [
+          "The ID token",
+          "The access token whose audience is that API",
+          "Both",
+          "The authorization code"
+        ],
+        "answer": 1,
+        "explanation": "ID tokens are for the client; the API rejected one with 401."
+      }
+    },
+    {
+      "title": "Client credentials: no user at all",
+      "kind": "insight",
+      "text": "A background job has no user to redirect. With the **client credentials** grant it posts its own `client_id` and secret straight to `/token` and gets an access token: **200**, with `access_token`, `token_type` and `expires_in` but **no ID token** and no refresh token. The API accepted it: **200 \"orders for nightly-job\"**. A wrong secret got **401 invalid_client**.\n\nUse it for service-to-service calls. Prefer certificates or managed identities over shared secrets, and give each service only the scopes (or app roles) it needs.",
+      "show": [
+        "b-job",
+        "a-cc",
+        "a-svc"
+      ],
+      "focus": [
+        "b-job",
+        "a-cc",
+        "a-svc"
+      ],
+      "metrics": [
+        {
+          "label": "Service token",
+          "value": "200 at the API",
+          "tone": "ok"
+        },
+        {
+          "label": "Wrong secret",
+          "value": "401 invalid_client"
+        }
+      ]
+    },
+    {
+      "title": "Discovery and JWKS",
+      "kind": "insight",
+      "text": "Setting `Authority` is enough because of **discovery**: the handler reads `/.well-known/openid-configuration` for the issuer and the `authorization_endpoint`, `token_endpoint` and `jwks_uri`, then downloads the signing keys from the JWKS. Both the app and the API did this on their own.\n\nThey're cached: a second sign-in fetched discovery again **False** and JWKS again **False**, with **1** genuine token call. As the previous module showed, keys carry a `kid`, so the provider can rotate keys and clients pick up the new ones on refresh or when they see an unknown `kid`.",
+      "show": [
+        "c-disc"
+      ],
+      "focus": [
+        "c-disc",
+        "a-redeem"
+      ],
+      "metrics": [
+        {
+          "label": "Second sign-in fetches",
+          "value": "0",
+          "tone": "ok"
+        },
+        {
+          "label": "Configured with",
+          "value": "Authority only",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "OAuth and OIDC, in one picture",
+      "kind": "recap",
+      "text": "The browser goes to the authorization server with a **PKCE** challenge, **state** and **nonce**, and comes back with a single-use **code**; the app redeems it on the back channel for an **ID token** (who signed in, for the app) and an **access token** (what may be done, for the API). Stolen and reused codes and a tampered state were all rejected.\n\nServices with no user use **client credentials**. Everything is configured from the discovery document, with keys from the JWKS. Send APIs access tokens only, and keep audience checks on.",
+      "focus": [
+        "a-authz",
+        "a-redeem",
+        "c-steal",
+        "c-401",
+        "a-cc"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "code + PKCE for users, client credentials for services",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "OAuth 2.0 is a delegation protocol: a **client** gets an **access token** from an **authorization server** to call a **resource server** (an API) on behalf of the **resource owner**, without handling their password. OpenID Connect adds authentication on top: the `openid` scope, an **ID token** describing who signed in, and a discovery document.\n\nFor users, the recommended flow is the **authorization code flow with PKCE**: the app redirects to `/authorize` with a code challenge, state and nonce; the user signs in; a short-lived, single-use code comes back (ideally by `form_post`); the app redeems it on the back channel with the code verifier (and its secret, if confidential) for tokens. PKCE stops stolen codes, state stops forged callbacks, the nonce stops ID token replay; the implicit flow is deprecated. Services with no user use **client credentials**. The ID token is for the client (audience = client id); the access token is for the API (audience = API, plus scopes). In ASP.NET Core, `AddOpenIdConnect` with `Authority`, `ClientId` and `ResponseType = \"code\"` does all this using discovery and JWKS, and the API uses `AddJwtBearer` with `Authority` and `Audience`.",
+    "codeCaption": "OAuth 2.0 and OIDC in one process: a minimal authorization server (discovery, JWKS, /authorize with PKCE, /token for authorization code and client credentials), a web app using AddOpenIdConnect, an API using AddJwtBearer, and a simulated browser; also a stolen code, a reused code and a tampered state (references the ASP.NET Core shared framework and the TestHost, JwtBearer and OpenIdConnect packages)",
+    "code": "// OAuth 2.0 and OpenID Connect, end to end and in-process: a small authorization server\n// (discovery, JWKS, /authorize, /token), a web app using the real OpenIdConnect handler,\n// an API using JwtBearer, and a simulated browser carrying cookies between them.\nusing System.Security.Claims;\nusing System.Security.Cryptography;\nusing System.Text;\nusing System.Text.Json;\nusing System.Text.RegularExpressions;\nusing System.Web;\nusing Microsoft.AspNetCore.Authentication;\nusing Microsoft.AspNetCore.Authentication.Cookies;\nusing Microsoft.AspNetCore.Authentication.JwtBearer;\nusing Microsoft.AspNetCore.Authentication.OpenIdConnect;\nusing Microsoft.AspNetCore.Authorization;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\nusing Microsoft.IdentityModel.JsonWebTokens;\nusing Microsoft.IdentityModel.Tokens;\n\nconst string Issuer = \"https://login.local\";\nvar rsa = RSA.Create(2048);\nvar signingKey = new RsaSecurityKey(rsa) { KeyId = \"as-key-1\" };\nvar tokens = new JsonWebTokenHandler();\nvar codes = new Dictionary<string, CodeGrant>();\nvar log = new List<string>();\nvar clients = new Dictionary<string, (string Secret, string? RedirectUri)>\n{\n    [\"shop-web\"] = (\"web-secret\", \"https://app.local/signin-oidc\"),\n    [\"nightly-job\"] = (\"job-secret\", null),\n};\n\n// ---------- Authorization server ----------\nvar asb = WebApplication.CreateBuilder();\nasb.WebHost.UseTestServer();\nasb.Logging.ClearProviders();\nvar authServer = asb.Build();\nauthServer.MapGet(\"/.well-known/openid-configuration\", () =>\n{\n    log.Add(\"discovery\");\n    return Results.Json(new Dictionary<string, object>\n    {\n        [\"issuer\"] = Issuer,\n        [\"authorization_endpoint\"] = $\"{Issuer}/authorize\",\n        [\"token_endpoint\"] = $\"{Issuer}/token\",\n        [\"jwks_uri\"] = $\"{Issuer}/jwks\",\n        [\"response_types_supported\"] = new[] { \"code\" },\n        [\"subject_types_supported\"] = new[] { \"public\" },\n        [\"id_token_signing_alg_values_supported\"] = new[] { \"RS256\" },\n        [\"code_challenge_methods_supported\"] = new[] { \"S256\" },\n        [\"scopes_supported\"] = new[] { \"openid\", \"profile\", \"email\", \"orders.read\" },\n    });\n});\nauthServer.MapGet(\"/jwks\", () =>\n{\n    log.Add(\"jwks\");\n    var jwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(rsa.ExportParameters(false)) { KeyId = \"as-key-1\" });\n    return Results.Json(new { keys = new[] { new { kty = jwk.Kty, use = \"sig\", kid = jwk.Kid, alg = \"RS256\", n = jwk.N, e = jwk.E } } });\n});\nauthServer.MapGet(\"/authorize\", (HttpRequest r) =>\n{\n    var q = r.Query;\n    if (!clients.TryGetValue(q[\"client_id\"].ToString(), out var c) || c.RedirectUri != q[\"redirect_uri\"])\n        return Results.BadRequest(\"unknown client or redirect_uri\");   // never redirect to an unregistered URI\n    if (q[\"code_challenge_method\"] != \"S256\") return Results.BadRequest(\"PKCE required\");\n    // A real server authenticates the user and asks for consent here. Ana is signed in already.\n    var code = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(32));\n    codes[code] = new CodeGrant(q[\"client_id\"]!, q[\"redirect_uri\"]!, q[\"code_challenge\"]!, q[\"nonce\"]!, q[\"scope\"]!, \"u-42\");\n    var html = $\"\"\"\n        <form method=\"post\" action=\"{q[\"redirect_uri\"]}\">\n        <input type=\"hidden\" name=\"code\" value=\"{code}\"/><input type=\"hidden\" name=\"state\" value=\"{q[\"state\"]}\"/>\n        </form><script>document.forms[0].submit()</script>\n        \"\"\";\n    return Results.Content(html, \"text/html\");\n});\nauthServer.MapPost(\"/token\", async (HttpRequest r) =>\n{\n    var f = await r.ReadFormAsync();\n    var grant = f[\"grant_type\"].ToString();\n    log.Add($\"token:{grant}\");\n    if (!clients.TryGetValue(f[\"client_id\"].ToString(), out var c) || c.Secret != f[\"client_secret\"])\n        return Results.Json(new { error = \"invalid_client\" }, statusCode: 401);\n    var now = DateTime.UtcNow;\n    string Jwt(string aud, Dictionary<string, object> claims) => tokens.CreateToken(new SecurityTokenDescriptor\n    {\n        Issuer = Issuer, Audience = aud, Claims = claims, IssuedAt = now, NotBefore = now, Expires = now.AddMinutes(5),\n        SigningCredentials = new SigningCredentials(signingKey, SecurityAlgorithms.RsaSha256)\n    });\n    if (grant == \"client_credentials\")\n    {\n        if (f[\"client_id\"] != \"nightly-job\") return Results.Json(new { error = \"unauthorized_client\" }, statusCode: 400);\n        var at = Jwt(\"orders-api\", new() { [\"sub\"] = \"nightly-job\", [\"client_id\"] = \"nightly-job\", [\"scope\"] = \"orders.read\" });\n        return Results.Json(new { access_token = at, token_type = \"Bearer\", expires_in = 300 });\n    }\n    if (grant != \"authorization_code\" || !codes.TryGetValue(f[\"code\"].ToString(), out var g) || g.Used || g.ClientId != f[\"client_id\"] || g.RedirectUri != f[\"redirect_uri\"])\n        return Results.Json(new { error = \"invalid_grant\" }, statusCode: 400);\n    var verifier = f[\"code_verifier\"].ToString();\n    var computed = Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));\n    if (computed != g.Challenge) return Results.Json(new { error = \"invalid_grant\", error_description = \"PKCE verification failed\" }, statusCode: 400);\n    g.Used = true;\n    var idToken = Jwt(g.ClientId, new() { [\"sub\"] = g.User, [\"name\"] = \"ana\", [\"email\"] = \"ana@shop.local\", [\"nonce\"] = g.Nonce });\n    var accessToken = Jwt(\"orders-api\", new() { [\"sub\"] = g.User, [\"client_id\"] = g.ClientId, [\"scope\"] = \"orders.read\" });\n    return Results.Json(new { access_token = accessToken, id_token = idToken, token_type = \"Bearer\", expires_in = 300, scope = g.Scope });\n});\nawait authServer.StartAsync();\nvar asHandler = authServer.GetTestServer().CreateHandler();\n\n// ---------- Web app (OIDC client) ----------\nvar wb = WebApplication.CreateBuilder();\nwb.WebHost.UseTestServer();\nwb.Logging.ClearProviders();\nwb.Services.AddAuthentication(o => { o.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme; o.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme; })\n    .AddCookie()\n    .AddOpenIdConnect(o =>\n    {\n        o.Authority = Issuer;\n        o.ClientId = \"shop-web\";\n        o.ClientSecret = \"web-secret\";\n        o.ResponseType = \"code\";\n        o.Scope.Add(\"orders.read\");\n        o.SaveTokens = true;\n        o.MapInboundClaims = false;\n        o.TokenValidationParameters.NameClaimType = \"name\";\n        o.BackchannelHttpHandler = asHandler;\n    });\nwb.Services.AddAuthorization();\nvar web = wb.Build();\nweb.UseAuthentication();\nweb.UseAuthorization();\nweb.MapGet(\"/account\", async (HttpContext ctx) =>\n{\n    var at = await ctx.GetTokenAsync(\"access_token\");\n    return $\"hello {ctx.User.Identity!.Name}; claims {string.Join(\",\", ctx.User.Claims.Select(c => c.Type))}; access token saved {at is not null}\";\n}).RequireAuthorization();\nweb.MapGet(\"/token\", async (HttpContext ctx) => await ctx.GetTokenAsync(\"access_token\") + \"|\" + await ctx.GetTokenAsync(\"id_token\")).RequireAuthorization();\nawait web.StartAsync();\n\n// ---------- API (resource server) ----------\nvar ab = WebApplication.CreateBuilder();\nab.WebHost.UseTestServer();\nab.Logging.ClearProviders();\nab.Services.AddAuthentication().AddJwtBearer(o =>\n{\n    o.Authority = Issuer;\n    o.Audience = \"orders-api\";\n    o.MapInboundClaims = false;\n    o.BackchannelHttpHandler = asHandler;\n});\nab.Services.AddAuthorizationBuilder().AddPolicy(\"orders.read\", p => p.RequireClaim(\"scope\", \"orders.read\"));\nvar api = ab.Build();\napi.UseAuthentication();\napi.UseAuthorization();\napi.MapGet(\"/orders\", (ClaimsPrincipal u) => $\"orders for {u.FindFirst(\"sub\")!.Value}\").RequireAuthorization(\"orders.read\");\nawait api.StartAsync();\n\n// ---------- Simulated browser ----------\nvar browser = new Browser(new()\n{\n    [\"app.local\"] = web.GetTestServer().CreateHandler(),\n    [\"login.local\"] = asHandler,\n    [\"api.local\"] = api.GetTestServer().CreateHandler(),\n});\n\n// 1) Visit a protected page: challenge redirects to the authorization server\nvar r1 = await browser.Get(\"https://app.local/account\");\nvar authorizeUrl = r1.Headers.Location!;\nvar q = HttpUtility.ParseQueryString(authorizeUrl.Query);\nConsole.WriteLine($\"1) GET /account: {(int)r1.StatusCode} to {authorizeUrl.GetLeftPart(UriPartial.Path)}\");\nConsole.WriteLine($\"1) parameters: {string.Join(\", \", q.AllKeys)}\");\nConsole.WriteLine($\"1) response_type={q[\"response_type\"]}, scope={q[\"scope\"]}, response_mode={q[\"response_mode\"]}, code_challenge_method={q[\"code_challenge_method\"]}\");\nConsole.WriteLine($\"1) code_challenge {q[\"code_challenge\"]!.Length} chars, nonce {q[\"nonce\"]!.Length} chars, state {q[\"state\"]!.Length} chars; cookies set by the app: {string.Join(\", \", browser.CookieNames(\"app.local\").Select(n => Regex.Replace(n, @\"\\.[^.]{20,}$\", \".…\")))}\");\nConsole.WriteLine($\"1) back-channel calls so far: {string.Join(\", \", log)}\");\n\n// 2) The authorization server authenticates the user and returns a code via form_post\nvar r2 = await browser.Get(authorizeUrl.ToString());\nvar html = await r2.Content.ReadAsStringAsync();\nvar form = Regex.Matches(html, \"name=\\\"(\\\\w+)\\\" value=\\\"([^\\\"]*)\\\"\").ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);\nConsole.WriteLine($\"2) GET /authorize: {(int)r2.StatusCode}, auto-posting form with {string.Join(\", \", form.Keys)}; code {form[\"code\"].Length} chars\");\n\n// 3) The browser posts code and state back to the app, which redeems the code on the back channel\nvar r3 = await browser.Post(\"https://app.local/signin-oidc\", form);\nConsole.WriteLine($\"3) POST /signin-oidc: {(int)r3.StatusCode} to {r3.Headers.Location}; back-channel calls: {string.Join(\", \", log)}\");\nvar r4 = await browser.Get(\"https://app.local/account\");\nConsole.WriteLine($\"3) GET /account: {(int)r4.StatusCode} \\\"{await r4.Content.ReadAsStringAsync()}\\\"\");\nConsole.WriteLine($\"3) app cookies now: {string.Join(\", \", browser.CookieNames(\"app.local\"))}\");\n\n// 4) Two tokens, two audiences\nvar both = (await (await browser.Get(\"https://app.local/token\")).Content.ReadAsStringAsync()).Split('|');\nstring Describe(string jwt) { var t = new JsonWebToken(jwt); return $\"aud {t.Audiences.Single()}, claims {string.Join(\",\", t.Claims.Select(c => c.Type).Where(c => c is not (\"iss\" or \"aud\" or \"exp\" or \"iat\" or \"nbf\")))}\"; }\nConsole.WriteLine($\"4) id_token: {Describe(both[1])}\");\nConsole.WriteLine($\"4) access_token: {Describe(both[0])}\");\nasync Task<string> CallApi(string? token)\n{\n    var req = new HttpRequestMessage(HttpMethod.Get, \"https://api.local/orders\");\n    if (token != null) req.Headers.Authorization = new(\"Bearer\", token);\n    var res = await browser.Send(req);\n    var body = await res.Content.ReadAsStringAsync();\n    return $\"{(int)res.StatusCode}{(body.Length > 0 ? $\" \\\"{body}\\\"\" : \"\")}\";\n}\nConsole.WriteLine($\"4) API with access token: {await CallApi(both[0])}; with id token: {await CallApi(both[1])}\");\n\n// 5) Stolen code without the PKCE verifier, a reused code, and a tampered state\nlog.Clear();\nbrowser.Clear(\"app.local\");\nvar a1 = await browser.Get(\"https://app.local/account\");\nvar a2 = await browser.Get(a1.Headers.Location!.ToString());\nvar form2 = Regex.Matches(await a2.Content.ReadAsStringAsync(), \"name=\\\"(\\\\w+)\\\" value=\\\"([^\\\"]*)\\\"\").ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);\nvar attacker = new HttpClient(asHandler) { BaseAddress = new Uri(Issuer) };\nvar steal = await attacker.PostAsync(\"/token\", new FormUrlEncodedContent(new Dictionary<string, string>\n{ [\"grant_type\"] = \"authorization_code\", [\"code\"] = form2[\"code\"], [\"client_id\"] = \"shop-web\", [\"client_secret\"] = \"web-secret\", [\"redirect_uri\"] = \"https://app.local/signin-oidc\", [\"code_verifier\"] = \"guessed-verifier-guessed-verifier-guessed-v\" }));\nConsole.WriteLine($\"5) stolen code, wrong verifier: {(int)steal.StatusCode} {await steal.Content.ReadAsStringAsync()}\");\nvar tampered = new Dictionary<string, string>(form2) { [\"state\"] = form2[\"state\"][..^4] + \"AAAA\" };\ntry { await browser.Post(\"https://app.local/signin-oidc\", tampered); Console.WriteLine(\"5) tampered state: accepted\"); }\ncatch (AuthenticationFailureException e) { Console.WriteLine($\"5) tampered state: {e.GetType().Name}, \\\"{e.InnerException?.Message}\\\" (a 500 unless OnRemoteFailure handles it)\"); }\nvar ok = await browser.Post(\"https://app.local/signin-oidc\", form2);\nConsole.WriteLine($\"5) genuine post: {(int)ok.StatusCode}\");\nvar replay = await attacker.PostAsync(\"/token\", new FormUrlEncodedContent(new Dictionary<string, string>\n{ [\"grant_type\"] = \"authorization_code\", [\"code\"] = form2[\"code\"], [\"client_id\"] = \"shop-web\", [\"client_secret\"] = \"web-secret\", [\"redirect_uri\"] = \"https://app.local/signin-oidc\", [\"code_verifier\"] = \"x\" }));\nConsole.WriteLine($\"5) same code again: {(int)replay.StatusCode} {await replay.Content.ReadAsStringAsync()}\");\nConsole.WriteLine($\"5) second sign-in: discovery fetched again {log.Contains(\"discovery\")}, JWKS fetched again {log.Contains(\"jwks\")}, token endpoint calls {log.Count(l => l.StartsWith(\"token\"))} (genuine 1, attacker 2)\");\n\n// 6) Client credentials: a service with no user\nvar cc = await attacker.PostAsync(\"/token\", new FormUrlEncodedContent(new Dictionary<string, string>\n{ [\"grant_type\"] = \"client_credentials\", [\"client_id\"] = \"nightly-job\", [\"client_secret\"] = \"job-secret\", [\"scope\"] = \"orders.read\" }));\nvar ccToken = JsonDocument.Parse(await cc.Content.ReadAsStringAsync()).RootElement;\nConsole.WriteLine($\"6) client_credentials: {(int)cc.StatusCode}, fields {string.Join(\", \", ccToken.EnumerateObject().Select(p => p.Name))}\");\nConsole.WriteLine($\"6) API with service token: {await CallApi(ccToken.GetProperty(\"access_token\").GetString())}; no token: {await CallApi(null)}\");\nvar bad = await attacker.PostAsync(\"/token\", new FormUrlEncodedContent(new Dictionary<string, string>\n{ [\"grant_type\"] = \"client_credentials\", [\"client_id\"] = \"nightly-job\", [\"client_secret\"] = \"wrong\" }));\nConsole.WriteLine($\"6) wrong client secret: {(int)bad.StatusCode} {await bad.Content.ReadAsStringAsync()}\");\n\nclass CodeGrant(string clientId, string redirectUri, string challenge, string nonce, string scope, string user)\n{\n    public string ClientId = clientId, RedirectUri = redirectUri, Challenge = challenge, Nonce = nonce, Scope = scope, User = user;\n    public bool Used;\n}\n\nclass Browser(Dictionary<string, HttpMessageHandler> hosts)\n{\n    readonly Dictionary<string, Dictionary<string, string>> jar = [];\n    public IEnumerable<string> CookieNames(string host) => jar.TryGetValue(host, out var c) ? c.Keys : [];\n    public void Clear(string host) => jar.Remove(host);\n    public Task<HttpResponseMessage> Get(string url) => Send(new HttpRequestMessage(HttpMethod.Get, url));\n    public Task<HttpResponseMessage> Post(string url, Dictionary<string, string> form) =>\n        Send(new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(form) });\n    public async Task<HttpResponseMessage> Send(HttpRequestMessage req)\n    {\n        var host = req.RequestUri!.Host;\n        if (jar.TryGetValue(host, out var cookies) && cookies.Count > 0)\n            req.Headers.Add(\"Cookie\", string.Join(\"; \", cookies.Select(c => $\"{c.Key}={c.Value}\")));\n        var res = await new HttpClient(hosts[host], disposeHandler: false).SendAsync(req);\n        if (res.Headers.TryGetValues(\"Set-Cookie\", out var set))\n            foreach (var line in set)\n            {\n                var nv = line.Split(';')[0].Split('=', 2);\n                var c = jar.TryGetValue(host, out var existing) ? existing : jar[host] = [];\n                if (line.Contains(\"expires=Thu, 01 Jan 1970\")) c.Remove(nv[0]); else c[nv[0]] = nv[1];\n            }\n        return res;\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Sending the ID token to an API instead of the access token.",
+      "Turning off audience validation so any token from the issuer is accepted.",
+      "Using the implicit flow, or the authorization code flow without PKCE.",
+      "Registering wildcard or loose redirect URIs.",
+      "Putting client secrets in SPAs or mobile apps, which are public clients.",
+      "Treating OAuth access tokens as proof of who signed in to the client: that's the ID token's job.",
+      "Not handling OnRemoteFailure, so a bad callback becomes a 500.",
+      "Asking for broad scopes the app doesn't need."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does OpenID Connect add to OAuth 2.0?",
+      "options": [
+        "Refresh tokens",
+        "Authentication: the ID token, the openid scope and discovery",
+        "Encryption of access tokens",
+        "Client credentials"
+      ],
+      "answer": 1,
+      "explanation": "OAuth alone is about access, not identity."
+    },
+    {
+      "prompt": "Which flow should a web app use to sign users in?",
+      "options": [
+        "Implicit",
+        "Authorization code with PKCE",
+        "Resource owner password",
+        "Client credentials"
+      ],
+      "answer": 1,
+      "explanation": "Implicit and password grants are deprecated."
+    },
+    {
+      "prompt": "What is the state parameter for?",
+      "options": [
+        "Storing the access token",
+        "Tying the callback to the request this browser started, stopping forged callbacks",
+        "PKCE verification",
+        "Selecting the signing key"
+      ],
+      "answer": 1,
+      "explanation": "A tampered state was rejected."
+    },
+    {
+      "prompt": "A nightly job needs to call an API. Which grant?",
+      "options": [
+        "Authorization code",
+        "Client credentials",
+        "Implicit",
+        "Device code"
+      ],
+      "answer": 1,
+      "explanation": "There's no user, so the client authenticates as itself."
+    }
+  ]
+}
