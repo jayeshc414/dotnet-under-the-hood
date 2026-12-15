@@ -1,0 +1,531 @@
+{
+  "id": "stackexchange-redis",
+  "title": "StackExchange.Redis",
+  "intro": "**StackExchange.Redis** is the standard .NET Redis client, and it's built around one idea: a single **ConnectionMultiplexer** shared by the whole app, pipelining every command over a couple of sockets. This lesson measures why that matters, how async calls overlap, what a timeout really means, transactions versus Lua scripts, serialization choices, and the two caching abstractions built on top: `IDistributedCache` and .NET 9's **HybridCache**. It runs against redis-server 7.0 on the same machine.",
+  "caseStudy": {
+    "title": "The flash sale that sold 103 of 100",
+    "question": "A shop sells 100 limited sneakers. The handler reads the stock with `StringGetAsync`, checks it's above zero, then calls `StringDecrementAsync`. During the sale, 20 concurrent buyers make 400 attempts, and 103 orders go through. Each Redis command is atomic, so how did it oversell?",
+    "answer": "Each command is atomic, but **the check and the decrement are two commands**, and other buyers' commands run in between. Several buyers read stock 1, all decide to buy, and all decrement. We measured it: check-then-`DECR` sold **103**, leaving stock at **-3**.\n\nPut the check and the change in **one server-side step**. A Lua script with `ScriptEvaluateAsync` (`if stock > 0 then DECR`) runs atomically: it sold exactly **100**, stock **0**. A `MULTI`/`EXEC` transaction with a condition also works, but it's optimistic: losers get `false` and must retry."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "connections"
+      },
+      {
+        "tone": "violet",
+        "label": "atomicity"
+      },
+      {
+        "tone": "amber",
+        "label": "serialization"
+      },
+      {
+        "tone": "teal",
+        "label": "caching APIs"
+      },
+      {
+        "tone": "green",
+        "label": "recommended"
+      },
+      {
+        "tone": "red",
+        "label": "problem"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zm",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "One multiplexer, many calls",
+        "tone": "blue"
+      },
+      {
+        "id": "m-new",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "new multiplexer per request: 200 sockets",
+        "tone": "red"
+      },
+      {
+        "id": "m-shared",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "shared: 12.4 ms vs 139 ms, 0 new",
+        "tone": "green"
+      },
+      {
+        "id": "m-two",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "2 connections: commands + pub/sub",
+        "tone": "blue"
+      },
+      {
+        "id": "m-pipe",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "10,000 INCRs: 1,081 ms awaited, 28 in flight",
+        "tone": "green"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Timeouts, transactions and Lua",
+        "tone": "violet"
+      },
+      {
+        "id": "t-timeout",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "400 ms script: GET times out at 100 ms",
+        "tone": "red"
+      },
+      {
+        "id": "t-multi",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "MULTI/EXEC + condition: True, then False",
+        "tone": "violet"
+      },
+      {
+        "id": "t-naive",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "check then DECR: sold 103, stock -3",
+        "tone": "red"
+      },
+      {
+        "id": "t-lua",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "Lua script: sold 100, stock 0",
+        "tone": "green"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Serialization",
+        "tone": "amber"
+      },
+      {
+        "id": "s-json",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "50-line order: JSON 3,626 bytes",
+        "tone": "amber"
+      },
+      {
+        "id": "s-gzip",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "gzipped: 363 bytes",
+        "tone": "amber"
+      },
+      {
+        "id": "s-time",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "deserialize: 92 µs",
+        "tone": "amber"
+      },
+      {
+        "id": "s-bf",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "BinaryFormatter: PlatformNotSupported",
+        "tone": "red"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "IDistributedCache and HybridCache",
+        "tone": "teal"
+      },
+      {
+        "id": "c-dist",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "IDistributedCache: hash absexp, sldexp, data",
+        "tone": "teal"
+      },
+      {
+        "id": "c-stampede",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "100 concurrent misses: factory ran once",
+        "tone": "green"
+      },
+      {
+        "id": "c-l1",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "L1 in-memory hit: 0.5 µs",
+        "tone": "teal"
+      },
+      {
+        "id": "c-l2",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "other instance: from Redis in 6.7 ms",
+        "tone": "teal"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "One ConnectionMultiplexer for the app",
+      "kind": "setup",
+      "text": "`ConnectionMultiplexer.Connect` does real work: TCP connections, a handshake, and discovering the server's role. Creating one per request (100 requests) took **139 ms** and opened **200** TCP connections, because each multiplexer opens **2**: one for commands, one for pub/sub. The shared multiplexer served the same 100 requests in **12.4 ms** with **0** new connections.\n\nRegister it once as a singleton (`services.AddSingleton<IConnectionMultiplexer>(...)`) and call `GetDatabase()` freely: it's a cheap, lightweight object. Don't dispose the multiplexer after each use, and don't pool multiplexers.",
+      "show": [
+        "zm",
+        "m-new",
+        "m-shared",
+        "m-two"
+      ],
+      "focus": [
+        "m-new",
+        "m-shared"
+      ],
+      "metrics": [
+        {
+          "label": "Per request",
+          "value": "139 ms, 200 sockets",
+          "tone": "risk"
+        },
+        {
+          "label": "Shared",
+          "value": "12.4 ms",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Pipelining: don't await one at a time",
+      "kind": "insight",
+      "text": "The multiplexer **pipelines**: it writes commands to the socket as they're issued and matches replies in order, so many calls can be in flight at once. Awaiting 10,000 `INCR`s one by one took **1,081 ms** (about **9,255/s**), each waiting for a full round trip. Starting all of them and awaiting `Task.WhenAll` took **28 ms** (about **361,315/s**).\n\n`CommandFlags.FireAndForget` (**15 ms**) skips waiting for replies when you don't need them, such as analytics counters. All three counters reached exactly **10,000**. Use async APIs and avoid `.Result`, which blocks threads and causes timeouts under load.",
+      "show": [
+        "m-pipe"
+      ],
+      "focus": [
+        "m-pipe"
+      ],
+      "metrics": [
+        {
+          "label": "Awaited one by one",
+          "value": "1,081 ms"
+        },
+        {
+          "label": "All in flight",
+          "value": "28 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why did 10,000 overlapping INCRs finish about 39 times faster than awaiting each?",
+        "options": [
+          "Redis batches them into one command",
+          "The multiplexer pipelines them on one connection instead of waiting a round trip for each",
+          "Fewer keys",
+          "Caching"
+        ],
+        "answer": 1,
+        "explanation": "Round trips overlap instead of adding up."
+      }
+    },
+    {
+      "title": "What a timeout really means",
+      "kind": "insight",
+      "text": "Redis runs one command at a time, and the multiplexer sends commands in order. While a **400 ms** Lua script ran, a `GET` from a client with `syncTimeout=100` failed with **RedisTimeoutException: Timeout performing GET (100ms)**, though `GET` itself is trivial.\n\nA timeout usually means something else was slow: a big command on the server, a huge value, network trouble, or **thread-pool starvation** in your app (the exception message includes thread-pool counts to help). Check `SLOWLOG`, avoid large values, and keep the defaults (5 s) unless you know why.",
+      "show": [
+        "zt",
+        "t-timeout"
+      ],
+      "focus": [
+        "t-timeout"
+      ],
+      "metrics": [
+        {
+          "label": "GET during slow script",
+          "value": "timeout",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ]
+    },
+    {
+      "title": "Transactions are optimistic",
+      "kind": "insight",
+      "text": "`CreateTransaction()` sends `MULTI`/`EXEC`, and `AddCondition` adds a `WATCH`-style check: the transaction only commits if the condition still holds. Two buyers racing for the last item with `stock == 1`: the first committed **True**, the second **False**, and stock ended at **0**.\n\nCommands inside a transaction are only queued, so you can't read a value and branch on it inside. When the result is `false`, re-read and retry. For logic that needs to branch, use Lua.",
+      "show": [
+        "t-multi"
+      ],
+      "focus": [
+        "t-multi"
+      ],
+      "metrics": [
+        {
+          "label": "First",
+          "value": "committed"
+        },
+        {
+          "label": "Second",
+          "value": "not committed",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Lua: read, decide and write atomically",
+      "kind": "insight",
+      "text": "Twenty concurrent buyers made 400 attempts on 100 items. **Check-then-DECR** (two commands) sold **103** and left stock at **-3**: several buyers read the last units before anyone decremented. A **Lua** script (`if stock > 0 then DECR`) via `ScriptEvaluateAsync` sold exactly **100**, stock **0**.\n\nScripts run atomically on the server, with no other command in between. Keep them short (they block like any command), pass keys in `KEYS[]` so cluster routing works, and the client caches them by SHA.",
+      "show": [
+        "t-naive",
+        "t-lua"
+      ],
+      "focus": [
+        "t-naive",
+        "t-lua"
+      ],
+      "metrics": [
+        {
+          "label": "Check then DECR",
+          "value": "sold 103",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Lua",
+          "value": "sold 100",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Single commands are atomic; sequences are not. Make the check and the change one server-side step."
+    },
+    {
+      "title": "Serialization choices",
+      "kind": "insight",
+      "text": "Redis stores bytes; you choose the format. A 50-line order was **3,626** bytes of JSON with `System.Text.Json`, and deserialized in **92 µs**. Gzip shrank it to **363** bytes (repetitive data compresses well), trading CPU for memory and bandwidth. MessagePack or protobuf are smaller and faster when that matters.\n\n**BinaryFormatter** is gone: on .NET 9 and later it throws **PlatformNotSupportedException**. It was also a remote code execution risk. Version your cached formats, so a deploy with a changed type doesn't crash on old entries.",
+      "show": [
+        "zs",
+        "s-json",
+        "s-gzip",
+        "s-time",
+        "s-bf"
+      ],
+      "focus": [
+        "s-json",
+        "s-gzip",
+        "s-bf"
+      ],
+      "metrics": [
+        {
+          "label": "JSON",
+          "value": "3,626 bytes"
+        },
+        {
+          "label": "Gzipped",
+          "value": "363 bytes",
+          "tone": "ok"
+        },
+        {
+          "label": "BinaryFormatter",
+          "value": "throws",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "IDistributedCache and HybridCache",
+      "kind": "insight",
+      "text": "`AddStackExchangeRedisCache` implements `IDistributedCache`, storing each entry as a Redis **hash** with fields **absexp, sldexp, data** under `InstanceName` + key (`shop:product:42`). It's a byte-array API: you serialize, and nothing stops two requests from loading the same missing value.\n\n**HybridCache** (.NET 9) layers a fast in-memory **L1** over the distributed **L2**, serializes for you, and prevents stampedes: **100** concurrent requests for a missing key ran the factory **once**. L1 hits took **0.5 µs**; another app instance with an empty L1 got the value from Redis in **6.7 ms** without calling the factory. Remove entries with `RemoveAsync`, or by tag.",
+      "show": [
+        "zc",
+        "c-dist",
+        "c-stampede",
+        "c-l1",
+        "c-l2"
+      ],
+      "focus": [
+        "c-stampede",
+        "c-l1",
+        "c-l2"
+      ],
+      "metrics": [
+        {
+          "label": "Factory calls",
+          "value": "1 for 100 requests",
+          "tone": "ok"
+        },
+        {
+          "label": "L1 hit",
+          "value": "0.5 µs",
+          "icon": "gauge"
+        },
+        {
+          "label": "L2 hit",
+          "value": "6.7 ms"
+        }
+      ],
+      "question": {
+        "prompt": "100 requests arrive at once for a cache key that's missing. What does HybridCache do?",
+        "options": [
+          "Calls the factory 100 times",
+          "Runs the factory once and gives all callers the result",
+          "Returns null to 99 of them",
+          "Throws"
+        ],
+        "answer": 1,
+        "explanation": "Stampede protection is built in."
+      }
+    },
+    {
+      "title": "StackExchange.Redis, in one picture",
+      "kind": "recap",
+      "text": "Share one **ConnectionMultiplexer** (a new one per request opened **200** sockets). Let async calls overlap: pipelining took 10,000 commands from **1,081 ms** to **28 ms**. Timeouts usually mean something else was slow. Transactions are optimistic; **Lua** makes check-and-change atomic (**100** sold, not **103**).\n\nSerialize with JSON or a binary format you version (never BinaryFormatter), and prefer **HybridCache** over raw `IDistributedCache`: L1 plus Redis, and stampede protection.",
+      "focus": [
+        "m-shared",
+        "m-pipe",
+        "t-lua",
+        "c-stampede"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "one multiplexer, overlap calls, script the races",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "StackExchange.Redis is designed around a single **ConnectionMultiplexer** per application, registered as a singleton. It's expensive to create (connections and handshakes), thread-safe, and multiplexes all commands from all threads over a couple of sockets, so I never create one per request. `GetDatabase()` is cheap. Because it pipelines, overlapping async calls (`Task.WhenAll`, or batches) are far faster than awaiting one at a time, and fire-and-forget suits counters. I avoid sync-over-async, since thread-pool starvation is a common cause of `RedisTimeoutException`, along with slow commands and large values.\n\nSingle commands are atomic, but sequences aren't. For check-and-update logic I use a Lua script (`ScriptEvaluateAsync`), which runs atomically on the server, or an optimistic `MULTI`/`EXEC` transaction with conditions and a retry. I serialize with System.Text.Json or MessagePack, version the format, and never use BinaryFormatter (it throws on .NET 9 and later). For caching I'd use `AddStackExchangeRedisCache` behind `IDistributedCache`, or better, .NET 9's **HybridCache**, which adds an in-memory L1, handles serialization, and prevents cache stampedes.",
+    "codeCaption": "StackExchange.Redis against a local Redis: a multiplexer per request vs shared, awaited vs pipelined vs fire-and-forget, a timeout behind a slow script, MULTI/EXEC with a condition, an oversell race vs a Lua script, JSON and gzip sizes, BinaryFormatter, and IDistributedCache and HybridCache over Redis (references StackExchange.Redis, Microsoft.Extensions.Caching.StackExchangeRedis and Microsoft.Extensions.Caching.Hybrid; needs Redis on port 6380)",
+    "code": "// StackExchange.Redis in practice: the multiplexer as a singleton, pipelining, timeouts,\n// transactions vs Lua, serialization, and IDistributedCache / HybridCache on top of Redis.\n#pragma warning disable SYSLIB0011\nusing System.Diagnostics;\nusing System.IO.Compression;\nusing System.Text.Json;\nusing Microsoft.Extensions.Caching.Distributed;\nusing Microsoft.Extensions.Caching.Hybrid;\nusing Microsoft.Extensions.DependencyInjection;\nusing StackExchange.Redis;\n\nconst string Conn = \"localhost:6380,allowAdmin=true\";\nusing var mux = ConnectionMultiplexer.Connect(Conn);\nvar db = mux.GetDatabase();\nvar server = mux.GetServer(\"localhost\", 6380);\nserver.FlushDatabase();\nlong Stat(string section, string field) => long.Parse(server.Info(section).SelectMany(g => g).First(kv => kv.Key == field).Value);\n\n// 1) A multiplexer per request vs one shared multiplexer\nvar connsBefore = Stat(\"stats\", \"total_connections_received\");\nvar sw = Stopwatch.StartNew();\nfor (int i = 0; i < 100; i++) { using var m = ConnectionMultiplexer.Connect(\"localhost:6380\"); m.GetDatabase().StringGet(\"x\"); }\nvar perRequest = sw.Elapsed.TotalMilliseconds;\nvar opened = Stat(\"stats\", \"total_connections_received\") - connsBefore;\nsw.Restart();\nfor (int i = 0; i < 100; i++) db.StringGet(\"x\");\nConsole.WriteLine($\"1) 100 requests, new multiplexer each: {perRequest:F0} ms, {opened} TCP connections opened; shared multiplexer: {sw.Elapsed.TotalMilliseconds:F1} ms, 0 new\");\nConsole.WriteLine($\"1) connections held by the shared multiplexer: {server.ClientList().Length} clients on the server (interactive + subscription)\");\n\n// 2) Pipelining: awaiting one by one vs letting calls overlap\nawait db.StringSetAsync(\"warm\", 1);\nsw.Restart();\nfor (int i = 0; i < 10_000; i++) await db.StringIncrementAsync(\"hits:seq\");\nvar seq = sw.Elapsed.TotalMilliseconds;\nsw.Restart();\nawait Task.WhenAll(Enumerable.Range(0, 10_000).Select(_ => db.StringIncrementAsync(\"hits:pipe\")));\nvar pipe = sw.Elapsed.TotalMilliseconds;\nsw.Restart();\nfor (int i = 0; i < 10_000; i++) db.StringIncrement(\"hits:ff\", flags: CommandFlags.FireAndForget);\nawait db.PingAsync();\nConsole.WriteLine($\"2) 10,000 INCRs: awaited one by one {seq:F0} ms ({10_000 / seq * 1000:N0}/s), all in flight {pipe:F0} ms ({10_000 / pipe * 1000:N0}/s), fire-and-forget {sw.Elapsed.TotalMilliseconds:F0} ms\");\nConsole.WriteLine($\"2) counters: {db.StringGet(\"hits:seq\")}, {db.StringGet(\"hits:pipe\")}, {db.StringGet(\"hits:ff\")}\");\n\n// 3) Timeouts: a slow server-side script delays everything on the connection\nusing var tight = ConnectionMultiplexer.Connect(\"localhost:6380,syncTimeout=100,asyncTimeout=100\");\nvar slow = Task.Run(() => db.ScriptEvaluate(\"local t = redis.call('TIME') local e = t[1] * 1000000 + t[2] + 400000 while true do local n = redis.call('TIME') if n[1] * 1000000 + n[2] > e then break end end return 1\"));\nawait Task.Delay(50);\ntry { tight.GetDatabase().StringGet(\"x\"); Console.WriteLine(\"3) GET during a 400 ms script: ok\"); }\ncatch (RedisTimeoutException e) { Console.WriteLine($\"3) GET with syncTimeout=100 during a 400 ms script: {e.GetType().Name}: {e.Message.Split(',')[0]}\"); }\nawait slow;\n\n// 4) Transactions are optimistic: conditions, not locks\ndb.StringSet(\"stock:42\", 1);\nvar t1 = db.CreateTransaction();\nt1.AddCondition(Condition.StringEqual(\"stock:42\", 1));\n_ = t1.StringDecrementAsync(\"stock:42\");\nvar t2 = db.CreateTransaction();\nt2.AddCondition(Condition.StringEqual(\"stock:42\", 1));\n_ = t2.StringDecrementAsync(\"stock:42\");\nConsole.WriteLine($\"4) two MULTI/EXEC buying the last item with condition stock == 1: first committed {t1.Execute()}, second committed {t2.Execute()}, stock {db.StringGet(\"stock:42\")}\");\n\n// 5) Lua runs atomically on the server: no oversell\nconst string buy = \"local s = tonumber(redis.call('GET', KEYS[1])) if s and s > 0 then redis.call('DECR', KEYS[1]) return 1 end return 0\";\nasync Task<(long Sold, string Stock)> Sell(Func<Task<bool>> attempt)\n{\n    long sold = 0;\n    await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(async () => { for (int i = 0; i < 20; i++) if (await attempt()) Interlocked.Increment(ref sold); })));\n    return (sold, db.StringGet(\"stock:7\")!);\n}\ndb.StringSet(\"stock:7\", 100);\nvar naive = await Sell(async () => { var s = (long)await db.StringGetAsync(\"stock:7\"); if (s <= 0) return false; await db.StringDecrementAsync(\"stock:7\"); return true; });\ndb.StringSet(\"stock:7\", 100);\nvar lua = await Sell(async () => (long)await db.ScriptEvaluateAsync(buy, [\"stock:7\"]) == 1);\nConsole.WriteLine($\"5) 400 purchase attempts on 100 items: check-then-DECR sold {naive.Sold}, stock {naive.Stock}; Lua sold {lua.Sold}, stock {lua.Stock}\");\n\n// 6) Serialization\nvar order = new Order(42, \"ana\", DateTime.UtcNow, Enumerable.Range(1, 50).Select(i => new Line($\"SKU-{i:D5}\", \"Trail shoes size 42\", i % 3 + 1, 89.90m)).ToList());\nvar json = JsonSerializer.SerializeToUtf8Bytes(order);\nusing var ms = new MemoryStream();\nusing (var gz = new GZipStream(ms, CompressionLevel.Fastest)) gz.Write(json);\nsw.Restart();\nfor (int i = 0; i < 10_000; i++) JsonSerializer.Deserialize<Order>(json);\nConsole.WriteLine($\"6) order with 50 lines: JSON {json.Length:N0} bytes, gzipped {ms.ToArray().Length:N0} bytes; deserialize {sw.Elapsed.TotalMicroseconds / 10_000:F0} µs\");\ntry { new System.Runtime.Serialization.Formatters.Binary.BinaryFormatter().Serialize(new MemoryStream(), order); }\ncatch (Exception e) { Console.WriteLine($\"6) BinaryFormatter on .NET {Environment.Version.Major}: {e.GetType().Name}\"); }\n\n// 7) IDistributedCache over Redis, and HybridCache (L1 in memory + L2 Redis)\nvar services = new ServiceCollection();\nservices.AddStackExchangeRedisCache(o => { o.Configuration = \"localhost:6380\"; o.InstanceName = \"shop:\"; });\nservices.AddHybridCache();\nvar sp = services.BuildServiceProvider();\nvar dist = sp.GetRequiredService<IDistributedCache>();\nawait dist.SetStringAsync(\"product:42\", \"{\\\"name\\\":\\\"Trail shoes\\\"}\", new DistributedCacheEntryOptions { SlidingExpiration = TimeSpan.FromMinutes(5) });\nvar fields = db.HashGetAll(\"shop:product:42\").Select(e => e.Name.ToString());\nConsole.WriteLine($\"7) IDistributedCache entry: key shop:product:42, type {db.KeyType(\"shop:product:42\")}, fields {string.Join(\", \", fields)}\");\n\nint factoryCalls = 0;\nasync ValueTask<string> LoadFromDb(CancellationToken ct) { Interlocked.Increment(ref factoryCalls); await Task.Delay(100, ct); return \"price 89.90\"; }\nvar hybrid = sp.GetRequiredService<HybridCache>();\nawait Task.WhenAll(Enumerable.Range(0, 100).Select(_ => hybrid.GetOrCreateAsync(\"price:42\", LoadFromDb).AsTask()));\nConsole.WriteLine($\"7) HybridCache, 100 concurrent requests for a missing key: factory ran {factoryCalls} time(s)\");\nsw.Restart();\nfor (int i = 0; i < 1000; i++) await hybrid.GetOrCreateAsync(\"price:42\", LoadFromDb);\nConsole.WriteLine($\"7) L1 (in-memory) hit: {sw.Elapsed.TotalMicroseconds / 1000:F1} µs\");\nvar otherInstance = new ServiceCollection().AddStackExchangeRedisCache(o => { o.Configuration = \"localhost:6380\"; o.InstanceName = \"shop:\"; }).AddHybridCache().Services.BuildServiceProvider().GetRequiredService<HybridCache>();\nsw.Restart();\nvar fromL2 = await otherInstance.GetOrCreateAsync(\"price:42\", LoadFromDb);\nConsole.WriteLine($\"7) another app instance (empty L1): got \\\"{fromL2}\\\" from Redis in {sw.Elapsed.TotalMilliseconds:F1} ms; factory calls still {factoryCalls}\");\nserver.FlushDatabase();\n\nrecord Line(string Sku, string Name, int Qty, decimal Price);\n[Serializable] record Order(int Id, string Customer, DateTime Placed, List<Line> Lines);",
+    "codeStandalone": false,
+    "traps": [
+      "Creating a ConnectionMultiplexer per request or per operation.",
+      "Awaiting commands one by one in a loop when they could overlap or be batched.",
+      "Blocking on .Result or .Wait(), starving the thread pool and causing timeouts.",
+      "Check-then-act with two commands instead of Lua or a conditional transaction.",
+      "Expecting to read values inside a MULTI/EXEC transaction.",
+      "Long Lua scripts that block the server.",
+      "BinaryFormatter, or unversioned serialized types in the cache.",
+      "Raw IDistributedCache with no stampede protection on hot keys."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "How should an ASP.NET Core app hold its ConnectionMultiplexer?",
+      "options": [
+        "Create one per request",
+        "One shared singleton for the app",
+        "A pool of 100",
+        "Create and dispose per command"
+      ],
+      "answer": 1,
+      "explanation": "Per request opened 200 sockets for 100 requests."
+    },
+    {
+      "prompt": "What does a RedisTimeoutException on a simple GET usually indicate?",
+      "options": [
+        "The key is missing",
+        "Something else was slow: a big command, a large value, the network, or thread-pool starvation",
+        "GET is slow",
+        "Wrong password"
+      ],
+      "answer": 1,
+      "explanation": "The GET waited behind a 400 ms script."
+    },
+    {
+      "prompt": "Which makes 'decrement stock only if positive' safe under concurrency?",
+      "options": [
+        "GET then DECR",
+        "A Lua script",
+        "FireAndForget",
+        "Two connections"
+      ],
+      "answer": 1,
+      "explanation": "Sold exactly 100 instead of 103."
+    },
+    {
+      "prompt": "What does HybridCache add over IDistributedCache?",
+      "options": [
+        "Nothing",
+        "An in-memory L1, serialization and stampede protection",
+        "Persistence",
+        "Encryption"
+      ],
+      "answer": 1,
+      "explanation": "100 concurrent misses ran the factory once."
+    }
+  ]
+}
