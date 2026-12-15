@@ -1,0 +1,387 @@
+{
+  "id": "task-vs-valuetask",
+  "title": "Task vs ValueTask",
+  "intro": "`Task<T>` is a class, so every call that returns one usually allocates, even when the answer is already sitting in a cache. `ValueTask<T>` is a **struct** that can carry the result directly and allocate nothing. The price is a set of strict rules about how you may consume it.",
+  "caseStudy": {
+    "title": "The cache that still allocated on every hit",
+    "question": "A pricing service puts an in-memory cache in front of the database: `async Task<decimal> GetPriceAsync(int id)` returns the cached price when it's there (99% of calls) and awaits the database otherwise. Under load, allocation profiling still shows millions of `Task<decimal>` objects per minute coming from this method. Why, if it almost never waits?",
+    "answer": "An async method returning `Task<decimal>` has to hand back a **`Task` object**, even when it completes synchronously. The runtime caches a few common results (completed `Task<bool>`s, small `int`s, `null`), but not arbitrary decimals, so every cache hit allocates a new completed task.\n\nReturning `ValueTask<decimal>` lets the synchronous path return the value inside a struct with **zero allocations**. Only the 1% that actually go to the database pay for a task. Callers must then follow the `ValueTask` rules: await it once, and don't block on it."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "red",
+        "label": "heap allocation"
+      },
+      {
+        "tone": "green",
+        "label": "no allocation"
+      },
+      {
+        "tone": "violet",
+        "label": "pooled, reused"
+      }
+    ],
+    "elements": [
+      {
+        "id": "left",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 300,
+        "label": "async Task<decimal>",
+        "tone": "blue",
+        "sprite": "heap"
+      },
+      {
+        "id": "right",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 300,
+        "label": "async ValueTask<decimal>",
+        "tone": "green",
+        "sprite": "stack"
+      },
+      {
+        "id": "rules",
+        "kind": "zone",
+        "x": 20,
+        "y": 335,
+        "w": 760,
+        "h": 90,
+        "label": "Consuming a ValueTask",
+        "tone": "amber"
+      },
+      {
+        "id": "callT",
+        "kind": "chip",
+        "x": 35,
+        "y": 70,
+        "w": 340,
+        "h": 30,
+        "label": "cache hit: price = 9.99",
+        "tone": "slate"
+      },
+      {
+        "id": "taskObj",
+        "kind": "box",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 60,
+        "label": "new Task<decimal>",
+        "sub": "completed · on the heap · ~80 bytes",
+        "tone": "red"
+      },
+      {
+        "id": "a-t",
+        "kind": "arrow",
+        "from": "callT",
+        "to": "taskObj",
+        "tone": "red"
+      },
+      {
+        "id": "callV",
+        "kind": "chip",
+        "x": 425,
+        "y": 70,
+        "w": 340,
+        "h": 30,
+        "label": "cache hit: price = 9.99",
+        "tone": "slate"
+      },
+      {
+        "id": "vt",
+        "kind": "box",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 60,
+        "label": "ValueTask<decimal>(9.99)",
+        "sub": "struct · result inline · no allocation",
+        "tone": "green"
+      },
+      {
+        "id": "a-v",
+        "kind": "arrow",
+        "from": "callV",
+        "to": "vt",
+        "tone": "green"
+      },
+      {
+        "id": "slowT",
+        "kind": "box",
+        "x": 35,
+        "y": 220,
+        "w": 340,
+        "h": 56,
+        "label": "cache miss: awaits the database",
+        "sub": "Task<decimal> + state machine box",
+        "tone": "red"
+      },
+      {
+        "id": "slowV",
+        "kind": "box",
+        "x": 425,
+        "y": 220,
+        "w": 165,
+        "h": 56,
+        "label": "wraps a Task",
+        "sub": "allocates",
+        "tone": "red"
+      },
+      {
+        "id": "src",
+        "kind": "box",
+        "x": 600,
+        "y": 220,
+        "w": 165,
+        "h": 56,
+        "label": "IValueTaskSource",
+        "sub": "pooled, reused",
+        "tone": "violet"
+      },
+      {
+        "id": "r1",
+        "kind": "chip",
+        "x": 35,
+        "y": 375,
+        "w": 175,
+        "h": 30,
+        "label": "await it once",
+        "tone": "green"
+      },
+      {
+        "id": "r2",
+        "kind": "chip",
+        "x": 220,
+        "y": 375,
+        "w": 175,
+        "h": 30,
+        "label": "never await twice",
+        "tone": "red"
+      },
+      {
+        "id": "r3",
+        "kind": "chip",
+        "x": 405,
+        "y": 375,
+        "w": 175,
+        "h": 30,
+        "label": "no .Result if pending",
+        "tone": "red"
+      },
+      {
+        "id": "r4",
+        "kind": "chip",
+        "x": 590,
+        "y": 375,
+        "w": 175,
+        "h": 30,
+        "label": "need more? .AsTask()",
+        "tone": "teal"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Task<T> is an object",
+      "kind": "setup",
+      "text": "`Task<T>` is a **class**. An async method declared to return `Task<decimal>` must return a `Task` object even when it finishes without ever waiting, such as a cache hit. So the builder allocates a completed `Task<decimal>` holding 9.99.\n\nThe runtime caches a few completed tasks (`true`/`false`, small `int`s, `null` and default values), but not arbitrary results. In our run, 1,000 cache hits allocated about **82 KB**.",
+      "show": [
+        "left",
+        "right",
+        "rules",
+        "callT",
+        "taskObj",
+        "a-t"
+      ],
+      "focus": [
+        "callT",
+        "taskObj"
+      ],
+      "metrics": [
+        {
+          "label": "Task: bytes per 1,000 hits",
+          "value": "81,888",
+          "tone": "risk",
+          "icon": "heap"
+        },
+        {
+          "label": "ValueTask: bytes per 1,000 hits",
+          "value": "—"
+        }
+      ]
+    },
+    {
+      "title": "ValueTask<T> carries the result inline",
+      "kind": "insight",
+      "text": "`ValueTask<T>` is a **struct** that holds *either* a result, *or* a `Task<T>`, *or* an `IValueTaskSource<T>`. When an `async ValueTask<decimal>` method completes synchronously, the builder stores 9.99 directly in the struct and returns it by value.\n\nNo object is created. The same 1,000 cache hits allocated **0 bytes**.",
+      "show": [
+        "callV",
+        "vt",
+        "a-v"
+      ],
+      "focus": [
+        "callV",
+        "vt"
+      ],
+      "metrics": [
+        {
+          "label": "Task: bytes per 1,000 hits",
+          "value": "81,888",
+          "tone": "risk",
+          "icon": "heap"
+        },
+        {
+          "label": "ValueTask: bytes per 1,000 hits",
+          "value": "0",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "ValueTask helps when a method usually completes synchronously. If it usually waits, you'll allocate anyway."
+    },
+    {
+      "title": "When it really has to wait",
+      "kind": "insight",
+      "text": "On a cache miss the method suspends, so it needs somewhere to complete later. A `Task<decimal>` method allocates its task and state machine box. A `ValueTask<decimal>` method normally **wraps a Task** too, so it saves nothing on this path.\n\nThe third option is an **`IValueTaskSource<T>`**: a reusable object that can complete many operations one after another. Sockets and pipes use pooled sources so even their asynchronous paths can avoid allocating. Since .NET 6 you can opt an async method into pooling with `[AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]`.",
+      "show": [
+        "slowT",
+        "slowV",
+        "src"
+      ],
+      "focus": [
+        "slowT",
+        "slowV",
+        "src"
+      ],
+      "question": {
+        "prompt": "A method almost always waits on the network before returning. Will changing `Task<T>` to `ValueTask<T>` remove its allocations?",
+        "options": [
+          "Yes, ValueTask never allocates",
+          "No: when it actually suspends, a ValueTask typically wraps a Task (unless backed by a pooled source)",
+          "Yes, but only in Release builds",
+          "No, ValueTask allocates more than Task in every case"
+        ],
+        "answer": 1,
+        "explanation": "The win is on the synchronous path. Asynchronous completion still needs an object, unless it's a reusable `IValueTaskSource`."
+      }
+    },
+    {
+      "title": "The rules for consuming it",
+      "kind": "insight",
+      "text": "A `Task` can be awaited any number of times, by many callers, and `.Result` on a completed one is fine. A `ValueTask` is different: **await it exactly once**. Never await it twice or from two places at once, and don't call `.Result` or `.GetAwaiter().GetResult()` unless `IsCompletedSuccessfully` is already true.\n\nIf you need to do any of those things, call **`.AsTask()` once** and use the resulting `Task`.",
+      "show": [
+        "r1",
+        "r2",
+        "r3",
+        "r4"
+      ],
+      "focus": [
+        "r1",
+        "r2",
+        "r3",
+        "r4"
+      ],
+      "question": {
+        "prompt": "Which use of `ValueTask<int> vt = ReadAsync();` is safe?",
+        "options": [
+          "`await vt;` then `await vt;` again",
+          "`int n = vt.Result;` before it completes",
+          "`var t = vt.AsTask();` then `await t;` twice",
+          "Passing `vt` to two methods that both await it"
+        ],
+        "answer": 2,
+        "explanation": "Converting once to a Task gives you an object with Task's normal, reusable semantics."
+      }
+    },
+    {
+      "title": "Why the rules exist",
+      "kind": "insight",
+      "text": "If a `ValueTask` is backed by a pooled `IValueTaskSource`, that source is **handed back to the pool** as soon as you get the result, and the next operation reuses it. Await the same `ValueTask` again and you may read **another operation's result**, or get an exception. Block on a pending one with `.Result` and the source may not support blocking at all.\n\nBecause you can't tell from outside what a `ValueTask` wraps, treat every one as single-use.",
+      "change": [
+        {
+          "id": "src",
+          "sub": "reused by the next call"
+        }
+      ],
+      "focus": [
+        "src",
+        "r2"
+      ]
+    },
+    {
+      "title": "Which one to return",
+      "kind": "recap",
+      "text": "Return **`Task`/`Task<T>`** by default: it's simpler and every consumer pattern works. Use **`ValueTask<T>`** for hot paths that *usually* complete synchronously and where you've measured the allocations, or for interfaces called at very high rates. That's why `Stream.ReadAsync(Memory<byte>)` and `IAsyncEnumerator<T>.MoveNextAsync()` return one.\n\nIn library APIs, remember the consumption rules become your callers' problem too.",
+      "focus": [
+        "vt",
+        "taskObj"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "`Task<T>` is a reference type, so an async method returning it allocates a task object on every call, even when it completes synchronously (only a few common results, like completed `bool` and small `int` tasks, are cached). `ValueTask<T>` is a **struct** that wraps either the **result itself**, a `Task<T>`, or an `IValueTaskSource<T>`. When the method completes synchronously, such as on a cache hit or with data already buffered, it returns the value with **no allocation**. When it really suspends, it usually wraps a `Task` anyway, unless it's backed by a pooled `IValueTaskSource`, which is how sockets avoid allocations.\n\nThe trade-off is the consumption rules: a `ValueTask` must be **awaited only once**, never concurrently, and you shouldn't call `.Result` unless it has already completed successfully; otherwise call `.AsTask()` once. So I default to `Task`, and use `ValueTask` for measured hot paths that mostly complete synchronously, the same reason `Stream.ReadAsync(Memory<byte>)` and `MoveNextAsync` return it.",
+    "codeCaption": "Measuring the difference, and consuming a ValueTask safely",
+    "code": "var cache = new PriceCache();\nawait cache.GetTaskAsync(1);\nawait cache.GetValueTaskAsync(1);              // warm up\n\nlong before = GC.GetAllocatedBytesForCurrentThread();\nfor (var i = 0; i < 1_000; i++) await cache.GetTaskAsync(1);\nConsole.WriteLine($\"Task<decimal>, 1,000 cache hits:      {GC.GetAllocatedBytesForCurrentThread() - before:N0} bytes\");\n\nbefore = GC.GetAllocatedBytesForCurrentThread();\nfor (var i = 0; i < 1_000; i++) await cache.GetValueTaskAsync(1);\nConsole.WriteLine($\"ValueTask<decimal>, 1,000 cache hits: {GC.GetAllocatedBytesForCurrentThread() - before:N0} bytes\");\n// One run printed 81,888 bytes and 0 bytes.\n\n// Need the result more than once? Convert to a Task once.\nTask<decimal> shared = cache.GetValueTaskAsync(2).AsTask();\nConsole.WriteLine(await shared + await shared);       // 40: safe, it's a Task\n\nValueTask<decimal> price = cache.GetValueTaskAsync(1);\nConsole.WriteLine(price.IsCompletedSuccessfully\n    ? price.Result                                     // fine: it already finished\n    : await price);                                    // otherwise await it, once\n\nsealed class PriceCache\n{\n    private readonly Dictionary<int, decimal> _prices = new() { [1] = 9.99m };\n\n    public async Task<decimal> GetTaskAsync(int id) =>\n        _prices.TryGetValue(id, out var price) ? price : await LoadAsync(id);\n\n    public async ValueTask<decimal> GetValueTaskAsync(int id) =>\n        _prices.TryGetValue(id, out var price) ? price : await LoadAsync(id);\n\n    private async Task<decimal> LoadAsync(int id)\n    {\n        await Task.Delay(10);                          // pretend to call the database\n        return _prices[id] = id * 10m;\n    }\n}",
+    "traps": [
+      "Awaiting the same `ValueTask` twice, or from two consumers: it may be backed by a reused source.",
+      "Calling `.Result` or `.GetAwaiter().GetResult()` on a `ValueTask` that hasn't completed.",
+      "Switching every method to `ValueTask` \"for performance\" when most calls actually wait: no saving, more rules.",
+      "Storing a `ValueTask` in a field or collection to await later instead of converting it with `.AsTask()`.",
+      "Using `Task.WhenAll` directly on `ValueTask`s: convert each with `.AsTask()` first (or await them one at a time).",
+      "Assuming `Task` results are always allocated: completed tasks for `bool`, small `int`s and `null` are cached."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What kind of type is `ValueTask<T>`?",
+      "options": [
+        "A class derived from `Task<T>`",
+        "A struct that wraps a result, a `Task<T>` or an `IValueTaskSource<T>`",
+        "An interface",
+        "A delegate"
+      ],
+      "answer": 1,
+      "explanation": "Being a struct is what lets the synchronous path return a result without allocating."
+    },
+    {
+      "prompt": "When does `ValueTask<T>` save an allocation compared with `Task<T>`?",
+      "options": [
+        "Always",
+        "When the async method completes synchronously",
+        "Only when it throws",
+        "Only on .NET Framework"
+      ],
+      "answer": 1,
+      "explanation": "The result is stored inline. On truly asynchronous completion it usually wraps a Task anyway."
+    },
+    {
+      "prompt": "You need to await a `ValueTask<int>` result in two places. What should you do?",
+      "options": [
+        "Await it twice",
+        "Call `.AsTask()` once and await the Task twice",
+        "Call `.Result` twice",
+        "Copy the struct and await each copy"
+      ],
+      "answer": 1,
+      "explanation": "Copies of a ValueTask share the same underlying source, so they don't help. A Task can be awaited any number of times."
+    },
+    {
+      "prompt": "Which BCL method returns a `ValueTask`?",
+      "options": [
+        "`Task.Delay`",
+        "`Stream.ReadAsync(Memory<byte>)`",
+        "`HttpClient.GetStringAsync`",
+        "`File.ReadAllTextAsync`"
+      ],
+      "answer": 1,
+      "explanation": "Stream reads often complete synchronously from a buffer, so the Memory-based overload returns `ValueTask<int>`."
+    }
+  ]
+}
