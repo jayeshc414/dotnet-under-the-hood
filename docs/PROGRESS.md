@@ -222,6 +222,19 @@ All six lessons are written in the same format, so modules 1–15 are complete (
 
 Also: 16 glossary terms for module 15 (224 in total) and a test that module 15 is complete.
 
+## Module 16 complete: SOLID and patterns in practice
+
+All six lessons are written in the same format, so modules 1–16 are complete (87 of 156 lessons). Each lesson's sample is a runnable program, and every count, timing and message in the lessons comes from running it: a real Kestrel server on localhost for the framework patterns, and EF Core 9 with in-memory SQLite for the query examples. Samples that need packages or the ASP.NET Core shared framework are marked `codeStandalone: false`.
+
+- **Refactoring with SOLID:** a checkout god service (5 methods, no constructor parameters) that a test can't run because of an unreachable SMTP server, split into a one-method orchestrator with 4 dependencies, discount rules as strategies (a student rule with no edits, 81.60), a read-only store that throws from `Add` (LSP) fixed by a reader interface (ISP), and `TimeProvider` giving 108.00 on 3 March and 86.40 on Black Friday.
+- **Patterns inside .NET:** middleware order (A in > B in > endpoint > B out > A out) and a 401 short-circuit, 20 TCP connections with `new HttpClient()` against 1 with `IHttpClientFactory`, IOptions (10) vs IOptionsSnapshot (25 in a new scope) vs IOptionsMonitor (25) after a reload, `ValidateOnStart`, an invalid reload throwing from `Reload()` itself, `StringBuilder` at 85 KB against 35,843 KB for `+=`, and observers.
+- **Decorators and pipelines with DI:** logging outside caching logging 5 calls and inside it 1, Scrutor's `Decorate` resolving Logging > Caching > SqlProducts, a cache in a scoped decorator field making 3 database calls against 1 with `IMemoryCache`, and a minimal mediator with open generic logging, validation and transaction behaviors (an invalid request: log > validate > log failed).
+- **Specification and Result patterns:** composed specifications becoming one SQL WHERE clause (59 rows loaded) while the same rule as a `Func` loaded all 1,000, a `Result<T>` with `Bind`, 100,000 failures costing 589 ms as exceptions and 3.0 ms as results, and mapping errors to 200, 400, 404 and 409.
+- **State and state machines:** a plain enum refunding a shipped order, a transition table (5 legal of 20 pairs), state-pattern classes, Stateless with a guard, entry actions and state stored on the entity, and a version check refusing the second of two conflicting saves.
+- **Anti-patterns:** a god class (14 methods, 9 dependencies), a service locator that passes `ValidateOnBuild` and fails on first use, anemic vs rich order models, a generic `IEnumerable` repository loading 5,000 rows to count 100, and 5 types for 1 price implementation.
+
+Also: 16 glossary terms for module 16 (240 in total) and a test that module 16 is complete.
+
 ## Next
 
-- Module 16 (SOLID and patterns in practice), when asked.
+- Module 17 (Authentication and authorization), when asked.
