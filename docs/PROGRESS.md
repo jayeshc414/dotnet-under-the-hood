@@ -82,6 +82,18 @@ All five lessons are written in the redesigned format, so modules 1–6 are comp
 
 Also: 10 glossary terms for module 6, a test that module 6 is complete, and headings now wrap long single words such as "SynchronizationContext" instead of widening the page on phones (the page scrolled sideways by 5px at 390px before). The visual check (`tools/visual/screens.js`) passes on all 80 shots.
 
+## Module 7 complete: delegates, lambdas and reflection
+
+All five lessons are written in the redesigned format, so modules 1–7 are complete (36 of 75 lessons). Each code sample compiles in the test suite and was also run; the numbers the lessons quote come from those runs, and timings are given as ranges across runs.
+
+- **Delegates and events:** delegates as heap objects with a target and a method, immutable invocation lists, the last return value only (`3` from three handlers), a throwing handler stopping the rest, what `event` restricts (CS0070, checked), `?.Invoke`, `-=` with a new lambda removing nothing, and a long-lived publisher keeping a subscriber alive until `-=` (checked with a `WeakReference` across full GCs). Case study: dashboard views leaking through a price feed.
+- **Lambdas and closures:** display classes and shared captured variables, `for` (3, 3, 3) vs `foreach` (0, 1, 2), measured allocations (0 B per call non-capturing, 88 B capturing), a closure allocated at method entry even when the lambda never runs (24 B per call vs 0), and `static` lambdas (CS8820, checked). Case study: a hot path allocating because of a lambda in a rare branch.
+- **Expression trees:** `Func` vs `Expression<Func>`, the node tree, a 15-line SQL translator, captured variables as closure field reads, building and compiling trees (1,000 `Compile()` calls took 114–178 ms vs about 0.3 ms for 1,000 calls), and the CS0834/CS8072 limits (checked). Case study: a repository taking `Func` and filtering in memory.
+- **Reflection:** metadata, `MemberInfo` lookups and `BindingFlags`, reading a private field, .NET 8 `[UnsafeAccessor]`, measured call costs per million calls (direct 10–15 ms and 0 B; `MethodInfo.Invoke` 82–97 ms and 96 B per call; `MethodInvoker` 64 B; cached delegate 12–26 ms and 0 B), and trimming and Native AOT. Case study: a reflection-based mapper at the top of the profile.
+- **Attributes:** attributes as metadata, constant-only arguments (CS0182, checked), a new instance per `GetCustomAttribute` read (3 reads, 3 constructor runs), `[AttributeUsage]`, the positional-record target trap (`[property: …]`), compiler-read attributes (`[Conditional]`, `[CallerMemberName]`, `[Obsolete]`), source generators and generic attributes. Case study: a validation attribute lost on a record.
+
+Also: 10 new glossary terms for module 7 (and "Closure" and "Expression tree" now link to the new lessons), a test that module 7 is complete, and the "planned lesson" tests now use module 8.
+
 ## Next
 
-- Module 7 (delegates, lambdas and reflection).
+- Module 8 (design patterns).
