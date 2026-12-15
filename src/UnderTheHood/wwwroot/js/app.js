@@ -13,8 +13,11 @@ window.uth = (function () {
         },
         setTheme: function (theme) {
             document.documentElement.setAttribute('data-theme', theme);
-            var meta = document.querySelector('meta[name="theme-color"]');
-            if (meta) { meta.setAttribute('content', theme === 'dark' ? '#1c1a17' : '#f5f0e6'); }
+            // Match the browser chrome to the chosen theme's page colour (from tokens.css).
+            var page = getComputedStyle(document.documentElement).getPropertyValue('--page').trim();
+            document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) {
+                if (page) { meta.setAttribute('content', page); }
+            });
         },
         // Change the hash route. A real hash change fires popstate, which Blazor turns into LocationChanged.
         go: function (hash, replace) {

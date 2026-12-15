@@ -30,6 +30,12 @@ Notes:
 - Lesson layout: the diagram leads at full width with the step text underneath like a page, without boxes; the recap reads as one column with hairline separators.
 - Screenshots in `docs/screenshots` were retaken.
 
+## Redesign brief (D1–D15)
+
+Jayesh's 16-part design brief, with his own colour palette in place of the brief's hex values.
+
+- **D1 design tokens (done):** `wwwroot/css/tokens.css` loads first and is the only file with colour values (a test fails on any hex colour elsewhere). It has light and dark blocks, the type, layout, shape, hard-shadow and motion tokens, and aliases for the older variable names. The fonts are self-hosted OFL `.woff2` files in `wwwroot/fonts` (Inter 400–700, Source Serif 4 700, JetBrains Mono 400/700) with their licences, using `font-display: swap`, and Inter 400/600 are preloaded. Contrast tests check body, muted and subtle text, links, and ink on the green "go" fill at 4.5:1 or better in both themes. `theme-color` follows the page colour.
+
 ## Next
 
 - M3: modules 4 (generics, collections and LINQ) and 5 (memory and GC).
