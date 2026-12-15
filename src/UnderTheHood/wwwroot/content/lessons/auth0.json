@@ -1,0 +1,500 @@
+{
+  "id": "auth0",
+  "title": "Auth0 and other identity providers",
+  "intro": "**Auth0** (part of Okta) is a hosted identity provider popular with SaaS and consumer apps: social and enterprise logins, MFA and a customizable login page, all over standard OIDC and OAuth. Because it's standard, ASP.NET Core needs no Auth0 library, just `AddOpenIdConnect` and `AddJwtBearer`. This lesson simulates an Auth0 tenant in-process (its issuer, its `audience` parameter, its `permissions` array, and custom claims added by an Action), runs the real ASP.NET Core handlers against it, then points the same API at a Keycloak-style provider to see what really changes between providers.",
+  "caseStudy": {
+    "title": "The API that rejected every Auth0 token",
+    "question": "A team adds Auth0 login to their React SPA and sends the access token to their ASP.NET Core API. Every call fails with 401, and the token in the browser doesn't look like a JWT at all. The API's Authority and Audience look right. What's missing?",
+    "answer": "The SPA never asked for a token **for the API**. Auth0 only issues a JWT access token for your API when the authorize request includes the API's identifier as the **`audience`** parameter. Without it, the access token is meant only for Auth0's `/userinfo` endpoint: opaque, or with `/userinfo` as its only audience.\n\nWe measured both: an opaque token got **401** (IDX14100, no dots: not a JWT) and a JWT whose only audience was `/userinfo` got **401** (IDX10214). With the audience parameter, the token's `aud` held both `https://api.shop.com` and `/userinfo`, and the API returned **200**. In ASP.NET Core, add it in `OnRedirectToIdentityProvider`; in SPAs, pass `audience` to the Auth0 SDK's `authorizationParams`."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "Auth0 setup"
+      },
+      {
+        "tone": "teal",
+        "label": "ASP.NET Core"
+      },
+      {
+        "tone": "blue",
+        "label": "providers"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "gotcha"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Auth0 tenant",
+        "tone": "violet"
+      },
+      {
+        "id": "t-tenant",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "issuer https://shop.eu.auth0.com/",
+        "tone": "violet"
+      },
+      {
+        "id": "t-apps",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "Applications: web, SPA, machine-to-machine",
+        "tone": "violet"
+      },
+      {
+        "id": "t-api",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "API identifier https://api.shop.com",
+        "tone": "violet"
+      },
+      {
+        "id": "t-rbac",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "RBAC + Actions: permissions, custom claims",
+        "tone": "violet"
+      },
+      {
+        "id": "zw",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Wiring ASP.NET Core",
+        "tone": "teal"
+      },
+      {
+        "id": "w-oidc",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "AddOpenIdConnect: Authority + audience",
+        "tone": "teal"
+      },
+      {
+        "id": "w-chal",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "302 …/authorize?audience=api.shop.com",
+        "tone": "teal"
+      },
+      {
+        "id": "w-bearer",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "AddJwtBearer: Authority + Audience",
+        "tone": "teal"
+      },
+      {
+        "id": "w-aud",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "aud: [API, …/userinfo]: 200",
+        "tone": "green"
+      },
+      {
+        "id": "zg",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Gotchas",
+        "tone": "red"
+      },
+      {
+        "id": "g-opaque",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "no audience: opaque token, 401",
+        "tone": "red"
+      },
+      {
+        "id": "g-userinfo",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "aud …/userinfo only: 401 IDX10214",
+        "tone": "red"
+      },
+      {
+        "id": "g-slash",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "issuer typed without slash: 401",
+        "tone": "red"
+      },
+      {
+        "id": "g-disc",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "issuer from discovery (Authority): 200",
+        "tone": "green"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "One API, two providers",
+        "tone": "blue"
+      },
+      {
+        "id": "p-auth0",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "Auth0: permissions, https://shop.com/roles",
+        "tone": "blue"
+      },
+      {
+        "id": "p-kc",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "Keycloak: scope, realm_access.roles",
+        "tone": "blue"
+      },
+      {
+        "id": "p-map",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "mapped to permission, app_role: 200",
+        "tone": "green"
+      },
+      {
+        "id": "p-naive",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "Keycloak read as plain 'roles': 403",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Tenants, applications and APIs",
+      "kind": "setup",
+      "text": "An Auth0 **tenant** is your isolated identity domain, such as `shop.eu.auth0.com`; its issuer is `https://shop.eu.auth0.com/`, **with** a trailing slash. Inside it you register **Applications** (clients: regular web app, SPA, native or machine-to-machine), each with a client ID, and **APIs**, each identified by an **identifier** such as `https://api.shop.com` that becomes the token's audience.\n\n**Connections** decide how users sign in (username and password, Google, an enterprise directory), and **Universal Login** hosts the login page. With **RBAC** enabled on an API, Auth0 adds the user's permissions to access tokens, and **Actions** (small Node.js functions in the login pipeline) can add custom claims.",
+      "show": [
+        "zt",
+        "t-tenant",
+        "t-apps",
+        "t-api",
+        "t-rbac"
+      ],
+      "focus": [
+        "t-tenant",
+        "t-api"
+      ],
+      "metrics": [
+        {
+          "label": "Issuer",
+          "value": "ends with /"
+        },
+        {
+          "label": "API identifier",
+          "value": "= audience"
+        }
+      ]
+    },
+    {
+      "title": "Signing users in to a web app",
+      "kind": "insight",
+      "text": "A server-rendered app uses the standard handler: `AddOpenIdConnect` with `Authority` set to the tenant, a client ID and secret, and `ResponseType = \"code\"`. Discovery does the rest. One Auth0 addition: to get an access token for your API, add the **`audience`** parameter in `OnRedirectToIdentityProvider`.\n\nThe challenge was **302** to `https://shop.eu.auth0.com/authorize` with `audience=https://api.shop.com` and `scope=openid profile read:orders`. (Auth0 also ships `Auth0.AspNetCore.Authentication`, a thin wrapper over the same handler.) For sign-out, call Auth0's logout endpoint too, or the user stays signed in at Auth0.",
+      "show": [
+        "zw",
+        "w-oidc",
+        "w-chal"
+      ],
+      "focus": [
+        "w-oidc",
+        "w-chal"
+      ],
+      "metrics": [
+        {
+          "label": "Challenge",
+          "value": "302 to /authorize"
+        },
+        {
+          "label": "audience",
+          "value": "https://api.shop.com"
+        }
+      ]
+    },
+    {
+      "title": "Validating Auth0 tokens in an API",
+      "kind": "insight",
+      "text": "The API needs only `AddJwtBearer` with `Authority = \"https://shop.eu.auth0.com/\"` and `Audience = \"https://api.shop.com\"`. Our Auth0 token had `iss` with the slash, `sub` **auth0|64f1c2** (the connection prefix is part of the id) and an `aud` **array**: the API plus `…/userinfo`, because `openid` was requested. JwtBearer accepted the array: **200 \"orders for auth0|64f1c2\"**.\n\nJSON arrays become **repeated claims** in .NET: `permissions=read:orders` and `permissions=refund:orders`, so `RequireClaim(\"permission\", \"read:orders\")`-style checks work directly.",
+      "show": [
+        "w-bearer",
+        "w-aud"
+      ],
+      "focus": [
+        "w-bearer",
+        "w-aud"
+      ],
+      "metrics": [
+        {
+          "label": "aud",
+          "value": "API + /userinfo"
+        },
+        {
+          "label": "/orders",
+          "value": "200",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "The classic mistakes",
+      "kind": "insight",
+      "text": "Three ways to get a 401 with Auth0, all measured. **No `audience`** in the authorize request: the access token is for `/userinfo` only. An opaque one failed with **IDX14100** (no dots: not a JWT); a JWT whose only audience was `/userinfo` failed with **IDX10214**. **Issuer typed by hand** without the trailing slash, with keys pasted in instead of using `Authority`: **IDX10205**; with the slash, **200**.\n\nSetting `Authority` avoids the last one entirely, because the issuer and keys come from discovery, exactly as the tenant publishes them, and key rotation keeps working.",
+      "show": [
+        "zg",
+        "g-opaque",
+        "g-userinfo",
+        "g-slash",
+        "g-disc"
+      ],
+      "focus": [
+        "g-opaque",
+        "g-userinfo",
+        "g-slash"
+      ],
+      "metrics": [
+        {
+          "label": "No audience",
+          "value": "401",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Issuer without /",
+          "value": "401",
+          "tone": "warn"
+        },
+        {
+          "label": "Via Authority",
+          "value": "200",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "An SPA's Auth0 access token is rejected by your API and isn't a JWT. Most likely cause?",
+        "options": [
+          "Clock skew",
+          "The authorize request didn't include the API's audience",
+          "Wrong signing algorithm",
+          "CORS"
+        ],
+        "answer": 1,
+        "explanation": "Without audience, Auth0 issues a token for /userinfo only."
+      }
+    },
+    {
+      "title": "Permissions and custom claims",
+      "kind": "insight",
+      "text": "With RBAC, permissions assigned through roles arrive in the `permissions` array: the policy needing `read:orders` returned **200**, and a token without it **403**. For anything else, a post-login **Action** adds claims with `api.accessToken.setCustomClaim(\"https://shop.com/roles\", roles)`. Use a **namespaced** (URL-style) name so it can't clash with standard claims.\n\n`/support`, which checks the role from that claim, returned **200**. Keep tokens small: add only claims the API needs on every request, and look up the rest.",
+      "show": [],
+      "focus": [
+        "t-rbac",
+        "p-auth0"
+      ],
+      "metrics": [
+        {
+          "label": "With read:orders",
+          "value": "200",
+          "tone": "ok"
+        },
+        {
+          "label": "Without",
+          "value": "403"
+        },
+        {
+          "label": "Namespaced role",
+          "value": "200",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Switching providers without rewriting the app",
+      "kind": "insight",
+      "text": "Because it's all OIDC and JWT, changing providers is mostly **configuration**: `Authority` and `Audience`. What differs is the **claims**. Auth0 puts permissions in `permissions` and our roles in `https://shop.com/roles`; Keycloak puts them in `scope` and nests roles in `realm_access`, which .NET sees as one JSON claim: `realm_access={\"roles\":[\"support\",…]}`.\n\nA small `IClaimsTransformation` maps each provider's claims onto the app's own `permission` and `app_role`, so policies never change. With it, the same API returned **200** for both `/orders` and `/support` with Keycloak tokens. Reading Keycloak roles as a plain `roles` claim gave **403**, and an Auth0 token sent to the Keycloak-configured API **401** (issuer).",
+      "show": [
+        "zp",
+        "p-auth0",
+        "p-kc",
+        "p-map",
+        "p-naive"
+      ],
+      "focus": [
+        "p-kc",
+        "p-map",
+        "p-naive"
+      ],
+      "metrics": [
+        {
+          "label": "Same code, Keycloak",
+          "value": "200",
+          "tone": "ok"
+        },
+        {
+          "label": "Naive role claim",
+          "value": "403",
+          "tone": "warn"
+        },
+        {
+          "label": "Wrong provider",
+          "value": "401"
+        }
+      ],
+      "keyIdea": "Keep provider-specific claims at the edge: map them once to your own permissions and roles."
+    },
+    {
+      "title": "Auth0 and other providers, in one picture",
+      "kind": "recap",
+      "text": "Auth0 is standard OIDC: `AddOpenIdConnect` signs users in and `AddJwtBearer` validates API tokens, both from `Authority`. Ask for the **audience** or you'll get a `/userinfo`-only token (**401**); let discovery supply the issuer (trailing slash and all). **RBAC** adds a `permissions` array and **Actions** add namespaced claims.\n\nProviders differ mainly in claim shapes, so map them to your own claims in one place, and switching providers becomes a configuration change.",
+      "focus": [
+        "w-chal",
+        "g-opaque",
+        "g-disc",
+        "p-map"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "standard handlers, ask for audience, map claims once",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Auth0 is a hosted identity provider that speaks standard OAuth 2.0 and OpenID Connect, so ASP.NET Core integrates with the built-in handlers. A web app uses `AddOpenIdConnect` with the tenant as `Authority`, its client ID and secret, and the code flow; an API uses `AddJwtBearer` with `Authority` and `Audience` set to the API identifier registered in Auth0. Discovery provides the issuer (which ends with a slash) and signing keys, so rotation just works.\n\nThe Auth0-specific points: request the **audience** parameter, or the access token is only for `/userinfo` and the API rejects it; enable **RBAC** to get a `permissions` array; add custom data with **Actions** using namespaced claims. Tokens' `aud` can be an array, which JwtBearer handles. To stay portable between Auth0, Entra, Okta or Keycloak, I keep provider settings in configuration and map provider-specific claims onto my own permission and role claims with an `IClaimsTransformation`, so policies don't change when the provider does.",
+    "codeCaption": "An Auth0 tenant and a Keycloak realm simulated in-process, the real JwtBearer and OpenIdConnect handlers against them: aud arrays, permissions, a namespaced claim from an Action, the missing-audience and trailing-slash mistakes, and one API serving both providers through a claims transformation (references the ASP.NET Core shared framework and the TestHost, JwtBearer and OpenIdConnect packages)",
+    "code": "// Auth0 and other identity providers: what an Auth0 tenant's tokens look like, wiring the\n// OIDC handler and JwtBearer to it, permissions and namespaced custom claims, and running\n// the same API against a second provider (Keycloak-style) by changing configuration only.\n// The providers are simulated in-process; the ASP.NET Core handlers are the real ones.\nusing System.Security.Claims;\nusing System.Security.Cryptography;\nusing System.Text.Json;\nusing System.Web;\nusing Microsoft.AspNetCore.Authentication;\nusing Microsoft.AspNetCore.Authentication.Cookies;\nusing Microsoft.AspNetCore.Authentication.JwtBearer;\nusing Microsoft.AspNetCore.Authentication.OpenIdConnect;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\nusing Microsoft.IdentityModel.JsonWebTokens;\nusing Microsoft.IdentityModel.Tokens;\n\nconst string Auth0 = \"https://shop.eu.auth0.com/\";              // Auth0 issuers end with a slash\nconst string Keycloak = \"https://kc.shop.local/realms/shop\";\nconst string ApiAudience = \"https://api.shop.com\";\nvar key = new RsaSecurityKey(RSA.Create(2048)) { KeyId = \"tenant-key-1\" };\nvar jwt = new JsonWebTokenHandler();\nvar failures = new List<string>();\n\n// ---------- The two providers' metadata ----------\nvar pb = WebApplication.CreateBuilder();\npb.WebHost.UseTestServer();\npb.Logging.ClearProviders();\nvar providers = pb.Build();\nobject Discovery(string issuer, string baseUrl) => new Dictionary<string, object>\n{\n    [\"issuer\"] = issuer,\n    [\"authorization_endpoint\"] = $\"{baseUrl}/authorize\",\n    [\"token_endpoint\"] = $\"{baseUrl}/oauth/token\",\n    [\"jwks_uri\"] = $\"{baseUrl}/.well-known/jwks.json\",\n    [\"end_session_endpoint\"] = $\"{baseUrl}/oidc/logout\",\n};\nvar publicJwk = JsonWebKeyConverter.ConvertFromRSASecurityKey(new RsaSecurityKey(((RsaSecurityKey)key).Rsa.ExportParameters(false)) { KeyId = \"tenant-key-1\" });\nvar jwks = new { keys = new[] { new { kty = \"RSA\", use = \"sig\", kid = publicJwk.Kid, n = publicJwk.N, e = publicJwk.E } } };\nproviders.MapGet(\"/.well-known/openid-configuration\", () => Results.Json(Discovery(Auth0, \"https://shop.eu.auth0.com\")));\nproviders.MapGet(\"/.well-known/jwks.json\", () => Results.Json(jwks));\nproviders.MapGet(\"/realms/shop/.well-known/openid-configuration\", () => Results.Json(Discovery(Keycloak, Keycloak)));\nproviders.MapGet(\"/realms/shop/.well-known/jwks.json\", () => Results.Json(jwks));\nawait providers.StartAsync();\nvar backchannel = providers.GetTestServer().CreateHandler();\n\nstring Mint(string issuer, object aud, Dictionary<string, object> claims)\n{\n    claims[\"aud\"] = aud;\n    return jwt.CreateToken(new SecurityTokenDescriptor\n    {\n        Issuer = issuer, Claims = claims, Expires = DateTime.UtcNow.AddHours(1),\n        SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.RsaSha256)\n    });\n}\n\n// An Auth0 access token for our API, with RBAC permissions and a namespaced claim added by an Action\nvar auth0Token = Mint(Auth0, new[] { ApiAudience, $\"{Auth0}userinfo\" }, new()\n{\n    [\"sub\"] = \"auth0|64f1c2\", [\"azp\"] = \"spa-client\", [\"scope\"] = \"openid profile read:orders\",\n    [\"permissions\"] = new[] { \"read:orders\", \"refund:orders\" },\n    [\"https://shop.com/roles\"] = new[] { \"support\" },\n});\n// A Keycloak access token: same user, but roles nested inside realm_access\nvar keycloakToken = Mint(Keycloak, ApiAudience, new()\n{\n    [\"sub\"] = \"6c1d-uuid\", [\"azp\"] = \"shop-spa\", [\"scope\"] = \"profile read:orders\", [\"preferred_username\"] = \"ana\",\n    [\"realm_access\"] = new Dictionary<string, object> { [\"roles\"] = new[] { \"support\", \"offline_access\" } },\n});\n\n// ---------- One API, configured per provider ----------\nasync Task<HttpClient> BuildApi(ProviderSettings p)\n{\n    var b = WebApplication.CreateBuilder();\n    b.WebHost.UseTestServer();\n    b.Logging.ClearProviders();\n    b.Services.AddSingleton(p);\n    b.Services.AddAuthentication().AddJwtBearer(o =>\n    {\n        o.Authority = p.Authority;\n        o.Audience = ApiAudience;\n        o.MapInboundClaims = false;\n        o.BackchannelHttpHandler = backchannel;\n        if (p.ValidIssuerOverride != null)\n        {   // configured by hand instead of from discovery: issuer typed in, key pasted in\n            o.Authority = null;\n            o.TokenValidationParameters.ValidIssuer = p.ValidIssuerOverride;\n            o.TokenValidationParameters.IssuerSigningKey = key;\n        }\n        o.Events = new() { OnAuthenticationFailed = c => { var m = c.Exception.Message.Split(\". \")[0].Split('\\n')[0]; failures.Add(m.Length > 70 ? m[..70] + \"…\" : m); return Task.CompletedTask; } };\n    });\n    b.Services.AddTransient<IClaimsTransformation, ProviderClaims>();\n    b.Services.AddAuthorizationBuilder()\n        .AddPolicy(\"ReadOrders\", x => x.RequireClaim(\"permission\", \"read:orders\"))\n        .AddPolicy(\"Support\", x => x.RequireClaim(\"app_role\", \"support\"));\n    var a = b.Build();\n    a.UseAuthentication();\n    a.UseAuthorization();\n    a.MapGet(\"/orders\", (ClaimsPrincipal u) => $\"orders for {u.FindFirst(\"sub\")!.Value}\").RequireAuthorization(\"ReadOrders\");\n    a.MapGet(\"/support\", () => \"support desk\").RequireAuthorization(\"Support\");\n    a.MapGet(\"/raw\", (ClaimsPrincipal u) => string.Join(\", \", u.Claims.Where(c => c.Type is \"permissions\" or \"https://shop.com/roles\" or \"realm_access\" or \"aud\")\n        .Select(c => $\"{c.Type}={c.Value}\"))).RequireAuthorization();\n    await a.StartAsync();\n    return a.GetTestClient();\n}\nasync Task<string> Call(HttpClient c, string url, string token)\n{\n    failures.Clear();\n    var req = new HttpRequestMessage(HttpMethod.Get, url);\n    req.Headers.Authorization = new(\"Bearer\", token);\n    var res = await c.SendAsync(req);\n    var body = await res.Content.ReadAsStringAsync();\n    return $\"{(int)res.StatusCode}{(body.Length > 0 ? $\" \\\"{body}\\\"\" : \"\")}{(failures.Count > 0 ? $\" [{failures[0]}]\" : \"\")}\";\n}\n\nvar auth0Settings = new ProviderSettings(\"Auth0\", Auth0, PermissionsClaim: \"permissions\", RolesClaim: \"https://shop.com/roles\");\nvar keycloakSettings = new ProviderSettings(\"Keycloak\", Keycloak, PermissionsClaim: \"scope\", RolesClaim: \"realm_access.roles\");\n\n// 1) What an Auth0 access token looks like to the API\nvar auth0Api = await BuildApi(auth0Settings);\nvar t = new JsonWebToken(auth0Token);\nConsole.WriteLine($\"1) Auth0 token: iss {t.Issuer}, aud {string.Join(\" + \", t.Audiences)}, sub {t.Subject}\");\nConsole.WriteLine($\"1) as claims in .NET: {await Call(auth0Api, \"/raw\", auth0Token)}\");\n\n// 2) Validation details\nConsole.WriteLine($\"2) /orders with the Auth0 token: {await Call(auth0Api, \"/orders\", auth0Token)}\");\nvar noSlash = await BuildApi(auth0Settings with { ValidIssuerOverride = \"https://shop.eu.auth0.com\" });\nvar withSlash = await BuildApi(auth0Settings with { ValidIssuerOverride = Auth0 });\nConsole.WriteLine($\"2) no Authority, ValidIssuer typed without the trailing slash: {await Call(noSlash, \"/orders\", auth0Token)}; with the slash: {await Call(withSlash, \"/orders\", auth0Token)}\");\nvar opaque = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(24));\nConsole.WriteLine($\"2) token requested without audience (opaque, {opaque.Length} chars, for /userinfo only): {await Call(auth0Api, \"/orders\", opaque)}\");\nvar userinfoOnly = Mint(Auth0, $\"{Auth0}userinfo\", new() { [\"sub\"] = \"auth0|64f1c2\", [\"scope\"] = \"openid profile\" });\nConsole.WriteLine($\"2) JWT whose only audience is /userinfo: {await Call(auth0Api, \"/orders\", userinfoOnly)}\");\n\n// 3) Permissions (RBAC) and custom claims from an Action\nConsole.WriteLine($\"3) /support via the namespaced roles claim: {await Call(auth0Api, \"/support\", auth0Token)}\");\nvar noPerms = Mint(Auth0, new[] { ApiAudience }, new() { [\"sub\"] = \"auth0|777\", [\"scope\"] = \"openid\" });\nConsole.WriteLine($\"3) token without read:orders permission: {await Call(auth0Api, \"/orders\", noPerms)}\");\n\n// 4) The same API code against another provider\nvar keycloakApi = await BuildApi(keycloakSettings);\nConsole.WriteLine($\"4) Keycloak token claims: {await Call(keycloakApi, \"/raw\", keycloakToken)}\");\nConsole.WriteLine($\"4) Keycloak: /orders {await Call(keycloakApi, \"/orders\", keycloakToken)}; /support {await Call(keycloakApi, \"/support\", keycloakToken)}\");\nConsole.WriteLine($\"4) Keycloak with roles read naively from a 'roles' claim: /support {await Call(await BuildApi(keycloakSettings with { RolesClaim = \"roles\" }), \"/support\", keycloakToken)}\");\nConsole.WriteLine($\"4) Auth0 token sent to the Keycloak-configured API: {await Call(keycloakApi, \"/orders\", auth0Token)}\");\n\n// 5) Signing users in to a web app: Auth0 needs the audience parameter to issue an API token\nvar wb = WebApplication.CreateBuilder();\nwb.WebHost.UseTestServer();\nwb.Logging.ClearProviders();\nwb.Services.AddAuthentication(o => { o.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme; o.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme; })\n    .AddCookie()\n    .AddOpenIdConnect(o =>\n    {\n        o.Authority = Auth0;\n        o.ClientId = \"web-client\";\n        o.ClientSecret = \"web-secret\";\n        o.ResponseType = \"code\";\n        o.Scope.Add(\"read:orders\");\n        o.BackchannelHttpHandler = backchannel;\n        o.Events.OnRedirectToIdentityProvider = ctx => { ctx.ProtocolMessage.SetParameter(\"audience\", ApiAudience); return Task.CompletedTask; };\n    });\nwb.Services.AddAuthorization();\nvar web = wb.Build();\nweb.UseAuthentication();\nweb.UseAuthorization();\nweb.MapGet(\"/account\", () => \"account\").RequireAuthorization();\nawait web.StartAsync();\nvar challenge = await web.GetTestServer().CreateClient().GetAsync(\"https://app.local/account\");\nvar qs = HttpUtility.ParseQueryString(challenge.Headers.Location!.Query);\nConsole.WriteLine($\"5) web app challenge: {(int)challenge.StatusCode} to {challenge.Headers.Location!.GetLeftPart(UriPartial.Path)}\");\nConsole.WriteLine($\"5) audience={qs[\"audience\"]}, scope={qs[\"scope\"]}\");\n\nrecord ProviderSettings(string Name, string Authority, string PermissionsClaim, string RolesClaim, string? ValidIssuerOverride = null);\n\n// Maps each provider's claims onto the app's own claim types, so policies don't change per provider.\nclass ProviderClaims(ProviderSettings p) : IClaimsTransformation\n{\n    public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal user)\n    {\n        if (user.HasClaim(c => c.Type == \"app_mapped\")) return Task.FromResult(user);\n        var id = new ClaimsIdentity();\n        id.AddClaim(new Claim(\"app_mapped\", p.Name));\n        var perms = p.PermissionsClaim == \"scope\"\n            ? user.FindAll(\"scope\").SelectMany(c => c.Value.Split(' '))\n            : user.FindAll(p.PermissionsClaim).Select(c => c.Value);\n        foreach (var perm in perms) id.AddClaim(new Claim(\"permission\", perm));\n        IEnumerable<string> roles = p.RolesClaim switch\n        {\n            \"realm_access.roles\" => user.FindFirst(\"realm_access\") is { } ra\n                ? JsonDocument.Parse(ra.Value).RootElement.GetProperty(\"roles\").EnumerateArray().Select(r => r.GetString()!) : [],\n            var type => user.FindAll(type).Select(c => c.Value),\n        };\n        foreach (var r in roles) id.AddClaim(new Claim(\"app_role\", r));\n        var clone = user.Clone();\n        clone.AddIdentity(id);\n        return Task.FromResult(clone);\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Not sending the audience parameter, so the access token is only for /userinfo.",
+      "Typing the issuer by hand without Auth0's trailing slash instead of using Authority.",
+      "Using the ID token to call the API.",
+      "Custom claims without a namespace clashing with standard claim names.",
+      "Policies that read provider-specific claim names all over the code.",
+      "Treating Keycloak's realm_access as a list of roles: it's one JSON claim.",
+      "Signing out of the app but not of Auth0, so the next login is silent.",
+      "Putting large profile data in access tokens via Actions."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What must an Auth0 authorize request include to get a JWT access token for your API?",
+      "options": [
+        "prompt=login",
+        "audience set to the API identifier",
+        "response_mode=query",
+        "the client secret"
+      ],
+      "answer": 1,
+      "explanation": "Otherwise the token is for /userinfo only."
+    },
+    {
+      "prompt": "Why should you set Authority rather than typing the issuer and key?",
+      "options": [
+        "It's faster",
+        "Issuer and keys come from discovery exactly as published, including rotation",
+        "Typed issuers are ignored",
+        "Authority disables validation"
+      ],
+      "answer": 1,
+      "explanation": "The hand-typed issuer without its slash got 401."
+    },
+    {
+      "prompt": "How does .NET represent a JSON array claim such as permissions?",
+      "options": [
+        "One claim holding JSON",
+        "One claim per value",
+        "It drops it",
+        "As a role claim"
+      ],
+      "answer": 1,
+      "explanation": "Nested objects like realm_access stay as one JSON claim, though."
+    },
+    {
+      "prompt": "How do you keep authorization policies unchanged when switching identity providers?",
+      "options": [
+        "Use the same client ID",
+        "Map provider claims to your own claim types in one claims transformation",
+        "Disable claim mapping",
+        "Use roles only"
+      ],
+      "answer": 1,
+      "explanation": "The same policies passed for Auth0 and Keycloak."
+    }
+  ]
+}
