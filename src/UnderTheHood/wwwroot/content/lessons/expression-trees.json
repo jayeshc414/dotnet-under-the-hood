@@ -1,0 +1,599 @@
+{
+  "id": "expression-trees",
+  "title": "Expression trees",
+  "intro": "Assign a lambda to `Func<T, bool>` and you get compiled code you can only run. Assign the **same lambda** to `Expression<Func<T, bool>>` and you get **objects that describe the code**, which a library can read, translate to SQL, or compile later. This is how EF Core turns your `Where` into a query.",
+  "caseStudy": {
+    "title": "The filter that loaded the whole table",
+    "question": "A repository exposes `IEnumerable<Order> Find(Func<Order, bool> filter) => _db.Orders.Where(filter);`. Callers pass `o => o.CustomerId == id`. It works, but every call reads **every row** of a 5-million-row table, and the generated SQL has no `WHERE`. Changing the parameter type to `Expression<Func<Order, bool>>` fixes it, with no change at the call sites. Why?",
+    "answer": "A `Func<Order, bool>` is compiled code. EF Core can't look inside it, so `Where(Func)` binds to **`Enumerable.Where`**: the query runs without a filter and the delegate is applied in memory to every row.\n\nWith `Expression<Func<Order, bool>>`, the compiler builds an **expression tree** from the same lambda, `Where` binds to `Queryable.Where`, and EF Core walks the tree to produce `WHERE CustomerId = @p`. The call sites didn't change, because the same lambda syntax converts to either type."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "expression tree node"
+      },
+      {
+        "tone": "slate",
+        "label": "compiled code"
+      },
+      {
+        "tone": "teal",
+        "label": "reads the tree"
+      },
+      {
+        "tone": "red",
+        "label": "not allowed"
+      }
+    ],
+    "elements": [
+      {
+        "id": "sz",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 220,
+        "h": 400,
+        "label": "C# you write",
+        "tone": "slate"
+      },
+      {
+        "id": "tz",
+        "kind": "zone",
+        "x": 260,
+        "y": 20,
+        "w": 320,
+        "h": 400,
+        "label": "Expression tree (objects)",
+        "tone": "violet",
+        "sprite": "heap"
+      },
+      {
+        "id": "cz",
+        "kind": "zone",
+        "x": 600,
+        "y": 20,
+        "w": 180,
+        "h": 400,
+        "label": "Who reads it",
+        "tone": "teal"
+      },
+      {
+        "id": "fn",
+        "kind": "box",
+        "x": 35,
+        "y": 70,
+        "w": 190,
+        "h": 56,
+        "label": "Func<Order, bool>",
+        "sub": "compiled IL: run, not read",
+        "tone": "slate"
+      },
+      {
+        "id": "ex",
+        "kind": "box",
+        "x": 35,
+        "y": 145,
+        "w": 190,
+        "h": 56,
+        "label": "Expression<Func<…>>",
+        "sub": "same lambda, kept as data",
+        "tone": "violet"
+      },
+      {
+        "id": "root",
+        "kind": "box",
+        "x": 340,
+        "y": 62,
+        "w": 160,
+        "h": 44,
+        "label": "Lambda (o)",
+        "tone": "violet"
+      },
+      {
+        "id": "and",
+        "kind": "box",
+        "x": 350,
+        "y": 128,
+        "w": 140,
+        "h": 40,
+        "label": "AndAlso",
+        "tone": "violet"
+      },
+      {
+        "id": "gt",
+        "kind": "box",
+        "x": 275,
+        "y": 192,
+        "w": 130,
+        "h": 40,
+        "label": "GreaterThan",
+        "tone": "violet"
+      },
+      {
+        "id": "eq",
+        "kind": "box",
+        "x": 435,
+        "y": 192,
+        "w": 130,
+        "h": 40,
+        "label": "Equal",
+        "tone": "violet"
+      },
+      {
+        "id": "l1",
+        "kind": "chip",
+        "x": 268,
+        "y": 258,
+        "w": 70,
+        "h": 28,
+        "label": "o.Total",
+        "tone": "violet"
+      },
+      {
+        "id": "l2",
+        "kind": "chip",
+        "x": 342,
+        "y": 258,
+        "w": 70,
+        "h": 28,
+        "label": "100",
+        "tone": "violet"
+      },
+      {
+        "id": "l3",
+        "kind": "chip",
+        "x": 428,
+        "y": 258,
+        "w": 72,
+        "h": 28,
+        "label": "o.Country",
+        "tone": "violet"
+      },
+      {
+        "id": "l4",
+        "kind": "chip",
+        "x": 504,
+        "y": 258,
+        "w": 70,
+        "h": 28,
+        "label": "\"NL\"",
+        "tone": "violet"
+      },
+      {
+        "id": "a-ex",
+        "kind": "arrow",
+        "from": "ex",
+        "to": "root",
+        "label": "builds"
+      },
+      {
+        "id": "t1",
+        "kind": "arrow",
+        "from": "root",
+        "to": "and"
+      },
+      {
+        "id": "t2",
+        "kind": "arrow",
+        "from": "and",
+        "to": "gt"
+      },
+      {
+        "id": "t3",
+        "kind": "arrow",
+        "from": "and",
+        "to": "eq"
+      },
+      {
+        "id": "t4",
+        "kind": "arrow",
+        "from": "gt",
+        "to": "l1"
+      },
+      {
+        "id": "t5",
+        "kind": "arrow",
+        "from": "gt",
+        "to": "l2"
+      },
+      {
+        "id": "t6",
+        "kind": "arrow",
+        "from": "eq",
+        "to": "l3"
+      },
+      {
+        "id": "t7",
+        "kind": "arrow",
+        "from": "eq",
+        "to": "l4"
+      },
+      {
+        "id": "sql",
+        "kind": "box",
+        "x": 612,
+        "y": 62,
+        "w": 156,
+        "h": 56,
+        "label": "ToSql / EF Core",
+        "sub": "WHERE … AND …",
+        "tone": "teal"
+      },
+      {
+        "id": "a-sql",
+        "kind": "arrow",
+        "from": "root",
+        "to": "sql",
+        "label": "walk"
+      },
+      {
+        "id": "out",
+        "kind": "chip",
+        "x": 275,
+        "y": 310,
+        "w": 290,
+        "h": 28,
+        "label": "([Total] > 100) AND ([Country] = 'NL')",
+        "tone": "teal"
+      },
+      {
+        "id": "cap",
+        "kind": "chip",
+        "x": 275,
+        "y": 350,
+        "w": 290,
+        "h": 28,
+        "label": "min → field read on a closure Constant",
+        "tone": "amber"
+      },
+      {
+        "id": "param",
+        "kind": "chip",
+        "x": 612,
+        "y": 135,
+        "w": 156,
+        "h": 28,
+        "label": "value → SQL parameter",
+        "tone": "teal"
+      },
+      {
+        "id": "hand",
+        "kind": "chip",
+        "x": 35,
+        "y": 225,
+        "w": 190,
+        "h": 28,
+        "label": "Expression.Equal(…)",
+        "tone": "green"
+      },
+      {
+        "id": "comp",
+        "kind": "box",
+        "x": 612,
+        "y": 190,
+        "w": 156,
+        "h": 56,
+        "label": "Compile()",
+        "sub": "→ a real Func",
+        "tone": "teal"
+      },
+      {
+        "id": "cost",
+        "kind": "chip",
+        "x": 612,
+        "y": 258,
+        "w": 156,
+        "h": 28,
+        "label": "~0.1–0.2 ms each",
+        "tone": "amber"
+      },
+      {
+        "id": "no1",
+        "kind": "chip",
+        "x": 35,
+        "y": 310,
+        "w": 190,
+        "h": 28,
+        "label": "{ statement body }: CS0834",
+        "tone": "red"
+      },
+      {
+        "id": "no2",
+        "kind": "chip",
+        "x": 35,
+        "y": 350,
+        "w": 190,
+        "h": 28,
+        "label": "s?.Length: CS8072",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "One lambda, two targets",
+      "kind": "setup",
+      "text": "The lambda `o => o.Total > 100 && o.Country == \"NL\"` can be assigned to two kinds of type. As a **`Func<Order, bool>`** the compiler turns it into a method: you can call it, but at run time it's opaque IL.\n\nAs an **`Expression<Func<Order, bool>>`** the compiler instead emits code that **builds objects** describing the lambda. Same syntax, completely different result.",
+      "show": [
+        "sz",
+        "fn",
+        "ex"
+      ],
+      "focus": [
+        "fn",
+        "ex"
+      ],
+      "metrics": [
+        {
+          "label": "Func",
+          "value": "run only",
+          "icon": "gauge"
+        },
+        {
+          "label": "Expression",
+          "value": "readable",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "The tree",
+      "kind": "insight",
+      "text": "Those objects form a **tree**. The root is a `LambdaExpression` with one parameter `o`. Its `Body` is a `BinaryExpression` with `NodeType` **`AndAlso`**, whose children are a `GreaterThan` and an `Equal`. The leaves are `MemberExpression`s (`o.Total`) and `ConstantExpression`s (`100`).\n\nEvery node has a `NodeType` and a `Type`, and `ToString()` prints it back: `o => ((o.Total > 100) AndAlso (o.Country == \"NL\"))`.",
+      "show": [
+        "tz",
+        "root",
+        "and",
+        "gt",
+        "eq",
+        "l1",
+        "l2",
+        "l3",
+        "l4",
+        "a-ex",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7"
+      ],
+      "focus": [
+        "root",
+        "and"
+      ],
+      "question": {
+        "prompt": "For `Expression<Func<Order, bool>> e = o => o.Total > 100 && o.Country == \"NL\";`, what is `e.Body.NodeType`?",
+        "options": [
+          "`Lambda`",
+          "`AndAlso`",
+          "`GreaterThan`",
+          "`Call`"
+        ],
+        "answer": 1,
+        "explanation": "`&&` is the top of the body; `GreaterThan` and `Equal` are its children."
+      }
+    },
+    {
+      "title": "Reading the tree: a tiny provider",
+      "kind": "insight",
+      "text": "Because it's data, code can **walk** it. Our sample's `ToSql` is about 15 lines: a binary node becomes `(left OP right)`, a member on the parameter becomes a column, a constant becomes a literal. It printed `(([Total] > 100) AND ([Country] = 'NL'))`.\n\nThat's what an `IQueryable` provider such as EF Core does, at much larger scale, usually with an `ExpressionVisitor`. `Queryable.Where` takes an `Expression`, so the filter reaches the provider as a tree instead of as code.",
+      "show": [
+        "cz",
+        "sql",
+        "a-sql",
+        "out"
+      ],
+      "focus": [
+        "sql",
+        "out"
+      ],
+      "metrics": [
+        {
+          "label": "Func",
+          "value": "run only",
+          "icon": "gauge"
+        },
+        {
+          "label": "Expression",
+          "value": "→ SQL",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Captured variables in a tree",
+      "kind": "insight",
+      "text": "Write `o => o.Total > min` with a local `min`, and the right side isn't a constant 250. It's a **`MemberExpression` reading the `min` field from a `ConstantExpression`** that holds the closure object, as in the lambdas lesson.\n\nProviders spot this pattern and **evaluate it** to get the current value. EF Core sends it as a **SQL parameter**, so the query plan is reused when `min` changes.",
+      "show": [
+        "cap",
+        "param"
+      ],
+      "focus": [
+        "cap",
+        "param",
+        "l2"
+      ],
+      "change": [
+        {
+          "id": "l2",
+          "label": "min",
+          "tone": "amber"
+        }
+      ],
+      "question": {
+        "prompt": "In `Expression<Func<Order, bool>> e = o => o.Total > min;` (where `min` is a local), what is the right side of the comparison?",
+        "options": [
+          "A `ConstantExpression` holding the value of `min`",
+          "A `MemberExpression` reading a field of a closure held in a `ConstantExpression`",
+          "A `ParameterExpression` named `min`",
+          "A `MethodCallExpression`"
+        ],
+        "answer": 1,
+        "explanation": "The variable is captured as a closure field; providers evaluate it, and EF Core turns it into a SQL parameter."
+      }
+    },
+    {
+      "title": "Building and compiling trees",
+      "kind": "insight",
+      "text": "You can build a tree yourself with factory methods: `Expression.Parameter`, `Expression.Property`, `Expression.Equal`, `Expression.Lambda`. This is how dynamic filters, mappers and serializers are written.\n\n`Compile()` turns a tree into a **real delegate** by generating IL, and that's expensive. In our runs, 1,000 `Compile()` calls took **114–178 ms**, while 1,000 calls to the compiled delegate took **about 0.3 ms**. Compile once and cache the delegate.",
+      "hide": [
+        "cap",
+        "param"
+      ],
+      "show": [
+        "hand",
+        "comp",
+        "cost"
+      ],
+      "focus": [
+        "hand",
+        "comp",
+        "cost"
+      ],
+      "change": [
+        {
+          "id": "l2",
+          "label": "100",
+          "tone": "violet"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Compile()",
+          "value": "~0.1–0.2 ms",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Call",
+          "value": "< 1 µs",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "`Expression<T>` gives you the code as data. Read it, translate it, or compile it once and cache the delegate."
+    },
+    {
+      "title": "What can't be a tree",
+      "kind": "insight",
+      "text": "Only **expression lambdas** convert. A block body `s => { return s.Length; }` is error **CS0834**, and the null-conditional `s?.Length` is error **CS8072**. Assignments, `await` and many newer syntax forms aren't allowed either.\n\nEven a valid tree can fail **at run time**: a provider throws if it meets a method it can't translate, such as EF Core's \"could not be translated\" error for a call to your own C# method inside `Where`.",
+      "show": [
+        "no1",
+        "no2"
+      ],
+      "focus": [
+        "no1",
+        "no2"
+      ],
+      "metrics": [
+        {
+          "label": "Statement body",
+          "value": "CS0834",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "?.",
+          "value": "CS8072",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Why does `db.Orders.Where(o => IsVip(o))`, where `IsVip` is your own C# method, fail in EF Core at run time?",
+        "options": [
+          "Expression trees can't contain method calls",
+          "The tree contains a call EF Core doesn't know how to translate to SQL",
+          "`IsVip` must be `static`",
+          "EF Core only accepts `Func` filters"
+        ],
+        "answer": 1,
+        "explanation": "The tree is valid, but the provider has no SQL for your method."
+      }
+    },
+    {
+      "title": "Expression trees in one picture",
+      "kind": "recap",
+      "text": "`Func<T>` is code to **run**; `Expression<Func<T>>` is code as **data**. The compiler builds a tree of node objects, providers walk it to produce SQL or other queries, captured variables appear as closure field reads that become parameters, and `Compile()` turns a tree into a delegate at a real cost.\n\nIn interviews, connect this to `IQueryable`: the parameter type decides whether a filter is translated or runs in memory.",
+      "focus": [
+        "ex",
+        "root",
+        "sql"
+      ],
+      "metrics": [
+        {
+          "label": "Func",
+          "value": "run only",
+          "icon": "gauge"
+        },
+        {
+          "label": "Expression",
+          "value": "read, translate, compile",
+          "tone": "ok"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "An **expression tree** represents code as a data structure. When a lambda is assigned to `Expression<TDelegate>`, the compiler emits code that builds a tree of `Expression` nodes (`LambdaExpression`, `BinaryExpression`, `MemberExpression`, `ConstantExpression`, `MethodCallExpression` and so on) instead of compiling the lambda to IL. Code can inspect that tree at run time, which is how **`IQueryable` providers** such as EF Core translate `Where`, `Select` and `OrderBy` into SQL. Captured variables appear as member accesses on a closure constant, which providers evaluate and send as parameters.\n\nTrees can also be built by hand with the `Expression` factory methods and turned into delegates with `Compile()`, which is used for dynamic queries, mappers and fast reflection replacements. Compiling is expensive, so cache the result. Limits: only expression-bodied lambdas convert (no statement bodies, no `?.`), and providers throw at run time for methods they can't translate.",
+    "codeCaption": "Code as data: print, translate, inspect a capture, build and compile",
+    "code": "using System.Diagnostics;\nusing System.Linq.Expressions;\n\n// 1) The same lambda as code (a delegate) and as data (an expression tree).\nFunc<Order, bool> asCode = o => o.Total > 100 && o.Country == \"NL\";\nExpression<Func<Order, bool>> asData = o => o.Total > 100 && o.Country == \"NL\";\nConsole.WriteLine(asCode.Method.Name);              // just a compiled method\nConsole.WriteLine(asData);                          // a tree you can read\nConsole.WriteLine(asData.Body.NodeType);            // AndAlso\n\n// 2) A tiny \"LINQ provider\": walk the tree and translate it.\nConsole.WriteLine(ToSql(asData.Body));\n\n// 3) A captured variable shows up as a field read on the closure object.\ndecimal min = 250;\nExpression<Func<Order, bool>> withVariable = o => o.Total > min;\nvar right = (MemberExpression)((BinaryExpression)withVariable.Body).Right;\nConsole.WriteLine($\"{right.NodeType} on {right.Expression!.NodeType}: {ToSql(withVariable.Body)}\");\n\n// 4) Build a tree by hand, then compile it into a real delegate.\nParameterExpression p = Expression.Parameter(typeof(Order), \"o\");\nvar built = Expression.Lambda<Func<Order, bool>>(\n    Expression.Equal(Expression.Property(p, nameof(Order.Country)), Expression.Constant(\"NL\")), p);\nFunc<Order, bool> isDutch = built.Compile();\nConsole.WriteLine($\"{built} -> {isDutch(new Order(10, \"NL\"))}\");\n\n// 5) Compiling is expensive; invoking the result is cheap. Cache compiled delegates.\nvar sw = Stopwatch.StartNew();\nfor (int i = 0; i < 1_000; i++) built.Compile();\ndouble compileMs = sw.Elapsed.TotalMilliseconds;\nsw.Restart();\nfor (int i = 0; i < 1_000; i++) isDutch(new Order(10, \"NL\"));\nConsole.WriteLine($\"1,000 Compile(): {compileMs:N0} ms; 1,000 calls: {sw.Elapsed.TotalMilliseconds:N2} ms\");\n\nstatic string ToSql(Expression e) => e switch\n{\n    BinaryExpression b => $\"({ToSql(b.Left)} {Op(b.NodeType)} {ToSql(b.Right)})\",\n    MemberExpression { Expression: ParameterExpression } m => $\"[{m.Member.Name}]\",\n    MemberExpression m => Literal(Expression.Lambda(m).Compile().DynamicInvoke()),   // captured value\n    ConstantExpression c => Literal(c.Value),\n    _ => throw new NotSupportedException(e.NodeType.ToString())\n};\n\nstatic string Op(ExpressionType t) => t switch\n{\n    ExpressionType.AndAlso => \"AND\",\n    ExpressionType.OrElse => \"OR\",\n    ExpressionType.GreaterThan => \">\",\n    ExpressionType.Equal => \"=\",\n    _ => throw new NotSupportedException(t.ToString())\n};\n\nstatic string Literal(object? v) => v is string s ? $\"'{s}'\" : $\"{v}\";\n\nrecord Order(decimal Total, string Country);",
+    "traps": [
+      "Taking `Func<T, bool>` instead of `Expression<Func<T, bool>>` in a repository, so EF Core filters in memory.",
+      "Calling `Compile()` on every request instead of caching the delegate.",
+      "Expecting statement lambdas or `?.` to work in an expression tree (CS0834, CS8072).",
+      "Calling your own C# methods inside an EF Core `Where` and getting a translation error at run time.",
+      "Assuming a captured variable is a constant in the tree: it's a closure field read, evaluated when the query runs.",
+      "Comparing trees with `==`: two identical-looking lambdas build different objects."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What's the difference between `Func<int, bool>` and `Expression<Func<int, bool>>` for the same lambda?",
+      "options": [
+        "None at run time",
+        "The first is compiled code; the second is a data structure describing the code",
+        "The second runs faster",
+        "The first can't capture variables"
+      ],
+      "answer": 1,
+      "explanation": "The target type decides whether the compiler emits IL or tree-building code."
+    },
+    {
+      "prompt": "How does EF Core turn `Where(o => o.Total > 100)` into SQL?",
+      "options": [
+        "It decompiles the IL",
+        "It walks the expression tree passed to `Queryable.Where`",
+        "It runs the lambda against every row",
+        "It parses the C# source file"
+      ],
+      "answer": 1,
+      "explanation": "`Queryable.Where` takes an `Expression`, which the provider translates."
+    },
+    {
+      "prompt": "What does `Expression.Compile()` produce?",
+      "options": [
+        "SQL",
+        "A delegate backed by newly generated IL",
+        "A string",
+        "An `IQueryable`"
+      ],
+      "answer": 1,
+      "explanation": "It's expensive, so cache the delegate."
+    },
+    {
+      "prompt": "Which lambda can't be converted to an expression tree?",
+      "options": [
+        "`x => x * 2`",
+        "`x => x > 0 && x < 10`",
+        "`x => { return x * 2; }`",
+        "`(a, b) => a + b`"
+      ],
+      "answer": 2,
+      "explanation": "Statement bodies are error CS0834."
+    }
+  ]
+}
