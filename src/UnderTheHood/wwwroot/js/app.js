@@ -49,6 +49,19 @@ window.uth = (function () {
             if (document.fullscreenElement) { document.exitFullscreen(); }
             else if (el.requestFullscreen) { el.requestFullscreen().catch(function () { }); }
         },
+        // Escape anywhere closes the course drawer or an open progress breakdown.
+        installEscape: function () {
+            if (window.__uthEscape) { return; }
+            window.__uthEscape = true;
+            document.addEventListener('keydown', function (e) {
+                if (e.key !== 'Escape') { return; }
+                var drawer = document.querySelector('#course-drawer.open .drawer-close');
+                if (drawer) { drawer.click(); return; }
+                var open = Array.prototype.find.call(document.querySelectorAll('.cn-progress-btn[aria-expanded="true"]'),
+                    function (b) { return b.offsetParent !== null; });
+                if (open) { open.click(); open.focus(); }
+            });
+        },
         scrollTop: function () { window.scrollTo({ top: 0, behavior: 'instant' }); },
         focus: function (selector) {
             var el = document.querySelector(selector);

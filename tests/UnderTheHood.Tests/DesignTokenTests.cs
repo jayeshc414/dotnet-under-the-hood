@@ -42,11 +42,22 @@ public partial class DesignTokenTests
     [InlineData(":root", "--ink-subtle", "--surface")]
     [InlineData(":root", "--ink", "--go")]
     [InlineData(":root", "--link", "--page")]
+    [InlineData(":root", "--ink-subtle", "--page")]
+    [InlineData(":root", "--ink-subtle", "--code-bg")]
+    [InlineData(":root", "--warn-ink", "--page")]
+    [InlineData(":root", "--warn-ink", "--meta")]
+    [InlineData(":root", "--risk-ink", "--surface")]
+    [InlineData(":root", "--code-num", "--code-bg")]
+    [InlineData(":root", "--code-com", "--code-bg")]
     [InlineData("[data-theme=\"dark\"]", "--ink-body", "--surface")]
     [InlineData("[data-theme=\"dark\"]", "--ink-muted", "--surface")]
     [InlineData("[data-theme=\"dark\"]", "--ink-subtle", "--surface")]
     [InlineData("[data-theme=\"dark\"]", "--ink", "--go")]
     [InlineData("[data-theme=\"dark\"]", "--link", "--page")]
+    [InlineData("[data-theme=\"dark\"]", "--ink-subtle", "--page")]
+    [InlineData("[data-theme=\"dark\"]", "--warn-ink", "--page")]
+    [InlineData("[data-theme=\"dark\"]", "--risk-ink", "--surface")]
+    [InlineData("[data-theme=\"dark\"]", "--code-com", "--code-bg")]
     public void Text_tokens_reach_4_5_to_1_contrast(string block, string fg, string bg)
     {
         var tokens = ReadBlock(block);
