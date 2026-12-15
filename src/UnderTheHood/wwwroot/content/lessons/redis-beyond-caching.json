@@ -1,0 +1,537 @@
+{
+  "id": "redis-beyond-caching",
+  "title": "Redis beyond caching",
+  "intro": "Redis is often the first shared, fast piece of state a .NET system gets, so it ends up doing more than caching: broadcasting events, queueing work, coordinating instances, counting requests and holding sessions. Each job has a Redis feature that fits and a trap that bites. This lesson runs all five against a real Redis 7 server with StackExchange.Redis and ASP.NET Core 9: **pub/sub**, **streams with consumer groups**, **locks**, **rate limiting** and **session state**.",
+  "caseStudy": {
+    "title": "The nightly report ran twice",
+    "question": "A nightly billing job runs on three instances. To make sure only one runs it, each takes a Redis lock with `SET lock:billing <id> NX PX 30000` and deletes it when done. Most nights it works; occasionally customers are billed twice. Why?",
+    "answer": "The lock has a **lease**. When the job takes longer than 30 seconds (a slow query or a long GC pause), the lease expires and a second instance acquires the lock while the first is still running. We reproduced it: after a 250 ms pause on a 200 ms lease, **both owners believed they held the lock**. Worse, the first owner's plain `DEL` then **deleted the second owner's lock**.\n\nFixes, in order: release only your own lock with an owner-checked Lua script (it returned **0** instead of deleting); size or renew the lease; and make the protected work itself safe, with a **fencing token** (an `INCR` taken with the lock and checked by the database) or an idempotent operation such as a unique billing-run key. A Redis lock makes duplicates rare, not impossible."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "pub/sub"
+      },
+      {
+        "tone": "teal",
+        "label": "streams"
+      },
+      {
+        "tone": "violet",
+        "label": "locks"
+      },
+      {
+        "tone": "amber",
+        "label": "limits and sessions"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "trap"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Pub/sub: fire and forget",
+        "tone": "blue"
+      },
+      {
+        "id": "p-fan",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "2 subscribers: each got 1,000 of 1,000",
+        "tone": "green"
+      },
+      {
+        "id": "p-lat",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "median latency 0.12 ms",
+        "tone": "blue"
+      },
+      {
+        "id": "p-none",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "no subscriber: PUBLISH returns 0, gone",
+        "tone": "amber"
+      },
+      {
+        "id": "p-off",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "offline for 100 messages: got 0 of them",
+        "tone": "red"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Streams and consumer groups",
+        "tone": "teal"
+      },
+      {
+        "id": "s-share",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "group billing: worker-a 500, worker-b 490",
+        "tone": "teal"
+      },
+      {
+        "id": "s-pend",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "crash before XACK: 10 stay pending",
+        "tone": "amber"
+      },
+      {
+        "id": "s-claim",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "XAUTOCLAIM: worker-b takes the 10",
+        "tone": "green"
+      },
+      {
+        "id": "s-replay",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "new group reads all 1,000 from the start",
+        "tone": "green"
+      },
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Distributed locks",
+        "tone": "violet"
+      },
+      {
+        "id": "l-nx",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "SET NX PX: one owner at a time",
+        "tone": "violet"
+      },
+      {
+        "id": "l-del",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "plain DEL after expiry: frees owner-2's",
+        "tone": "red"
+      },
+      {
+        "id": "l-lua",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "owner-checked Lua release: returns 0",
+        "tone": "green"
+      },
+      {
+        "id": "l-fence",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "slow jobs: 8 overlaps; fence stops 3",
+        "tone": "amber"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Rate limits and sessions",
+        "tone": "amber"
+      },
+      {
+        "id": "r-fixed",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "fixed window at the edge: 20 of 20 pass",
+        "tone": "red"
+      },
+      {
+        "id": "r-slide",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "sliding window (sorted set): 10 pass",
+        "tone": "green"
+      },
+      {
+        "id": "r-sess",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "session set on A, read on B: book,pen",
+        "tone": "green"
+      },
+      {
+        "id": "r-key",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "1 hash per session, 20 min sliding TTL",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Pub/sub: instant fan-out",
+      "kind": "setup",
+      "text": "`PUBLISH` sends a message to every client currently subscribed to a channel. With two subscribers, `PUBLISH` returned **2**, and each received **1,000 of 1,000** messages with a median latency of **0.12 ms**. StackExchange.Redis uses a dedicated subscription connection inside the multiplexer: `mux.GetSubscriber().SubscribeAsync(channel, handler)`.\n\nThat makes it ideal for signals that every instance should act on now, such as \"evict key X from your memory cache\", as in the two-level cache in the cache-patterns lesson.",
+      "show": [
+        "zp",
+        "p-fan",
+        "p-lat"
+      ],
+      "focus": [
+        "p-fan",
+        "p-lat"
+      ],
+      "metrics": [
+        {
+          "label": "Delivered",
+          "value": "1,000 to each",
+          "tone": "ok"
+        },
+        {
+          "label": "Median latency",
+          "value": "0.12 ms",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Pub/sub keeps nothing",
+      "kind": "insight",
+      "text": "Pub/sub has **no storage and no acknowledgement**. Publishing with no subscriber returned **0**, and the message was gone. A subscriber that was disconnected while **100** messages were published received **none** of them after it came back.\n\nUse pub/sub only where losing a message is acceptable, such as cache invalidation backed by a TTL. Anything that must be processed (orders, emails, payments) needs a stream or a real message broker.",
+      "show": [
+        "p-none",
+        "p-off"
+      ],
+      "focus": [
+        "p-none",
+        "p-off"
+      ],
+      "metrics": [
+        {
+          "label": "No subscriber",
+          "value": "lost",
+          "tone": "warn"
+        },
+        {
+          "label": "Offline subscriber",
+          "value": "0 of 100",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ],
+      "question": {
+        "prompt": "A service restarts for 30 seconds. What happens to pub/sub messages published while it was down?",
+        "options": [
+          "Redis queues them",
+          "They are lost for that service",
+          "They arrive twice",
+          "PUBLISH fails"
+        ],
+        "answer": 1,
+        "explanation": "The reconnected subscriber got 0 of 100."
+      }
+    },
+    {
+      "title": "Streams: a log with consumer groups",
+      "kind": "insight",
+      "text": "A **stream** is an append-only log: `XADD` added **1,000** orders, each with an ID based on the time. A **consumer group** shares the entries out between workers and tracks which were processed: `billing` split the work between worker-a (**500**) and worker-b (**490**).\n\nUnlike pub/sub, the data stays. A group created later, `analytics`, read all **1,000** entries from the start. Trim the log with `XTRIM MAXLEN` (here down to **100**) or `XADD … MAXLEN ~`, or it grows forever.",
+      "show": [
+        "zs",
+        "s-share",
+        "s-replay"
+      ],
+      "focus": [
+        "s-share",
+        "s-replay"
+      ],
+      "metrics": [
+        {
+          "label": "worker-a / worker-b",
+          "value": "500 / 490"
+        },
+        {
+          "label": "Late group",
+          "value": "1,000 replayed",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Pending entries and recovery",
+      "kind": "insight",
+      "text": "Reading with `XREADGROUP` gives a worker entries; they stay **pending** until it calls `XACK`. worker-a read **10** and crashed before acknowledging: `XPENDING` showed **10** unacknowledged entries owned by worker-a.\n\nAnother worker recovers them with `XAUTOCLAIM`, which takes entries that have been idle longer than a threshold: worker-b claimed all **10** after 100 ms, and pending dropped to **0**. That's **at-least-once** delivery: an entry can be processed twice, so handlers must be idempotent.",
+      "show": [
+        "s-pend",
+        "s-claim"
+      ],
+      "focus": [
+        "s-pend",
+        "s-claim"
+      ],
+      "metrics": [
+        {
+          "label": "Pending after crash",
+          "value": "10",
+          "tone": "warn"
+        },
+        {
+          "label": "After XAUTOCLAIM",
+          "value": "0",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A consumer reads a stream entry with XREADGROUP and crashes before XACK. What happens to the entry?",
+        "options": [
+          "It is lost",
+          "It stays in the pending list and another consumer can claim it",
+          "Redis redelivers it to everyone",
+          "It is deleted"
+        ],
+        "answer": 1,
+        "explanation": "XAUTOCLAIM moved all 10 to worker-b."
+      }
+    },
+    {
+      "title": "Locks: leases, owners and fencing",
+      "kind": "insight",
+      "text": "`SET key owner NX PX 200` acquires a lock only if it's free, with a lease: owner-1 got it, owner-2 didn't. But when owner-1 paused for 250 ms, the lease expired and **owner-2 acquired it too**. If owner-1 then releases with a plain `DEL`, it **deletes owner-2's lock**. An owner-checked Lua release returned **0** and kept it.\n\nUnder load, with a 50 ms lease and some jobs taking 80 ms, **8** entries overlapped another holder. A **fencing token** (`INCR` on acquire, checked when writing) rejected **3** stale writes. Locks are for efficiency; correctness comes from fencing or idempotency.",
+      "show": [
+        "zl",
+        "l-nx",
+        "l-del",
+        "l-lua",
+        "l-fence"
+      ],
+      "focus": [
+        "l-del",
+        "l-lua",
+        "l-fence"
+      ],
+      "metrics": [
+        {
+          "label": "Plain DEL",
+          "value": "frees someone else's lock",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Overlaps",
+          "value": "8"
+        },
+        {
+          "label": "Fenced",
+          "value": "3 stale writes",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Rate limiting across instances",
+      "kind": "insight",
+      "text": "Redis is a good shared counter for limits that apply to every instance. A **fixed window** (`INCR rl:{user}:{second}` with an expiry) is simple, but at a window boundary it allowed **20 of 20** requests in 0.2 s against a limit of 10 per second.\n\nA **sliding window** in a **sorted set** (remove entries older than 1 s, count, add) inside one Lua script allowed exactly **10**, at **0.16 ms** per check. Lua makes the check-and-add atomic. ASP.NET Core's built-in rate limiter is per instance; use Redis when the limit must be global.",
+      "show": [
+        "zr",
+        "r-fixed",
+        "r-slide"
+      ],
+      "focus": [
+        "r-fixed",
+        "r-slide"
+      ],
+      "metrics": [
+        {
+          "label": "Fixed window",
+          "value": "20 pass",
+          "tone": "risk"
+        },
+        {
+          "label": "Sliding window",
+          "value": "10 pass",
+          "tone": "ok"
+        },
+        {
+          "label": "Check",
+          "value": "0.16 ms"
+        }
+      ]
+    },
+    {
+      "title": "Session state in Redis",
+      "kind": "insight",
+      "text": "`AddStackExchangeRedisCache` plus `AddSession` stores ASP.NET Core session data in Redis through `IDistributedCache`, so every instance sees it: instance A added book and pen, and instance B read **\"book,pen\"**. The browser holds only an `.AspNetCore.Session` cookie (**186** chars, data-protected, `httponly`, `samesite=lax`).\n\nEach session is **one Redis hash** with a **20-minute sliding** TTL (the idle timeout). Call `await Session.LoadAsync()` so loading isn't a blocking call. Keep sessions small and non-critical: they expire, and every request reads them.",
+      "show": [
+        "r-sess",
+        "r-key"
+      ],
+      "focus": [
+        "r-sess",
+        "r-key"
+      ],
+      "metrics": [
+        {
+          "label": "Instance B reads",
+          "value": "book,pen",
+          "tone": "ok"
+        },
+        {
+          "label": "Idle timeout",
+          "value": "20 min sliding"
+        }
+      ]
+    },
+    {
+      "title": "Redis beyond caching, in one picture",
+      "kind": "recap",
+      "text": "**Pub/sub** broadcasts in **0.12 ms** but keeps nothing: an offline subscriber missed **100 of 100**. **Streams** with consumer groups keep the log, share the work, track pending entries and recover them with `XAUTOCLAIM`: at-least-once delivery.\n\n**Locks** need owner-checked release and can still overlap (**8** times); use fencing or idempotency. **Sliding-window** limits in a sorted set held at **10** where the fixed window let **20** through. **Sessions** in Redis are shared by every instance, one hash each.",
+      "focus": [
+        "p-off",
+        "s-claim",
+        "l-fence",
+        "r-slide",
+        "r-sess"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "pick the structure that matches the guarantee",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Beyond caching, I use Redis where shared, fast state helps, and I'm careful about each feature's guarantees. **Pub/sub** is fire-and-forget fan-out with no persistence: messages to offline subscribers are lost, so I use it for signals such as cache invalidation. For work that must be processed I use **streams**: `XADD` appends to a log, consumer groups share entries between workers, entries stay pending until `XACK`, and `XAUTOCLAIM` lets another worker take over after a crash. That's at-least-once, so handlers are idempotent. For larger messaging needs I'd use a real broker.\n\nFor **distributed locks** I use `SET key token NX PX ttl` and release with a Lua script that checks the token. A lease can expire while the holder is paused, so two holders are possible: I protect the actual work with a fencing token or idempotency. Redlock across several masters doesn't remove that problem. For **global rate limits** I use a sliding window in a sorted set inside a Lua script, because fixed windows allow bursts at the boundary. For **session state** across instances I use `AddStackExchangeRedisCache` with `AddSession`, call `LoadAsync`, and keep sessions small.",
+    "codeCaption": "Against Redis 7 on port 6380 with StackExchange.Redis and ASP.NET Core 9 on TestServer: pub/sub fan-out and lost messages, a stream with a consumer group, pending entries and XAUTOCLAIM, a lock with owner-checked release and fencing tokens, fixed vs sliding-window rate limits, and session state shared by two instances (references the ASP.NET Core shared framework, TestHost, Microsoft.Extensions.Caching.StackExchangeRedis and StackExchange.Redis)",
+    "code": "// Redis beyond caching: pub/sub, streams with consumer groups, distributed locks and their limits,\n// rate limiting with sorted sets and Lua, and ASP.NET Core session state stored in Redis.\nusing System.Diagnostics;\nusing System.Net;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\nusing StackExchange.Redis;\n\nusing var mux = ConnectionMultiplexer.Connect(\"localhost:6380,allowAdmin=true\");\nvar redis = mux.GetDatabase();\nmux.GetServer(\"localhost\", 6380).FlushDatabase();\n\n// 1) Pub/sub: fire-and-forget fan-out\nlong receivers = await redis.PublishAsync(RedisChannel.Literal(\"prices\"), \"nobody listening\");\nvar sub1 = mux.GetSubscriber();\nusing var mux2 = ConnectionMultiplexer.Connect(\"localhost:6380\");\nvar sub2 = mux2.GetSubscriber();\nint got1 = 0, got2 = 0;\nvar lat = new List<double>();\nawait sub1.SubscribeAsync(RedisChannel.Literal(\"prices\"), (_, v) => { Interlocked.Increment(ref got1); lat.Add((Stopwatch.GetTimestamp() - (long)v) * 1000.0 / Stopwatch.Frequency); });\nawait sub2.SubscribeAsync(RedisChannel.Literal(\"prices\"), (_, _) => Interlocked.Increment(ref got2));\nlong r2 = 0;\nfor (int i = 0; i < 1000; i++) r2 = await redis.PublishAsync(RedisChannel.Literal(\"prices\"), Stopwatch.GetTimestamp());\nawait Task.Delay(300);\nConsole.WriteLine($\"1) publish with no subscriber: delivered to {receivers} (message gone); with 2 subscribers: PUBLISH returns {r2}\");\nConsole.WriteLine($\"1) 1,000 messages: subscriber 1 got {got1}, subscriber 2 got {got2}; median latency {lat.Order().ElementAt(lat.Count / 2):F2} ms\");\nawait sub2.UnsubscribeAllAsync();\nfor (int i = 0; i < 100; i++) await redis.PublishAsync(RedisChannel.Literal(\"prices\"), Stopwatch.GetTimestamp());\nawait sub2.SubscribeAsync(RedisChannel.Literal(\"prices\"), (_, _) => { });\nawait Task.Delay(200);\nConsole.WriteLine($\"1) subscriber 2 offline for 100 messages, then back: it gets 0 of them (got2 still {got2})\");\nawait sub1.UnsubscribeAllAsync(); await sub2.UnsubscribeAllAsync();\n\n// 2) Streams and consumer groups\nfor (int i = 1; i <= 1000; i++) await redis.StreamAddAsync(\"orders\", [new(\"id\", i), new(\"total\", 10 + i % 90)]);\nConsole.WriteLine($\"2) XADD 1,000 orders: XLEN {await redis.StreamLengthAsync(\"orders\")}; first id {(await redis.StreamRangeAsync(\"orders\", count: 1))[0].Id}\");\nawait redis.StreamCreateConsumerGroupAsync(\"orders\", \"billing\", \"0-0\");\nint a = 0, b = 0;\nvar crashed = await redis.StreamReadGroupAsync(\"orders\", \"billing\", \"worker-a\", \">\", count: 10);\nConsole.WriteLine($\"2) worker-a reads {crashed.Length} and crashes before XACK\");\nwhile (true)\n{\n    var ea = await redis.StreamReadGroupAsync(\"orders\", \"billing\", \"worker-a\", \">\", count: 50);\n    var eb = await redis.StreamReadGroupAsync(\"orders\", \"billing\", \"worker-b\", \">\", count: 50);\n    if (ea.Length + eb.Length == 0) break;\n    a += ea.Length; b += eb.Length;\n    foreach (var e in ea.Concat(eb)) await redis.StreamAcknowledgeAsync(\"orders\", \"billing\", e.Id);\n}\nvar pend = await redis.StreamPendingAsync(\"orders\", \"billing\");\nConsole.WriteLine($\"2) the rest is shared: worker-a {a}, worker-b {b}; XPENDING: {pend.PendingMessageCount} unacknowledged, owned by {pend.Consumers[0].Name}\");\nawait Task.Delay(120);\nvar claimed = await redis.StreamAutoClaimAsync(\"orders\", \"billing\", \"worker-b\", 100, \"0-0\", 100);\nforeach (var e in claimed.ClaimedEntries) await redis.StreamAcknowledgeAsync(\"orders\", \"billing\", e.Id);\npend = await redis.StreamPendingAsync(\"orders\", \"billing\");\nConsole.WriteLine($\"2) XAUTOCLAIM after 100 ms idle: worker-b takes {claimed.ClaimedEntries.Length}; pending now {pend.PendingMessageCount}\");\nawait redis.StreamCreateConsumerGroupAsync(\"orders\", \"analytics\", \"0-0\");\nvar replay = await redis.StreamReadGroupAsync(\"orders\", \"analytics\", \"x\", \">\", count: 2000);\nConsole.WriteLine($\"2) a new group 'analytics' created later reads from the start: {replay.Length} entries (pub/sub would have 0)\");\nawait redis.StreamTrimAsync(\"orders\", 100, useApproximateMaxLength: false);\nConsole.WriteLine($\"2) XTRIM MAXLEN 100: XLEN {await redis.StreamLengthAsync(\"orders\")}\");\n\n// 3) Distributed locks\nconst string Release = \"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end\";\nbool l1 = await redis.StringSetAsync(\"lock:report\", \"owner-1\", TimeSpan.FromMilliseconds(200), When.NotExists);\nbool l2 = await redis.StringSetAsync(\"lock:report\", \"owner-2\", TimeSpan.FromMilliseconds(200), When.NotExists);\nConsole.WriteLine($\"3) SET NX PX 200: owner-1 {l1}, owner-2 {l2}\");\nawait Task.Delay(250); // owner-1 is paused (GC, slow call) past its lease\nbool l3 = await redis.StringSetAsync(\"lock:report\", \"owner-2\", TimeSpan.FromSeconds(5), When.NotExists);\nConsole.WriteLine($\"3) owner-1 paused 250 ms; lease expired; owner-2 acquires: {l3}. Both now think they hold the lock\");\nawait redis.KeyDeleteAsync(\"lock:report\"); // naive release by owner-1\nConsole.WriteLine($\"3) owner-1 releases with plain DEL: owner-2's lock deleted; key exists = {await redis.KeyExistsAsync(\"lock:report\")}\");\nawait redis.StringSetAsync(\"lock:report\", \"owner-2\", TimeSpan.FromSeconds(5));\nvar rel = (int)await redis.ScriptEvaluateAsync(Release, [\"lock:report\"], [\"owner-1\"]);\nConsole.WriteLine($\"3) owner-checked Lua release by owner-1: returns {rel}; owner-2's lock kept = {await redis.KeyExistsAsync(\"lock:report\")}\");\nawait redis.KeyDeleteAsync(\"lock:report\");\n// Overlap test: 20 workers, lease 50 ms, some work takes 80 ms\nint inside = 0, maxInside = 0, overlaps = 0;\nlong lastFence = 0; int staleWrites = 0;\nawait Task.WhenAll(Enumerable.Range(0, 20).Select(async w =>\n{\n    var me = $\"w{w}\";\n    while (!await redis.StringSetAsync(\"lock:job\", me, TimeSpan.FromMilliseconds(50), When.NotExists)) await Task.Delay(5);\n    long fence = await redis.StringIncrementAsync(\"fence:job\");\n    var n = Interlocked.Increment(ref inside);\n    if (n > 1) Interlocked.Increment(ref overlaps);\n    lock (Release) maxInside = Math.Max(maxInside, n);\n    await Task.Delay(w % 4 == 0 ? 80 : 10);\n    lock (Release) { if (fence < lastFence) staleWrites++; else lastFence = fence; }\n    Interlocked.Decrement(ref inside);\n    await redis.ScriptEvaluateAsync(Release, [\"lock:job\"], [me]);\n}));\nConsole.WriteLine($\"3) 20 workers, 50 ms lease, every 4th job takes 80 ms: {overlaps} overlapping entries, up to {maxInside} inside at once; fencing token rejects {staleWrites} stale writes\");\n\n// 4) Rate limiting\nasync Task<bool> FixedWindow(string user, long nowMs)\n{\n    var key = $\"rl:fixed:{user}:{nowMs / 1000}\";\n    var n = await redis.StringIncrementAsync(key);\n    if (n == 1) await redis.KeyExpireAsync(key, TimeSpan.FromSeconds(2));\n    return n <= 10;\n}\nconst string Sliding = \"\"\"\n    redis.call('zremrangebyscore', KEYS[1], 0, ARGV[1] - ARGV[2])\n    if redis.call('zcard', KEYS[1]) < tonumber(ARGV[3]) then\n      redis.call('zadd', KEYS[1], ARGV[1], ARGV[4])\n      redis.call('pexpire', KEYS[1], ARGV[2])\n      return 1\n    end\n    return 0\n    \"\"\";\nasync Task<bool> SlidingWindow(string user, long nowMs, string reqId) =>\n    (int)await redis.ScriptEvaluateAsync(Sliding, [$\"rl:slide:{user}\"], [nowMs, 1000, 10, reqId]) == 1;\n// 10 at t=900..999 ms and 10 at t=1000..1099: within 200 ms\nint fixedOk = 0, slideOk = 0;\nfor (int i = 0; i < 20; i++)\n{\n    long t = 900 + i * 10;\n    if (await FixedWindow(\"ana\", t)) fixedOk++;\n    if (await SlidingWindow(\"ana\", t, $\"r{i}\")) slideOk++;\n}\nConsole.WriteLine($\"4) limit 10/s, 20 requests between t=0.90 s and t=1.09 s: fixed window allows {fixedOk}, sliding window allows {slideOk}\");\nvar swl = Stopwatch.StartNew();\nfor (int i = 0; i < 1000; i++) await SlidingWindow($\"u{i % 50}\", 5000 + i, $\"x{i}\");\nConsole.WriteLine($\"4) sliding-window check (one Lua call): {swl.Elapsed.TotalMilliseconds / 1000:F3} ms each; key for ana holds {await redis.SortedSetLengthAsync(\"rl:slide:ana\")} entries\");\n\n// 5) Session state in Redis, shared by two instances\nTestServer MakeApp()\n{\n    var builder = WebApplication.CreateBuilder();\n    builder.WebHost.UseTestServer();\n    builder.Logging.ClearProviders();\n    builder.Services.AddStackExchangeRedisCache(o => { o.Configuration = \"localhost:6380\"; o.InstanceName = \"shop:\"; });\n    builder.Services.AddSession(o => { o.IdleTimeout = TimeSpan.FromMinutes(20); o.Cookie.HttpOnly = true; o.Cookie.IsEssential = true; });\n    var app = builder.Build();\n    app.UseSession();\n    app.MapPost(\"/cart/{item}\", async (string item, HttpContext ctx) =>\n    {\n        await ctx.Session.LoadAsync();\n        var cart = ctx.Session.GetString(\"cart\");\n        ctx.Session.SetString(\"cart\", cart is null ? item : cart + \",\" + item);\n        return ctx.Session.GetString(\"cart\");\n    });\n    app.MapGet(\"/cart\", async (HttpContext ctx) => { await ctx.Session.LoadAsync(); return ctx.Session.GetString(\"cart\") ?? \"(empty)\"; });\n    app.StartAsync().GetAwaiter().GetResult();\n    return app.GetTestServer();\n}\nvar appA = MakeApp(); var appB = MakeApp();\nvar ca = appA.CreateClient(); var cb = appB.CreateClient();\nvar resp = await ca.PostAsync(\"/cart/book\", null);\nvar cookie = resp.Headers.GetValues(\"Set-Cookie\").First();\nvar cookieValue = cookie.Split(';')[0];\nca.DefaultRequestHeaders.Add(\"Cookie\", cookieValue);\nawait ca.PostAsync(\"/cart/pen\", null);\ncb.DefaultRequestHeaders.Add(\"Cookie\", cookieValue);\nConsole.WriteLine($\"5) cookie: {cookie.Split('=')[0]} ({cookie.Split(';')[0].Length - cookie.Split('=')[0].Length - 1} chars, {string.Join(\";\", cookie.Split(';').Skip(1).Select(s => s.Trim()))})\");\nConsole.WriteLine($\"5) instance A added book, pen; instance B reads cart: \\\"{await cb.GetStringAsync(\"/cart\")}\\\"\");\nvar keys = mux.GetServer(\"localhost\", 6380).Keys(pattern: \"shop:*\").ToArray();\nvar ttl = await redis.KeyTimeToLiveAsync(keys[0]);\nConsole.WriteLine($\"5) Redis: {keys.Length} key {keys[0].ToString()[..10]}... type {await redis.KeyTypeAsync(keys[0])}, TTL {ttl?.TotalMinutes:F0} min (sliding idle timeout)\");\nvar other = appA.CreateClient();\nConsole.WriteLine($\"5) a request without the cookie sees: \\\"{await other.GetStringAsync(\"/cart\")}\\\"\");",
+    "codeStandalone": false,
+    "traps": [
+      "Using pub/sub for work that must not be lost.",
+      "Forgetting XACK or XTRIM, so the pending list or the stream grows forever.",
+      "Non-idempotent stream handlers under at-least-once delivery.",
+      "Releasing a lock with plain DEL.",
+      "Assuming a lease-based lock guarantees mutual exclusion.",
+      "Fixed-window limits that allow double the rate at the boundary.",
+      "Large or critical data in session state.",
+      "Calling Session.GetString without LoadAsync, which blocks on Redis."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which Redis feature keeps messages for consumers that join later?",
+      "options": [
+        "Pub/sub",
+        "Streams",
+        "Keyspace notifications",
+        "MONITOR"
+      ],
+      "answer": 1,
+      "explanation": "A group created later read all 1,000 entries."
+    },
+    {
+      "prompt": "Why release a Redis lock with a Lua script that checks the value?",
+      "options": [
+        "It's faster",
+        "So a client whose lease expired can't delete another client's lock",
+        "DEL is deprecated",
+        "To renew the lease"
+      ],
+      "answer": 1,
+      "explanation": "A plain DEL deleted owner-2's lock."
+    },
+    {
+      "prompt": "What protects data when two processes both believe they hold a lock?",
+      "options": [
+        "A longer lease",
+        "A fencing token checked when writing",
+        "Retrying",
+        "Pub/sub"
+      ],
+      "answer": 1,
+      "explanation": "The fencing token rejected 3 stale writes."
+    },
+    {
+      "prompt": "Why can a fixed-window rate limit let through double the limit?",
+      "options": [
+        "Clock skew",
+        "Requests at the end of one window and the start of the next both count as allowed",
+        "Lua bugs",
+        "Redis is eventually consistent"
+      ],
+      "answer": 1,
+      "explanation": "20 of 20 passed in 0.2 s against 10/s."
+    }
+  ]
+}
