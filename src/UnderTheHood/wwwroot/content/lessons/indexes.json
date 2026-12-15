@@ -1,0 +1,516 @@
+{
+  "id": "indexes",
+  "title": "Indexes",
+  "intro": "An index is a sorted copy of some columns that lets the database jump to matching rows instead of reading the whole table. Whether a query can use one depends on how the query is written as much as on the index. This lesson builds a 200,000-row orders table in SQL Server and measures **logical reads** (8 KB pages touched) and the plan for the same queries with and without each kind of index.",
+  "caseStudy": {
+    "title": "The index that wasn't used",
+    "question": "An orders API filters by customer: `WHERE CustomerId = @id`. It was slow, so someone added `CREATE INDEX IX_Orders_CustomerId ON Orders (CustomerId)`, and it got much faster. Months later a developer \"normalised\" the query in a helper so it compares `ISNULL(CustomerId, 0) = @id`, and response times jumped back, although the index still exists. Why, and what's the better index for this endpoint, which returns `Id` and `Total`?",
+    "answer": "Wrapping the column in a function makes the predicate **non-sargable**: SQL Server can't seek into the index by `CustomerId` any more and has to examine every index entry instead. In our run, `WHERE CustomerId + 0 = 4242` took **380** logical reads, against **32** for `WHERE CustomerId = 4242` with the same index.\n\nKeep the column bare in the `WHERE` clause. And since the endpoint returns only `Id` and `Total`, make the index **covering**: `CREATE INDEX ... ON Orders (CustomerId) INCLUDE (Total)`. That removed the key lookups and took the query from 32 reads to **3**; without any index it read **6,085** pages."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "clustered index"
+      },
+      {
+        "tone": "violet",
+        "label": "non-clustered index"
+      },
+      {
+        "tone": "green",
+        "label": "few reads"
+      },
+      {
+        "tone": "amber",
+        "label": "wasted reads"
+      },
+      {
+        "tone": "red",
+        "label": "full scan"
+      }
+    ],
+    "elements": [
+      {
+        "id": "clus",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 380,
+        "h": 254,
+        "label": "Clustered index = the table",
+        "tone": "blue",
+        "sprite": "heap"
+      },
+      {
+        "id": "root",
+        "kind": "box",
+        "x": 145,
+        "y": 58,
+        "w": 130,
+        "h": 40,
+        "label": "Root page",
+        "tone": "blue"
+      },
+      {
+        "id": "mid1",
+        "kind": "box",
+        "x": 45,
+        "y": 128,
+        "w": 150,
+        "h": 40,
+        "label": "Intermediate",
+        "tone": "blue"
+      },
+      {
+        "id": "mid2",
+        "kind": "box",
+        "x": 225,
+        "y": 128,
+        "w": 150,
+        "h": 40,
+        "label": "Intermediate",
+        "tone": "blue"
+      },
+      {
+        "id": "leaf",
+        "kind": "box",
+        "x": 35,
+        "y": 198,
+        "w": 350,
+        "h": 54,
+        "label": "Leaf pages: the rows, sorted by Id",
+        "sub": "6,085 pages for 200,000 orders",
+        "tone": "blue"
+      },
+      {
+        "id": "a-r1",
+        "kind": "arrow",
+        "from": "root",
+        "to": "mid1"
+      },
+      {
+        "id": "a-r2",
+        "kind": "arrow",
+        "from": "root",
+        "to": "mid2"
+      },
+      {
+        "id": "nc",
+        "kind": "zone",
+        "x": 420,
+        "y": 20,
+        "w": 360,
+        "h": 254,
+        "label": "Non-clustered indexes",
+        "tone": "violet"
+      },
+      {
+        "id": "ix",
+        "kind": "box",
+        "x": 435,
+        "y": 58,
+        "w": 330,
+        "h": 50,
+        "label": "IX (CustomerId)",
+        "sub": "key + the clustered key (Id)",
+        "tone": "violet"
+      },
+      {
+        "id": "lookup",
+        "kind": "chip",
+        "x": 435,
+        "y": 120,
+        "w": 330,
+        "h": 28,
+        "label": "Total? key lookup per row",
+        "tone": "amber"
+      },
+      {
+        "id": "cover",
+        "kind": "box",
+        "x": 435,
+        "y": 160,
+        "w": 330,
+        "h": 50,
+        "label": "(CustomerId) INCLUDE (Total)",
+        "sub": "covering: no lookups",
+        "tone": "green"
+      },
+      {
+        "id": "comp",
+        "kind": "chip",
+        "x": 435,
+        "y": 224,
+        "w": 330,
+        "h": 28,
+        "label": "(Status, CreatedAt): leftmost first",
+        "tone": "violet"
+      },
+      {
+        "id": "res",
+        "kind": "zone",
+        "x": 20,
+        "y": 292,
+        "w": 760,
+        "h": 128,
+        "label": "Logical reads, measured",
+        "tone": "slate"
+      },
+      {
+        "id": "r-pk",
+        "kind": "chip",
+        "x": 35,
+        "y": 330,
+        "w": 175,
+        "h": 28,
+        "label": "by Id: 3",
+        "tone": "green"
+      },
+      {
+        "id": "r-scan",
+        "kind": "chip",
+        "x": 220,
+        "y": 330,
+        "w": 175,
+        "h": 28,
+        "label": "no index: 6,085",
+        "tone": "red"
+      },
+      {
+        "id": "r-nc",
+        "kind": "chip",
+        "x": 405,
+        "y": 330,
+        "w": 175,
+        "h": 28,
+        "label": "index + lookups: 32",
+        "tone": "amber"
+      },
+      {
+        "id": "r-cov",
+        "kind": "chip",
+        "x": 590,
+        "y": 330,
+        "w": 175,
+        "h": 28,
+        "label": "covering: 3",
+        "tone": "green"
+      },
+      {
+        "id": "r-fn",
+        "kind": "chip",
+        "x": 35,
+        "y": 372,
+        "w": 175,
+        "h": 28,
+        "label": "CustomerId + 0: 380",
+        "tone": "amber"
+      },
+      {
+        "id": "r-low",
+        "kind": "chip",
+        "x": 220,
+        "y": 372,
+        "w": 175,
+        "h": 28,
+        "label": "90% of rows: 1,224",
+        "tone": "amber"
+      },
+      {
+        "id": "r-skip",
+        "kind": "chip",
+        "x": 405,
+        "y": 372,
+        "w": 175,
+        "h": 28,
+        "label": "skip Status: 715",
+        "tone": "amber"
+      },
+      {
+        "id": "r-ins",
+        "kind": "chip",
+        "x": 590,
+        "y": 372,
+        "w": 175,
+        "h": 28,
+        "label": "INSERT: 3 → 31",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "A B-tree you can seek into",
+      "kind": "setup",
+      "text": "SQL Server stores indexes as **B-trees**: a root page, intermediate pages, and leaf pages in key order. The **clustered index** is the table itself: its leaf pages hold the full rows, sorted by the clustering key. Our primary key made `Id` the clustered key, and the 200,000 orders filled **6,085** pages.\n\nLooking up `WHERE Id = 4242` was a **Clustered Index Seek**: root, intermediate, leaf, **3 logical reads**.",
+      "show": [
+        "clus",
+        "root",
+        "mid1",
+        "mid2",
+        "leaf",
+        "a-r1",
+        "a-r2",
+        "res",
+        "r-pk"
+      ],
+      "focus": [
+        "root",
+        "leaf",
+        "r-pk"
+      ],
+      "metrics": [
+        {
+          "label": "Seek by Id",
+          "value": "3 reads",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "No index: read everything",
+      "kind": "insight",
+      "text": "The table is sorted by `Id`, not by `CustomerId`. So `WHERE CustomerId = 4242` had no way in: the plan was a **Clustered Index Scan**, reading all **6,085** pages to return **10** rows.\n\nThat cost grows with the table, not with the result. On a small dev database it's invisible; on a busy production table it's I/O, CPU and lock time for every call.",
+      "show": [
+        "r-scan"
+      ],
+      "focus": [
+        "leaf",
+        "r-scan"
+      ],
+      "metrics": [
+        {
+          "label": "Reads for 10 rows",
+          "value": "6,085",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Non-clustered indexes and key lookups",
+      "kind": "insight",
+      "text": "`CREATE INDEX IX_Orders_CustomerId ON Orders (CustomerId)` builds a separate B-tree sorted by `CustomerId`. Each entry also stores the **clustered key** (`Id`), which is how it points back to the row.\n\nThe query now did an **Index Seek**, but it also needs `Total`, which isn't in the index, so for each of the 10 rows it did a **key lookup** into the clustered index (Nested Loops + Clustered Index Seek). Total: **32** reads instead of 6,085. With thousands of matching rows, those lookups add up fast.",
+      "show": [
+        "nc",
+        "ix",
+        "lookup",
+        "r-nc"
+      ],
+      "focus": [
+        "ix",
+        "lookup",
+        "r-nc"
+      ],
+      "metrics": [
+        {
+          "label": "Reads",
+          "value": "32",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Why can a non-clustered index on `CustomerId` answer `SELECT Id FROM Orders WHERE CustomerId = 5` without a lookup?",
+        "options": [
+          "Id is computed",
+          "Every non-clustered index entry already contains the clustered key, Id",
+          "The optimizer skips Id",
+          "Non-clustered indexes store every column"
+        ],
+        "answer": 1,
+        "explanation": "The clustered key is the row locator stored in each non-clustered index entry."
+      }
+    },
+    {
+      "title": "Covering indexes",
+      "kind": "insight",
+      "text": "`CREATE INDEX ... ON Orders (CustomerId) INCLUDE (Total)` stores `Total` in the index's leaf pages, without making it part of the key. Now the index **covers** the query: everything it needs is in the index, so the plan is a single **Index Seek** and **3** reads.\n\nUse **key columns** for what you filter, join and sort on, and **INCLUDE** for what you only return. In EF Core: `HasIndex(o => o.CustomerId).IncludeProperties(o => o.Total)` with the SQL Server provider.",
+      "show": [
+        "cover",
+        "r-cov"
+      ],
+      "focus": [
+        "cover",
+        "r-cov"
+      ],
+      "metrics": [
+        {
+          "label": "Reads",
+          "value": "3",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Seek with the key columns, cover with included columns: an index that answers the whole query avoids touching the table.",
+      "question": {
+        "prompt": "A query filters on `Email` and returns `Id`, `Name`. Which index covers it?",
+        "options": [
+          "(Name)",
+          "(Email) INCLUDE (Name)",
+          "(Id)",
+          "(Name) INCLUDE (Email)"
+        ],
+        "answer": 1,
+        "explanation": "Seek on Email; Name is included; Id comes free as the clustered key."
+      }
+    },
+    {
+      "title": "Sargable predicates and selectivity",
+      "kind": "insight",
+      "text": "The index helps only if the database can **seek** with the predicate. `WHERE CustomerId + 0 = 4242` hides the column inside an expression: the plan became an **Index Scan** plus lookups, **380** reads instead of 3. Functions on columns, implicit type conversions and leading-wildcard `LIKE '%x'` all do this.\n\n**Selectivity** matters too. `Status = 'Shipped'` matched **180,000** of 200,000 rows. Without an index it scanned all 6,085 pages; even with an index on `Status`, it still read 1,224 pages and combined two indexes. When a query returns most of a table, no index makes it cheap.",
+      "show": [
+        "r-fn",
+        "r-low"
+      ],
+      "focus": [
+        "r-fn",
+        "r-low"
+      ],
+      "metrics": [
+        {
+          "label": "CustomerId + 0",
+          "value": "380 reads",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Shipped rows",
+          "value": "180,000"
+        }
+      ],
+      "question": {
+        "prompt": "Which WHERE clause can seek on an index over `CreatedAt`?",
+        "options": [
+          "`YEAR(CreatedAt) = 2026`",
+          "`CreatedAt >= '2026-01-01' AND CreatedAt < '2027-01-01'`",
+          "`CONVERT(date, CreatedAt) = '2026-04-01'` only",
+          "`CAST(CreatedAt AS varchar) LIKE '2026%'`"
+        ],
+        "answer": 1,
+        "explanation": "A range on the bare column is sargable; functions around it generally aren't."
+      }
+    },
+    {
+      "title": "Composite indexes, and the cost of writes",
+      "kind": "insight",
+      "text": "An index on **(Status, CreatedAt)** is sorted by `Status` first, then `CreatedAt` within each status. Filtering on both seeked straight to one day of open orders: **144 rows in 5 reads**. Filtering on `CreatedAt` alone skips the leading column, so it had to **scan** the index: **715** reads. Put equality columns first, then ranges.\n\nIndexes aren't free. Every insert, update and delete must maintain each one: a single `INSERT` touched **3** pages with only the clustered index and **31** with three extra indexes. Add indexes for real query patterns, and drop unused ones.",
+      "show": [
+        "comp",
+        "r-skip",
+        "r-ins"
+      ],
+      "focus": [
+        "comp",
+        "r-skip",
+        "r-ins"
+      ],
+      "metrics": [
+        {
+          "label": "Leading column used",
+          "value": "5 reads",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Skipped",
+          "value": "715 reads",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "An index exists on (LastName, FirstName). Which filter can seek on it?",
+        "options": [
+          "`WHERE FirstName = 'Ana'`",
+          "`WHERE LastName = 'Silva'`",
+          "Neither",
+          "Only `ORDER BY FirstName`"
+        ],
+        "answer": 1,
+        "explanation": "A composite index is usable from its leftmost column."
+      }
+    },
+    {
+      "title": "Indexes in one picture",
+      "kind": "recap",
+      "text": "The **clustered index** is the table, sorted by its key: seeks by key are a few reads, anything else is a **scan** (6,085 reads here). A **non-clustered index** adds a sorted path plus **key lookups** (32); **INCLUDE** makes it **covering** (3).\n\nKeep predicates **sargable**, put equality columns first in **composite** keys, remember that low-selectivity queries stay expensive, and pay for each index on every write. Check real plans and logical reads rather than guessing.",
+      "focus": [
+        "cover",
+        "r-scan",
+        "r-cov",
+        "r-fn"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "index the query, not the column",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Indexes in SQL Server are B-trees. The **clustered index** is the table itself, with leaf pages holding full rows sorted by the clustering key (usually the primary key), so there's one per table. **Non-clustered indexes** are separate B-trees on chosen key columns whose entries carry the clustered key; if a query needs columns that aren't in the index, the engine does a **key lookup** per row. Adding those columns with `INCLUDE` makes a **covering index** that answers the query from the index alone.\n\nAn index helps only if the predicate is **sargable** (no functions or conversions on the column, no leading wildcard) and selective enough; queries returning a large share of rows still read a lot. Composite indexes are usable from the leftmost key column, so put equality filters first, then ranges. Every index slows inserts, updates and deletes and uses space, so index for real query patterns and verify with the actual execution plan and `SET STATISTICS IO` logical reads. In EF Core, indexes are declared with `HasIndex` (and `IncludeProperties` for SQL Server).",
+    "codeCaption": "200,000 orders in SQL Server, measured with STATISTICS IO and the actual plan: a scan, a seek with key lookups, a covering index, a non-sargable predicate, low selectivity, composite key order and the write cost (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using System.Text.RegularExpressions;\nusing Microsoft.Data.SqlClient;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Run(Server, \"IF DB_ID('Shop') IS NOT NULL BEGIN ALTER DATABASE Shop SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE Shop; END; CREATE DATABASE Shop;\");\n// 200,000 orders; the primary key creates a clustered index on Id.\nawait Run(Db, \"\"\"\n    CREATE TABLE Orders (\n        Id int IDENTITY PRIMARY KEY,\n        CustomerId int NOT NULL,\n        Status varchar(10) NOT NULL,\n        Total decimal(10, 2) NOT NULL,\n        CreatedAt datetime2 NOT NULL,\n        Notes char(200) NOT NULL DEFAULT '');\n    WITH n AS (SELECT TOP (200000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b)\n    INSERT INTO Orders (CustomerId, Status, Total, CreatedAt)\n    SELECT i % 20000, CASE WHEN i % 10 = 0 THEN 'Open' ELSE 'Shipped' END, i % 500, DATEADD(minute, i, '2026-01-01') FROM n;\n    \"\"\");\n\nconst string ByCustomer = \"SELECT Id, Total FROM Orders WHERE CustomerId = 4242\";\n\nawait Measure(\"1) by primary key (clustered index)\", \"SELECT Total FROM Orders WHERE Id = 4242\");\nawait Measure(\"2) by CustomerId, no index\", ByCustomer);\n\nconst string Insert = \"INSERT INTO Orders (CustomerId, Status, Total, CreatedAt) VALUES (1, 'Open', 10, SYSDATETIME())\";\nawait Measure(\"3) one INSERT, clustered index only\", Insert);\n\nawait Run(Db, \"CREATE INDEX IX_Orders_CustomerId ON Orders (CustomerId)\");\nawait Measure(\"4) by CustomerId, non-clustered index\", ByCustomer);\n\nawait Run(Db, \"CREATE INDEX IX_Orders_CustomerId_Covering ON Orders (CustomerId) INCLUDE (Total)\");\nawait Measure(\"5) by CustomerId, covering index\", ByCustomer);\n\nawait Measure(\"6) function on the column\", \"SELECT Id, Total FROM Orders WHERE CustomerId + 0 = 4242\");\nawait Measure(\"7) low-selectivity filter\", \"SELECT Id, Total FROM Orders WHERE Status = 'Shipped'\");\n\nawait Run(Db, \"CREATE INDEX IX_Orders_Status_CreatedAt ON Orders (Status, CreatedAt)\");\nawait Measure(\"8) composite (Status, CreatedAt), leading column used\", \"SELECT Id FROM Orders WHERE Status = 'Open' AND CreatedAt >= '2026-04-01' AND CreatedAt < '2026-04-02'\");\nawait Measure(\"9) low-selectivity filter, now that Status has an index\", \"SELECT Id, Total FROM Orders WHERE Status = 'Shipped'\");\nawait Measure(\"10) composite, leading column skipped\", \"SELECT Id FROM Orders WHERE CreatedAt >= '2026-04-01' AND CreatedAt < '2026-04-02'\");\n\n// Writes pay for every index: each insert updates the table and all of its indexes.\nawait Measure(\"11) one INSERT, clustered + 3 non-clustered indexes\", Insert);\n\n// Runs a query with STATISTICS IO and the actual plan, and prints rows, logical reads and plan operators.\nstatic async Task Measure(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    var reads = new List<string>();\n    c.InfoMessage += (_, e) => reads.AddRange(Regex.Matches(e.Message, @\"Table '(\\w+)'.*?logical reads (\\d+)\").Select(m => $\"{m.Groups[1].Value}: {m.Groups[2].Value}\"));\n    await new SqlCommand(\"SET STATISTICS IO ON; SET STATISTICS XML ON;\", c).ExecuteNonQueryAsync();\n    await using var reader = await new SqlCommand(sql, c).ExecuteReaderAsync();\n    int rows = 0;\n    while (await reader.ReadAsync()) rows++;\n    string plan = \"\";\n    while (await reader.NextResultAsync()) while (await reader.ReadAsync()) plan += reader.GetString(0);\n    rows = Math.Max(rows, reader.RecordsAffected);\n    var ops = Regex.Matches(plan, @\"PhysicalOp=\"\"([^\"\"]+)\"\"\").Select(m => m.Groups[1].Value).Distinct();\n    Console.WriteLine($\"{label}: {rows} rows, logical reads [{string.Join(\", \", reads)}], plan: {(ops.Any() ? string.Join(\" + \", ops) : \"(write)\")}\");\n}\n\nstatic async Task Run(string cs, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    await new SqlCommand(sql, c) { CommandTimeout = 120 }.ExecuteNonQueryAsync();\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Wrapping indexed columns in functions or conversions in `WHERE` clauses.",
+      "Creating a composite index in the wrong column order for the queries that use it.",
+      "Indexing low-selectivity columns alone and expecting big gains.",
+      "Forgetting INCLUDE, so every matching row needs a key lookup.",
+      "Adding an index for every column, slowing all writes.",
+      "Judging performance on a tiny development table instead of reading plans and logical reads."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "How many clustered indexes can a SQL Server table have?",
+      "options": [
+        "One",
+        "Two",
+        "One per column",
+        "Unlimited"
+      ],
+      "answer": 0,
+      "explanation": "The rows can only be stored in one order."
+    },
+    {
+      "prompt": "What is a key lookup?",
+      "options": [
+        "A seek in the root page",
+        "Fetching columns missing from a non-clustered index from the clustered index, row by row",
+        "A full scan",
+        "A foreign key check"
+      ],
+      "answer": 1,
+      "explanation": "A covering index removes them."
+    },
+    {
+      "prompt": "Why is `WHERE LOWER(Email) = @e` often slow even with an index on Email?",
+      "options": [
+        "LOWER is slow",
+        "The function makes the predicate non-sargable, so it can't seek",
+        "Indexes are case-sensitive",
+        "Parameters disable indexes"
+      ],
+      "answer": 1,
+      "explanation": "Compare the bare column (and rely on the column's collation)."
+    },
+    {
+      "prompt": "What's the cost of adding many indexes?",
+      "options": [
+        "None",
+        "Slower inserts, updates and deletes, and more storage",
+        "Slower seeks",
+        "Fewer plans"
+      ],
+      "answer": 1,
+      "explanation": "Every index must be maintained on each write."
+    }
+  ]
+}
