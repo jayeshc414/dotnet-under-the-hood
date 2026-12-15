@@ -1,0 +1,501 @@
+{
+  "id": "reflection",
+  "title": "Reflection",
+  "intro": "Every .NET assembly carries **metadata** describing its types, and reflection lets code read it at run time: list properties, read private fields, call methods by name. It powers serializers, DI containers and test frameworks. But it's slow when used naively, and it fights trimming and Native AOT. Here's how it works and how to make it cheap.",
+  "caseStudy": {
+    "title": "The mapper that dominated the profile",
+    "question": "An API maps entities to DTOs with a homemade mapper. For each object it calls `typeof(T).GetProperties()`, then for each property calls `prop.GetValue(source)` and `target.GetType().GetProperty(prop.Name).SetValue(target, value)`. At 2,000 requests a second, the mapper is the top CPU user and allocates heavily. What's wrong, and how do you fix it without rewriting every mapping by hand?",
+    "answer": "It repeats the **lookups** for every object, and every `GetValue`/`SetValue` goes through the general reflection invoke path, which **boxes** value types, checks arguments and allocates. In our run, `MethodInfo.Invoke` allocated 96 bytes per call and was several times slower than a direct call.\n\nLook up the members **once per type** and cache **delegates** (via `CreateDelegate` or compiled expression trees), so later calls are close to direct calls and allocate nothing. Better still, use a **source generator** (such as Mapperly) that writes the mapping code at compile time, so there's no reflection at run time and it works with trimming and AOT."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "slate",
+        "label": "metadata"
+      },
+      {
+        "tone": "blue",
+        "label": "reflection object"
+      },
+      {
+        "tone": "red",
+        "label": "slow / risky"
+      },
+      {
+        "tone": "green",
+        "label": "fast path"
+      }
+    ],
+    "elements": [
+      {
+        "id": "mz",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 230,
+        "h": 400,
+        "label": "Assembly metadata",
+        "tone": "slate",
+        "sprite": "clr"
+      },
+      {
+        "id": "rz",
+        "kind": "zone",
+        "x": 270,
+        "y": 20,
+        "w": 250,
+        "h": 400,
+        "label": "Reflection API",
+        "tone": "blue"
+      },
+      {
+        "id": "cz",
+        "kind": "zone",
+        "x": 540,
+        "y": 20,
+        "w": 240,
+        "h": 400,
+        "label": "Calling Deposit 1M times",
+        "tone": "slate"
+      },
+      {
+        "id": "td",
+        "kind": "box",
+        "x": 35,
+        "y": 70,
+        "w": 200,
+        "h": 56,
+        "label": "Account (type definition)",
+        "sub": "fields · methods · properties",
+        "tone": "slate"
+      },
+      {
+        "id": "m1",
+        "kind": "chip",
+        "x": 35,
+        "y": 140,
+        "w": 200,
+        "h": 28,
+        "label": "private int _pin",
+        "tone": "slate"
+      },
+      {
+        "id": "m2",
+        "kind": "chip",
+        "x": 35,
+        "y": 176,
+        "w": 200,
+        "h": 28,
+        "label": "decimal Deposit(decimal)",
+        "tone": "slate"
+      },
+      {
+        "id": "m3",
+        "kind": "chip",
+        "x": 35,
+        "y": 212,
+        "w": 200,
+        "h": 28,
+        "label": "string Owner { get; }",
+        "tone": "slate"
+      },
+      {
+        "id": "ty",
+        "kind": "box",
+        "x": 285,
+        "y": 70,
+        "w": 220,
+        "h": 56,
+        "label": "Type",
+        "sub": "typeof(Account) / obj.GetType()",
+        "tone": "blue"
+      },
+      {
+        "id": "a-ty",
+        "kind": "arrow",
+        "from": "td",
+        "to": "ty"
+      },
+      {
+        "id": "fi",
+        "kind": "chip",
+        "x": 285,
+        "y": 140,
+        "w": 220,
+        "h": 28,
+        "label": "FieldInfo _pin",
+        "tone": "blue"
+      },
+      {
+        "id": "mi",
+        "kind": "chip",
+        "x": 285,
+        "y": 176,
+        "w": 220,
+        "h": 28,
+        "label": "MethodInfo Deposit",
+        "tone": "blue"
+      },
+      {
+        "id": "pi",
+        "kind": "chip",
+        "x": 285,
+        "y": 212,
+        "w": 220,
+        "h": 28,
+        "label": "PropertyInfo Owner",
+        "tone": "blue"
+      },
+      {
+        "id": "priv",
+        "kind": "chip",
+        "x": 285,
+        "y": 270,
+        "w": 220,
+        "h": 28,
+        "label": "GetValue → 4321 (private!)",
+        "tone": "amber"
+      },
+      {
+        "id": "ua",
+        "kind": "chip",
+        "x": 285,
+        "y": 306,
+        "w": 220,
+        "h": 28,
+        "label": "[UnsafeAccessor] (.NET 8)",
+        "tone": "green"
+      },
+      {
+        "id": "c1",
+        "kind": "box",
+        "x": 555,
+        "y": 62,
+        "w": 210,
+        "h": 48,
+        "label": "direct call",
+        "sub": "10–15 ms · 0 B per call",
+        "tone": "slate"
+      },
+      {
+        "id": "c2",
+        "kind": "box",
+        "x": 555,
+        "y": 122,
+        "w": 210,
+        "h": 48,
+        "label": "MethodInfo.Invoke",
+        "sub": "82–97 ms · 96 B per call",
+        "tone": "red"
+      },
+      {
+        "id": "c3",
+        "kind": "box",
+        "x": 555,
+        "y": 182,
+        "w": 210,
+        "h": 48,
+        "label": "MethodInvoker (.NET 8)",
+        "sub": "34–69 ms · 64 B per call",
+        "tone": "amber"
+      },
+      {
+        "id": "c4",
+        "kind": "box",
+        "x": 555,
+        "y": 242,
+        "w": 210,
+        "h": 48,
+        "label": "cached delegate",
+        "sub": "12–26 ms · 0 B per call",
+        "tone": "green"
+      },
+      {
+        "id": "trim",
+        "kind": "chip",
+        "x": 35,
+        "y": 300,
+        "w": 200,
+        "h": 28,
+        "label": "trimmed → GetMethod is null",
+        "tone": "red"
+      },
+      {
+        "id": "gen",
+        "kind": "chip",
+        "x": 35,
+        "y": 340,
+        "w": 200,
+        "h": 28,
+        "label": "source generator instead",
+        "tone": "green"
+      },
+      {
+        "id": "cache",
+        "kind": "chip",
+        "x": 555,
+        "y": 310,
+        "w": 210,
+        "h": 28,
+        "label": "look up once, cache",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Metadata describes every type",
+      "kind": "setup",
+      "text": "When C# compiles, the assembly gets **metadata tables** next to the IL: every type, field, method, property and attribute, with names and signatures. The runtime needs them to load types and JIT code.\n\nReflection exposes the same information to your code. `typeof(Account)` or `account.GetType()` returns a **`Type`** object, and `type.GetProperties()` printed `String Owner, Decimal Balance` in our run.",
+      "show": [
+        "mz",
+        "rz",
+        "td",
+        "m1",
+        "m2",
+        "m3",
+        "ty",
+        "a-ty"
+      ],
+      "focus": [
+        "td",
+        "ty"
+      ],
+      "metrics": [
+        {
+          "label": "Lookups",
+          "value": "by name",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Members as objects",
+      "kind": "insight",
+      "text": "A `Type` hands out **`MemberInfo`** objects: `FieldInfo`, `PropertyInfo`, `MethodInfo`, `ConstructorInfo`. You find them by **name** and **`BindingFlags`**, then use them: `field.GetValue(obj)`, `prop.SetValue(obj, value)`, `method.Invoke(obj, args)`, or `Activator.CreateInstance(type)` to construct one.\n\nNames are strings, so a typo or a rename isn't caught until **run time**, and lookups return `null` when nothing matches.",
+      "show": [
+        "fi",
+        "mi",
+        "pi"
+      ],
+      "focus": [
+        "fi",
+        "mi",
+        "pi"
+      ],
+      "question": {
+        "prompt": "Which `BindingFlags` find a private instance field?",
+        "options": [
+          "`BindingFlags.Public`",
+          "`BindingFlags.Instance | BindingFlags.NonPublic`",
+          "`BindingFlags.Static | BindingFlags.NonPublic`",
+          "None: private fields can't be found"
+        ],
+        "answer": 1,
+        "explanation": "Once you pass any flags, you must say both instance/static and public/non-public."
+      }
+    },
+    {
+      "title": "Access modifiers don't stop it",
+      "kind": "insight",
+      "text": "`private` is a compile-time rule. Reflection can read and write **private** members: our sample read `_pin` and got `4321`. That's how serializers set private setters and test tools poke at internals, and it's also how you break a class's invariants.\n\n.NET 8 added **`[UnsafeAccessor]`**: declare an `extern` method naming the private member, and the runtime binds it directly, with no reflection at run time and support for trimming and AOT.",
+      "show": [
+        "priv",
+        "ua"
+      ],
+      "focus": [
+        "priv",
+        "ua",
+        "m1"
+      ]
+    },
+    {
+      "title": "What Invoke costs",
+      "kind": "insight",
+      "text": "`method.Invoke(obj, args)` is a general-purpose path. It packs arguments into an **`object[]`**, **boxes** value types (both the `decimal` argument and the `decimal` result), checks types and access, then calls.\n\nIn our runs, 1,000,000 calls took **82–97 ms** through `MethodInfo.Invoke` versus **10–15 ms** directly, and allocated **96 bytes per call** against 0.",
+      "show": [
+        "cz",
+        "c1",
+        "c2"
+      ],
+      "focus": [
+        "c1",
+        "c2"
+      ],
+      "metrics": [
+        {
+          "label": "Invoke",
+          "value": "96 B/call",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Direct",
+          "value": "0 B/call",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why does `MethodInfo.Invoke(obj, new object[] { 1m })` allocate on every call?",
+        "options": [
+          "It JIT-compiles the method each time",
+          "It needs an `object[]` for the arguments and boxes value-type arguments and results",
+          "It creates a new `Type` object",
+          "It doesn't allocate"
+        ],
+        "answer": 1,
+        "explanation": "The general signature is `object Invoke(object, object[])`, so value types must be boxed."
+      }
+    },
+    {
+      "title": "Making reflection cheap",
+      "kind": "insight",
+      "text": "Separate **discovery** from **calling**. Look members up **once** (per type, cached in a static dictionary or generic static class), then call through a typed delegate: `method.CreateDelegate<Func<Account, decimal, decimal>>()`. In our runs that took **12–26 ms** per million calls with **0 bytes** allocated, close to a direct call.\n\nFor property access or constructors, compiled expression trees do the same job. .NET 8's `MethodInvoker` avoids the argument array but still boxes (64 bytes per call in our run).",
+      "show": [
+        "c3",
+        "c4",
+        "cache"
+      ],
+      "focus": [
+        "c4",
+        "cache"
+      ],
+      "metrics": [
+        {
+          "label": "Cached delegate",
+          "value": "0 B/call",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "MethodInvoker",
+          "value": "64 B/call",
+          "tone": "warn"
+        }
+      ],
+      "keyIdea": "Reflect once to find a member, then call it through a cached, strongly typed delegate."
+    },
+    {
+      "title": "Trimming and Native AOT",
+      "kind": "insight",
+      "text": "The **trimmer** removes code it can't see being used, which makes apps like this site's Blazor build much smaller. A member that's only reached by a **string name** looks unused, so it can be trimmed away, and `GetMethod(\"Deposit\")` returns **`null`** at run time. Native AOT has the same problem and also can't generate new code at run time.\n\nThe analyzers report these spots as **IL2xxx** trim warnings. Fix them with `[DynamicallyAccessedMembers]` annotations, or replace reflection with **source generators**, as `System.Text.Json`, `Regex` and logging do.",
+      "show": [
+        "trim",
+        "gen"
+      ],
+      "focus": [
+        "trim",
+        "gen"
+      ],
+      "question": {
+        "prompt": "An app uses `Type.GetType(name).GetMethod(\"Run\")` and works in Debug, but after publishing with full trimming `GetMethod` returns `null`. Why?",
+        "options": [
+          "Trimming renames methods",
+          "The trimmer couldn't see `Run` being used, so it removed it",
+          "Reflection is disabled in Release",
+          "`GetMethod` needs `BindingFlags.Public` in Release"
+        ],
+        "answer": 1,
+        "explanation": "Members reached only by string names look unused to static analysis."
+      },
+      "metrics": [
+        {
+          "label": "Lookup by string",
+          "value": "invisible to trimmer",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Source generator",
+          "value": "trim-safe",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Reflection in one picture",
+      "kind": "recap",
+      "text": "Reflection reads the **metadata** every assembly carries: `Type`, then `FieldInfo`, `PropertyInfo` and `MethodInfo`, found by name and `BindingFlags`, ignoring `private`. Naive `Invoke` is slow and allocates; caching lookups and calling through delegates fixes most of that.\n\nFor new code, prefer compile-time alternatives where they exist: **source generators**, generics, and `[UnsafeAccessor]` for private access. They're faster and survive trimming and AOT.",
+      "focus": [
+        "ty",
+        "c4",
+        "gen"
+      ],
+      "metrics": [
+        {
+          "label": "Invoke",
+          "value": "96 B/call",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Cached delegate",
+          "value": "0 B/call",
+          "tone": "ok"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "**Reflection** reads assembly **metadata** at run time. From a `Type` (via `typeof` or `GetType()`) you get `MemberInfo` objects (`FieldInfo`, `PropertyInfo`, `MethodInfo`, `ConstructorInfo`) by name and `BindingFlags`, and use them to get or set values, invoke methods or create instances with `Activator.CreateInstance`. It ignores access modifiers, and it's what serializers, DI containers, ORMs and test frameworks are built on.\n\nThe costs: lookups by string are slow and unchecked until run time, and `MethodInfo.Invoke` allocates an argument array and boxes value types. Mitigate by **caching** members and converting them to **typed delegates** (`CreateDelegate`, compiled expression trees), or using .NET 8's `MethodInvoker`. Reflection also conflicts with **trimming and Native AOT**, because members used only by name can be removed. Annotate with `[DynamicallyAccessedMembers]`, or prefer **source generators** and, for private access, .NET 8's `[UnsafeAccessor]`.",
+    "codeCaption": "Reading metadata, private access, and four ways to call a method",
+    "code": "using System.Diagnostics;\nusing System.Reflection;\nusing System.Runtime.CompilerServices;\n\n// 1) Metadata at run time: every object knows its Type, and the Type lists its members.\nType type = typeof(Account);\nConsole.WriteLine($\"{type.FullName}: {string.Join(\", \", type.GetProperties().Select(p => $\"{p.PropertyType.Name} {p.Name}\"))}\");\n\n// 2) Reflection ignores access modifiers.\nvar account = new Account(\"Ada\", 100m);\nFieldInfo secret = type.GetField(\"_pin\", BindingFlags.Instance | BindingFlags.NonPublic)!;\nConsole.WriteLine($\"private _pin via reflection: {secret.GetValue(account)}\");\nConsole.WriteLine($\"private _pin via UnsafeAccessor: {Pin(account)}\");          // .NET 8: no reflection at run time\n\n// 3) Calling a method four ways: direct, MethodInfo.Invoke, a cached delegate, MethodInvoker (.NET 8).\nMethodInfo deposit = type.GetMethod(nameof(Account.Deposit))!;\nvar asDelegate = deposit.CreateDelegate<Func<Account, decimal, decimal>>();\nMethodInvoker invoker = MethodInvoker.Create(deposit);\n\nconst int N = 1_000_000;\nTime(\"direct call\", () => { for (int i = 0; i < N; i++) account.Deposit(1m); });\nTime(\"MethodInfo.Invoke\", () => { for (int i = 0; i < N; i++) deposit.Invoke(account, [1m]); });\nTime(\"MethodInvoker\", () => { for (int i = 0; i < N; i++) invoker.Invoke(account, 1m); });\nTime(\"cached delegate\", () => { for (int i = 0; i < N; i++) asDelegate(account, 1m); });\n\nstatic void Time(string name, Action body)\n{\n    body();                                                                       // warm up\n    long bytes = GC.GetAllocatedBytesForCurrentThread();\n    var sw = Stopwatch.StartNew();\n    body();\n    sw.Stop();\n    Console.WriteLine($\"{name,-18}: {sw.Elapsed.TotalMilliseconds,6:N1} ms, {(GC.GetAllocatedBytesForCurrentThread() - bytes) / N,3} bytes per call\");\n}\n\n[UnsafeAccessor(UnsafeAccessorKind.Field, Name = \"_pin\")]\nstatic extern ref int Pin(Account account);\n\nsealed class Account(string owner, decimal balance)\n{\n    private int _pin = 4321;\n    public string Owner { get; } = owner;\n    public decimal Balance { get; private set; } = balance;\n    public decimal Deposit(decimal amount) => Balance += amount;\n    public bool CheckPin(int pin) => pin == _pin;\n}",
+    "traps": [
+      "Calling `GetProperties()` or `GetMethod()` on every operation instead of caching the results.",
+      "Using `MethodInfo.Invoke` on a hot path: an argument array and boxing on every call.",
+      "Hard-coding member names as strings; use `nameof` so renames are caught.",
+      "Forgetting `BindingFlags.Instance` or `BindingFlags.Static` alongside `NonPublic`, and getting `null`.",
+      "Assuming reflection-based code survives trimming or Native AOT without annotations.",
+      "Changing private state through reflection and breaking the type's invariants.",
+      "Expecting the order of `GetProperties()` or `GetMethods()` results to be guaranteed."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Where does reflection get its information?",
+      "options": [
+        "From the source code",
+        "From metadata stored in the assembly",
+        "From the PDB file",
+        "From the JIT's output"
+      ],
+      "answer": 1,
+      "explanation": "Metadata tables describe every type and member."
+    },
+    {
+      "prompt": "What's the most effective way to speed up repeated reflective calls to the same method?",
+      "options": [
+        "Call `GetMethod` more often",
+        "Look it up once and call through a cached, typed delegate",
+        "Use `dynamic`",
+        "Mark the method `public`"
+      ],
+      "answer": 1,
+      "explanation": "`CreateDelegate` makes later calls close to direct calls, with no boxing."
+    },
+    {
+      "prompt": "Why can reflection break after trimming?",
+      "options": [
+        "Trimming disables reflection",
+        "Members only referenced by name can be removed as unused",
+        "Trimming changes `BindingFlags`",
+        "It can't; trimming ignores reflection"
+      ],
+      "answer": 1,
+      "explanation": "Static analysis can't follow string-based lookups unless they're annotated."
+    },
+    {
+      "prompt": "Which .NET 8 feature gives access to a private field without run-time reflection?",
+      "options": [
+        "`[UnsafeAccessor]`",
+        "`[InternalsVisibleTo]`",
+        "`dynamic`",
+        "`BindingFlags.NonPublic`"
+      ],
+      "answer": 0,
+      "explanation": "The runtime binds the `extern` accessor directly to the member."
+    }
+  ]
+}
