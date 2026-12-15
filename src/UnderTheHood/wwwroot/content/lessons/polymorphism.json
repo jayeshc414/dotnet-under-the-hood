@@ -1,0 +1,145 @@
+{
+  "id": "polymorphism",
+  "title": "Polymorphism and virtual dispatch",
+  "intro": "One call, `animal.Speak()`, runs different code depending on the object. Here is how the runtime picks the method through the **method table**, and why `new` doesn't do what people expect.",
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "elements": [
+      { "id": "var", "kind": "box", "x": 30, "y": 40, "w": 170, "h": 60, "label": "Animal a", "sub": "static type: Animal", "tone": "slate" },
+      { "id": "obj", "kind": "box", "x": 280, "y": 40, "w": 190, "h": 60, "label": "Dog object", "sub": "header → Dog's MethodTable", "tone": "green" },
+      { "id": "a-ref", "kind": "arrow", "from": "var", "to": "obj", "label": "ref" },
+
+      { "id": "mt-animal", "kind": "zone", "x": 30, "y": 160, "w": 330, "h": 150, "label": "Animal MethodTable", "tone": "violet" },
+      { "id": "an-speak", "kind": "chip", "x": 50, "y": 200, "w": 290, "h": 30, "label": "slot 4: Speak → Animal.Speak", "tone": "violet" },
+      { "id": "an-name", "kind": "chip", "x": 50, "y": 245, "w": 290, "h": 30, "label": "Name (non-virtual)", "tone": "slate" },
+
+      { "id": "mt-dog", "kind": "zone", "x": 440, "y": 160, "w": 330, "h": 150, "label": "Dog MethodTable", "tone": "green" },
+      { "id": "dog-speak", "kind": "chip", "x": 460, "y": 200, "w": 290, "h": 30, "label": "slot 4: Speak → Animal.Speak", "tone": "violet" },
+      { "id": "dog-new", "kind": "chip", "x": 460, "y": 245, "w": 290, "h": 30, "label": "new slot: Dog.Speak (hides)", "tone": "amber", "visible": false },
+
+      { "id": "a-mt", "kind": "arrow", "from": "obj", "to": "mt-dog", "dashed": true, "label": "type handle", "tone": "green" },
+      { "id": "a-call", "kind": "arrow", "from": "var", "to": "an-speak", "label": "callvirt slot 4", "tone": "blue" },
+      { "id": "a-disp", "kind": "arrow", "from": "an-speak", "to": "dog-speak", "label": "same slot, Dog's table", "tone": "blue", "curve": -30 },
+
+      { "id": "out", "kind": "chip", "x": 30, "y": 340, "w": 360, "h": 32, "label": "a.Speak() → \"Woof\"", "tone": "green" },
+      { "id": "seal", "kind": "chip", "x": 410, "y": 340, "w": 360, "h": 32, "label": "sealed / exact type known → JIT can devirtualize", "tone": "teal" },
+      { "id": "overl", "kind": "chip", "x": 30, "y": 390, "w": 740, "h": 32, "label": "overloading = compile time (by argument types) · overriding = run time (by object type)", "tone": "slate" }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Static type vs runtime type",
+      "text": "`Animal a = new Dog();` The **variable** has static type `Animal`; that's what the compiler checks against. The **object** on the heap is a `Dog`, and that never changes.\n\nPolymorphism is about which of the two decides what code runs.",
+      "show": ["var", "obj", "a-ref"],
+      "focus": ["var", "obj"],
+      "flow": ["a-ref"]
+    },
+    {
+      "title": "Every object points at its type",
+      "text": "The object header's type handle points to the **MethodTable** of `Dog`. A method table holds, among other things, a list of **slots** for virtual methods, each pointing at the code to run.",
+      "show": ["mt-dog", "a-mt"],
+      "focus": ["obj", "mt-dog"],
+      "flow": ["a-mt"]
+    },
+    {
+      "title": "virtual creates a slot",
+      "text": "`public virtual string Speak()` in `Animal` gives the method a slot in Animal's method table. Non-virtual methods like `Name` get no slot: calls to them are bound at compile time.\n\nA derived class's table **copies** the base slots in the same order, so slot 4 means `Speak` in every type of the family.",
+      "show": ["mt-animal", "an-speak", "an-name", "dog-speak"],
+      "focus": ["an-speak", "dog-speak"]
+    },
+    {
+      "title": "override replaces the slot's target",
+      "text": "`public override string Speak() => \"Woof\";` in `Dog` **writes Dog's code into the inherited slot 4**. Same slot, new target.",
+      "show": [],
+      "change": [ { "id": "dog-speak", "label": "slot 4: Speak → Dog.Speak", "tone": "green" } ],
+      "focus": ["dog-speak"]
+    },
+    {
+      "title": "A virtual call is a lookup",
+      "text": "The compiler emits `callvirt Animal::Speak`. At run time the JIT-compiled code loads the object's method table, reads **slot 4**, and jumps there. Because the object is a `Dog`, that's `Dog.Speak`.\n\nThat's one or two extra memory loads compared with a direct call: cheap, but it can block inlining.",
+      "show": ["a-call", "a-disp", "out"],
+      "focus": ["out", "dog-speak"],
+      "flow": ["a-call", "a-disp"],
+      "question": {
+        "prompt": "`Animal a = new Dog();` `Dog` overrides the virtual `Speak`. What does `a.Speak()` run?",
+        "options": ["`Animal.Speak`, because the variable is an `Animal`", "`Dog.Speak`, because the object is a `Dog`", "A compile error: you must cast first", "Both, base first"],
+        "answer": 1,
+        "explanation": "With `override`, the object's runtime type decides. The variable's type only decides which members you're allowed to call."
+      }
+    },
+    {
+      "title": "new hides instead of overriding",
+      "text": "If `Dog` instead declares `public new string Speak()`, it gets a **new, separate slot**. Slot 4 still points at `Animal.Speak`.\n\nNow `a.Speak()` through an `Animal` variable prints the animal's sound, while `dog.Speak()` through a `Dog` variable prints \"Woof\". Same object, different answers: that's why `new` is rarely what you want. Without either keyword you get warning CS0108.",
+      "show": ["dog-new"],
+      "hide": ["a-call", "a-disp"],
+      "change": [
+        { "id": "dog-speak", "label": "slot 4: Speak → Animal.Speak", "tone": "violet" },
+        { "id": "out", "label": "a.Speak() → \"...\" (Animal's)", "tone": "amber" }
+      ],
+      "focus": ["dog-new", "dog-speak", "out"],
+      "question": {
+        "prompt": "`Dog` declares `public new string Speak()`. `Animal a = new Dog();` What does `a.Speak()` run?",
+        "options": ["`Dog.Speak`", "`Animal.Speak`", "It throws", "It depends on the JIT"],
+        "answer": 1,
+        "explanation": "`new` hides the base method only when calling through a `Dog`-typed reference. The virtual slot still points at the base implementation."
+      }
+    },
+    {
+      "title": "Sealed helps the JIT",
+      "text": "When the JIT can prove the exact type (a `sealed` class, or it just saw `new Dog()`), it can **devirtualize**: turn the slot lookup into a direct call and even inline it. Dynamic PGO in modern .NET also adds guarded devirtualization for the most common type it observed.\n\nThat's one reason to mark classes `sealed` by default.",
+      "show": ["seal"],
+      "change": [
+        { "id": "dog-speak", "label": "slot 4: Speak → Dog.Speak", "tone": "green" },
+        { "id": "out", "label": "a.Speak() → \"Woof\"", "tone": "green" }
+      ],
+      "hide": ["dog-new"],
+      "focus": ["seal"]
+    },
+    {
+      "title": "Overloading is not overriding",
+      "text": "**Overloading**: several methods with the same name and different parameters; the **compiler** picks one by the static argument types. **Overriding**: same signature in a derived class; the **runtime** picks one by the object's type.\n\nInterviewers like to mix them: `Feed(Animal)` vs `Feed(Dog)` called with an `Animal` variable holding a dog picks `Feed(Animal)`.",
+      "show": ["overl"],
+      "focus": ["overl"]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Polymorphism lets code written against a base type run the derived type's behaviour. In C# a method must be marked **virtual** (or abstract, or be an interface member) to take part. Each virtual method gets a **slot in the type's method table**; a derived class inherits the slots, and **override** points the slot at its own code. A virtual call loads the object's method table and jumps through the slot, so the **runtime type** decides, not the variable's type.\n\n**new** creates a separate method that merely hides the base one, so calls through a base reference still run the base code. `sealed` stops further overriding and lets the JIT devirtualize and inline. Overloading is a different thing: the compiler picks among overloads at compile time from the static argument types.",
+    "codeCaption": "override vs new, and overload resolution",
+    "code": "Animal a = new Dog();\nConsole.WriteLine(a.Speak());      // Woof   (override: runtime type)\nConsole.WriteLine(a.Describe());   // I am an animal (new: static type)\n\nDog d = (Dog)a;\nConsole.WriteLine(d.Describe());   // I am a dog\n\nConsole.WriteLine(Vet.Feed(a));    // Feed(Animal): overloads use static types\nConsole.WriteLine(Vet.Feed(d));    // Feed(Dog)\n\npublic class Animal\n{\n    public virtual string Speak() => \"...\";\n    public string Describe() => \"I am an animal\";\n}\n\npublic sealed class Dog : Animal\n{\n    public override string Speak() => \"Woof\";\n\n    // Hides Animal.Describe; only seen through a Dog reference.\n    public new string Describe() => \"I am a dog\";\n}\n\npublic static class Vet\n{\n    public static string Feed(Animal animal) => \"Feed(Animal)\";\n    public static string Feed(Dog dog) => \"Feed(Dog)\";\n}",
+    "traps": [
+      "Thinking the variable's type picks the override. For virtual methods the object's runtime type does.",
+      "Using `new` when you meant `override`, then getting base behaviour through base-typed references.",
+      "Ignoring warning CS0108 (member hides inherited member) instead of choosing `override` or `new` on purpose.",
+      "Calling virtual methods from a constructor: the derived override runs before the derived constructor body has initialised its fields.",
+      "Confusing overloading (compile time, by argument types) with overriding (run time, by object type).",
+      "Forgetting that `static` methods and fields can't be virtual (static abstract interface members are a separate, generic-only feature)."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which keyword lets a derived class replace a base method so that calls through a base reference use the new code?",
+      "options": ["`new`", "`override`", "`sealed`", "`base`"],
+      "answer": 1,
+      "explanation": "`override` replaces the target in the inherited virtual slot."
+    },
+    {
+      "prompt": "Where does the runtime look up which implementation of a virtual method to run?",
+      "options": ["In the variable's declared type", "In a slot of the object's method table", "In the assembly manifest", "In the GC heap's free list"],
+      "answer": 1,
+      "explanation": "The object's type handle points to its method table; the virtual call jumps through the method's slot."
+    },
+    {
+      "prompt": "Why can sealing a class make calls faster?",
+      "options": ["Sealed classes live on the stack", "The JIT knows no override can exist, so it can call directly and inline", "Sealed classes skip the object header", "It disables garbage collection for that type"],
+      "answer": 1,
+      "explanation": "Knowing the exact target allows devirtualization and inlining."
+    },
+    {
+      "prompt": "`void Feed(Animal a)` and `void Feed(Dog d)` exist. `Animal x = new Dog(); Feed(x);` Which runs?",
+      "options": ["`Feed(Dog)`", "`Feed(Animal)`", "Ambiguity error", "Both"],
+      "answer": 1,
+      "explanation": "Overload resolution happens at compile time using the static type `Animal`."
+    }
+  ]
+}

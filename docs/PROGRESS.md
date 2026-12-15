@@ -14,6 +14,13 @@ Notes:
 - Blazor's `NavigationManager.NavigateTo` does not raise `LocationChanged` for hash-only changes, so the app navigates by setting `location.hash` (`INavigator`).
 - .NET 9 reached end of support in November 2026 (STS, 24 months). Moving to .NET 10 LTS is a one-line change in `Directory.Build.props` plus package versions.
 
+## M2 — modules 2 and 3 (done)
+
+- Module 2, C# fundamentals: `value-vs-reference`, `stack-and-heap`, `boxing`, `strings`, `nullable-types`.
+- Module 3, OOP and SOLID: `classes-encapsulation`, `interfaces-vs-abstract`, `polymorphism` (method-table slots, `override` vs `new`, devirtualization), `solid-srp-ocp`, `solid-lsp`, `solid-isp-dip`.
+- Every lesson's C# sample is now compiled with Roslyn in the tests, so samples can't drift into code that doesn't build (`codeStandalone: false` opts out for fragments).
+- Glossary: 67 terms. Tests: 205.
+
 ## Next
 
-- M2: modules 2 (C# fundamentals) and 3 (OOP and SOLID).
+- M3: modules 4 (generics, collections and LINQ) and 5 (memory and GC).
