@@ -133,6 +133,19 @@ All six lessons are written in the redesigned format, so modules 1–10 are comp
 
 Also: 14 glossary terms for module 10, a test that module 10 is complete, and the "planned lesson" tests now use module 11.
 
+## Module 11 complete: Architecture
+
+All six lessons are written in the redesigned format, so modules 1–11 are complete (60 of 75 lessons). Every sample needs packages, so they are marked `codeStandalone: false`. Each was run in a scratch project and the numbers in the lessons come from those runs.
+
+- **Clean architecture:** a four-project solution (Domain, Application, Infrastructure, Api). The same use case ran through EF Core + SQLite and through in-memory fakes; the project references point only inward, and using EF Core or Application types inside Domain fails to compile (CS0234).
+- **CQRS:** a command returning an id, a query projecting to a DTO in one SQL statement, an invalid command rejected by the write model, and a read model updated from an event that lagged the write by a few hundred milliseconds.
+- **Microservices:** two services over in-memory HTTP with 40 ms of simulated latency: a local call in 0.02 ms vs 43 ms over HTTP, 5 chatty calls (205 ms) vs one batched call (65 ms), and an order saga that confirmed, compensated (409) and was left pending when Inventory was down.
+- **Messaging:** an in-memory broker with queues, topics and redelivery, plus SQLite: competing consumers (3 and 3), a topic fan-out to 3 subscribers, a duplicate charge from at-least-once delivery, an idempotent consumer (1 charge, 1 duplicate skipped), a dual write losing an event, and a transactional outbox with a relay.
+- **Caching:** cache-aside with `IMemoryCache` (63 ms miss, 0.11 ms hit), a stale price until `Remove`, 50 concurrent misses making 50 queries vs 1 with `HybridCache`, a shared store standing in for Redis, tag invalidation, and a second server still reading its local copy after the key was removed elsewhere.
+- **Resilience with Polly:** Polly v8 pipelines against a fake service: retry with backoff and jitter (200 after 3 calls, 400 not retried), a timeout at about 220 ms, a circuit breaker (4 calls reached the service, 6 rejected, then half-open and closed), and `AddStandardResilienceHandler`, which retried a POST into 2 orders until `DisableForUnsafeHttpMethods` was set.
+
+Also: 21 glossary terms for module 11, a test that module 11 is complete, and the "planned lesson" tests now use module 12.
+
 ## Next
 
-- Module 11 (Architecture).
+- Module 12 (Testing and performance).
