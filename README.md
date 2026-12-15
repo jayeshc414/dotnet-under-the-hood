@@ -13,6 +13,14 @@ interview, a C# sample, common traps and a short quiz.
 Curriculum: 14 modules from the .NET platform and C# basics to architecture, performance and interview drills.
 See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
 
+## Screenshots
+
+| Home | Lesson step |
+| --- | --- |
+| ![Home page](docs/screenshots/home.png) | ![Lesson step with diagram](docs/screenshots/lesson-step.png) |
+| **Recap** | **Phone, dark theme** |
+| ![Lesson recap](docs/screenshots/recap.png) | ![Phone in dark mode](docs/screenshots/phone-dark.png) |
+
 ## Run it on a Mac
 
 1. Install the .NET 9 SDK, either from <https://dotnet.microsoft.com/download/dotnet/9.0> (pick the Arm64
