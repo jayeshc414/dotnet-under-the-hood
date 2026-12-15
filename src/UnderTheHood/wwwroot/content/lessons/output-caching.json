@@ -1,0 +1,528 @@
+{
+  "id": "output-caching",
+  "title": "Output and response caching",
+  "intro": "Sometimes the cheapest request is one your code never handles: the whole response is served from a cache. ASP.NET Core has two middlewares for this. **Response caching** follows HTTP caching rules, so clients and proxies have a say. **Output caching** (.NET 7+) is controlled by the server, with policies, vary-by rules, tags for eviction and pluggable storage, including Redis. This lesson runs both on TestServer and measures what gets cached, what doesn't, how to evict, how two instances share a Redis store, and how a careless policy leaks one user's page to another.",
+  "caseStudy": {
+    "title": "Ben saw Ana's account page",
+    "question": "To speed up a slow dashboard, a developer writes a custom output-cache policy that caches every request, because the default wouldn't cache it. Soon users report seeing other people's names and orders. What happened?",
+    "answer": "The default output-cache policy deliberately **doesn't cache authenticated requests** (or responses that set cookies), which is why the dashboard wasn't cached. Forcing caching without adding the user to the cache key means the first user's page is served to everyone. We measured it: with a cache-everything policy, Ana got **\"hello ana\"**, and then Ben also got **\"hello ana\"**.\n\nIf personalised output must be cached, vary by the user: with `VaryByValue` on the user name, Ana and Ben each got their own page, and the handler ran **2** times for 3 requests. Better still, cache the shared data underneath (with HybridCache) and render the personal parts per request."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "response caching"
+      },
+      {
+        "tone": "teal",
+        "label": "output caching"
+      },
+      {
+        "tone": "amber",
+        "label": "cache keys"
+      },
+      {
+        "tone": "violet",
+        "label": "Redis store"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "leak"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Response caching: HTTP rules",
+        "tone": "blue"
+      },
+      {
+        "id": "r-hit",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Cache-Control public, max-age=60",
+        "tone": "blue"
+      },
+      {
+        "id": "r-three",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "3 requests: handler ran once",
+        "tone": "green"
+      },
+      {
+        "id": "r-nocache",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "client sends no-cache: handler runs",
+        "tone": "amber"
+      },
+      {
+        "id": "r-auth",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "Authorization header: not cached",
+        "tone": "amber"
+      },
+      {
+        "id": "zo",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Output caching: server policy",
+        "tone": "teal"
+      },
+      {
+        "id": "o-speed",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "first 95 ms, then 0.36 ms each",
+        "tone": "green"
+      },
+      {
+        "id": "o-ignore",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "client no-cache ignored: handler ran 1",
+        "tone": "teal"
+      },
+      {
+        "id": "o-auth",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "default: authenticated not cached",
+        "tone": "teal"
+      },
+      {
+        "id": "o-cookie",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "default: Set-Cookie responses not cached",
+        "tone": "teal"
+      },
+      {
+        "id": "zv",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Vary-by and tags",
+        "tone": "amber"
+      },
+      {
+        "id": "v-default",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "4 query strings: 4 cache entries",
+        "tone": "amber"
+      },
+      {
+        "id": "v-page",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "SetVaryByQuery(\"page\"): 2 entries",
+        "tone": "green"
+      },
+      {
+        "id": "v-tag",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "EvictByTagAsync(products): v1 to v2",
+        "tone": "green"
+      },
+      {
+        "id": "v-user",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "VaryByValue(user): ben sees hello ben",
+        "tone": "green"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Redis store, and a leak",
+        "tone": "violet"
+      },
+      {
+        "id": "d-shared",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "2 instances share Redis: handler ran 1",
+        "tone": "violet"
+      },
+      {
+        "id": "d-keys",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "entry: string; tags: sorted sets",
+        "tone": "violet"
+      },
+      {
+        "id": "d-evict",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "evict on B, A serves v2",
+        "tone": "violet"
+      },
+      {
+        "id": "d-leak",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "cache-everything: ben sees hello ana",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Response caching follows HTTP",
+      "kind": "setup",
+      "text": "`UseResponseCaching` caches responses according to standard **HTTP caching** headers, the same rules browsers and CDNs use. Our endpoint returned `Cache-Control: public, max-age=60`, so three requests ran the handler **once**.\n\nBut the client has a say: a request with `Cache-Control: no-cache` bypassed the cache and ran the handler, and so did a request with an **Authorization** header (never cached). Anyone can force your server to do the work. The middleware is mainly useful for setting correct headers so browsers and CDNs cache for you.",
+      "show": [
+        "zr",
+        "r-hit",
+        "r-three",
+        "r-nocache",
+        "r-auth"
+      ],
+      "focus": [
+        "r-three",
+        "r-nocache",
+        "r-auth"
+      ],
+      "metrics": [
+        {
+          "label": "3 requests",
+          "value": "1 handler run",
+          "tone": "ok"
+        },
+        {
+          "label": "Client no-cache",
+          "value": "bypasses",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Output caching: the server decides",
+      "kind": "insight",
+      "text": "`AddOutputCache`, `UseOutputCache` and `.CacheOutput()` cache on the server, according to policies you write. The first request took **95 ms** (the handler waits 50 ms); the next 100, each sent with `Cache-Control: no-cache`, took **0.36 ms** each, and the handler ran **once**. Clients can't force a cache miss.\n\nOutput caching also has **resource locking** on by default: concurrent requests for the same missing entry wait for the first one instead of all running the handler, so it prevents stampedes. The default expiration is 60 seconds.",
+      "show": [
+        "zo",
+        "o-speed",
+        "o-ignore"
+      ],
+      "focus": [
+        "o-speed",
+        "o-ignore"
+      ],
+      "metrics": [
+        {
+          "label": "First",
+          "value": "95 ms"
+        },
+        {
+          "label": "Cached",
+          "value": "0.36 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Handler runs",
+          "value": "1 of 101"
+        }
+      ],
+      "question": {
+        "prompt": "A client sends Cache-Control: no-cache to an endpoint using output caching. What happens?",
+        "options": [
+          "The handler runs",
+          "The cached response is served; output caching ignores client cache headers",
+          "A 304 is returned",
+          "The entry is evicted"
+        ],
+        "answer": 1,
+        "explanation": "The server controls output caching."
+      }
+    },
+    {
+      "title": "The default policy is careful",
+      "kind": "insight",
+      "text": "Out of the box, output caching only caches **GET** and **HEAD** requests with **200** responses, and it skips two dangerous cases. Requests from an **authenticated** user were not cached: the handler ran **3 of 3** times. A response that **sets a cookie** was not cached either: **3 of 3**.\n\nBoth rules prevent one user's data or session cookie being served to another. Keep them unless you add the user to the cache key.",
+      "show": [
+        "o-auth",
+        "o-cookie"
+      ],
+      "focus": [
+        "o-auth",
+        "o-cookie"
+      ],
+      "metrics": [
+        {
+          "label": "Authenticated",
+          "value": "not cached"
+        },
+        {
+          "label": "Set-Cookie",
+          "value": "not cached"
+        }
+      ]
+    },
+    {
+      "title": "Vary-by: what makes an entry unique",
+      "kind": "insight",
+      "text": "By default every distinct query string is a separate entry: `?page=1`, `?page=1&utm=mail`, `?page=1&utm=ad` and `?page=2` made **4** entries, so tracking parameters fragment your cache. `SetVaryByQuery(\"page\")` keys only on the parameter that matters: **2** entries.\n\nYou can also vary by header (`SetVaryByHeader(\"Accept-Language\")`), route value, host, or any value you compute (`VaryByValue`). Vary on exactly what changes the response: too little leaks content, too much wastes the cache.",
+      "show": [
+        "zv",
+        "v-default",
+        "v-page"
+      ],
+      "focus": [
+        "v-default",
+        "v-page"
+      ],
+      "metrics": [
+        {
+          "label": "Default",
+          "value": "4 entries"
+        },
+        {
+          "label": "Vary by page",
+          "value": "2 entries",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Tags: evict what changed",
+      "kind": "insight",
+      "text": "Cached responses can carry **tags**. The catalog endpoint uses `.Tag(\"products\").Expire(TimeSpan.FromMinutes(10))`: two requests returned **\"catalog v1\"**. When prices change, an admin endpoint calls `IOutputCacheStore.EvictByTagAsync(\"products\")`, and the next request returned **\"catalog v2\"**.\n\nTag responses by the data they show (`products`, `product:42`, `category:shoes`) and evict from the code path that changes the data, so you can use long expirations without serving stale pages.",
+      "show": [
+        "v-tag"
+      ],
+      "focus": [
+        "v-tag"
+      ],
+      "metrics": [
+        {
+          "label": "Before eviction",
+          "value": "v1"
+        },
+        {
+          "label": "After EvictByTag",
+          "value": "v2",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "A Redis store for several instances",
+      "kind": "insight",
+      "text": "The default store is in memory, per instance. `AddStackExchangeRedisOutputCache` moves it to Redis, so all instances share entries and evictions. Instance A cached the catalog; instance B returned **\"catalog v1\"** without running its handler (**1** run in total). Evicting the tag on **B** made **A** return **v2**.\n\nIn Redis, each entry is a **string** (`shop:__MSOCV_GETHTTPLOCALHOST/OC/CATALOG…`) and each tag a **sorted set** listing its entries, which is how eviction finds them. Mind memory: whole responses can be large.",
+      "show": [
+        "zd",
+        "d-shared",
+        "d-keys",
+        "d-evict"
+      ],
+      "focus": [
+        "d-shared",
+        "d-evict"
+      ],
+      "metrics": [
+        {
+          "label": "Handler runs, 2 instances",
+          "value": "1",
+          "tone": "ok"
+        },
+        {
+          "label": "Eviction",
+          "value": "shared"
+        }
+      ]
+    },
+    {
+      "title": "What not to cache",
+      "kind": "insight",
+      "text": "A custom policy that caches **everything**, authenticated requests included, without varying by user, served Ana's page to Ben: both got **\"hello ana\"**. With `VaryByValue` on the user name, they got **\"hello ana\"** and **\"hello ben\"**, and the handler ran **2** times for 3 requests.\n\nDon't output-cache responses with personal data, responses that set cookies, anything with antiforgery tokens, or errors. Cache shared, public pages and API responses; for personalised pages, cache the shared data underneath (with HybridCache) instead.",
+      "show": [
+        "d-leak",
+        "v-user"
+      ],
+      "focus": [
+        "d-leak",
+        "v-user"
+      ],
+      "metrics": [
+        {
+          "label": "Cache everything",
+          "value": "ben sees ana's page",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Vary by user",
+          "value": "separate pages",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why doesn't the default output-cache policy cache authenticated requests?",
+        "options": [
+          "It's slower",
+          "Responses may contain user-specific data that must not be served to others",
+          "Auth headers are too large",
+          "It's a bug"
+        ],
+        "answer": 1,
+        "explanation": "Forcing it leaked Ana's page to Ben."
+      }
+    },
+    {
+      "title": "Output and response caching, in one picture",
+      "kind": "recap",
+      "text": "**Response caching** follows HTTP headers, and clients can bypass it (`no-cache`, `Authorization`). **Output caching** is server-controlled: **0.36 ms** instead of **95 ms**, with locking against stampedes, and a safe default that skips authenticated requests and `Set-Cookie` responses.\n\nVary on exactly what changes the response (**2** entries, not 4), tag entries and evict by tag when data changes, use Redis to share the cache across instances, and never cache personal pages without varying by user.",
+      "focus": [
+        "r-nocache",
+        "o-speed",
+        "v-page",
+        "v-tag",
+        "d-leak"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "server policy, right vary-by, evict by tag",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "ASP.NET Core has two whole-response caches. **Response caching** (`UseResponseCaching`) implements HTTP caching semantics: it caches based on `Cache-Control` and `Vary` headers and honours client headers, so a client sending `no-cache` bypasses it, and requests with `Authorization` aren't cached. It's mainly about emitting the right headers so browsers and CDNs cache. **Output caching** (`AddOutputCache`, `.CacheOutput()`, .NET 7+) is controlled by server policies: it ignores client cache headers, locks so concurrent misses run the handler once, and by default only caches GET or HEAD 200 responses for unauthenticated requests that don't set cookies.\n\nI configure what varies the key (`SetVaryByQuery`, `SetVaryByHeader`, `VaryByValue`) so tracking parameters don't fragment the cache and personalised content doesn't leak. I tag entries and call `IOutputCacheStore.EvictByTagAsync` when the data changes, which allows long expirations. With several instances, I use the Redis store (`AddStackExchangeRedisOutputCache`) so entries and evictions are shared. I don't output-cache personal pages, cookie-setting responses or forms with antiforgery tokens; for those I cache the underlying data instead.",
+    "codeCaption": "ASP.NET Core 9 on TestServer: response caching and client headers, output caching speed and default rules, vary-by-query, tags with EvictByTagAsync, a cache-everything policy that leaks one user's page, VaryByValue, and a Redis-backed output cache shared by two instances (references the ASP.NET Core shared framework, TestHost, Microsoft.AspNetCore.OutputCaching.StackExchangeRedis and StackExchange.Redis; needs Redis on port 6380)",
+    "code": "// Response caching vs output caching in ASP.NET Core 9: who controls the cache, what's cached by\n// default, vary-by, tags and eviction, a Redis-backed store shared by two instances, and a leak.\nusing System.Diagnostics;\nusing System.Security.Claims;\nusing System.Text.Encodings.Web;\nusing Microsoft.AspNetCore.Authentication;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.AspNetCore.OutputCaching;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\nusing Microsoft.Extensions.Options;\nusing StackExchange.Redis;\n\nvar calls = new Dictionary<string, int>();\nvoid Hit(string name) { lock (calls) calls[name] = calls.GetValueOrDefault(name) + 1; }\n\nasync Task<(WebApplication App, HttpClient Client)> Build(bool redisStore)\n{\n    var b = WebApplication.CreateBuilder();\n    b.WebHost.UseTestServer();\n    b.Logging.ClearProviders();\n    b.Services.AddResponseCaching();\n    if (redisStore) b.Services.AddStackExchangeRedisOutputCache(o => { o.Configuration = \"localhost:6380\"; o.InstanceName = \"shop:\"; });\n    b.Services.AddOutputCache(o => o.AddPolicy(\"Leaky\", p => p.AddPolicy<CacheEverything>()));\n    b.Services.AddAuthentication(\"hdr\").AddScheme<AuthenticationSchemeOptions, HeaderAuth>(\"hdr\", null);\n    b.Services.AddAuthorization();\n    var a = b.Build();\n    a.UseAuthentication();\n    a.UseAuthorization();\n    a.UseResponseCaching();\n    a.UseOutputCache();\n    a.MapGet(\"/rc/products\", (HttpContext c) => { Hit(\"rc\"); c.Response.Headers.CacheControl = \"public, max-age=60\"; return \"products\"; });\n    a.MapGet(\"/oc/products\", async () => { Hit(\"oc\"); await Task.Delay(50); return \"products\"; }).CacheOutput();\n    a.MapGet(\"/oc/cart\", () => { Hit(\"cart\"); return \"cart\"; }).CacheOutput();\n    a.MapGet(\"/oc/cookie\", (HttpContext c) => { Hit(\"cookie\"); c.Response.Cookies.Append(\"seen\", \"1\"); return \"with cookie\"; }).CacheOutput();\n    a.MapGet(\"/oc/list\", (int? page) => { Hit(\"list\"); return $\"page {page}\"; }).CacheOutput();\n    a.MapGet(\"/oc/paged\", (int? page) => { Hit(\"paged\"); return $\"page {page}\"; }).CacheOutput(p => p.SetVaryByQuery(\"page\"));\n    a.MapGet(\"/oc/catalog\", () => { Hit(\"catalog\"); return $\"catalog v{calls.GetValueOrDefault(\"catalog\")}\"; }).CacheOutput(p => p.Tag(\"products\").Expire(TimeSpan.FromMinutes(10)));\n    a.MapPost(\"/admin/prices\", async (IOutputCacheStore store, CancellationToken ct) => { await store.EvictByTagAsync(\"products\", ct); return \"evicted\"; });\n    a.MapGet(\"/oc/me\", (ClaimsPrincipal u) => { Hit(\"me\"); return $\"hello {u.Identity?.Name}\"; }).CacheOutput(\"Leaky\");\n    a.MapGet(\"/oc/me-safe\", (ClaimsPrincipal u) => { Hit(\"me-safe\"); return $\"hello {u.Identity?.Name}\"; })\n        .CacheOutput(p => p.AddPolicy<CacheEverything>().VaryByValue(ctx => new(\"user\", ctx.User.Identity?.Name ?? \"\")));\n    await a.StartAsync();\n    var client = a.GetTestClient();\n    return (a, client);\n}\n\nvar (app, http) = await Build(redisStore: false);\nasync Task<string> Get(HttpClient c, string url, params (string, string)[] headers)\n{\n    var req = new HttpRequestMessage(HttpMethod.Get, url);\n    foreach (var (k, v) in headers) req.Headers.TryAddWithoutValidation(k, v);\n    var res = await c.SendAsync(req);\n    return await res.Content.ReadAsStringAsync();\n}\n\n// 1) Response caching follows HTTP headers, including the client's\nfor (int i = 0; i < 3; i++) await Get(http, \"/rc/products\");\nvar rcPlain = calls[\"rc\"];\nawait Get(http, \"/rc/products\", (\"Cache-Control\", \"no-cache\"));\nawait Get(http, \"/rc/products\", (\"Authorization\", \"Bearer abc\"));\nConsole.WriteLine($\"1) response caching: 3 requests -> handler ran {rcPlain}; plus one with Cache-Control: no-cache and one with Authorization -> {calls[\"rc\"]}\");\n\n// 2) Output caching is controlled by the server\nvar sw = Stopwatch.StartNew();\nawait Get(http, \"/oc/products\");\nvar first = sw.Elapsed.TotalMilliseconds;\nsw.Restart();\nfor (int i = 0; i < 100; i++) await Get(http, \"/oc/products\", (\"Cache-Control\", \"no-cache\"));\nConsole.WriteLine($\"2) output caching: first request {first:F0} ms; 100 more (even with no-cache) {sw.Elapsed.TotalMilliseconds / 100:F2} ms each; handler ran {calls[\"oc\"]}\");\nfor (int i = 0; i < 3; i++) await Get(http, \"/oc/cart\", (\"X-User\", \"ana\"));\nfor (int i = 0; i < 3; i++) await Get(http, \"/oc/cookie\");\nConsole.WriteLine($\"2) default policy: authenticated requests -> handler ran {calls[\"cart\"]} of 3; response setting a cookie -> {calls[\"cookie\"]} of 3\");\n\n// 3) Vary by query\nforeach (var q in new[] { \"?page=1\", \"?page=1&utm=mail\", \"?page=1&utm=ad\", \"?page=2\" }) { await Get(http, \"/oc/list\" + q); await Get(http, \"/oc/paged\" + q); }\nConsole.WriteLine($\"3) ?page=1, ?page=1&utm=mail, ?page=1&utm=ad, ?page=2: default policy {calls[\"list\"]} entries; SetVaryByQuery(\\\"page\\\") {calls[\"paged\"]} entries\");\n\n// 4) Tags and eviction\nvar c1 = await Get(http, \"/oc/catalog\"); var c2 = await Get(http, \"/oc/catalog\");\nawait http.PostAsync(\"/admin/prices\", null);\nvar c3 = await Get(http, \"/oc/catalog\");\nConsole.WriteLine($\"4) catalog: \\\"{c1}\\\", \\\"{c2}\\\"; after EvictByTagAsync(\\\"products\\\"): \\\"{c3}\\\"\");\n\n// 5) What not to cache: personalised output\nvar anaSees = await Get(http, \"/oc/me\", (\"X-User\", \"ana\"));\nvar benSees = await Get(http, \"/oc/me\", (\"X-User\", \"ben\"));\nConsole.WriteLine($\"5) policy that caches authenticated responses without varying: ana sees \\\"{anaSees}\\\", ben sees \\\"{benSees}\\\"\");\nvar anaSafe = await Get(http, \"/oc/me-safe\", (\"X-User\", \"ana\"));\nvar benSafe = await Get(http, \"/oc/me-safe\", (\"X-User\", \"ben\"));\nawait Get(http, \"/oc/me-safe\", (\"X-User\", \"ana\"));\nConsole.WriteLine($\"5) with VaryByValue(user): ana \\\"{anaSafe}\\\", ben \\\"{benSafe}\\\"; handler ran {calls[\"me-safe\"]} for 3 requests\");\n\n// 6) A Redis-backed store shared by two instances\nusing var mux = ConnectionMultiplexer.Connect(\"localhost:6380,allowAdmin=true\");\nmux.GetServer(\"localhost\", 6380).FlushDatabase();\ncalls.Clear();\nvar (appA, httpA) = await Build(redisStore: true);\nvar (appB, httpB) = await Build(redisStore: true);\nawait Get(httpA, \"/oc/catalog\");\nvar fromB = await Get(httpB, \"/oc/catalog\");\nvar keys = mux.GetServer(\"localhost\", 6380).Keys(pattern: \"shop:*\").Select(k => $\"{k} ({mux.GetDatabase().KeyType(k)})\").ToList();\nConsole.WriteLine($\"6) instance A cached /oc/catalog; instance B got \\\"{fromB}\\\"; handler runs in total {calls[\"catalog\"]}\");\nConsole.WriteLine($\"6) Redis keys: {keys.Count}: {string.Join(\", \", keys.Select(k => k.Length > 60 ? k[..60] + \"…\" : k))}\");\nawait httpB.PostAsync(\"/admin/prices\", null);\nConsole.WriteLine($\"6) instance B evicts tag products; instance A now returns \\\"{await Get(httpA, \"/oc/catalog\")}\\\"\");\nmux.GetServer(\"localhost\", 6380).FlushDatabase();\n\n// Caches everything, including authenticated requests: the kind of policy that leaks.\nsealed class CacheEverything : IOutputCachePolicy\n{\n    public ValueTask CacheRequestAsync(OutputCacheContext c, CancellationToken ct) { c.EnableOutputCaching = true; c.AllowCacheLookup = true; c.AllowCacheStorage = true; c.AllowLocking = true; return ValueTask.CompletedTask; }\n    public ValueTask ServeFromCacheAsync(OutputCacheContext c, CancellationToken ct) => ValueTask.CompletedTask;\n    public ValueTask ServeResponseAsync(OutputCacheContext c, CancellationToken ct) => ValueTask.CompletedTask;\n}\nclass HeaderAuth(IOptionsMonitor<AuthenticationSchemeOptions> o, ILoggerFactory l, UrlEncoder e) : AuthenticationHandler<AuthenticationSchemeOptions>(o, l, e)\n{\n    protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>\n        Task.FromResult(Request.Headers.TryGetValue(\"X-User\", out var u)\n            ? AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, u.ToString())], \"hdr\")), \"hdr\"))\n            : AuthenticateResult.NoResult());\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Expecting response caching to protect the server: clients can send no-cache.",
+      "Caching authenticated or personalised responses without varying by user.",
+      "Caching responses that set cookies or contain antiforgery tokens.",
+      "Letting tracking parameters create a separate entry per URL.",
+      "Long expirations with no tag eviction when data changes.",
+      "An in-memory output cache on several instances, each with different content.",
+      "Caching error responses.",
+      "Forgetting UseOutputCache must come after UseAuthentication and routing for policies to see the user."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What is the main difference between response caching and output caching?",
+      "options": [
+        "None",
+        "Response caching follows HTTP headers including the client's; output caching is controlled by server policies",
+        "Output caching only works with Redis",
+        "Response caching is newer"
+      ],
+      "answer": 1,
+      "explanation": "A client no-cache bypassed response caching but not output caching."
+    },
+    {
+      "prompt": "By default, does output caching cache a request from a signed-in user?",
+      "options": [
+        "Yes",
+        "No",
+        "Only POSTs",
+        "Only with Redis"
+      ],
+      "answer": 1,
+      "explanation": "The handler ran 3 of 3 times."
+    },
+    {
+      "prompt": "How do you clear cached product pages when prices change?",
+      "options": [
+        "Restart the app",
+        "Tag them and call EvictByTagAsync",
+        "Wait 60 seconds",
+        "Send no-cache"
+      ],
+      "answer": 1,
+      "explanation": "v1 became v2 straight away."
+    },
+    {
+      "prompt": "Several app instances use output caching. How do they share entries and evictions?",
+      "options": [
+        "They can't",
+        "Use the Redis output cache store",
+        "Sticky sessions",
+        "Response caching"
+      ],
+      "answer": 1,
+      "explanation": "Instance B served A's entry and its eviction reached A."
+    }
+  ]
+}
