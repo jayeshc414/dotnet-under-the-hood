@@ -1,0 +1,529 @@
+{
+  "id": "finalizers",
+  "title": "Finalizers",
+  "intro": "A finalizer (`~TempFile()`) is the GC's last-chance hook for releasing something it doesn't manage, such as an OS handle. It looks like a C++ destructor but behaves nothing like one. It runs **late**, on **another thread**, in **no particular order**, keeps the object alive for **an extra GC**, and might not run at all.",
+  "caseStudy": {
+    "title": "Too many open files, but only under load",
+    "question": "A Linux service wraps file access in a `ReportFile` class that has a finalizer closing the file descriptor. Callers often forget to dispose it. In tests everything works, but under production load the service starts failing with \"Too many open files\" even though memory use is modest. Why doesn't the finalizer save it?",
+    "answer": "Finalizers run only after a **GC** finds the object unreachable, and the GC is triggered by **memory pressure**, not by how many file descriptors are open. Small wrapper objects barely move the gen 0 budget, so thousands of them can sit unreachable but unfinalized, each holding a descriptor, and once promoted they wait for an even rarer gen 1 or gen 2 GC. The process hits its descriptor limit long before a GC comes.\n\nDispose deterministically (`using`), and hold the descriptor in a `SafeFileHandle` so the finalizer really is just a safety net."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "amber",
+        "label": "registered for finalization"
+      },
+      {
+        "tone": "red",
+        "label": "waiting for its finalizer"
+      },
+      {
+        "tone": "teal",
+        "label": "deterministic cleanup"
+      }
+    ],
+    "elements": [
+      {
+        "id": "heap",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 300,
+        "h": 400,
+        "label": "Managed heap",
+        "tone": "slate",
+        "sprite": "heap"
+      },
+      {
+        "id": "fq",
+        "kind": "zone",
+        "x": 345,
+        "y": 20,
+        "w": 210,
+        "h": 190,
+        "label": "Finalization queue",
+        "tone": "amber"
+      },
+      {
+        "id": "fr",
+        "kind": "zone",
+        "x": 345,
+        "y": 230,
+        "w": 210,
+        "h": 190,
+        "label": "F-reachable queue",
+        "tone": "red"
+      },
+      {
+        "id": "thread",
+        "kind": "zone",
+        "x": 580,
+        "y": 20,
+        "w": 200,
+        "h": 400,
+        "label": "Finalizer thread",
+        "tone": "teal",
+        "sprite": "threads"
+      },
+      {
+        "id": "file",
+        "kind": "box",
+        "x": 40,
+        "y": 70,
+        "w": 260,
+        "h": 56,
+        "label": "TempFile",
+        "sub": "has ~TempFile()",
+        "tone": "amber"
+      },
+      {
+        "id": "buf",
+        "kind": "box",
+        "x": 40,
+        "y": 150,
+        "w": 180,
+        "h": 50,
+        "label": "byte[] buffer",
+        "sub": "field of TempFile",
+        "tone": "slate"
+      },
+      {
+        "id": "order",
+        "kind": "box",
+        "x": 40,
+        "y": 225,
+        "w": 180,
+        "h": 50,
+        "label": "Order",
+        "sub": "no finalizer",
+        "tone": "slate"
+      },
+      {
+        "id": "os",
+        "kind": "chip",
+        "x": 40,
+        "y": 370,
+        "w": 260,
+        "h": 30,
+        "label": "OS file handle (unmanaged)",
+        "tone": "violet"
+      },
+      {
+        "id": "a-buf",
+        "kind": "arrow",
+        "from": "file",
+        "to": "buf",
+        "tone": "slate"
+      },
+      {
+        "id": "a-os",
+        "kind": "arrow",
+        "from": "file",
+        "to": "os",
+        "label": "IntPtr",
+        "dashed": true,
+        "tone": "violet",
+        "curve": -120
+      },
+      {
+        "id": "fq-entry",
+        "kind": "chip",
+        "x": 360,
+        "y": 80,
+        "w": 180,
+        "h": 30,
+        "label": "→ TempFile",
+        "tone": "amber"
+      },
+      {
+        "id": "a-fq",
+        "kind": "arrow",
+        "from": "fq-entry",
+        "to": "file",
+        "dashed": true,
+        "tone": "amber"
+      },
+      {
+        "id": "fr-entry",
+        "kind": "chip",
+        "x": 360,
+        "y": 290,
+        "w": 180,
+        "h": 30,
+        "label": "→ TempFile",
+        "tone": "red"
+      },
+      {
+        "id": "a-fr",
+        "kind": "arrow",
+        "from": "fr-entry",
+        "to": "file",
+        "label": "keeps alive",
+        "tone": "red"
+      },
+      {
+        "id": "run",
+        "kind": "box",
+        "x": 595,
+        "y": 70,
+        "w": 170,
+        "h": 56,
+        "label": "~TempFile()",
+        "sub": "closes the handle",
+        "tone": "teal"
+      },
+      {
+        "id": "a-run",
+        "kind": "arrow",
+        "from": "fr-entry",
+        "to": "run",
+        "label": "dequeue",
+        "tone": "teal"
+      },
+      {
+        "id": "h1",
+        "kind": "chip",
+        "x": 595,
+        "y": 200,
+        "w": 170,
+        "h": 30,
+        "label": "any order",
+        "tone": "red"
+      },
+      {
+        "id": "h2",
+        "kind": "chip",
+        "x": 595,
+        "y": 245,
+        "w": 170,
+        "h": 30,
+        "label": "not run at exit",
+        "tone": "red"
+      },
+      {
+        "id": "h3",
+        "kind": "chip",
+        "x": 595,
+        "y": 290,
+        "w": 170,
+        "h": 30,
+        "label": "throw = crash",
+        "tone": "red"
+      },
+      {
+        "id": "safe",
+        "kind": "box",
+        "x": 40,
+        "y": 225,
+        "w": 260,
+        "h": 50,
+        "label": "SafeFileHandle",
+        "sub": "owns the handle and its finalizer",
+        "tone": "teal"
+      },
+      {
+        "id": "a-safe",
+        "kind": "arrow",
+        "from": "safe",
+        "to": "os",
+        "label": "wraps",
+        "tone": "teal"
+      },
+      {
+        "id": "suppress",
+        "kind": "chip",
+        "x": 360,
+        "y": 140,
+        "w": 180,
+        "h": 30,
+        "label": "SuppressFinalize",
+        "tone": "teal"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Registered at allocation",
+      "kind": "setup",
+      "text": "`~TempFile() { ... }` compiles to an override of `Object.Finalize`. Because the type has a finalizer, **allocating** a `TempFile` also records a pointer to it in the GC's **finalization queue**, which makes the allocation slower than a plain one.\n\nThe `TempFile` holds a managed buffer and an **unmanaged OS handle**, which the GC knows nothing about.",
+      "show": [
+        "heap",
+        "fq",
+        "fr",
+        "thread",
+        "file",
+        "buf",
+        "order",
+        "os",
+        "a-buf",
+        "a-os",
+        "fq-entry",
+        "a-fq"
+      ],
+      "focus": [
+        "file",
+        "fq-entry"
+      ],
+      "metrics": [
+        {
+          "label": "GCs so far",
+          "value": "0",
+          "icon": "gauge"
+        },
+        {
+          "label": "Finalizers run",
+          "value": "0"
+        },
+        {
+          "label": "TempFile memory",
+          "value": "in use"
+        }
+      ]
+    },
+    {
+      "title": "Unreachable, but not collected",
+      "kind": "insight",
+      "text": "The app drops its references and a GC runs. The plain `Order` is unreachable, so it's simply gone. The `TempFile` is unreachable too, but it has an entry in the finalization queue, so the GC **moves that entry to the f-reachable queue** instead of freeing it.\n\nThat entry is a root. The `TempFile` **and everything it references** (the buffer) survive this GC and are **promoted** a generation.",
+      "hide": [
+        "order",
+        "fq-entry",
+        "a-fq"
+      ],
+      "show": [
+        "fr-entry",
+        "a-fr"
+      ],
+      "change": [
+        {
+          "id": "file",
+          "sub": "unreachable, kept alive",
+          "tone": "red"
+        },
+        {
+          "id": "buf",
+          "sub": "kept alive too"
+        }
+      ],
+      "focus": [
+        "file",
+        "buf",
+        "fr-entry"
+      ],
+      "metrics": [
+        {
+          "label": "GCs so far",
+          "value": "1",
+          "icon": "gauge"
+        },
+        {
+          "label": "Finalizers run",
+          "value": "0"
+        },
+        {
+          "label": "TempFile memory",
+          "value": "promoted",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "An object with a finalizer becomes unreachable. What happens at the next GC?",
+        "options": [
+          "It is freed and its finalizer runs later",
+          "It survives, is queued for its finalizer, and is freed by a later GC",
+          "Its finalizer runs during the GC, then it's freed",
+          "Nothing until the process exits"
+        ],
+        "answer": 1,
+        "explanation": "The finalizer needs a live object to run on, so it is kept (and promoted) until the finalizer thread has run it."
+      }
+    },
+    {
+      "title": "One thread runs the finalizers",
+      "kind": "insight",
+      "text": "After the GC, a single dedicated **finalizer thread** takes entries off the f-reachable queue and calls each `Finalize` method. Here that closes the OS handle.\n\nThis happens on its own schedule, with no ordering between objects. A slow or blocked finalizer holds up **every** other finalizable object in the process.",
+      "show": [
+        "run",
+        "a-run"
+      ],
+      "change": [
+        {
+          "id": "os",
+          "label": "OS handle closed"
+        }
+      ],
+      "focus": [
+        "run",
+        "os"
+      ],
+      "flow": [
+        "a-run"
+      ],
+      "metrics": [
+        {
+          "label": "GCs so far",
+          "value": "1",
+          "icon": "gauge"
+        },
+        {
+          "label": "Finalizers run",
+          "value": "1"
+        },
+        {
+          "label": "TempFile memory",
+          "value": "promoted",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Freed by a later GC",
+      "kind": "insight",
+      "text": "With its finalizer done and no queue entry left, the `TempFile` is now ordinary garbage. Its memory is reclaimed by the **next GC that collects its generation**. Because it was promoted, that may be a gen 1 or even a gen 2 collection, long after the first one.\n\nSo every finalizable object costs at least two GCs, a promotion, and work on the finalizer thread.",
+      "hide": [
+        "file",
+        "buf",
+        "fr-entry",
+        "a-fr",
+        "a-buf",
+        "a-os"
+      ],
+      "focus": [
+        "fr",
+        "run"
+      ],
+      "metrics": [
+        {
+          "label": "GCs so far",
+          "value": "2",
+          "icon": "gauge"
+        },
+        {
+          "label": "Finalizers run",
+          "value": "1"
+        },
+        {
+          "label": "TempFile memory",
+          "value": "freed",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "A finalizer delays collection instead of speeding it up. It's a safety net for unmanaged resources, never a cleanup mechanism you rely on."
+    },
+    {
+      "title": "Rules a finalizer has to live with",
+      "kind": "insight",
+      "text": "Finalizers run in **no guaranteed order**, so one can't safely use another finalizable object it references. In .NET Core and modern .NET they are **not run when the process exits**. An exception thrown from a finalizer **terminates the process**.\n\nA finalizer can even run while another of the object's methods is still executing, once `this` is no longer used, or on an object whose constructor threw. It must cope with half-initialized state.",
+      "show": [
+        "h1",
+        "h2",
+        "h3"
+      ],
+      "focus": [
+        "h1",
+        "h2",
+        "h3"
+      ],
+      "question": {
+        "prompt": "A .NET 9 console app exits normally while some finalizable objects are still waiting on the f-reachable queue. Are their finalizers guaranteed to run?",
+        "options": [
+          "Yes, the runtime finalizes everything on shutdown",
+          "No, modern .NET doesn't run finalizers on process exit",
+          "Only if they derive from `CriticalFinalizerObject`",
+          "Only in Release builds"
+        ],
+        "answer": 1,
+        "explanation": "Unlike .NET Framework, .NET Core and later don't finalize objects at shutdown, so cleanup that must happen needs `Dispose` or explicit shutdown code."
+      }
+    },
+    {
+      "title": "Dispose, suppress, and SafeHandle",
+      "kind": "insight",
+      "text": "The fix is to release resources **deterministically**. `Dispose()` closes the handle now and calls `GC.SuppressFinalize(this)`, which removes the object from the finalization queue so it dies like any other object.\n\nYou rarely write a finalizer at all. Put the OS handle in a **`SafeHandle`** subclass such as `SafeFileHandle`: it owns the one carefully written finalizer, guards against handle-recycling races, and your class only needs `Dispose`.",
+      "show": [
+        "safe",
+        "a-safe",
+        "suppress"
+      ],
+      "change": [
+        {
+          "id": "os",
+          "label": "OS file handle (unmanaged)"
+        }
+      ],
+      "focus": [
+        "safe",
+        "suppress"
+      ]
+    },
+    {
+      "title": "When to write one",
+      "kind": "recap",
+      "text": "Write a finalizer only in a class that **directly** owns an unmanaged resource and can't use a `SafeHandle`, and then also implement `IDisposable` and suppress finalization in `Dispose`. Classes that hold only managed objects, `SafeHandle`s included, **don't need a finalizer**.\n\nTo see finalization pressure, look at `GC.GetGCMemoryInfo().FinalizationPendingCount` or a trace showing a busy finalizer thread.",
+      "focus": [
+        "safe",
+        "thread"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A finalizer (`~T()`, an override of `Object.Finalize`) lets the GC clean up **unmanaged** resources for objects nobody disposed. Allocating a finalizable object registers it in the **finalization queue**. When a GC finds it unreachable, the GC moves it to the **f-reachable queue** instead of freeing it, so the object and everything it references survive and get **promoted**. A single **finalizer thread** then runs the finalizers in no particular order, and a later GC finally reclaims the memory.\n\nSo finalizers are slow, non-deterministic, and not guaranteed to run: modern .NET doesn't run them at process exit, and an exception in one crashes the process. The right pattern is `IDisposable` for deterministic cleanup, with `GC.SuppressFinalize(this)` in `Dispose`. For OS handles, wrap them in a **`SafeHandle`**, which contains the one finalizer you need, so most classes never declare a finalizer at all.",
+    "codeCaption": "Watching a finalizer run (and avoiding it)",
+    "code": "using System.Runtime.CompilerServices;\nusing Microsoft.Win32.SafeHandles;\n\nCreateAndDrop();\nGC.Collect();                    // unreachable: moved to the f-reachable queue, not freed\nGC.WaitForPendingFinalizers();   // let the finalizer thread run ~Noisy\nGC.Collect();                    // now its memory is reclaimed\n\nusing (var tidy = new Noisy(\"disposed\"))\n{\n}                                // Dispose calls GC.SuppressFinalize\nGC.Collect();\nGC.WaitForPendingFinalizers();\nConsole.WriteLine($\"finalizers run: {Noisy.Finalized}\");   // 1\n\n// Prefer SafeHandle: it owns the finalizer, your class just disposes it.\nvar path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(\"N\"));\nusing (var temp = new TempFile(path))\n{\n    temp.Write(\"hello\"u8);\n}\nConsole.WriteLine(File.Exists(path));   // False: deleted when the handle closed\n\n[MethodImpl(MethodImplOptions.NoInlining)]\nstatic void CreateAndDrop() => _ = new Noisy(\"dropped\");\n\nsealed class Noisy(string name) : IDisposable\n{\n    public static int Finalized;\n\n    public void Dispose()\n    {\n        Console.WriteLine($\"{name}: disposed\");\n        GC.SuppressFinalize(this);\n    }\n\n    ~Noisy()\n    {\n        Interlocked.Increment(ref Finalized);\n        Console.WriteLine($\"{name}: finalized on the finalizer thread\");\n    }\n}\n\nsealed class TempFile(string path) : IDisposable\n{\n    private readonly SafeFileHandle _handle = File.OpenHandle(\n        path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, FileOptions.DeleteOnClose);\n\n    public void Write(ReadOnlySpan<byte> data) => RandomAccess.Write(_handle, data, fileOffset: 0);\n\n    public void Dispose() => _handle.Dispose();\n}",
+    "traps": [
+      "Calling a finalizer a destructor and expecting it to run when the variable goes out of scope.",
+      "Adding a finalizer to a class that only holds managed objects: it adds cost and does nothing useful.",
+      "Touching other finalizable objects from a finalizer: they may already have been finalized.",
+      "Relying on finalizers for cleanup at process exit: modern .NET doesn't run them then.",
+      "Forgetting `GC.SuppressFinalize(this)` in `Dispose`, so disposed objects still pay for finalization.",
+      "Letting an exception escape a finalizer, which terminates the process."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What is the f-reachable queue?",
+      "options": [
+        "Objects about to be allocated",
+        "Unreachable finalizable objects waiting for their finalizer to run",
+        "Objects pinned for native code",
+        "Objects in gen 2"
+      ],
+      "answer": 1,
+      "explanation": "Its entries act as roots, keeping those objects alive until the finalizer thread has run them."
+    },
+    {
+      "prompt": "What does `GC.SuppressFinalize(this)` do?",
+      "options": [
+        "Runs the finalizer immediately",
+        "Removes the object from finalization so its finalizer won't run",
+        "Prevents the object from being collected",
+        "Suppresses exceptions in the finalizer"
+      ],
+      "answer": 1,
+      "explanation": "Called from `Dispose`, it tells the GC cleanup has already happened, so the object can be collected normally."
+    },
+    {
+      "prompt": "Why does a finalizable object usually live longer than a plain one?",
+      "options": [
+        "Finalizers allocate memory",
+        "It survives the GC that finds it unreachable and is promoted before it's freed",
+        "The GC scans it twice per collection",
+        "It's always allocated in gen 2"
+      ],
+      "answer": 1,
+      "explanation": "Memory is reclaimed only by a later GC after the finalizer has run, often in an older generation."
+    },
+    {
+      "prompt": "What should a class that owns an OS file handle use?",
+      "options": [
+        "An `IntPtr` and its own finalizer",
+        "A `SafeFileHandle` (a `SafeHandle`) plus `IDisposable`",
+        "A static field",
+        "`GC.KeepAlive` in every method"
+      ],
+      "answer": 1,
+      "explanation": "`SafeHandle` provides a robust finalizer and protects against handle recycling; the class just disposes it."
+    }
+  ]
+}
