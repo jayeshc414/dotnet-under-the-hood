@@ -1,0 +1,541 @@
+{
+  "id": "messaging",
+  "title": "Messaging",
+  "intro": "Messaging lets services talk without waiting for each other: a sender hands a message to a **broker**, and consumers process it when they can. Brokers such as RabbitMQ, Azure Service Bus and Amazon SQS differ in detail, but they share two delivery shapes, **queues** and **topics**, and one guarantee you must design for: **at-least-once** delivery. This lesson uses a small in-memory broker that behaves like a real one in those respects, with SQLite for the consumer's and producer's databases.",
+  "caseStudy": {
+    "title": "The customer charged twice",
+    "question": "A billing service consumes `ChargeOrder` messages from a queue. During a deployment, a few customers are charged twice for the same order. The logs show each message was published once. Separately, some orders never get shipped, and the shipping service never received their `OrderPlaced` events, although the orders exist. What's going on in each case?",
+    "answer": "**Double charges:** brokers deliver **at least once**. The consumer charged the card, then was stopped before it **acknowledged** the message, so the broker delivered it again. In our run a naive consumer charged **2 times**. The fix is an **idempotent consumer**: record the message id in the same transaction as the work and skip ids already processed, which gave **1 charge** and **1 duplicate skipped**.\n\n**Missing events:** the order service saved the order and then published, and a crash in between lost the event (`order 43 saved = 1`, `shipping received = 0`). A **transactional outbox** stores the event in the same database transaction as the order, and a relay publishes it afterwards, so it survives the crash."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "queue"
+      },
+      {
+        "tone": "violet",
+        "label": "topic"
+      },
+      {
+        "tone": "red",
+        "label": "duplicate or lost"
+      },
+      {
+        "tone": "green",
+        "label": "safe"
+      },
+      {
+        "tone": "amber",
+        "label": "outbox"
+      }
+    ],
+    "elements": [
+      {
+        "id": "qz",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 250,
+        "h": 150,
+        "label": "Queue: competing consumers",
+        "tone": "blue"
+      },
+      {
+        "id": "q",
+        "kind": "chip",
+        "x": 35,
+        "y": 58,
+        "w": 220,
+        "h": 28,
+        "label": "emails: 6 messages",
+        "tone": "blue"
+      },
+      {
+        "id": "wa",
+        "kind": "chip",
+        "x": 35,
+        "y": 100,
+        "w": 105,
+        "h": 28,
+        "label": "A: 3",
+        "tone": "blue"
+      },
+      {
+        "id": "wb",
+        "kind": "chip",
+        "x": 150,
+        "y": 100,
+        "w": 105,
+        "h": 28,
+        "label": "B: 3",
+        "tone": "blue"
+      },
+      {
+        "id": "once",
+        "kind": "chip",
+        "x": 35,
+        "y": 134,
+        "w": 220,
+        "h": 28,
+        "label": "each message to one",
+        "tone": "slate"
+      },
+      {
+        "id": "tz",
+        "kind": "zone",
+        "x": 290,
+        "y": 20,
+        "w": 280,
+        "h": 150,
+        "label": "Topic: every subscriber",
+        "tone": "violet"
+      },
+      {
+        "id": "pub",
+        "kind": "chip",
+        "x": 305,
+        "y": 58,
+        "w": 250,
+        "h": 28,
+        "label": "order-placed: 1 message",
+        "tone": "violet"
+      },
+      {
+        "id": "s1",
+        "kind": "chip",
+        "x": 305,
+        "y": 100,
+        "w": 78,
+        "h": 28,
+        "label": "billing",
+        "tone": "violet"
+      },
+      {
+        "id": "s2",
+        "kind": "chip",
+        "x": 391,
+        "y": 100,
+        "w": 78,
+        "h": 28,
+        "label": "shipping",
+        "tone": "violet"
+      },
+      {
+        "id": "s3",
+        "kind": "chip",
+        "x": 477,
+        "y": 100,
+        "w": 78,
+        "h": 28,
+        "label": "analytics",
+        "tone": "violet"
+      },
+      {
+        "id": "copies",
+        "kind": "chip",
+        "x": 305,
+        "y": 134,
+        "w": 250,
+        "h": 28,
+        "label": "each got its own copy",
+        "tone": "slate"
+      },
+      {
+        "id": "az",
+        "kind": "zone",
+        "x": 590,
+        "y": 20,
+        "w": 190,
+        "h": 150,
+        "label": "At-least-once",
+        "tone": "red"
+      },
+      {
+        "id": "redel",
+        "kind": "box",
+        "x": 600,
+        "y": 58,
+        "w": 170,
+        "h": 50,
+        "label": "crash before ack",
+        "sub": "delivered again",
+        "tone": "red"
+      },
+      {
+        "id": "twice",
+        "kind": "chip",
+        "x": 600,
+        "y": 122,
+        "w": 170,
+        "h": 28,
+        "label": "charged 2 times",
+        "tone": "red"
+      },
+      {
+        "id": "iz",
+        "kind": "zone",
+        "x": 20,
+        "y": 190,
+        "w": 370,
+        "h": 230,
+        "label": "Idempotent consumer",
+        "tone": "green"
+      },
+      {
+        "id": "itx",
+        "kind": "box",
+        "x": 35,
+        "y": 230,
+        "w": 340,
+        "h": 56,
+        "label": "One transaction",
+        "sub": "record message id + do the work",
+        "tone": "green"
+      },
+      {
+        "id": "dup",
+        "kind": "chip",
+        "x": 35,
+        "y": 302,
+        "w": 340,
+        "h": 28,
+        "label": "redelivery: id already there, skip",
+        "tone": "green"
+      },
+      {
+        "id": "one",
+        "kind": "chip",
+        "x": 35,
+        "y": 340,
+        "w": 340,
+        "h": 28,
+        "label": "charged 1 time",
+        "tone": "green"
+      },
+      {
+        "id": "oz",
+        "kind": "zone",
+        "x": 410,
+        "y": 190,
+        "w": 370,
+        "h": 230,
+        "label": "Transactional outbox",
+        "tone": "amber"
+      },
+      {
+        "id": "dual",
+        "kind": "chip",
+        "x": 425,
+        "y": 228,
+        "w": 340,
+        "h": 28,
+        "label": "save, crash, publish: event lost",
+        "tone": "red"
+      },
+      {
+        "id": "otx",
+        "kind": "box",
+        "x": 425,
+        "y": 268,
+        "w": 340,
+        "h": 52,
+        "label": "Order + Outbox row",
+        "sub": "committed in one transaction",
+        "tone": "amber"
+      },
+      {
+        "id": "relay",
+        "kind": "box",
+        "x": 425,
+        "y": 332,
+        "w": 340,
+        "h": 46,
+        "label": "Relay",
+        "sub": "publishes unsent rows, marks them",
+        "tone": "amber"
+      },
+      {
+        "id": "got",
+        "kind": "chip",
+        "x": 425,
+        "y": 386,
+        "w": 340,
+        "h": 28,
+        "label": "shipping received it",
+        "tone": "green"
+      },
+      {
+        "id": "a-o",
+        "kind": "arrow",
+        "from": "otx",
+        "to": "relay"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Why send messages",
+      "kind": "setup",
+      "text": "With HTTP, the caller waits and fails if the other service is down. With messaging, the sender gives a message to a **broker** and carries on; consumers process it later, at their own pace. The broker stores messages durably until they're **acknowledged**.\n\nThat decouples services in **time** and absorbs load spikes, at the cost of eventual consistency and some new failure modes this lesson walks through.",
+      "show": [
+        "qz",
+        "tz",
+        "q",
+        "pub"
+      ],
+      "focus": [
+        "q",
+        "pub"
+      ],
+      "metrics": [
+        {
+          "label": "Delivery",
+          "value": "via a broker",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Queues: one consumer per message",
+      "kind": "insight",
+      "text": "A **queue** delivers each message to **one** consumer. We put 6 email messages on a queue and ran two workers: they split the work (**3 and 3** in our run), and no message was handled twice in normal operation.\n\nThat's the **competing consumers** pattern: add workers to process faster. Use queues for **commands**, work one handler should do (\"send this email\", \"charge this order\").",
+      "show": [
+        "wa",
+        "wb",
+        "once"
+      ],
+      "focus": [
+        "q",
+        "wa",
+        "wb"
+      ],
+      "metrics": [
+        {
+          "label": "Workers",
+          "value": "A: 3, B: 3",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "You need emails sent faster. What does a queue let you do?",
+        "options": [
+          "Nothing; one consumer only",
+          "Add more consumers on the same queue; each message still goes to one of them",
+          "Each consumer sends every email",
+          "Publish to a topic instead"
+        ],
+        "answer": 1,
+        "explanation": "Competing consumers share a queue's messages."
+      }
+    },
+    {
+      "title": "Topics: every subscriber gets a copy",
+      "kind": "insight",
+      "text": "A **topic** (an exchange in RabbitMQ, a topic in Service Bus) copies each published message to **every subscription**. One `order-placed` message reached **billing, shipping and analytics**, one copy each.\n\nUse topics for **events**, facts that something happened, where the publisher doesn't know or care who reacts. Adding a new subscriber doesn't change the publisher.",
+      "show": [
+        "s1",
+        "s2",
+        "s3",
+        "copies"
+      ],
+      "focus": [
+        "pub",
+        "s1",
+        "s2",
+        "s3"
+      ],
+      "metrics": [
+        {
+          "label": "Copies",
+          "value": "1 per subscriber",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "At-least-once means duplicates",
+      "kind": "insight",
+      "text": "A consumer must **acknowledge** a message after processing it. Our billing consumer charged the order, then \"crashed\" **before acknowledging**, so the broker delivered the same message again, and the naive consumer charged the customer **2 times**.\n\nAlmost every broker gives **at-least-once** delivery: the alternative, acknowledging before processing, gives at-most-once and loses messages on a crash. Exactly-once delivery across a network isn't something you can rely on; you get **exactly-once effects** by making consumers idempotent.",
+      "show": [
+        "az",
+        "redel",
+        "twice"
+      ],
+      "focus": [
+        "redel",
+        "twice"
+      ],
+      "metrics": [
+        {
+          "label": "Charges",
+          "value": "2",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Brokers deliver at least once, so every consumer must be safe to run twice for the same message.",
+      "question": {
+        "prompt": "A consumer processes a message and crashes before acknowledging. What does the broker do?",
+        "options": [
+          "Deletes it",
+          "Delivers it again",
+          "Sends it to every consumer",
+          "Marks it as processed"
+        ],
+        "answer": 1,
+        "explanation": "Unacknowledged messages are redelivered."
+      }
+    },
+    {
+      "title": "Idempotent consumers",
+      "kind": "insight",
+      "text": "Each message carries a unique **id**. The idempotent consumer opens a transaction, inserts the id into **`ProcessedMessages`** (`INSERT OR IGNORE`), and only does the work if the insert added a row, then commits both together.\n\nRun again with the same crash: the message was delivered twice, the customer was charged **1 time**, and the duplicate was **skipped**. Natural idempotency works too, such as \"set status to Shipped\" instead of \"add 1\", or a unique constraint on the order id.",
+      "show": [
+        "iz",
+        "itx",
+        "dup",
+        "one"
+      ],
+      "focus": [
+        "itx",
+        "dup",
+        "one"
+      ],
+      "metrics": [
+        {
+          "label": "Charges",
+          "value": "1",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Duplicates skipped",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "title": "The transactional outbox",
+      "kind": "insight",
+      "text": "Producers have a mirror problem, the **dual write**: save the order, then publish the event. We saved order 43 and \"crashed\" before publishing: the order existed, but shipping received **0** events.\n\nWith an **outbox**, the event is inserted into an `Outbox` table **in the same transaction** as the order, so both commit or neither does. A **relay** later reads unsent rows, publishes them and marks them sent: order 44's event reached shipping, and the unsent count went from **1 to 0**. A relay can crash after publishing but before marking, so consumers must still be idempotent.",
+      "show": [
+        "oz",
+        "dual",
+        "otx",
+        "relay",
+        "got",
+        "a-o"
+      ],
+      "focus": [
+        "dual",
+        "otx",
+        "relay"
+      ],
+      "metrics": [
+        {
+          "label": "Without outbox",
+          "value": "event lost",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "With outbox",
+          "value": "delivered",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What problem does the transactional outbox solve?",
+        "options": [
+          "Slow consumers",
+          "Saving data and publishing its event atomically, so a crash can't lose the event",
+          "Duplicate deliveries",
+          "Message ordering"
+        ],
+        "answer": 1,
+        "explanation": "The event is committed with the data and published afterwards."
+      }
+    },
+    {
+      "title": "Messaging in one picture",
+      "kind": "recap",
+      "text": "**Queues** give each message to one consumer (commands, competing workers); **topics** give a copy to every subscriber (events). Brokers deliver **at least once**, so consumers must be **idempotent**, and producers should use a **transactional outbox** to avoid losing events.\n\nIn production also plan for **retries with back-off**, **dead-letter queues** for messages that keep failing, and ordering only where you need it. Libraries such as MassTransit, NServiceBus, Wolverine and Rebus implement outboxes and idempotency on top of RabbitMQ, Azure Service Bus or Amazon SQS.",
+      "focus": [
+        "once",
+        "copies",
+        "itx",
+        "otx"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "outbox out, idempotent in",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Messaging decouples services through a broker. A **queue** delivers each message to one consumer, so several consumers compete for work, which suits commands. A **topic** (or exchange) copies each message to every subscription, which suits events. Consumers acknowledge messages after processing; anything unacknowledged is redelivered, so delivery is **at-least-once** and duplicates are normal.\n\nConsumers must therefore be **idempotent**: store processed message ids in the same transaction as the work, or design operations that are naturally idempotent. Producers face the dual-write problem: saving to the database and publishing to the broker aren't atomic, so a crash can lose the event. The **transactional outbox** writes the event to an outbox table in the same transaction, and a relay publishes it later; that's also at-least-once, so it pairs with idempotent consumers. Add retries with back-off, dead-letter queues and monitoring. In .NET, MassTransit, NServiceBus, Wolverine and Rebus provide these patterns over RabbitMQ, Azure Service Bus or SQS.",
+    "codeCaption": "An in-memory broker that behaves like a real one for queues, topics and redelivery, with SQLite for an idempotent consumer and a transactional outbox (needs the Microsoft.Data.Sqlite package)",
+    "code": "using System.Collections.Concurrent;\nusing Microsoft.Data.Sqlite;\n\n// A tiny in-memory broker that behaves like a real one in the ways that matter here:\n// queues deliver each message to one consumer, topics copy it to every subscription,\n// and a message that isn't acknowledged is delivered again (at-least-once).\nvar broker = new Broker();\n\n// 1) Queue: competing consumers share the work.\nbroker.Send(\"emails\", Enumerable.Range(1, 6).Select(i => new Message(Guid.NewGuid(), $\"email {i}\")).ToArray());\nvar handledBy = new ConcurrentDictionary<string, int>();\nawait Task.WhenAll(new[] { \"worker A\", \"worker B\" }.Select(w => Task.Run(() =>\n{\n    while (broker.TryReceive(\"emails\", out var m)) { handledBy.AddOrUpdate(w, 1, (_, n) => n + 1); Thread.Sleep(10); broker.Ack(\"emails\", m); }\n})));\nConsole.WriteLine($\"1) queue: {string.Join(\", \", handledBy.OrderBy(k => k.Key).Select(k => $\"{k.Key} handled {k.Value}\"))}; each message once\");\n\n// 2) Topic: every subscription gets its own copy.\nbroker.Subscribe(\"order-placed\", \"billing\");\nbroker.Subscribe(\"order-placed\", \"shipping\");\nbroker.Subscribe(\"order-placed\", \"analytics\");\nbroker.Publish(\"order-placed\", new Message(Guid.NewGuid(), \"order 42\"));\nConsole.WriteLine($\"2) topic: {string.Join(\", \", new[] { \"billing\", \"shipping\", \"analytics\" }.Select(s => $\"{s} got {broker.Count(s)}\"))}\");\n\n// 3) At-least-once: the consumer does the work, then crashes before acknowledging.\nvar db = new SqliteConnection(\"Data Source=:memory:\");\ndb.Open();\nExec(db, \"CREATE TABLE Charges (OrderId TEXT, Amount REAL); CREATE TABLE ProcessedMessages (MessageId TEXT PRIMARY KEY);\");\nvar charge = new Message(Guid.NewGuid(), \"charge order 42: 99.00\");\nbroker.Send(\"billing-in\", charge);\nbool crash = true;\nfor (int attempt = 1; broker.TryReceive(\"billing-in\", out var m); attempt++)\n{\n    Exec(db, \"INSERT INTO Charges VALUES ('42', 99.0)\");               // the side effect happens\n    if (crash) { crash = false; broker.Nack(\"billing-in\", m); continue; } // crash before Ack: redelivered\n    broker.Ack(\"billing-in\", m);\n}\nConsole.WriteLine($\"3) naive consumer: message delivered twice, customer charged {Scalar(db, \"SELECT COUNT(*) FROM Charges\")} times\");\n\n// 4) Idempotent consumer: record the message id in the same transaction as the work.\nExec(db, \"DELETE FROM Charges\");\nbroker.Send(\"billing-in\", charge);\ncrash = true;\nint skipped = 0;\nwhile (broker.TryReceive(\"billing-in\", out var m))\n{\n    using var tx = db.BeginTransaction();\n    bool first = Exec(db, $\"INSERT OR IGNORE INTO ProcessedMessages VALUES ('{m.Id}')\", tx) == 1;\n    if (first) Exec(db, \"INSERT INTO Charges VALUES ('42', 99.0)\", tx); else skipped++;\n    tx.Commit();\n    if (crash) { crash = false; broker.Nack(\"billing-in\", m); continue; }\n    broker.Ack(\"billing-in\", m);\n}\nConsole.WriteLine($\"4) idempotent consumer: delivered twice, charged {Scalar(db, \"SELECT COUNT(*) FROM Charges\")} time, duplicate skipped {skipped}\");\n\n// 5) Dual write: save the order, then publish. A crash in between loses the event.\nExec(db, \"CREATE TABLE Orders (Id TEXT PRIMARY KEY); CREATE TABLE Outbox (Id TEXT PRIMARY KEY, Type TEXT, Payload TEXT, SentAt TEXT);\");\nbroker.Subscribe(\"orders\", \"shipping-2\");\nExec(db, \"INSERT INTO Orders VALUES ('43')\");\nbool processCrashed = true; // ...the process dies here, before broker.Publish\nif (!processCrashed) broker.Publish(\"orders\", new Message(Guid.NewGuid(), \"order 43 placed\"));\nConsole.WriteLine($\"5) dual write: order 43 saved = {Scalar(db, \"SELECT COUNT(*) FROM Orders WHERE Id = '43'\")}, events shipping received = {broker.Count(\"shipping-2\")}\");\n\n// 6) Transactional outbox: the event is stored in the same transaction as the order...\nusing (var tx = db.BeginTransaction())\n{\n    Exec(db, \"INSERT INTO Orders VALUES ('44')\", tx);\n    Exec(db, $\"INSERT INTO Outbox (Id, Type, Payload) VALUES ('{Guid.NewGuid()}', 'OrderPlaced', '{{\\\"orderId\\\":44}}')\", tx);\n    tx.Commit();\n}\nConsole.WriteLine($\"6) outbox: order 44 and its event committed together; unsent outbox rows = {Scalar(db, \"SELECT COUNT(*) FROM Outbox WHERE SentAt IS NULL\")}\");\n// ...and a relay publishes it later, even after a crash, then marks it sent.\nint relayed = 0;\nusing (var read = new SqliteCommand(\"SELECT Id, Payload FROM Outbox WHERE SentAt IS NULL\", db).ExecuteReader())\n    while (read.Read()) { broker.Publish(\"orders\", new Message(Guid.Parse(read.GetString(0)), read.GetString(1))); relayed++; }\nExec(db, \"UPDATE Outbox SET SentAt = datetime('now') WHERE SentAt IS NULL\");\nConsole.WriteLine($\"   relay published {relayed}; shipping received {broker.Count(\"shipping-2\")}; unsent now {Scalar(db, \"SELECT COUNT(*) FROM Outbox WHERE SentAt IS NULL\")}\");\n\nstatic int Exec(SqliteConnection c, string sql, SqliteTransaction? tx = null) => new SqliteCommand(sql, c, tx).ExecuteNonQuery();\nstatic long Scalar(SqliteConnection c, string sql) => (long)new SqliteCommand(sql, c).ExecuteScalar()!;\n\nrecord Message(Guid Id, string Body);\n\nclass Broker\n{\n    private readonly ConcurrentDictionary<string, ConcurrentQueue<Message>> _queues = new();\n    private readonly ConcurrentDictionary<string, List<string>> _topics = new();\n    private readonly ConcurrentDictionary<string, int> _delivered = new();\n\n    public void Send(string queue, params Message[] messages) { foreach (var m in messages) Q(queue).Enqueue(m); }\n    public void Subscribe(string topic, string subscription) => _topics.GetOrAdd(topic, _ => []).Add(subscription);\n    public void Publish(string topic, Message m)\n    {\n        foreach (var sub in _topics.GetValueOrDefault(topic, [])) { Q(sub).Enqueue(m); _delivered.AddOrUpdate(sub, 1, (_, n) => n + 1); }\n    }\n    public int Count(string subscription) => _delivered.GetValueOrDefault(subscription);\n    public bool TryReceive(string queue, out Message m) => Q(queue).TryDequeue(out m!);\n    public void Ack(string queue, Message m) { }                 // removed for good\n    public void Nack(string queue, Message m) => Q(queue).Enqueue(m); // not acknowledged: delivered again\n    private ConcurrentQueue<Message> Q(string name) => _queues.GetOrAdd(name, _ => new());\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Assuming each message is delivered exactly once.",
+      "Acknowledging before processing, and losing messages on a crash.",
+      "Saving data and publishing an event separately, without an outbox.",
+      "Recording the processed message id in a different transaction from the work.",
+      "Using a queue where several services need the same event (or a topic for a single-handler command).",
+      "No dead-letter queue, so a poison message blocks or retries forever."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What's the difference between a queue and a topic?",
+      "options": [
+        "Queues are faster",
+        "A queue delivers each message to one consumer; a topic delivers a copy to every subscriber",
+        "Topics are durable, queues aren't",
+        "No difference"
+      ],
+      "answer": 1,
+      "explanation": "Commands to one handler; events to many."
+    },
+    {
+      "prompt": "Why must message consumers be idempotent?",
+      "options": [
+        "Brokers deliver messages at least once, so duplicates happen",
+        "To make them faster",
+        "Because messages are encrypted",
+        "Only for topics"
+      ],
+      "answer": 0,
+      "explanation": "A crash before acknowledging causes redelivery."
+    },
+    {
+      "prompt": "How does an idempotent consumer usually detect a duplicate?",
+      "options": [
+        "By the message body",
+        "By recording processed message ids in the same transaction as the work",
+        "By timestamps",
+        "The broker tells it"
+      ],
+      "answer": 1,
+      "explanation": "A unique id plus a transactional record."
+    },
+    {
+      "prompt": "What does a transactional outbox store?",
+      "options": [
+        "Failed messages",
+        "Events to publish, written in the same transaction as the business data",
+        "Processed message ids",
+        "Consumer offsets"
+      ],
+      "answer": 1,
+      "explanation": "A relay publishes them afterwards."
+    }
+  ]
+}
