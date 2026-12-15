@@ -41,7 +41,8 @@ export function cancel(rootSelector) {
 }
 
 // Plays one step change. diff = { exits, moves, enters, metrics: [{ index, value }] }.
-export function play(rootSelector, diff) {
+export function play(rootSelector, diffJson) {
+    const diff = typeof diffJson === 'string' ? JSON.parse(diffJson) : diffJson;
     const root = document.querySelector(rootSelector);
     if (!root) { return; }
     const paused = isPaused();

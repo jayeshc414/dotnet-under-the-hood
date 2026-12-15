@@ -48,14 +48,34 @@ See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
    dotnet test
    ```
 
-4. Optional: build what GitHub Pages serves.
+4. Optional: build what GitHub Pages serves. Publishing trims the app fully and relinks the WebAssembly
+   runtime, which needs the WebAssembly build tools once (CI installs them too):
 
    ```sh
+   sudo dotnet workload install wasm-tools
    dotnet publish src/UnderTheHood -c Release -o publish
    cd publish/wwwroot && python3 -m http.server 8080   # then open http://localhost:8080
    ```
 
 `global.json` asks for a 9.0 SDK but allows a newer one (`rollForward: latestMajor`), so a .NET 10 SDK also builds it.
+
+## Visual checks
+
+`tools/visual/screens.js` takes 70 screenshots: the home, lesson step, recap, module, glossary, progress and
+about pages at 1440×900, 1024×768, 820×992, 390×844 and 360×740, in light and dark. Motion is paused so runs
+are repeatable. It fails if a page throws an error or scrolls sideways.
+
+```sh
+npm install --no-save playwright && npx playwright install chromium   # once
+cd publish/wwwroot && python3 -m http.server 8080 &                    # from step 4 above
+cd ../.. && node tools/visual/screens.js http://localhost:8080/ artifacts/visual/after
+```
+
+To review a change, run it once on the old build into `artifacts/visual/before` and once on the new one, then
+compare the two folders side by side or with an image diff tool. `artifacts/` is ignored by git.
+
+The social share image `src/UnderTheHood/wwwroot/og.png` comes from `tools/visual/share-card.html`;
+regenerate it with `node tools/visual/share-card.js` after changing the card.
 
 ## Project layout
 
@@ -146,7 +166,8 @@ tests/UnderTheHood.Tests/    xUnit + bUnit tests, including content validation
 
 ## Deployment
 
-`.github/workflows/ci.yml` runs on every push and pull request: restore, build, test, publish. On the default
+`.github/workflows/ci.yml` runs on every push and pull request: install the WebAssembly build tools, restore,
+build, test, publish. On the default
 branch it also deploys to GitHub Pages. One-time setup: in the repository's **Settings → Pages**, set
 **Source** to **GitHub Actions**. The workflow rewrites `<base href>` to `/<repository-name>/` at publish time.
 
