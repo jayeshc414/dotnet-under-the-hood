@@ -1,0 +1,468 @@
+{
+  "id": "sync-context-deadlocks",
+  "title": "SynchronizationContext and deadlocks",
+  "intro": "By default, `await` resumes your method back where it started: on the **UI thread** in a desktop app. That's what lets you update a label after an `await`. It is also why `.Result` on async code can freeze an app **forever**. Here's how the deadlock forms, and the two ways out.",
+  "caseStudy": {
+    "title": "The library call that hung only in the desktop app",
+    "question": "A shared NuGet library offers a synchronous `GetSettings()` implemented as `return GetSettingsAsync().Result;`, where `GetSettingsAsync` awaits an HTTP call. Its unit tests pass, and an ASP.NET Core service uses it without trouble. But when a WinForms app calls `GetSettings()` from a button click, the window freezes and never recovers. Why only there?",
+    "answer": "WinForms has a **`SynchronizationContext`** that sends continuations back to the UI thread. `GetSettingsAsync` captures it at its `await`, so when the HTTP response arrives its continuation is **posted to the UI thread's queue**. But the UI thread is stuck in `.Result`, waiting for that very task. Each waits for the other: a deadlock. Test runners and ASP.NET Core have no such context, so there the continuation simply runs on the thread pool.\n\nThe library should use `ConfigureAwait(false)` on its awaits, and the app should `await GetSettingsAsync()` instead of blocking. Ideally the library would drop the sync-over-async wrapper altogether."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "captured context"
+      },
+      {
+        "tone": "red",
+        "label": "blocked / stuck"
+      },
+      {
+        "tone": "green",
+        "label": "the fix"
+      }
+    ],
+    "elements": [
+      {
+        "id": "ui",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 250,
+        "h": 400,
+        "label": "UI thread (one at a time)",
+        "tone": "slate",
+        "sprite": "threads"
+      },
+      {
+        "id": "queue",
+        "kind": "zone",
+        "x": 290,
+        "y": 20,
+        "w": 220,
+        "h": 400,
+        "label": "UI message queue",
+        "tone": "amber"
+      },
+      {
+        "id": "pool",
+        "kind": "zone",
+        "x": 530,
+        "y": 20,
+        "w": 250,
+        "h": 400,
+        "label": "Thread pool and I/O",
+        "tone": "teal"
+      },
+      {
+        "id": "click",
+        "kind": "chip",
+        "x": 35,
+        "y": 70,
+        "w": 220,
+        "h": 30,
+        "label": "Button_Click",
+        "tone": "slate"
+      },
+      {
+        "id": "block",
+        "kind": "box",
+        "x": 35,
+        "y": 120,
+        "w": 220,
+        "h": 60,
+        "label": "GetDataAsync().Result",
+        "sub": "blocks until the Task completes",
+        "tone": "red"
+      },
+      {
+        "id": "inner",
+        "kind": "chip",
+        "x": 35,
+        "y": 210,
+        "w": 220,
+        "h": 30,
+        "label": "await http.GetAsync(url)",
+        "tone": "slate"
+      },
+      {
+        "id": "ctx",
+        "kind": "chip",
+        "x": 35,
+        "y": 255,
+        "w": 220,
+        "h": 30,
+        "label": "captures the UI context",
+        "tone": "violet"
+      },
+      {
+        "id": "task",
+        "kind": "box",
+        "x": 545,
+        "y": 70,
+        "w": 220,
+        "h": 56,
+        "label": "Task<string>",
+        "sub": "completes only after the continuation",
+        "tone": "amber"
+      },
+      {
+        "id": "a-wait",
+        "kind": "arrow",
+        "from": "block",
+        "to": "task",
+        "label": "waits for",
+        "tone": "red",
+        "curve": -30
+      },
+      {
+        "id": "http",
+        "kind": "box",
+        "x": 545,
+        "y": 200,
+        "w": 220,
+        "h": 56,
+        "label": "HTTP response arrives",
+        "sub": "on an I/O thread",
+        "tone": "teal"
+      },
+      {
+        "id": "cont",
+        "kind": "box",
+        "x": 300,
+        "y": 198,
+        "w": 200,
+        "h": 60,
+        "label": "continuation",
+        "sub": "rest of GetDataAsync",
+        "tone": "amber"
+      },
+      {
+        "id": "a-post",
+        "kind": "arrow",
+        "from": "http",
+        "to": "cont",
+        "label": "Post",
+        "tone": "violet"
+      },
+      {
+        "id": "a-need",
+        "kind": "arrow",
+        "from": "cont",
+        "to": "block",
+        "dashed": true,
+        "tone": "red"
+      },
+      {
+        "id": "deadlock",
+        "kind": "chip",
+        "x": 300,
+        "y": 280,
+        "w": 200,
+        "h": 30,
+        "label": "needs the UI thread: stuck",
+        "tone": "red"
+      },
+      {
+        "id": "fixAwait",
+        "kind": "chip",
+        "x": 35,
+        "y": 345,
+        "w": 220,
+        "h": 30,
+        "label": "fix: await, don't block",
+        "tone": "green"
+      },
+      {
+        "id": "fixCfg",
+        "kind": "chip",
+        "x": 545,
+        "y": 300,
+        "w": 220,
+        "h": 30,
+        "label": ".ConfigureAwait(false)",
+        "tone": "green"
+      },
+      {
+        "id": "poolCont",
+        "kind": "box",
+        "x": 545,
+        "y": 345,
+        "w": 220,
+        "h": 56,
+        "label": "continuation on the pool",
+        "sub": "doesn't need the UI thread",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "await remembers where it started",
+      "kind": "setup",
+      "text": "A **`SynchronizationContext`** says how to run code \"back on this thread\". WinForms and WPF install one on the UI thread that `Post`s work onto its message queue, to run one item at a time.\n\nWhen `await` suspends, it captures `SynchronizationContext.Current`. When the awaited task completes, the rest of the method is **posted back to that context**, which is why `label.Text = data;` after an `await` is safe in a UI app.",
+      "show": [
+        "ui",
+        "queue",
+        "pool",
+        "click",
+        "inner",
+        "ctx"
+      ],
+      "focus": [
+        "inner",
+        "ctx"
+      ],
+      "metrics": [
+        {
+          "label": "UI thread",
+          "value": "running",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Continuation",
+          "value": "—"
+        }
+      ]
+    },
+    {
+      "title": "Blocking on the task",
+      "kind": "insight",
+      "text": "Now the click handler isn't async. It calls `GetDataAsync().Result` (or `.Wait()`, or `.GetAwaiter().GetResult()`). `GetDataAsync` runs until its `await http.GetAsync(url)`, captures the UI context, and returns an incomplete task.\n\n`.Result` then **blocks the UI thread** until that task completes. The window stops repainting.",
+      "show": [
+        "block",
+        "task",
+        "a-wait"
+      ],
+      "focus": [
+        "block",
+        "task"
+      ],
+      "metrics": [
+        {
+          "label": "UI thread",
+          "value": "blocked",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Continuation",
+          "value": "—"
+        }
+      ]
+    },
+    {
+      "title": "The continuation is queued for the UI thread",
+      "kind": "insight",
+      "text": "The HTTP response arrives. To finish, `GetDataAsync` must run the code after its `await`, and since it captured the UI context, that continuation is **posted to the UI thread's queue**.\n\nThe queue is only drained by the UI thread, and the UI thread is sitting inside `.Result`.",
+      "show": [
+        "http",
+        "cont",
+        "a-post"
+      ],
+      "focus": [
+        "http",
+        "cont"
+      ],
+      "flow": [
+        "a-post"
+      ],
+      "metrics": [
+        {
+          "label": "UI thread",
+          "value": "blocked",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Continuation",
+          "value": "queued",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Deadlock",
+      "kind": "insight",
+      "text": "The UI thread waits for the task. The task can't complete until its continuation runs. The continuation can't run until the UI thread is free. **Nothing will ever move.**\n\nNo exception is thrown and no CPU is used: the app just hangs. The same happened in classic ASP.NET (`System.Web`), whose request context also lets only one thread in at a time.",
+      "show": [
+        "deadlock",
+        "a-need"
+      ],
+      "focus": [
+        "deadlock",
+        "block",
+        "cont"
+      ],
+      "metrics": [
+        {
+          "label": "UI thread",
+          "value": "blocked",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Continuation",
+          "value": "stuck",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Which of these, called on a WinForms UI thread, can deadlock when `LoadAsync` awaits without `ConfigureAwait(false)`?",
+        "options": [
+          "`await LoadAsync();`",
+          "`LoadAsync().Wait();`",
+          "`_ = LoadAsync();` (fire and forget)",
+          "`await Task.Run(() => LoadAsync());`"
+        ],
+        "answer": 1,
+        "explanation": "Only blocking holds the UI thread while the continuation needs it. Awaiting returns the thread to the message loop."
+      }
+    },
+    {
+      "title": "Fix 1: async all the way",
+      "kind": "insight",
+      "text": "Make the handler `async void Button_Click(...)` (event handlers are the one place for `async void`) and write `var data = await GetDataAsync();`.\n\nNow the UI thread **returns to its message loop** at the `await` instead of blocking. When the response arrives, the loop runs the queued continuation, the task completes, and the handler resumes, back on the UI thread, where it can update controls.",
+      "hide": [
+        "deadlock",
+        "a-need",
+        "a-wait"
+      ],
+      "show": [
+        "fixAwait"
+      ],
+      "change": [
+        {
+          "id": "block",
+          "label": "await GetDataAsync()",
+          "sub": "UI thread goes back to the loop",
+          "tone": "green"
+        },
+        {
+          "id": "cont",
+          "sub": "runs when the loop reaches it",
+          "tone": "green"
+        },
+        {
+          "id": "task",
+          "sub": "completed",
+          "tone": "green"
+        }
+      ],
+      "focus": [
+        "block",
+        "fixAwait",
+        "cont"
+      ],
+      "metrics": [
+        {
+          "label": "UI thread",
+          "value": "free",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Continuation",
+          "value": "ran",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Don't block on async code. Every `.Result` or `.Wait()` on an unfinished task is a potential deadlock or a wasted thread."
+    },
+    {
+      "title": "Fix 2 for libraries: ConfigureAwait(false)",
+      "kind": "insight",
+      "text": "Library code doesn't need the UI thread, so it should say so: `await http.GetAsync(url).ConfigureAwait(false);` means \"don't capture the context\". The continuation then runs on a **thread-pool thread**, so even a caller who blocks won't deadlock on it.\n\nIt only helps if **every** `await` on the path does it, because one capturing `await` is enough. App code that touches UI after an `await` must **not** use it. .NET 8 added `ConfigureAwait(ConfigureAwaitOptions)` for extras such as `SuppressThrowing`.",
+      "show": [
+        "fixCfg",
+        "poolCont"
+      ],
+      "focus": [
+        "fixCfg",
+        "poolCont"
+      ],
+      "question": {
+        "prompt": "An ASP.NET Core controller calls `service.GetAsync().Result`. What's the main problem?",
+        "options": [
+          "It deadlocks exactly like WinForms",
+          "There's no SynchronizationContext, so it doesn't deadlock that way, but it blocks a thread-pool thread and can starve the pool under load",
+          "It throws `InvalidOperationException`",
+          "Nothing: ASP.NET Core makes `.Result` asynchronous"
+        ],
+        "answer": 1,
+        "explanation": "ASP.NET Core has no request context, so the classic deadlock can't happen; sync-over-async still wastes threads and hurts scalability."
+      }
+    },
+    {
+      "title": "Where this applies today",
+      "kind": "recap",
+      "text": "**WinForms, WPF, WinUI and MAUI** have a UI context: await normally, never block. **ASP.NET Core and console apps** have none, so continuations run on the pool and `ConfigureAwait(false)` changes little there. But blocking still ties up threads, and enough of it causes thread-pool starvation.\n\nRules of thumb: async all the way down, `ConfigureAwait(false)` in general-purpose libraries, and no `.Result` or `.Wait()` on tasks that might not have finished.",
+      "focus": [
+        "fixAwait",
+        "fixCfg"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "When an `await` suspends, it captures the current **`SynchronizationContext`** (or a non-default `TaskScheduler`) and posts the continuation back to it. UI frameworks such as WinForms and WPF have a context that runs posted work on the single UI thread, which is why you can touch controls after an `await`. The classic **deadlock**: UI code blocks on an async method with `.Result` or `.Wait()`. The method's continuation is posted to the UI thread, but the UI thread is blocked waiting for the task, so neither can proceed. Classic ASP.NET had the same issue.\n\nThe fixes are to go **async all the way** (await instead of blocking) and, in **library code**, to use `ConfigureAwait(false)` on every await, so continuations run on the thread pool and don't need the caller's context. ASP.NET Core and console apps have no `SynchronizationContext`, so they don't deadlock this way, but sync-over-async still blocks pool threads and can cause **thread-pool starvation** under load.",
+    "codeCaption": "Reproducing the deadlock with a one-thread context",
+    "code": "using System.Collections.Concurrent;\n\n// A one-thread context that behaves like a UI thread: posted work runs on it, one item at a time.\nvar ui = new SingleThreadContext();\nui.Run(async () =>\n{\n    Task<string> blocked = LoadAsync();                  // its continuation will be posted back here\n    bool done = blocked.Wait(TimeSpan.FromSeconds(1));   // ...but we're blocking the only thread\n    Console.WriteLine(done ? \"finished\" : \"blocked for 1 s: the continuation is stuck in the queue\");\n\n    Console.WriteLine($\"await instead: {await blocked}\");                // frees the thread, so it completes\n\n    Task<string> free = LoadWithoutContextAsync();\n    Console.WriteLine(free.Wait(TimeSpan.FromSeconds(1))\n        ? $\"ConfigureAwait(false): {free.Result}\"                        // continued on the thread pool\n        : \"blocked\");\n});\n\nstatic async Task<string> LoadAsync()\n{\n    await Task.Delay(100);                               // captures SynchronizationContext.Current\n    return \"data\";\n}\n\nstatic async Task<string> LoadWithoutContextAsync()\n{\n    await Task.Delay(100).ConfigureAwait(false);         // doesn't capture it\n    return \"data\";\n}\n\nsealed class SingleThreadContext : SynchronizationContext\n{\n    private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> _queue = new();\n\n    public override void Post(SendOrPostCallback callback, object? state) => _queue.Add((callback, state));\n\n    public void Run(Func<Task> work)\n    {\n        SetSynchronizationContext(this);\n        Task finished = work();\n        finished.ContinueWith(_ => _queue.CompleteAdding(), TaskScheduler.Default);\n        foreach (var (callback, state) in _queue.GetConsumingEnumerable())\n        {\n            callback(state);                             // the \"message loop\"\n        }\n        finished.GetAwaiter().GetResult();\n    }\n}",
+    "traps": [
+      "Calling `.Result`, `.Wait()` or `.GetAwaiter().GetResult()` on async code from a UI thread.",
+      "Thinking `ConfigureAwait(false)` on one `await` is enough: any later capturing `await` on the path can still deadlock.",
+      "Using `ConfigureAwait(false)` in UI code and then updating controls after the `await`, which is now on the wrong thread.",
+      "Believing ASP.NET Core is safe to block in: no deadlock, but blocking pool threads causes starvation under load.",
+      "Hiding blocking in \"sync wrappers\" (`Foo() => FooAsync().Result`) inside libraries.",
+      "Using `async void` for anything except event handlers to \"avoid\" the problem."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does `await` capture by default when it suspends?",
+      "options": [
+        "The current thread",
+        "The current `SynchronizationContext` (or a non-default TaskScheduler)",
+        "A lock on the object",
+        "Nothing"
+      ],
+      "answer": 1,
+      "explanation": "The continuation is posted back to that context when the awaited task completes."
+    },
+    {
+      "prompt": "Why does `GetAsync().Result` on a WPF UI thread deadlock?",
+      "options": [
+        "`Result` throws on UI threads",
+        "The continuation is posted to the blocked UI thread, which is waiting for the task that needs it",
+        "WPF doesn't support tasks",
+        "The thread pool is full"
+      ],
+      "answer": 1,
+      "explanation": "The task and the UI thread each wait for the other."
+    },
+    {
+      "prompt": "What does `ConfigureAwait(false)` do?",
+      "options": [
+        "Makes the await synchronous",
+        "Tells the await not to resume on the captured context, so the continuation can run on the thread pool",
+        "Cancels the task",
+        "Disables exceptions"
+      ],
+      "answer": 1,
+      "explanation": "That's why it's recommended in libraries, which don't need a particular thread."
+    },
+    {
+      "prompt": "Which environment has no `SynchronizationContext` by default?",
+      "options": [
+        "WinForms",
+        "WPF",
+        "ASP.NET Core",
+        "Classic ASP.NET (System.Web)"
+      ],
+      "answer": 2,
+      "explanation": "ASP.NET Core removed the request context, so continuations run on the thread pool."
+    }
+  ]
+}
