@@ -1,0 +1,572 @@
+{
+  "id": "authn-vs-authz",
+  "title": "Authentication vs authorization",
+  "intro": "**Authentication** answers *who are you?* **Authorization** answers *are you allowed to do this?* ASP.NET Core keeps them as two separate middlewares with separate results: 401 when it doesn't know who you are, 403 when it knows and the answer is no. This lesson runs a real ASP.NET Core 9 pipeline (in memory, with `TestServer`) with a JWT bearer scheme for API calls and a cookie scheme for browser pages, and records the status code and headers each case produces.",
+  "caseStudy": {
+    "title": "Every request is 401, with a valid token",
+    "question": "After a refactoring of `Program.cs`, every request to a protected endpoint returns 401, even with a freshly issued, valid token. Endpoints marked `[AllowAnonymous]` still work and, oddly, log the user as authenticated. The token validation settings didn't change. What happened?",
+    "answer": "The middleware order changed: `app.UseAuthorization()` now runs **before** `app.UseAuthentication()`. When the authorization middleware checks the policy, `HttpContext.User` is still anonymous, so it challenges: **401**. Authentication runs afterwards, which is why anonymous endpoints see an authenticated user: `/public` returned *authenticated: True* with the same token that got 401 on `/me`.\n\nAuthentication must come first, then authorization, both after routing and before the endpoints. Since .NET 7, `WebApplication` adds both middlewares in the right place automatically if you don't call them yourself; calling them explicitly in the wrong order turns that off."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "authentication"
+      },
+      {
+        "tone": "violet",
+        "label": "authorization"
+      },
+      {
+        "tone": "teal",
+        "label": "cookies"
+      },
+      {
+        "tone": "green",
+        "label": "allowed"
+      },
+      {
+        "tone": "amber",
+        "label": "401 / challenge"
+      },
+      {
+        "tone": "red",
+        "label": "403 / forbid"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 760,
+        "h": 150,
+        "label": "Request pipeline",
+        "tone": "slate"
+      },
+      {
+        "id": "req",
+        "kind": "box",
+        "x": 40,
+        "y": 58,
+        "w": 120,
+        "h": 48,
+        "label": "Request",
+        "sub": "Bearer or cookie",
+        "tone": "slate"
+      },
+      {
+        "id": "authn",
+        "kind": "box",
+        "x": 195,
+        "y": 58,
+        "w": 180,
+        "h": 48,
+        "label": "UseAuthentication",
+        "sub": "who are you?",
+        "tone": "blue"
+      },
+      {
+        "id": "authz",
+        "kind": "box",
+        "x": 405,
+        "y": 58,
+        "w": 180,
+        "h": 48,
+        "label": "UseAuthorization",
+        "sub": "may you do this?",
+        "tone": "violet"
+      },
+      {
+        "id": "ep",
+        "kind": "box",
+        "x": 615,
+        "y": 58,
+        "w": 150,
+        "h": 48,
+        "label": "Endpoint",
+        "sub": "runs if allowed",
+        "tone": "green"
+      },
+      {
+        "id": "p1",
+        "kind": "arrow",
+        "from": "req",
+        "to": "authn"
+      },
+      {
+        "id": "p2",
+        "kind": "arrow",
+        "from": "authn",
+        "to": "authz"
+      },
+      {
+        "id": "p3",
+        "kind": "arrow",
+        "from": "authz",
+        "to": "ep"
+      },
+      {
+        "id": "c-user",
+        "kind": "chip",
+        "x": 195,
+        "y": 124,
+        "w": 180,
+        "h": 28,
+        "label": "sets HttpContext.User",
+        "tone": "blue"
+      },
+      {
+        "id": "c-out",
+        "kind": "chip",
+        "x": 405,
+        "y": 124,
+        "w": 180,
+        "h": 28,
+        "label": "401 or 403, or next",
+        "tone": "violet"
+      },
+      {
+        "id": "c-wrong",
+        "kind": "chip",
+        "x": 600,
+        "y": 124,
+        "w": 165,
+        "h": 28,
+        "label": "reversed: 401",
+        "tone": "red"
+      },
+      {
+        "id": "zj",
+        "kind": "zone",
+        "x": 20,
+        "y": 186,
+        "w": 370,
+        "h": 238,
+        "label": "JWT bearer (API)",
+        "tone": "blue"
+      },
+      {
+        "id": "j-none",
+        "kind": "chip",
+        "x": 35,
+        "y": 218,
+        "w": 340,
+        "h": 28,
+        "label": "no token: 401, WWW-Authenticate: Bearer",
+        "tone": "amber"
+      },
+      {
+        "id": "j-ok",
+        "kind": "chip",
+        "x": 35,
+        "y": 252,
+        "w": 340,
+        "h": 28,
+        "label": "valid token: 200 \"hello ana\"",
+        "tone": "green"
+      },
+      {
+        "id": "j-role",
+        "kind": "chip",
+        "x": 35,
+        "y": 286,
+        "w": 340,
+        "h": 28,
+        "label": "role user on /admin: 403",
+        "tone": "red"
+      },
+      {
+        "id": "j-key",
+        "kind": "chip",
+        "x": 35,
+        "y": 320,
+        "w": 340,
+        "h": 28,
+        "label": "wrong key: 401 error=\"invalid_token\"",
+        "tone": "amber"
+      },
+      {
+        "id": "j-pub",
+        "kind": "chip",
+        "x": 35,
+        "y": 354,
+        "w": 340,
+        "h": 28,
+        "label": "/public, wrong key: 200, anonymous",
+        "tone": "slate"
+      },
+      {
+        "id": "j-code",
+        "kind": "chip",
+        "x": 35,
+        "y": 388,
+        "w": 340,
+        "h": 28,
+        "label": "Results.Challenge(): 401 · Forbid(): 403",
+        "tone": "violet"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 410,
+        "y": 186,
+        "w": 370,
+        "h": 238,
+        "label": "Cookies (browser)",
+        "tone": "teal"
+      },
+      {
+        "id": "k-none",
+        "kind": "chip",
+        "x": 425,
+        "y": 222,
+        "w": 340,
+        "h": 28,
+        "label": "no cookie: 302 to /login?ReturnUrl=…",
+        "tone": "amber"
+      },
+      {
+        "id": "k-login",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "SignInAsync: 431-character cookie",
+        "tone": "teal"
+      },
+      {
+        "id": "k-ok",
+        "kind": "chip",
+        "x": 425,
+        "y": 302,
+        "w": 340,
+        "h": 28,
+        "label": "with cookie: 200 \"account of ana\"",
+        "tone": "green"
+      },
+      {
+        "id": "k-deny",
+        "kind": "chip",
+        "x": 425,
+        "y": 342,
+        "w": 340,
+        "h": 28,
+        "label": "role user on admin: 302 to /denied",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Two questions, two middlewares",
+      "kind": "setup",
+      "text": "Every request passes **UseAuthentication**, then **UseAuthorization**, then the endpoint. Authentication runs the configured **scheme's handler** (JWT bearer, cookies, and so on): it reads the credential, validates it, and sets `HttpContext.User` to a `ClaimsPrincipal`. Authorization reads the endpoint's requirements (`RequireAuthorization`, `[Authorize(Roles = ...)]`, a policy) and checks them against that user.\n\nKeeping them apart means you can change *how* users sign in (cookies, tokens, an external provider) without touching *what* they may do, and the other way round.",
+      "show": [
+        "zp",
+        "req",
+        "authn",
+        "authz",
+        "ep",
+        "p1",
+        "p2",
+        "p3",
+        "c-user",
+        "c-out"
+      ],
+      "focus": [
+        "authn",
+        "authz"
+      ],
+      "metrics": [
+        {
+          "label": "Authentication",
+          "value": "who are you?"
+        },
+        {
+          "label": "Authorization",
+          "value": "may you?",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Authentication doesn't reject",
+      "kind": "insight",
+      "text": "The authentication middleware only **builds** the user; it never blocks a request. With a valid token, `/me` answered **200 \"hello ana\"**: the handler validated the signature, issuer, audience and expiry, and `NameClaimType = \"name\"` told it which claim is the user's name.\n\nWith a token signed by a different key, the anonymous endpoint `/public` still ran and returned **200 \"authenticated: False\"**: the handler simply left the user anonymous. Whether that's acceptable is authorization's decision, per endpoint.",
+      "show": [
+        "zj",
+        "j-ok",
+        "j-pub"
+      ],
+      "focus": [
+        "c-user",
+        "j-ok",
+        "j-pub"
+      ],
+      "metrics": [
+        {
+          "label": "Valid token",
+          "value": "200, hello ana",
+          "tone": "ok"
+        },
+        {
+          "label": "Bad token, public",
+          "value": "200, anonymous",
+          "icon": "steps"
+        }
+      ],
+      "question": {
+        "prompt": "An anonymous endpoint receives a request with an invalid token. What happens?",
+        "options": [
+          "401",
+          "403",
+          "It runs, with an unauthenticated user",
+          "500"
+        ],
+        "answer": 2,
+        "explanation": "Authentication only sets the user; authorization decides."
+      }
+    },
+    {
+      "title": "401: challenge",
+      "kind": "insight",
+      "text": "When an endpoint needs an authenticated user and there isn't one, authorization asks the scheme to **challenge**. For JWT bearer, that's **401** with a `WWW-Authenticate: Bearer` header. With a token signed by the wrong key, the header said why: `error=\"invalid_token\", error_description=\"The signature key was not found\"`.\n\n401 is named *Unauthorized* in HTTP, but it means **unauthenticated**: 'I don't know who you are; send credentials'. The client should get a new token or sign in again.",
+      "show": [
+        "j-none",
+        "j-key"
+      ],
+      "focus": [
+        "j-none",
+        "j-key",
+        "c-out"
+      ],
+      "metrics": [
+        {
+          "label": "No token",
+          "value": "401"
+        },
+        {
+          "label": "Wrong key",
+          "value": "401 invalid_token",
+          "tone": "warn",
+          "icon": "alert"
+        }
+      ],
+      "keyIdea": "401 means not authenticated: send credentials. 403 means authenticated but not allowed."
+    },
+    {
+      "title": "403: forbid",
+      "kind": "insight",
+      "text": "Ana's valid token has the role `user`. On `/admin`, which requires the role `admin`, authorization knows exactly who she is and refuses: **403 Forbidden**, a **forbid** from the scheme. A token with the admin role got **200**.\n\nRetrying with the same credentials can't help a 403, so clients shouldn't trigger a login on it. Returning 404 instead of 403 is a deliberate choice some APIs make to avoid revealing that a resource exists.",
+      "show": [
+        "j-role"
+      ],
+      "focus": [
+        "j-role"
+      ],
+      "metrics": [
+        {
+          "label": "Role user",
+          "value": "403",
+          "tone": "risk"
+        },
+        {
+          "label": "Role admin",
+          "value": "200",
+          "tone": "ok",
+          "icon": "steps"
+        }
+      ],
+      "question": {
+        "prompt": "A signed-in user calls an endpoint that requires the admin role. They aren't an admin. What should the API return?",
+        "options": [
+          "401",
+          "403",
+          "404 always",
+          "302 to the login page"
+        ],
+        "answer": 1,
+        "explanation": "They're authenticated; the answer is no."
+      }
+    },
+    {
+      "title": "Cookies: the same decisions, as redirects",
+      "kind": "insight",
+      "text": "A browser page uses the **cookie** scheme, and its challenge and forbid are redirects. Without a cookie, `/account` returned **302** to `/login?ReturnUrl=%2Faccount`. `POST /login` called `SignInAsync` with a `ClaimsPrincipal`, and the response set an encrypted **431-character** authentication cookie. With it, `/account` returned **200 \"account of ana\"**, and the admin page **302** to `/denied`.\n\nRedirects suit browsers; APIs want status codes. With several schemes, set a **default scheme** and name the scheme per endpoint (`AuthenticationSchemes = ...`), as this app does.",
+      "show": [
+        "zc",
+        "k-none",
+        "k-login",
+        "k-ok",
+        "k-deny"
+      ],
+      "focus": [
+        "k-none",
+        "k-login",
+        "k-ok",
+        "k-deny"
+      ],
+      "metrics": [
+        {
+          "label": "Challenge",
+          "value": "302 to /login",
+          "tone": "warn"
+        },
+        {
+          "label": "Forbid",
+          "value": "302 to /denied",
+          "tone": "risk",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Challenge, forbid and sign-in from code",
+      "kind": "insight",
+      "text": "Handlers do the same thing when your code asks. `Results.Challenge()` returned **401** with `WWW-Authenticate: Bearer` from the default scheme, and `Results.Forbid()` returned **403**. `HttpContext.SignInAsync` and `SignOutAsync` issue and clear the cookie.\n\nUse them when a decision can only be made inside the endpoint, for example after loading a resource and finding it belongs to someone else. Resource-based authorization, later in this module, builds on that.",
+      "show": [
+        "j-code"
+      ],
+      "focus": [
+        "j-code"
+      ],
+      "metrics": [
+        {
+          "label": "Challenge()",
+          "value": "401"
+        },
+        {
+          "label": "Forbid()",
+          "value": "403",
+          "icon": "steps"
+        }
+      ]
+    },
+    {
+      "title": "Order matters",
+      "kind": "insight",
+      "text": "We built the same app with `UseAuthorization()` called **before** `UseAuthentication()`. With a valid token, `/me` returned **401**: authorization checked a user who hadn't been authenticated yet. `/public`, with the same token, reported **authenticated: True**, because authentication still ran later, before the endpoint.\n\nIf you don't call either method, `WebApplication` adds them in the right place automatically. If you call them, the order is yours: authentication, then authorization, then endpoints.",
+      "show": [
+        "c-wrong"
+      ],
+      "focus": [
+        "c-wrong",
+        "authn",
+        "authz"
+      ],
+      "metrics": [
+        {
+          "label": "Protected endpoint",
+          "value": "401 with a valid token",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Public endpoint",
+          "value": "authenticated: True"
+        }
+      ],
+      "question": {
+        "prompt": "UseAuthorization runs before UseAuthentication. A valid token calls a protected endpoint. Result?",
+        "options": [
+          "200",
+          "401",
+          "403",
+          "500"
+        ],
+        "answer": 1,
+        "explanation": "The user is still anonymous when authorization checks it."
+      }
+    },
+    {
+      "title": "Authentication vs authorization, in one picture",
+      "kind": "recap",
+      "text": "Authentication **builds the user** from a credential and never rejects; authorization **checks requirements** and either lets the request through, **challenges** (401, or a redirect to login for cookies) or **forbids** (403, or a redirect to access denied). Schemes decide how each outcome looks; endpoints decide what they require.\n\nKeep the order authentication, then authorization, and remember: 401 means *who are you?*, 403 means *no*.",
+      "focus": [
+        "authn",
+        "authz",
+        "j-none",
+        "j-role",
+        "k-none",
+        "c-wrong"
+      ],
+      "metrics": [
+        {
+          "label": "401",
+          "value": "who are you?"
+        },
+        {
+          "label": "403",
+          "value": "no",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "**Authentication** establishes who the caller is; **authorization** decides what they may do. In ASP.NET Core, the authentication middleware runs the configured scheme's handler, such as JWT bearer or cookies, which validates the credential and sets `HttpContext.User` to a `ClaimsPrincipal`; it never rejects a request by itself. The authorization middleware then evaluates the endpoint's requirements (`RequireAuthorization`, roles, policies) against that user.\n\nIf there's no authenticated user, authorization asks the scheme to **challenge**: 401 with `WWW-Authenticate` for bearer tokens, a redirect to the login page for cookies. If the user is known but fails the requirement, it **forbids**: 403, or a redirect to the access-denied page. Endpoints can trigger `Challenge`, `Forbid`, `SignIn` and `SignOut` themselves. With several schemes, there's a default scheme, and endpoints can name the scheme they use. Order matters: `UseAuthentication` before `UseAuthorization`; reversed, valid tokens get 401.",
+    "codeCaption": "An in-memory ASP.NET Core app with JWT bearer and cookie schemes: 401 and 403 with their headers, an anonymous endpoint that runs with a bad token, cookie redirects to login and access denied, Challenge and Forbid from code, and the same app with the middleware order reversed (references the ASP.NET Core shared framework and the Microsoft.AspNetCore.TestHost and JwtBearer packages)",
+    "code": "using System.Security.Claims;\nusing System.Text;\nusing Microsoft.AspNetCore.Authentication;\nusing Microsoft.AspNetCore.Authentication.Cookies;\nusing Microsoft.AspNetCore.Authentication.JwtBearer;\nusing Microsoft.AspNetCore.Authorization;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\nusing Microsoft.IdentityModel.JsonWebTokens;\nusing Microsoft.IdentityModel.Tokens;\n\nvar key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(\"demo-signing-key-of-at-least-32-bytes!!\"));\nvar otherKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(\"another-key-the-api-does-not-trust!!!!\"));\n\nawait using var app = Build(key, correctOrder: true);\nawait app.StartAsync();\nvar client = app.GetTestClient();\n\n// 1) Authentication: who are you? Authorization: may you do this?\nawait Show(\"1) GET /me, no token\", client, \"/me\");\nawait Show(\"1) GET /me, valid token\", client, \"/me\", Token(key, \"ana\", \"user\"));\nawait Show(\"1) GET /admin, valid token, role user\", client, \"/admin\", Token(key, \"ana\", \"user\"));\nawait Show(\"1) GET /admin, valid token, role admin\", client, \"/admin\", Token(key, \"bo\", \"admin\"));\nawait Show(\"1) GET /me, token signed with another key\", client, \"/me\", Token(otherKey, \"eve\", \"admin\"));\n// 2) Authentication never rejects on its own: an anonymous endpoint still runs, with an anonymous user.\nawait Show(\"2) GET /public, token signed with another key\", client, \"/public\", Token(otherKey, \"eve\", \"admin\"));\n\n// 3) A second scheme: cookies challenge with a redirect to the login page and forbid with one to access denied.\nvar browser = app.GetTestServer().CreateClient();\nawait Show(\"3) GET /account, no cookie\", browser, \"/account\");\nvar login = await browser.PostAsync(\"/login?user=ana\", null);\nvar cookie = login.Headers.GetValues(\"Set-Cookie\").First().Split(';')[0];\nConsole.WriteLine($\"3) POST /login: {(int)login.StatusCode}, Set-Cookie {cookie[..30]}... ({cookie.Length} chars)\");\nawait Show(\"3) GET /account, with the cookie\", browser, \"/account\", cookie: cookie);\nawait Show(\"3) GET /account/admin, with the cookie\", browser, \"/account/admin\", cookie: cookie);\n\n// 4) Endpoints can trigger the same outcomes themselves.\nawait Show(\"4) Results.Challenge()\", client, \"/challenge\");\nawait Show(\"4) Results.Forbid(), signed in\", client, \"/forbid\", Token(key, \"ana\", \"user\"));\nawait app.StopAsync();\n\n// 5) The same app with UseAuthorization before UseAuthentication.\nawait using var wrong = Build(key, correctOrder: false);\nawait wrong.StartAsync();\nawait Show(\"5) wrong order: GET /me, valid token\", wrong.GetTestClient(), \"/me\", Token(key, \"ana\", \"user\"));\nawait Show(\"5) wrong order: GET /public, valid token\", wrong.GetTestClient(), \"/public\", Token(key, \"ana\", \"user\"));\n\nstatic WebApplication Build(SecurityKey key, bool correctOrder)\n{\n    var builder = WebApplication.CreateBuilder();\n    builder.WebHost.UseTestServer();\n    builder.Logging.ClearProviders();\n    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)   // the default scheme\n        .AddJwtBearer(o => o.TokenValidationParameters = new()\n        {\n            ValidIssuer = \"https://login.shop.local\", ValidAudience = \"shop-api\", IssuerSigningKey = key,\n            NameClaimType = \"name\"          // which claim becomes User.Identity.Name\n        })\n        .AddCookie(o => { o.LoginPath = \"/login\"; o.AccessDeniedPath = \"/denied\"; });\n    builder.Services.AddAuthorization();\n    var app = builder.Build();\n    if (correctOrder) { app.UseAuthentication(); app.UseAuthorization(); }\n    else { app.UseAuthorization(); app.UseAuthentication(); }\n\n    app.MapGet(\"/public\", (ClaimsPrincipal user) => $\"authenticated: {user.Identity?.IsAuthenticated}\").AllowAnonymous();\n    app.MapGet(\"/me\", (ClaimsPrincipal user) => $\"hello {user.Identity!.Name}\").RequireAuthorization();\n    app.MapGet(\"/admin\", () => \"admin area\").RequireAuthorization(p => p.RequireRole(\"admin\"));\n    var cookies = new AuthorizeAttribute { AuthenticationSchemes = CookieAuthenticationDefaults.AuthenticationScheme };\n    app.MapGet(\"/account\", (ClaimsPrincipal user) => $\"account of {user.Identity!.Name}\").RequireAuthorization(cookies);\n    app.MapGet(\"/account/admin\", () => \"admin\").RequireAuthorization(new AuthorizeAttribute { AuthenticationSchemes = cookies.AuthenticationSchemes, Roles = \"admin\" });\n    app.MapPost(\"/login\", async (HttpContext ctx, string user) =>\n    {\n        var identity = new ClaimsIdentity([new(ClaimTypes.Name, user), new(ClaimTypes.Role, \"user\")], CookieAuthenticationDefaults.AuthenticationScheme);\n        await ctx.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));\n        return Results.Ok();\n    });\n    app.MapGet(\"/challenge\", () => Results.Challenge());\n    app.MapGet(\"/forbid\", () => Results.Forbid()).RequireAuthorization();\n    return app;\n}\n\nstatic string Token(SecurityKey key, string name, string role) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor\n{\n    Issuer = \"https://login.shop.local\", Audience = \"shop-api\",\n    Subject = new ClaimsIdentity([new(\"name\", name), new(\"role\", role)]),\n    Expires = DateTime.UtcNow.AddMinutes(10),\n    SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256)\n});\n\nstatic async Task Show(string label, HttpClient client, string path, string? token = null, string? cookie = null)\n{\n    var request = new HttpRequestMessage(HttpMethod.Get, path);\n    if (token is not null) request.Headers.Authorization = new(\"Bearer\", token);\n    if (cookie is not null) request.Headers.Add(\"Cookie\", cookie);\n    var response = await client.SendAsync(request);\n    var body = await response.Content.ReadAsStringAsync();\n    var extra = response.Headers.WwwAuthenticate.Count > 0 ? $\" WWW-Authenticate: {response.Headers.WwwAuthenticate}\" : \"\";\n    if (response.Headers.Location is not null) extra += $\" Location: {response.Headers.Location.PathAndQuery}\";\n    Console.WriteLine($\"{label}: {(int)response.StatusCode}{extra}{(body.Length > 0 ? $\" \\\"{body}\\\"\" : \"\")}\");\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Returning 401 when the user is known but not allowed (that's 403).",
+      "Expecting the authentication middleware to block invalid tokens on anonymous endpoints.",
+      "Calling UseAuthorization before UseAuthentication.",
+      "Letting an API use cookie redirects, so clients get 302 to a login page instead of 401.",
+      "Not setting a default scheme, or not naming the scheme on endpoints, when there are several.",
+      "Triggering a login prompt on 403.",
+      "Assuming User.Identity.Name is set without checking which claim is the name claim."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does the authentication middleware do with a valid credential?",
+      "options": [
+        "Checks roles",
+        "Sets HttpContext.User to a ClaimsPrincipal",
+        "Returns 200",
+        "Redirects to the endpoint"
+      ],
+      "answer": 1,
+      "explanation": "Authorization uses that user afterwards."
+    },
+    {
+      "prompt": "What does a JWT bearer challenge look like?",
+      "options": [
+        "302 to /login",
+        "401 with WWW-Authenticate: Bearer",
+        "403",
+        "400"
+      ],
+      "answer": 1,
+      "explanation": "Cookies redirect; bearer returns 401."
+    },
+    {
+      "prompt": "Which status means 'authenticated, but not allowed'?",
+      "options": [
+        "401",
+        "403",
+        "404",
+        "409"
+      ],
+      "answer": 1,
+      "explanation": "Forbidden."
+    },
+    {
+      "prompt": "What's the correct middleware order?",
+      "options": [
+        "Authorization, then authentication",
+        "Authentication, then authorization, then endpoints",
+        "Endpoints, then authentication",
+        "Order doesn't matter"
+      ],
+      "answer": 1,
+      "explanation": "Reversed, valid tokens got 401."
+    }
+  ]
+}
