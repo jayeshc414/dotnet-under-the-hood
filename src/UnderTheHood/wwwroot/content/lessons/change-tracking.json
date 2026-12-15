@@ -1,0 +1,495 @@
+{
+  "id": "change-tracking",
+  "title": "Change tracking",
+  "intro": "When EF Core loads an entity, it doesn't just hand you an object: the `DbContext` keeps a record of it, with a **snapshot** of the values it loaded. `SaveChanges` compares your objects with those snapshots and writes only what changed. This lesson runs that machinery against SQLite and prints each entity's state and the SQL it produces.",
+  "caseStudy": {
+    "title": "The import job that got slower and slower",
+    "question": "A nightly job uses one `DbContext` for the whole run. It reads products in pages of 1,000, updates prices and calls `SaveChanges` after each page. The first pages take a second each; by page 200, each `SaveChanges` takes over a minute and memory has climbed past 2 GB. Prices that another process changed during the run are also overwritten with old values. What's wrong?",
+    "answer": "Every tracked query adds entries to the **change tracker**, and they stay until the context is disposed. After 200 pages the context tracks 200,000 entities with their snapshots, and every `SaveChanges` runs **`DetectChanges`** over all of them. In our run, one tracked query of 5,002 rows kept 5,002 entries; the same query with `AsNoTracking` kept 0.\n\nThe stale overwrites come from **identity resolution**: a re-queried row returns the instance already tracked, with its old values. Use a **new short-lived context per page** (or `ChangeTracker.Clear()`), and for bulk price changes consider `ExecuteUpdate`, which runs one SQL `UPDATE` without tracking at all."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "tracked"
+      },
+      {
+        "tone": "green",
+        "label": "Added"
+      },
+      {
+        "tone": "amber",
+        "label": "Modified"
+      },
+      {
+        "tone": "red",
+        "label": "Deleted"
+      },
+      {
+        "tone": "slate",
+        "label": "Unchanged or Detached"
+      }
+    ],
+    "elements": [
+      {
+        "id": "ctx",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 400,
+        "h": 400,
+        "label": "DbContext change tracker",
+        "tone": "blue",
+        "sprite": "heap"
+      },
+      {
+        "id": "entity",
+        "kind": "box",
+        "x": 35,
+        "y": 62,
+        "w": 180,
+        "h": 56,
+        "label": "Keyboard object",
+        "sub": "Price = 49",
+        "tone": "blue"
+      },
+      {
+        "id": "snap",
+        "kind": "box",
+        "x": 225,
+        "y": 62,
+        "w": 180,
+        "h": 56,
+        "label": "Snapshot",
+        "sub": "Price = 49 (as loaded)",
+        "tone": "slate"
+      },
+      {
+        "id": "detect",
+        "kind": "chip",
+        "x": 35,
+        "y": 132,
+        "w": 370,
+        "h": 28,
+        "label": "DetectChanges: compare → Price modified",
+        "tone": "amber"
+      },
+      {
+        "id": "st-add",
+        "kind": "chip",
+        "x": 35,
+        "y": 182,
+        "w": 180,
+        "h": 28,
+        "label": "Monitor: Added",
+        "tone": "green"
+      },
+      {
+        "id": "st-mod",
+        "kind": "chip",
+        "x": 225,
+        "y": 182,
+        "w": 180,
+        "h": 28,
+        "label": "Keyboard: Modified",
+        "tone": "amber"
+      },
+      {
+        "id": "st-del",
+        "kind": "chip",
+        "x": 35,
+        "y": 220,
+        "w": 180,
+        "h": 28,
+        "label": "Mouse: Deleted",
+        "tone": "red"
+      },
+      {
+        "id": "st-unch",
+        "kind": "chip",
+        "x": 225,
+        "y": 220,
+        "w": 180,
+        "h": 28,
+        "label": "after save: Unchanged",
+        "tone": "slate"
+      },
+      {
+        "id": "identity",
+        "kind": "box",
+        "x": 35,
+        "y": 270,
+        "w": 370,
+        "h": 50,
+        "label": "Identity map",
+        "sub": "same key → same instance, Price still 45",
+        "tone": "violet"
+      },
+      {
+        "id": "big",
+        "kind": "box",
+        "x": 35,
+        "y": 338,
+        "w": 370,
+        "h": 50,
+        "label": "5,002 rows queried",
+        "sub": "tracked: 5,002 entries; no-tracking: 0",
+        "tone": "amber"
+      },
+      {
+        "id": "db",
+        "kind": "zone",
+        "x": 440,
+        "y": 20,
+        "w": 340,
+        "h": 400,
+        "label": "SQL that SaveChanges sent",
+        "tone": "slate"
+      },
+      {
+        "id": "q-del",
+        "kind": "chip",
+        "x": 455,
+        "y": 62,
+        "w": 310,
+        "h": 28,
+        "label": "DELETE … WHERE Id = @p0",
+        "tone": "red"
+      },
+      {
+        "id": "q-upd",
+        "kind": "chip",
+        "x": 455,
+        "y": 100,
+        "w": 310,
+        "h": 28,
+        "label": "UPDATE … SET Price = @p0",
+        "tone": "amber"
+      },
+      {
+        "id": "q-ins",
+        "kind": "chip",
+        "x": 455,
+        "y": 138,
+        "w": 310,
+        "h": 28,
+        "label": "INSERT … RETURNING Id",
+        "tone": "green"
+      },
+      {
+        "id": "rows",
+        "kind": "chip",
+        "x": 455,
+        "y": 176,
+        "w": 310,
+        "h": 28,
+        "label": "SaveChanges returned 3",
+        "tone": "slate"
+      },
+      {
+        "id": "notrack",
+        "kind": "box",
+        "x": 455,
+        "y": 232,
+        "w": 310,
+        "h": 52,
+        "label": "AsNoTracking + edit",
+        "sub": "Detached: SaveChanges wrote 0 rows",
+        "tone": "slate"
+      },
+      {
+        "id": "upd-all",
+        "kind": "box",
+        "x": 455,
+        "y": 302,
+        "w": 310,
+        "h": 52,
+        "label": "Update(detached object)",
+        "sub": "SET Name, Price, Stock: all 3",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Every tracked query keeps a snapshot",
+      "kind": "setup",
+      "text": "We loaded the Keyboard with a normal query. EF Core created the object, and the context added an **entry** for it: state **`Unchanged`**, plus a **snapshot** of the values it read (`Price = 49`).\n\nThat entry lives until the context is disposed. It's how EF knows, later, what you changed, without you telling it.",
+      "show": [
+        "ctx",
+        "entity",
+        "snap"
+      ],
+      "focus": [
+        "entity",
+        "snap"
+      ],
+      "metrics": [
+        {
+          "label": "State",
+          "value": "Unchanged",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "DetectChanges compares",
+      "kind": "insight",
+      "text": "Setting `keyboard.Price = 45` is a plain property set: no event, no SQL. With automatic detection switched off, the entry still said **`Unchanged`**. Only when **`DetectChanges`** compared the object with its snapshot did it become **`Modified`**, with `Price 49.0 -> 45`.\n\nYou rarely call it yourself: `SaveChanges`, `Entry()` and `ChangeTracker.Entries()` call it for you. But it scans **every tracked entity**, so its cost grows with the size of the context.",
+      "show": [
+        "detect"
+      ],
+      "focus": [
+        "entity",
+        "snap",
+        "detect"
+      ],
+      "change": [
+        {
+          "id": "entity",
+          "sub": "Price = 45 (your edit)"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "State",
+          "value": "Modified",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Changed",
+          "value": "Price 49 → 45"
+        }
+      ],
+      "question": {
+        "prompt": "You change a property on a tracked entity. When does EF Core notice?",
+        "options": [
+          "Immediately, through the property setter",
+          "When DetectChanges runs, usually inside SaveChanges",
+          "Only if you call Update()",
+          "When the context is disposed"
+        ],
+        "answer": 1,
+        "explanation": "Snapshot tracking compares current values with the snapshot when DetectChanges runs."
+      }
+    },
+    {
+      "title": "States decide the SQL",
+      "kind": "insight",
+      "text": "We added a Monitor and removed the Mouse. Before saving, the tracker listed **Monitor: Added**, **Keyboard: Modified**, **Mouse: Deleted**. `SaveChanges` turned each state into SQL: a `DELETE`, an `UPDATE` that set **only `Price`**, and an `INSERT … RETURNING \"Id\"` to fetch the new key. It returned **3** rows affected, inside one transaction.\n\nAfterwards Monitor and Keyboard were **`Unchanged`** with fresh snapshots, and the Mouse was gone from the tracker (**`Detached`**).",
+      "show": [
+        "st-add",
+        "st-mod",
+        "st-del",
+        "st-unch",
+        "db",
+        "q-del",
+        "q-upd",
+        "q-ins",
+        "rows"
+      ],
+      "focus": [
+        "st-mod",
+        "q-upd",
+        "rows"
+      ],
+      "metrics": [
+        {
+          "label": "Rows written",
+          "value": "3",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "SaveChanges runs DetectChanges, then writes one statement per Added, Modified or Deleted entry, updating only the columns that changed.",
+      "question": {
+        "prompt": "A tracked entity has 10 columns and you change one. What does SaveChanges send?",
+        "options": [
+          "An UPDATE setting all 10 columns",
+          "An UPDATE setting only the changed column",
+          "A DELETE and an INSERT",
+          "Nothing until you call Update()"
+        ],
+        "answer": 1,
+        "explanation": "The snapshot tells EF exactly which properties changed."
+      }
+    },
+    {
+      "title": "Identity resolution",
+      "kind": "insight",
+      "text": "With the Keyboard already tracked, we queried it again by `Id`. EF **did** send a `SELECT`, but it returned the **same instance** (`ReferenceEquals` was `True`), still showing our unsaved **45**. A context never holds two objects for one row.\n\nThat keeps the object graph consistent, but it means a long-lived context can show **stale data**: values changed in the database by someone else don't overwrite what's tracked. Use a fresh context, or `Entry(x).Reload()`.",
+      "show": [
+        "identity"
+      ],
+      "focus": [
+        "identity"
+      ],
+      "metrics": [
+        {
+          "label": "Same instance",
+          "value": "true",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "Another process updates a row that your context already tracks. You run the query again. What do you see?",
+        "options": [
+          "The new database values",
+          "The tracked instance with its old values",
+          "An exception",
+          "Two objects for the same row"
+        ],
+        "answer": 1,
+        "explanation": "Identity resolution returns the tracked instance and doesn't overwrite it."
+      }
+    },
+    {
+      "title": "No-tracking queries",
+      "kind": "insight",
+      "text": "`AsNoTracking()` skips the entry and the snapshot. We changed `Stock` on a no-tracking Monitor: its state was **`Detached`** and `SaveChanges` wrote **0 rows**; the change was simply lost.\n\nFor read-only work that's what you want. Querying 5,002 rows kept **5,002 entries** with tracking and **0** without, saving memory and DetectChanges time. `AsNoTrackingWithIdentityResolution()` skips tracking but still de-duplicates rows within one query.",
+      "show": [
+        "notrack",
+        "big"
+      ],
+      "focus": [
+        "notrack",
+        "big"
+      ],
+      "metrics": [
+        {
+          "label": "Tracked query",
+          "value": "5,002 entries",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "No-tracking",
+          "value": "0 entries",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "An API endpoint only reads products to return as JSON. What should its query use?",
+        "options": [
+          "A tracked query, to be safe",
+          "`AsNoTracking()`",
+          "`Update()`",
+          "A transaction"
+        ],
+        "answer": 1,
+        "explanation": "Nothing will be saved, so tracking only costs memory and time."
+      }
+    },
+    {
+      "title": "Disconnected entities",
+      "kind": "insight",
+      "text": "In a web API, the object to save often arrives in a request, not from this context. `Update(fromClient)` has no snapshot to compare with, so it marks **every property modified**: our `UPDATE` set `Name`, `Price` and `Stock`, overwriting all 3 columns even if the client only meant to change one.\n\nAlternatives: load the entity and copy values onto it (`Entry(e).CurrentValues.SetValues(dto)`), so only real changes are written; or, for set-based changes, use **`ExecuteUpdate`/`ExecuteDelete`**, which run SQL directly without tracking.",
+      "show": [
+        "upd-all"
+      ],
+      "focus": [
+        "upd-all"
+      ],
+      "metrics": [
+        {
+          "label": "Columns written",
+          "value": "all 3",
+          "tone": "warn",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "What does `ExecuteUpdate` do differently from changing tracked entities and calling SaveChanges?",
+        "options": [
+          "It tracks entities more efficiently",
+          "It sends one SQL UPDATE directly, without loading or tracking entities",
+          "It runs DetectChanges twice",
+          "It only works on SQL Server"
+        ],
+        "answer": 1,
+        "explanation": "Available since EF Core 7, it bypasses the change tracker."
+      }
+    },
+    {
+      "title": "Change tracking in one picture",
+      "kind": "recap",
+      "text": "Tracked queries add an **entry and snapshot** per entity. **DetectChanges** compares them, states (**Added, Modified, Deleted, Unchanged, Detached**) decide the SQL, and `SaveChanges` writes only changed columns in one transaction. **Identity resolution** gives one instance per row.\n\nKeep contexts **short-lived**, use **`AsNoTracking`** for reads, prefer loading and copying values over `Update()` for disconnected objects, and use `ExecuteUpdate` for bulk changes.",
+      "focus": [
+        "snap",
+        "detect",
+        "q-upd",
+        "notrack"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "short-lived contexts, no-tracking reads",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "EF Core's change tracker records every entity a `DbContext` loads or is given, with a state (`Added`, `Unchanged`, `Modified`, `Deleted` or `Detached`) and, for snapshot tracking, a copy of the original values. `SaveChanges` calls `DetectChanges`, which compares each tracked entity with its snapshot, then generates `INSERT`, `UPDATE` (only changed columns) and `DELETE` statements in one transaction, and resets states to `Unchanged`. The context also performs identity resolution: one instance per row, so re-querying returns the tracked object without overwriting it.\n\nTracking costs memory and `DetectChanges` time, so read-only queries should use `AsNoTracking()` and contexts should be short-lived (one per request or unit of work). For disconnected entities, `Update()` marks all properties modified; loading the entity and applying values writes only real changes. Bulk changes can use `ExecuteUpdate`/`ExecuteDelete`, which bypass tracking.",
+    "codeCaption": "Entity states, snapshots, DetectChanges, identity resolution, no-tracking queries and Update() on a disconnected object, with the SQL each step sends (needs the Microsoft.EntityFrameworkCore.Sqlite package)",
+    "code": "using Microsoft.Data.Sqlite;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.EntityFrameworkCore.Diagnostics;\n\nusing var connection = new SqliteConnection(\"Data Source=:memory:\");\nconnection.Open();\nvar quiet = new DbContextOptionsBuilder<ShopContext>().UseSqlite(connection).Options;\nvar options = new DbContextOptionsBuilder<ShopContext>()\n    .UseSqlite(connection)\n    .LogTo(log => Console.WriteLine(\"     SQL: \" + string.Join(\" \", log.Split('\\n').Skip(2).Select(l => l.Trim()))),\n           [RelationalEventId.CommandExecuted]) // print the SQL text of each command\n    .Options;\nusing (var setup = new ShopContext(quiet))\n{\n    setup.Database.EnsureCreated();\n    setup.Products.AddRange(new Product { Name = \"Keyboard\", Price = 49m, Stock = 10 },\n                            new Product { Name = \"Mouse\", Price = 19m, Stock = 25 });\n    setup.SaveChanges();\n}\n\n// 1) A tracked query: EF keeps the entity and a snapshot of its original values.\nusing (var db = new ShopContext(options))\n{\n    Product keyboard = db.Products.Single(p => p.Name == \"Keyboard\");\n    Console.WriteLine($\"1) after query: {db.Entry(keyboard).State}\");\n\n    db.ChangeTracker.AutoDetectChangesEnabled = false; // so that Entry() below doesn't scan for changes itself\n    keyboard.Price = 45m; // a plain property set: no notification, no SQL\n    Console.WriteLine($\"   after setting Price: {db.Entry(keyboard).State} (nothing has compared it to the snapshot yet)\");\n    db.ChangeTracker.DetectChanges(); // SaveChanges, Entry() and Entries() normally call this for you\n    db.ChangeTracker.AutoDetectChangesEnabled = true;\n    Console.WriteLine($\"   after DetectChanges: {db.Entry(keyboard).State}, modified: \" +\n        string.Join(\", \", db.Entry(keyboard).Properties.Where(p => p.IsModified).Select(p => $\"{p.Metadata.Name} {p.OriginalValue} -> {p.CurrentValue}\")));\n\n    // 2) Identity resolution: the same row returns the same instance.\n    Product again = db.Products.First(p => p.Id == keyboard.Id);\n    Console.WriteLine($\"2) same instance: {ReferenceEquals(keyboard, again)}, price on it: {again.Price}\");\n\n    // 3) Every state in one SaveChanges.\n    db.Products.Add(new Product { Name = \"Monitor\", Price = 199m, Stock = 3 });\n    db.Products.Remove(db.Products.Single(p => p.Name == \"Mouse\"));\n    Console.WriteLine(\"3) before SaveChanges:\");\n    foreach (var e in db.ChangeTracker.Entries<Product>()) Console.WriteLine($\"   {e.Entity.Name}: {e.State}\");\n    int rows = db.SaveChanges();\n    Console.WriteLine($\"   SaveChanges wrote {rows} rows; states now: \" +\n        string.Join(\", \", db.ChangeTracker.Entries<Product>().Select(e => $\"{e.Entity.Name} {e.State}\")));\n}\n\n// 4) No-tracking: nothing remembered, so changes are lost.\nusing (var db = new ShopContext(options))\n{\n    Product monitor = db.Products.AsNoTracking().Single(p => p.Name == \"Monitor\");\n    monitor.Stock = 0;\n    Console.WriteLine($\"4) AsNoTracking: state {db.Entry(monitor).State}, SaveChanges wrote {db.SaveChanges()} rows\");\n}\n\n// 5) A disconnected entity (say, from an API request): Update() marks every column modified.\nvar fromClient = new Product { Id = 1, Name = \"Keyboard\", Price = 45m, Stock = 8 };\nusing (var db = new ShopContext(options))\n{\n    db.Products.Update(fromClient);\n    Console.WriteLine($\"5) Update(): {db.Entry(fromClient).Properties.Count(p => p.IsModified)} properties marked modified\");\n    db.SaveChanges();\n}\n\n// 6) Tracking costs memory and time: count what a big tracked query keeps.\nusing (var db = new ShopContext(quiet))\n{\n    db.Products.AddRange(Enumerable.Range(1, 5_000).Select(i => new Product { Name = $\"Item {i}\", Price = i, Stock = 1 }));\n    db.SaveChanges();\n}\nusing (var db = new ShopContext(quiet))\n{\n    var tracked = db.Products.ToList();\n    Console.WriteLine($\"6) tracked query: {db.ChangeTracker.Entries().Count()} entries kept\");\n}\nusing (var db = new ShopContext(quiet))\n{\n    var readOnly = db.Products.AsNoTracking().ToList();\n    Console.WriteLine($\"   no-tracking query: {readOnly.Count} rows, {db.ChangeTracker.Entries().Count()} entries kept\");\n}\n\npublic class Product\n{\n    public int Id { get; set; }\n    public string Name { get; set; } = \"\";\n    public decimal Price { get; set; }\n    public int Stock { get; set; }\n}\n\npublic class ShopContext(DbContextOptions<ShopContext> options) : DbContext(options)\n{\n    public DbSet<Product> Products => Set<Product>();\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Keeping one DbContext alive for a long job or as a singleton, so tracking grows and data goes stale.",
+      "Editing an entity loaded with `AsNoTracking()` and expecting `SaveChanges` to persist it.",
+      "Using `Update()` on a client-supplied object and overwriting every column.",
+      "Expecting a re-query to refresh an entity the context already tracks.",
+      "Tracking large read-only queries.",
+      "Loading thousands of entities to change one column instead of using `ExecuteUpdate`."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does EF Core compare to find modified properties?",
+      "options": [
+        "The database's current row",
+        "The entity's current values and the snapshot taken when it was loaded",
+        "A hash of the object",
+        "Property-changed events only"
+      ],
+      "answer": 1,
+      "explanation": "That's snapshot change tracking, the default."
+    },
+    {
+      "prompt": "What state does an entity have right after `SaveChanges` inserts it?",
+      "options": [
+        "Added",
+        "Unchanged",
+        "Detached",
+        "Modified"
+      ],
+      "answer": 1,
+      "explanation": "Saved entities get fresh snapshots and become Unchanged."
+    },
+    {
+      "prompt": "Which query style keeps no change-tracker entries?",
+      "options": [
+        "`ToList()`",
+        "`AsNoTracking()`",
+        "`Include()`",
+        "`Find()`"
+      ],
+      "answer": 1,
+      "explanation": "No entries, no snapshots, nothing for SaveChanges to write."
+    },
+    {
+      "prompt": "Why can a long-lived DbContext return stale data?",
+      "options": [
+        "It caches SQL text",
+        "Identity resolution returns already-tracked instances without overwriting them",
+        "SQLite caches rows",
+        "DetectChanges reverts values"
+      ],
+      "answer": 1,
+      "explanation": "Use short-lived contexts or Reload()."
+    }
+  ]
+}
