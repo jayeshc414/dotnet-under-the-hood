@@ -271,7 +271,7 @@ public class ComponentTests : BunitTestBase
         Assert.Equal(27, cut.FindAll(".module-card").Count);
         Assert.Contains("Under the Hood .NET", cut.Markup);
         Assert.DoesNotContain("Coming soon", cut.FindAll(".module-card")[0].TextContent);
-        Assert.Contains("Coming soon", cut.FindAll(".module-card")[13].TextContent);
+        Assert.Contains("Coming soon", cut.FindAll(".module-card")[^1].TextContent);
         Assert.Contains("#/clr-basics/1", cut.Find(".hero .btn.primary").GetAttribute("href"));
     }
 

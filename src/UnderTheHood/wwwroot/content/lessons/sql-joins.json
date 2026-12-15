@@ -1,0 +1,802 @@
+{
+  "id": "sql-joins",
+  "title": "Joins and set operations",
+  "intro": "A join pairs rows from two tables using a condition, and the join type decides what happens to rows that find no partner. Most wrong reports come from that decision, or from joins that quietly multiply rows. This lesson runs every join type against a five-customer, eight-order shop database in **SQL Server 2022** and shows the exact rows that come back.",
+  "caseStudy": {
+    "title": "Revenue nearly doubled overnight",
+    "question": "A revenue report ran `SELECT SUM(Total) FROM Orders WHERE Status = 'Shipped'` and showed **645**. To let users filter by product, a developer added `JOIN OrderLines l ON l.OrderId = o.Id` and kept `SUM(o.Total)`. With no filter applied, the report now shows **1,165**. No orders were added. What happened, and how do you fix it?",
+    "answer": "Joining an order to its lines produces **one row per line**, so each order's `Total` is repeated once per line and summed that many times. Order 103 has three lines, so its 200 was counted three times; order 101 has two lines, so its 120 was counted twice: 645 + 400 + 120 = **1,165**, which is what SQL Server returned.\n\nAggregate at the right grain. Filter with `WHERE EXISTS (SELECT 1 FROM OrderLines l WHERE l.OrderId = o.Id AND l.Product = @p)` instead of a join, or aggregate the lines in a subquery first and join the result. Then the sum is **645** again."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "Customers"
+      },
+      {
+        "tone": "violet",
+        "label": "Orders"
+      },
+      {
+        "tone": "green",
+        "label": "kept"
+      },
+      {
+        "tone": "amber",
+        "label": "kept with NULLs"
+      },
+      {
+        "tone": "red",
+        "label": "dropped or wrong"
+      }
+    ],
+    "elements": [
+      {
+        "id": "cust",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 230,
+        "h": 262,
+        "label": "Customers (5)",
+        "tone": "blue"
+      },
+      {
+        "id": "c1",
+        "kind": "chip",
+        "x": 32,
+        "y": 58,
+        "w": 206,
+        "h": 30,
+        "label": "1 · Ana · Lisbon",
+        "tone": "blue"
+      },
+      {
+        "id": "c2",
+        "kind": "chip",
+        "x": 32,
+        "y": 98,
+        "w": 206,
+        "h": 30,
+        "label": "2 · Ben · Berlin",
+        "tone": "blue"
+      },
+      {
+        "id": "c3",
+        "kind": "chip",
+        "x": 32,
+        "y": 138,
+        "w": 206,
+        "h": 30,
+        "label": "3 · Cy · Berlin",
+        "tone": "blue"
+      },
+      {
+        "id": "c4",
+        "kind": "chip",
+        "x": 32,
+        "y": 178,
+        "w": 206,
+        "h": 30,
+        "label": "4 · Di · Paris",
+        "tone": "blue"
+      },
+      {
+        "id": "c5",
+        "kind": "chip",
+        "x": 32,
+        "y": 218,
+        "w": 206,
+        "h": 30,
+        "label": "5 · Eve · Lisbon",
+        "tone": "blue"
+      },
+      {
+        "id": "ord",
+        "kind": "zone",
+        "x": 265,
+        "y": 20,
+        "w": 255,
+        "h": 262,
+        "label": "Orders (8)",
+        "tone": "violet"
+      },
+      {
+        "id": "o101",
+        "kind": "chip",
+        "x": 277,
+        "y": 54,
+        "w": 231,
+        "h": 24,
+        "label": "101 · cust 1 · 120 · Shipped",
+        "tone": "violet"
+      },
+      {
+        "id": "o102",
+        "kind": "chip",
+        "x": 277,
+        "y": 81,
+        "w": 231,
+        "h": 24,
+        "label": "102 · cust 1 · 80 · Shipped",
+        "tone": "violet"
+      },
+      {
+        "id": "o103",
+        "kind": "chip",
+        "x": 277,
+        "y": 108,
+        "w": 231,
+        "h": 24,
+        "label": "103 · cust 2 · 200 · Shipped",
+        "tone": "violet"
+      },
+      {
+        "id": "o104",
+        "kind": "chip",
+        "x": 277,
+        "y": 135,
+        "w": 231,
+        "h": 24,
+        "label": "104 · cust 2 · 50 · Cancelled",
+        "tone": "violet"
+      },
+      {
+        "id": "o105",
+        "kind": "chip",
+        "x": 277,
+        "y": 162,
+        "w": 231,
+        "h": 24,
+        "label": "105 · cust 3 · 200 · Shipped",
+        "tone": "violet"
+      },
+      {
+        "id": "o106",
+        "kind": "chip",
+        "x": 277,
+        "y": 189,
+        "w": 231,
+        "h": 24,
+        "label": "106 · cust 4 · 30 · Open",
+        "tone": "violet"
+      },
+      {
+        "id": "o107",
+        "kind": "chip",
+        "x": 277,
+        "y": 216,
+        "w": 231,
+        "h": 24,
+        "label": "107 · NULL · 45 · Shipped",
+        "tone": "violet"
+      },
+      {
+        "id": "o108",
+        "kind": "chip",
+        "x": 277,
+        "y": 243,
+        "w": 231,
+        "h": 24,
+        "label": "108 · cust 1 · 60 · Open",
+        "tone": "violet"
+      },
+      {
+        "id": "resz",
+        "kind": "zone",
+        "x": 535,
+        "y": 20,
+        "w": 245,
+        "h": 262,
+        "label": "Result",
+        "tone": "green"
+      },
+      {
+        "id": "res",
+        "kind": "box",
+        "x": 550,
+        "y": 58,
+        "w": 215,
+        "h": 80,
+        "label": "INNER JOIN",
+        "sub": "7 rows",
+        "tone": "green"
+      },
+      {
+        "id": "a-res",
+        "kind": "arrow",
+        "from": "ord",
+        "to": "res"
+      },
+      {
+        "id": "r-self",
+        "kind": "chip",
+        "x": 550,
+        "y": 152,
+        "w": 215,
+        "h": 28,
+        "label": "self join: Lee → Jo",
+        "tone": "teal"
+      },
+      {
+        "id": "r-int",
+        "kind": "chip",
+        "x": 550,
+        "y": 192,
+        "w": 215,
+        "h": 28,
+        "label": "INTERSECT: Berlin",
+        "tone": "teal"
+      },
+      {
+        "id": "r-exc",
+        "kind": "chip",
+        "x": 550,
+        "y": 232,
+        "w": 215,
+        "h": 28,
+        "label": "EXCEPT: Lisbon, Paris",
+        "tone": "teal"
+      },
+      {
+        "id": "cnt",
+        "kind": "zone",
+        "x": 20,
+        "y": 298,
+        "w": 760,
+        "h": 126,
+        "label": "Rows returned, measured",
+        "tone": "slate"
+      },
+      {
+        "id": "r-inner",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 175,
+        "h": 28,
+        "label": "INNER: 7",
+        "tone": "green"
+      },
+      {
+        "id": "r-left",
+        "kind": "chip",
+        "x": 220,
+        "y": 334,
+        "w": 175,
+        "h": 28,
+        "label": "LEFT: 8 (Eve + NULLs)",
+        "tone": "green"
+      },
+      {
+        "id": "r-anti",
+        "kind": "chip",
+        "x": 405,
+        "y": 334,
+        "w": 175,
+        "h": 28,
+        "label": "no orders: Eve",
+        "tone": "green"
+      },
+      {
+        "id": "r-where",
+        "kind": "chip",
+        "x": 590,
+        "y": 334,
+        "w": 175,
+        "h": 28,
+        "label": "WHERE: 3 · ON: 5",
+        "tone": "amber"
+      },
+      {
+        "id": "r-full",
+        "kind": "chip",
+        "x": 35,
+        "y": 376,
+        "w": 175,
+        "h": 28,
+        "label": "FULL: 2 unmatched",
+        "tone": "green"
+      },
+      {
+        "id": "r-cross",
+        "kind": "chip",
+        "x": 220,
+        "y": 376,
+        "w": 175,
+        "h": 28,
+        "label": "CROSS: 5 × 8 = 40",
+        "tone": "amber"
+      },
+      {
+        "id": "r-fan",
+        "kind": "chip",
+        "x": 405,
+        "y": 376,
+        "w": 175,
+        "h": 28,
+        "label": "fan-out: 1,165 not 645",
+        "tone": "red"
+      },
+      {
+        "id": "r-union",
+        "kind": "chip",
+        "x": 590,
+        "y": 376,
+        "w": 175,
+        "h": 28,
+        "label": "UNION ALL 7 · UNION 4",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Two tables, one key",
+      "kind": "setup",
+      "text": "Every query in this lesson ran against the same data. **Customers** has five rows. **Orders** has eight, and `Orders.CustomerId` points at `Customers.Id`.\n\nTwo rows have no partner: **Eve** (customer 5) has never ordered, and order **107** was a guest checkout with `CustomerId` NULL. Watch what each join does with them.",
+      "show": [
+        "cust",
+        "ord",
+        "c1",
+        "c2",
+        "c3",
+        "c4",
+        "c5",
+        "o101",
+        "o102",
+        "o103",
+        "o104",
+        "o105",
+        "o106",
+        "o107",
+        "o108"
+      ],
+      "focus": [
+        "c5",
+        "o107"
+      ],
+      "metrics": [
+        {
+          "label": "Customers",
+          "value": "5"
+        },
+        {
+          "label": "Orders",
+          "value": "8"
+        },
+        {
+          "label": "Without a partner",
+          "value": "Eve, order 107",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "INNER JOIN keeps matches only",
+      "kind": "insight",
+      "text": "`FROM Customers c JOIN Orders o ON o.CustomerId = c.Id` returned **7 rows**: one per order that has a customer. `JOIN` on its own means `INNER JOIN`.\n\n**Eve** isn't in the result, because no order matches her. Neither is order **107**, because `NULL = 1` is not true (it's *unknown*), so a NULL key never matches anything. Ana appears three times, once per order: a join returns as many rows as there are matching pairs.",
+      "show": [
+        "resz",
+        "res",
+        "a-res",
+        "cnt",
+        "r-inner"
+      ],
+      "flow": [
+        "a-res"
+      ],
+      "focus": [
+        "res",
+        "c5",
+        "o107",
+        "r-inner"
+      ],
+      "change": [
+        {
+          "id": "c5",
+          "tone": "red"
+        },
+        {
+          "id": "o107",
+          "tone": "red"
+        },
+        {
+          "id": "res",
+          "label": "INNER JOIN",
+          "sub": "7 rows · Eve, 107 dropped"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Rows",
+          "value": "7",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Dropped",
+          "value": "Eve, order 107",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Why doesn't guest order 107 (CustomerId NULL) appear in the inner join?",
+        "options": [
+          "Guest orders are hidden by default",
+          "NULL = 1 evaluates to unknown, not true, so the row never matches",
+          "INNER JOIN skips the last row",
+          "NULLs sort last"
+        ],
+        "answer": 1,
+        "explanation": "Comparisons with NULL are unknown, and join conditions keep only true."
+      }
+    },
+    {
+      "title": "LEFT JOIN keeps the left side",
+      "kind": "insight",
+      "text": "`LEFT JOIN` keeps **every row of the left table**. Where nothing matches, the right table's columns come back as **NULL**. We got **8 rows**: the 7 matches plus `Eve | NULL | NULL`.\n\nThat makes the classic **anti-join**: add `WHERE o.Id IS NULL` to keep only the rows that found no partner. It returned exactly one customer with no orders: **Eve**. Test a column that can't be NULL in a real match, such as the primary key.",
+      "show": [
+        "r-left",
+        "r-anti"
+      ],
+      "focus": [
+        "c5",
+        "res",
+        "r-left",
+        "r-anti"
+      ],
+      "change": [
+        {
+          "id": "c5",
+          "tone": "amber"
+        },
+        {
+          "id": "res",
+          "label": "LEFT JOIN",
+          "sub": "8 rows · Eve gets NULLs"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Rows",
+          "value": "8",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "Customers with no orders",
+          "value": "Eve"
+        }
+      ],
+      "question": {
+        "prompt": "`Customers LEFT JOIN Orders` returns a row for Eve, who has no orders. What's in its order columns?",
+        "options": [
+          "Zeros",
+          "Empty strings",
+          "NULL",
+          "The previous row's values"
+        ],
+        "answer": 2,
+        "explanation": "Unmatched right-side columns are NULL."
+      }
+    },
+    {
+      "title": "ON vs WHERE in an outer join",
+      "kind": "insight",
+      "text": "We wanted shipped orders per customer, including customers with none. With the status test in **WHERE**, we got **3 rows**: Di and Eve disappeared. Their LEFT JOIN rows had `o.Status` NULL (Eve) or `'Open'` (Di), and `WHERE` runs after the join, so it threw those rows away. The LEFT JOIN became an inner join.\n\nWith the test in **ON** (`ON o.CustomerId = c.Id AND o.Status = 'Shipped'`), it limits which orders match, and every customer survives: **5 rows**, with Di and Eve at 0. For outer joins: conditions on the outer table's partner go in `ON`, filters on the whole result go in `WHERE`.",
+      "show": [
+        "r-where"
+      ],
+      "focus": [
+        "res",
+        "r-where",
+        "c4",
+        "c5",
+        "o106"
+      ],
+      "change": [
+        {
+          "id": "c4",
+          "tone": "red"
+        },
+        {
+          "id": "c5",
+          "tone": "red"
+        },
+        {
+          "id": "res",
+          "label": "Status test in WHERE",
+          "sub": "3 rows · Di, Eve lost"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Filter in WHERE",
+          "value": "3 rows",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Filter in ON",
+          "value": "5 rows",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "In an outer join, a WHERE test on the optional side removes the NULL rows and silently turns it into an inner join.",
+      "question": {
+        "prompt": "You need every customer with a count of their shipped orders, 0 included. Where does `o.Status = 'Shipped'` go?",
+        "options": [
+          "In WHERE",
+          "In the LEFT JOIN's ON clause",
+          "In ORDER BY",
+          "In HAVING"
+        ],
+        "answer": 1,
+        "explanation": "In ON it restricts which orders match without removing customers."
+      }
+    },
+    {
+      "title": "FULL, CROSS and self joins",
+      "kind": "insight",
+      "text": "**FULL OUTER JOIN** keeps unmatched rows from both sides. Filtering for the unmatched ones returned **2 rows**: `Eve | NULL` and `NULL | 107`. It's useful for reconciling two lists.\n\n**CROSS JOIN** has no condition: every customer with every order, **5 × 8 = 40** rows. It's handy for generating combinations (sizes × colours, dates × stores), and it's what a join with a forgotten condition turns into.\n\nA **self join** joins a table to itself under two aliases. `Employees e LEFT JOIN Employees m ON m.Id = e.ManagerId` listed each employee with their manager, such as **Lee → Jo**; Grace, the CEO, got NULL.",
+      "show": [
+        "r-full",
+        "r-cross",
+        "r-self"
+      ],
+      "focus": [
+        "res",
+        "r-full",
+        "r-cross",
+        "r-self",
+        "c5",
+        "o107"
+      ],
+      "change": [
+        {
+          "id": "c4",
+          "tone": "blue"
+        },
+        {
+          "id": "c5",
+          "tone": "amber"
+        },
+        {
+          "id": "o107",
+          "tone": "amber"
+        },
+        {
+          "id": "res",
+          "label": "FULL OUTER JOIN",
+          "sub": "unmatched: Eve, 107"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "FULL, unmatched",
+          "value": "2 rows",
+          "icon": "gauge"
+        },
+        {
+          "label": "CROSS JOIN",
+          "value": "40 rows",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "A query joins two tables of 1,000 rows each but the ON condition was left out by mistake (written as a CROSS JOIN). How many rows come back?",
+        "options": [
+          "1,000",
+          "2,000",
+          "1,000,000",
+          "0"
+        ],
+        "answer": 2,
+        "explanation": "Every row is paired with every row: 1,000 × 1,000."
+      }
+    },
+    {
+      "title": "Joins multiply rows",
+      "kind": "insight",
+      "text": "A join returns one row per matching pair, so joining a parent to its children repeats the parent once per child. Summing a parent column afterwards counts it several times.\n\nThe shipped orders total **645**. After `JOIN OrderLines`, `SUM(o.Total)` returned **1,165**: order 103 has three lines, so its 200 counted three times, and order 101's 120 counted twice. Aggregate at the right level: use `EXISTS` to filter by lines, or sum the lines in a subquery before joining.",
+      "show": [
+        "r-fan"
+      ],
+      "focus": [
+        "res",
+        "o101",
+        "o103",
+        "r-fan"
+      ],
+      "change": [
+        {
+          "id": "c5",
+          "tone": "blue"
+        },
+        {
+          "id": "o107",
+          "tone": "violet"
+        },
+        {
+          "id": "o101",
+          "tone": "red"
+        },
+        {
+          "id": "o103",
+          "tone": "red"
+        },
+        {
+          "id": "res",
+          "label": "SUM after joining lines",
+          "sub": "1,165 · true total 645"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Correct revenue",
+          "value": "645",
+          "tone": "ok"
+        },
+        {
+          "label": "After the join",
+          "value": "1,165",
+          "tone": "risk",
+          "icon": "gauge"
+        }
+      ],
+      "keyIdea": "Know the grain of every join: one row per what? Aggregating a parent's column after joining its children double-counts.",
+      "question": {
+        "prompt": "Orders joined to OrderLines returns one row per line. What does `COUNT(*)` now count?",
+        "options": [
+          "Orders",
+          "Order lines",
+          "Customers",
+          "Products"
+        ],
+        "answer": 1,
+        "explanation": "The grain is now the line; use COUNT(DISTINCT o.Id) or count before joining."
+      }
+    },
+    {
+      "title": "Set operations stack results",
+      "kind": "insight",
+      "text": "Joins put columns side by side; **set operations** stack whole result sets. Both queries must return the same number of columns with compatible types, matched by position.\n\nCustomer cities and supplier cities: **UNION ALL** returned all **7** rows, duplicates included. **UNION** removed duplicates and returned **4**, which costs a sort or hash, so use `UNION ALL` when duplicates are impossible or wanted. **INTERSECT** returned the cities in both lists (**Berlin**), and **EXCEPT** those only in the first (**Lisbon, Paris**). Unlike `=`, these operators treat two NULLs as equal.",
+      "show": [
+        "r-union",
+        "r-int",
+        "r-exc"
+      ],
+      "focus": [
+        "res",
+        "r-union",
+        "r-int",
+        "r-exc"
+      ],
+      "change": [
+        {
+          "id": "o101",
+          "tone": "violet"
+        },
+        {
+          "id": "o103",
+          "tone": "violet"
+        },
+        {
+          "id": "res",
+          "label": "UNION ALL",
+          "sub": "7 cities · UNION: 4"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "UNION ALL",
+          "value": "7 rows",
+          "icon": "gauge"
+        },
+        {
+          "label": "UNION",
+          "value": "4 rows"
+        }
+      ],
+      "question": {
+        "prompt": "Which operator returns rows from the first query that aren't in the second?",
+        "options": [
+          "UNION",
+          "INTERSECT",
+          "EXCEPT",
+          "UNION ALL"
+        ],
+        "answer": 2,
+        "explanation": "EXCEPT is a set difference with duplicates removed."
+      }
+    },
+    {
+      "title": "Joins in one picture",
+      "kind": "recap",
+      "text": "**INNER** keeps matching pairs (7 rows), **LEFT** also keeps unmatched left rows with NULLs (8, Eve included), and `LEFT JOIN ... WHERE right.Id IS NULL` finds rows with no partner. **FULL** keeps unmatched rows on both sides, **CROSS** pairs everything (40), and a **self join** relates rows of one table.\n\nPut conditions on an outer join's optional side in **ON**, not **WHERE** (3 rows vs 5). NULL keys never match. Every join has a grain, and summing across a one-to-many join double-counts (1,165 vs 645). **UNION ALL**, **UNION**, **INTERSECT** and **EXCEPT** stack results instead.",
+      "focus": [
+        "res",
+        "r-where",
+        "r-fan",
+        "r-union"
+      ],
+      "change": [
+        {
+          "id": "res",
+          "label": "Joins",
+          "sub": "match, keep, or multiply"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "Ask first",
+          "value": "one row per what?",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A join combines rows from two tables using a condition. **INNER JOIN** returns only matching pairs. **LEFT** (or **RIGHT**) **OUTER JOIN** also returns rows from one side that have no match, with NULLs for the other side's columns; adding `WHERE right.Key IS NULL` gives an anti-join (rows with no match). **FULL OUTER JOIN** keeps unmatched rows from both sides, **CROSS JOIN** returns the Cartesian product, and a **self join** joins a table to itself, for example employees to managers.\n\nTwo things cause most bugs. First, a condition on the optional side of an outer join placed in `WHERE` removes the NULL rows and makes it behave like an inner join; it belongs in `ON`. Second, joins multiply rows: joining a parent to its children repeats the parent per child, so aggregating parent columns double-counts. Use `EXISTS` or pre-aggregate instead. NULL keys never match with `=`. Set operations stack result sets: `UNION ALL` keeps duplicates, `UNION` removes them at a cost, and `INTERSECT` and `EXCEPT` return common and missing rows.",
+    "codeCaption": "Every join type and set operation run against SQL Server 2022 from C#: inner, left, anti-join, ON vs WHERE, full, cross, self join, row multiplication, and UNION, INTERSECT and EXCEPT (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using Microsoft.Data.SqlClient;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Exec(Server, \"DROP DATABASE IF EXISTS Shop; CREATE DATABASE Shop;\");\nawait Exec(Db, \"\"\"\n    CREATE TABLE Customers (Id int PRIMARY KEY, Name nvarchar(20) NOT NULL, City nvarchar(20) NOT NULL);\n    CREATE TABLE Orders (Id int PRIMARY KEY, CustomerId int NULL, Total decimal(8, 2) NOT NULL, Status varchar(10) NOT NULL);\n    CREATE TABLE OrderLines (OrderId int NOT NULL, Product nvarchar(20) NOT NULL, Quantity int NOT NULL);\n    CREATE TABLE Employees (Id int PRIMARY KEY, Name nvarchar(20) NOT NULL, ManagerId int NULL);\n    CREATE TABLE Suppliers (Name nvarchar(20) NOT NULL, City nvarchar(20) NOT NULL);\n    INSERT Customers VALUES (1, 'Ana', 'Lisbon'), (2, 'Ben', 'Berlin'), (3, 'Cy', 'Berlin'), (4, 'Di', 'Paris'), (5, 'Eve', 'Lisbon');\n    -- Order 107 is a guest checkout: no customer.\n    INSERT Orders VALUES (101, 1, 120, 'Shipped'), (102, 1, 80, 'Shipped'), (103, 2, 200, 'Shipped'), (104, 2, 50, 'Cancelled'),\n                         (105, 3, 200, 'Shipped'), (106, 4, 30, 'Open'), (107, NULL, 45, 'Shipped'), (108, 1, 60, 'Open');\n    INSERT OrderLines VALUES (101, 'Keyboard', 1), (101, 'Mouse', 2), (102, 'Monitor', 1), (103, 'Laptop', 1), (103, 'Dock', 1),\n                             (103, 'Cable', 3), (104, 'Mouse', 1), (105, 'Laptop', 1), (106, 'Cable', 2), (107, 'Mouse', 1), (108, 'Webcam', 1);\n    INSERT Employees VALUES (1, 'Grace', NULL), (2, 'Hal', 1), (3, 'Ivy', 1), (4, 'Jo', 2), (5, 'Kim', 2), (6, 'Lee', 4);\n    INSERT Suppliers VALUES ('Acme', 'Berlin'), ('Bolt', 'Madrid');\n    \"\"\");\n\n// 1) INNER JOIN keeps only rows that match on both sides.\nawait Show(\"1) INNER JOIN\", \"\"\"\n    SELECT c.Name, o.Id AS OrderId, o.Total\n    FROM Customers c\n    JOIN Orders o ON o.CustomerId = c.Id\n    ORDER BY o.Id\n    \"\"\");\n\n// 2) LEFT JOIN keeps every customer; missing orders come back as NULLs.\nawait Show(\"2) LEFT JOIN\", \"\"\"\n    SELECT c.Name, o.Id AS OrderId, o.Total\n    FROM Customers c\n    LEFT JOIN Orders o ON o.CustomerId = c.Id\n    ORDER BY c.Id, o.Id\n    \"\"\");\n\n// 3) Anti-join: customers with no orders.\nawait Show(\"3) LEFT JOIN ... WHERE o.Id IS NULL\", \"\"\"\n    SELECT c.Name\n    FROM Customers c\n    LEFT JOIN Orders o ON o.CustomerId = c.Id\n    WHERE o.Id IS NULL\n    \"\"\");\n\n// 4) A filter on the right-hand table: in WHERE it removes the NULL rows, turning the LEFT JOIN into an INNER JOIN.\nawait Show(\"4a) shipped orders per customer, filter in WHERE\", \"\"\"\n    SELECT c.Name, COUNT(o.Id) AS Shipped\n    FROM Customers c\n    LEFT JOIN Orders o ON o.CustomerId = c.Id\n    WHERE o.Status = 'Shipped'\n    GROUP BY c.Name\n    ORDER BY c.Name\n    \"\"\");\nawait Show(\"4b) shipped orders per customer, filter in ON\", \"\"\"\n    SELECT c.Name, COUNT(o.Id) AS Shipped\n    FROM Customers c\n    LEFT JOIN Orders o ON o.CustomerId = c.Id AND o.Status = 'Shipped'\n    GROUP BY c.Name\n    ORDER BY c.Name\n    \"\"\");\n\n// 5) FULL OUTER JOIN keeps unmatched rows from both sides; CROSS JOIN pairs every row with every row.\nawait Show(\"5a) FULL OUTER JOIN, unmatched rows only\", \"\"\"\n    SELECT c.Name, o.Id AS OrderId\n    FROM Customers c\n    FULL JOIN Orders o ON o.CustomerId = c.Id\n    WHERE c.Id IS NULL OR o.Id IS NULL\n    \"\"\");\nawait Show(\"5b) CROSS JOIN row count\", \"SELECT COUNT(*) AS Pairs FROM Customers CROSS JOIN Orders\");\n\n// 6) Self join: an employee and their manager are rows of the same table.\nawait Show(\"6) self join\", \"\"\"\n    SELECT e.Name AS Employee, m.Name AS Manager\n    FROM Employees e\n    LEFT JOIN Employees m ON m.Id = e.ManagerId\n    ORDER BY e.Id\n    \"\"\");\n\n// 7) Joins multiply rows: summing an order-level column after joining its lines counts it once per line.\nawait Show(\"7a) revenue, wrong: SUM after joining lines\", \"\"\"\n    SELECT SUM(o.Total) AS Revenue\n    FROM Orders o\n    JOIN OrderLines l ON l.OrderId = o.Id\n    WHERE o.Status = 'Shipped'\n    \"\"\");\nawait Show(\"7b) revenue, right\", \"SELECT SUM(Total) AS Revenue FROM Orders WHERE Status = 'Shipped'\");\n\n// 8) Set operations combine whole result sets, matching columns by position.\nawait Show(\"8a) UNION ALL\", \"SELECT City FROM Customers UNION ALL SELECT City FROM Suppliers\");\nawait Show(\"8b) UNION\", \"SELECT City FROM Customers UNION SELECT City FROM Suppliers\");\nawait Show(\"8c) INTERSECT\", \"SELECT City FROM Customers INTERSECT SELECT City FROM Suppliers\");\nawait Show(\"8d) EXCEPT\", \"SELECT City FROM Customers EXCEPT SELECT City FROM Suppliers\");\n\n// Runs a query and prints its rows.\nstatic async Task Show(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    await using var r = await new SqlCommand(sql, c).ExecuteReaderAsync();\n    var rows = new List<string>();\n    while (await r.ReadAsync())\n        rows.Add(string.Join(\" | \", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? \"NULL\" : Convert.ToString(r.GetValue(i)))));\n    Console.WriteLine($\"{label}: {rows.Count} rows\");\n    foreach (var row in rows) Console.WriteLine($\"   {row}\");\n}\n\nstatic async Task Exec(string cs, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    await new SqlCommand(sql, c).ExecuteNonQueryAsync();\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Filtering the optional side of a LEFT JOIN in WHERE, which turns it into an INNER JOIN.",
+      "Summing a parent's column after joining its child rows, which counts it once per child.",
+      "Expecting rows with NULL keys to match each other in a join.",
+      "Using UNION when UNION ALL is enough, paying for a duplicate-removing sort.",
+      "Forgetting a join condition and getting a Cartesian product.",
+      "Relying on the order of rows without ORDER BY."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which join returns customers even if they have no orders?",
+      "options": [
+        "INNER JOIN Orders",
+        "Customers LEFT JOIN Orders",
+        "Customers RIGHT JOIN Orders",
+        "CROSS JOIN Orders"
+      ],
+      "answer": 1,
+      "explanation": "LEFT JOIN keeps every row from the left table."
+    },
+    {
+      "prompt": "How do you find customers with no orders using a join?",
+      "options": [
+        "INNER JOIN ... WHERE o.Id IS NULL",
+        "LEFT JOIN ... WHERE o.Id IS NULL",
+        "CROSS JOIN ... WHERE o.Id = 0",
+        "FULL JOIN ... WHERE c.Id IS NULL"
+      ],
+      "answer": 1,
+      "explanation": "The unmatched LEFT JOIN rows have NULL in the order columns."
+    },
+    {
+      "prompt": "What's the difference between UNION and UNION ALL?",
+      "options": [
+        "UNION ALL removes duplicates",
+        "UNION removes duplicates; UNION ALL keeps them and is cheaper",
+        "UNION needs matching column names",
+        "No difference"
+      ],
+      "answer": 1,
+      "explanation": "Duplicate removal needs a sort or hash."
+    },
+    {
+      "prompt": "Why can `SUM(o.Total)` be too high after `JOIN OrderLines`?",
+      "options": [
+        "Totals are rounded",
+        "Each order's row repeats once per line, so its total is added several times",
+        "SUM ignores NULLs",
+        "OrderLines has its own Total"
+      ],
+      "answer": 1,
+      "explanation": "The join changes the grain from orders to lines."
+    }
+  ]
+}
