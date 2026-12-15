@@ -1,0 +1,690 @@
+{
+  "id": "sql-constraints",
+  "title": "Keys, constraints and normalization",
+  "intro": "Constraints are rules the database enforces on every write, whichever app, script or person does it: primary and foreign keys, UNIQUE, CHECK, NOT NULL and DEFAULT. Checks in application code can be bypassed or raced; constraints can't. This lesson breaks each rule on purpose in **SQL Server 2022** and shows the exact error, then looks at NULL logic and why normalized tables keep data consistent.",
+  "caseStudy": {
+    "title": "The auditor and the missing invoice numbers",
+    "question": "Invoices use an `IDENTITY` column as the invoice number. An auditor finds gaps (1, 3, 6, 7) and asks whether invoices were deleted. Nobody deleted anything. Where did the numbers go, and how do you produce gapless numbers if the business really needs them?",
+    "answer": "**IDENTITY values aren't transactional and aren't reused.** A value is consumed when an insert starts, so a rolled-back transaction and an insert that fails a constraint both leave a gap. In our run, a rolled-back customer insert skipped Id 2, and three orders that broke a foreign key, a CHECK and another CHECK used up 2, 4 and 5: the surviving order ids were **3, 6, 7** (order 1 was deleted on purpose). A server restart can also skip a block of cached values. `SEQUENCE` objects behave the same way.\n\nUse identity as a **surrogate key**, never as a business number. If gapless numbering is a legal requirement, assign it in the same transaction from a counter row (`UPDATE InvoiceCounter SET Next = Next + 1 OUTPUT inserted.Next`), accepting that this serializes invoice creation."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "Customers"
+      },
+      {
+        "tone": "violet",
+        "label": "Orders"
+      },
+      {
+        "tone": "teal",
+        "label": "OrderLines"
+      },
+      {
+        "tone": "green",
+        "label": "allowed"
+      },
+      {
+        "tone": "red",
+        "label": "rejected or wrong"
+      }
+    ],
+    "elements": [
+      {
+        "id": "tc",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 240,
+        "h": 200,
+        "label": "Customers",
+        "tone": "blue"
+      },
+      {
+        "id": "k-pk",
+        "kind": "chip",
+        "x": 35,
+        "y": 56,
+        "w": 210,
+        "h": 28,
+        "label": "PK Id · IDENTITY",
+        "tone": "blue"
+      },
+      {
+        "id": "k-name",
+        "kind": "chip",
+        "x": 35,
+        "y": 96,
+        "w": 210,
+        "h": 28,
+        "label": "Name NOT NULL",
+        "tone": "blue"
+      },
+      {
+        "id": "k-uq",
+        "kind": "chip",
+        "x": 35,
+        "y": 136,
+        "w": 210,
+        "h": 28,
+        "label": "Email NULL · UNIQUE",
+        "tone": "blue"
+      },
+      {
+        "id": "k-id",
+        "kind": "chip",
+        "x": 35,
+        "y": 176,
+        "w": 210,
+        "h": 28,
+        "label": "ids 1, 3: 2 was rolled back",
+        "tone": "amber"
+      },
+      {
+        "id": "to",
+        "kind": "zone",
+        "x": 280,
+        "y": 20,
+        "w": 240,
+        "h": 200,
+        "label": "Orders",
+        "tone": "violet"
+      },
+      {
+        "id": "k-opk",
+        "kind": "chip",
+        "x": 295,
+        "y": 56,
+        "w": 210,
+        "h": 28,
+        "label": "PK Id · IDENTITY",
+        "tone": "violet"
+      },
+      {
+        "id": "k-fk",
+        "kind": "chip",
+        "x": 295,
+        "y": 96,
+        "w": 210,
+        "h": 28,
+        "label": "FK CustomerId (NULL ok)",
+        "tone": "violet"
+      },
+      {
+        "id": "k-ck",
+        "kind": "chip",
+        "x": 295,
+        "y": 136,
+        "w": 210,
+        "h": 28,
+        "label": "CHECK Total >= 0",
+        "tone": "violet"
+      },
+      {
+        "id": "k-df",
+        "kind": "chip",
+        "x": 295,
+        "y": 176,
+        "w": 210,
+        "h": 28,
+        "label": "Status DEFAULT 'Open'",
+        "tone": "violet"
+      },
+      {
+        "id": "tl",
+        "kind": "zone",
+        "x": 540,
+        "y": 20,
+        "w": 240,
+        "h": 200,
+        "label": "OrderLines",
+        "tone": "teal"
+      },
+      {
+        "id": "k-cpk",
+        "kind": "chip",
+        "x": 555,
+        "y": 56,
+        "w": 210,
+        "h": 28,
+        "label": "PK (OrderId, LineNumber)",
+        "tone": "teal"
+      },
+      {
+        "id": "k-cas",
+        "kind": "chip",
+        "x": 555,
+        "y": 96,
+        "w": 210,
+        "h": 28,
+        "label": "FK OrderId · CASCADE",
+        "tone": "teal"
+      },
+      {
+        "id": "k-prod",
+        "kind": "chip",
+        "x": 555,
+        "y": 136,
+        "w": 210,
+        "h": 28,
+        "label": "Product NOT NULL",
+        "tone": "teal"
+      },
+      {
+        "id": "a-fk1",
+        "kind": "arrow",
+        "from": "to",
+        "to": "tc"
+      },
+      {
+        "id": "a-fk2",
+        "kind": "arrow",
+        "from": "tl",
+        "to": "to"
+      },
+      {
+        "id": "said",
+        "kind": "zone",
+        "x": 20,
+        "y": 236,
+        "w": 760,
+        "h": 188,
+        "label": "What SQL Server said",
+        "tone": "slate"
+      },
+      {
+        "id": "s-pk",
+        "kind": "chip",
+        "x": 35,
+        "y": 272,
+        "w": 175,
+        "h": 28,
+        "label": "duplicate PK: 2627",
+        "tone": "red"
+      },
+      {
+        "id": "s-fk",
+        "kind": "chip",
+        "x": 220,
+        "y": 272,
+        "w": 175,
+        "h": 28,
+        "label": "customer 99: 547",
+        "tone": "red"
+      },
+      {
+        "id": "s-del",
+        "kind": "chip",
+        "x": 405,
+        "y": 272,
+        "w": 175,
+        "h": 28,
+        "label": "delete Ana: 547",
+        "tone": "red"
+      },
+      {
+        "id": "s-cas",
+        "kind": "chip",
+        "x": 590,
+        "y": 272,
+        "w": 175,
+        "h": 28,
+        "label": "cascade: 2 lines → 0",
+        "tone": "green"
+      },
+      {
+        "id": "s-uq",
+        "kind": "chip",
+        "x": 35,
+        "y": 318,
+        "w": 175,
+        "h": 28,
+        "label": "2nd NULL email: 2627",
+        "tone": "red"
+      },
+      {
+        "id": "s-filt",
+        "kind": "chip",
+        "x": 220,
+        "y": 318,
+        "w": 175,
+        "h": 28,
+        "label": "filtered index: ok",
+        "tone": "green"
+      },
+      {
+        "id": "s-ck",
+        "kind": "chip",
+        "x": 405,
+        "y": 318,
+        "w": 175,
+        "h": 28,
+        "label": "Total −5: 547",
+        "tone": "red"
+      },
+      {
+        "id": "s-cknull",
+        "kind": "chip",
+        "x": 590,
+        "y": 318,
+        "w": 175,
+        "h": 28,
+        "label": "Discount NULL: ok",
+        "tone": "amber"
+      },
+      {
+        "id": "s-515",
+        "kind": "chip",
+        "x": 35,
+        "y": 364,
+        "w": 175,
+        "h": 28,
+        "label": "Status NULL: 515",
+        "tone": "red"
+      },
+      {
+        "id": "s-null",
+        "kind": "chip",
+        "x": 220,
+        "y": 364,
+        "w": 175,
+        "h": 28,
+        "label": "= NULL 0 · IS NULL 3",
+        "tone": "amber"
+      },
+      {
+        "id": "s-anom",
+        "kind": "chip",
+        "x": 405,
+        "y": 364,
+        "w": 175,
+        "h": 28,
+        "label": "Ana: Lisbon + Porto",
+        "tone": "red"
+      },
+      {
+        "id": "s-ids",
+        "kind": "chip",
+        "x": 590,
+        "y": 364,
+        "w": 175,
+        "h": 28,
+        "label": "order ids 3, 6, 7",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Primary keys and identity",
+      "kind": "setup",
+      "text": "A **primary key** identifies each row: unique, not NULL, one per table. In SQL Server it creates a clustered index by default, and it can span columns: OrderLines uses **(OrderId, LineNumber)**. Inserting a second row with Id 1 failed with **error 2627**, *Violation of PRIMARY KEY constraint*.\n\n`IDENTITY` generates the values, but not without gaps: after a rolled-back insert, the customers got Ids **1 and 3**. Name your constraints (`CONSTRAINT PK_Customers PRIMARY KEY`); otherwise you get names like `PK__Customer__3214EC07C2F4EEA7` in error messages and migrations.",
+      "show": [
+        "tc",
+        "to",
+        "tl",
+        "k-pk",
+        "k-name",
+        "k-uq",
+        "k-id",
+        "k-opk",
+        "k-fk",
+        "k-ck",
+        "k-df",
+        "k-cpk",
+        "k-cas",
+        "k-prod",
+        "a-fk1",
+        "a-fk2",
+        "said",
+        "s-pk"
+      ],
+      "focus": [
+        "k-pk",
+        "k-cpk",
+        "k-id",
+        "s-pk"
+      ],
+      "metrics": [
+        {
+          "label": "Duplicate key",
+          "value": "error 2627",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Ids after a rollback",
+          "value": "1, 3",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Foreign keys",
+      "kind": "insight",
+      "text": "A **foreign key** makes a column reference a key in another table. An order for customer 99 failed with **error 547**, *conflicted with the FOREIGN KEY constraint*. A NULL foreign key is allowed, which is how guest orders work, unless the column is NOT NULL.\n\nThe default delete rule is **NO ACTION**: deleting Ana while she had an order also failed with error 547. `ON DELETE CASCADE` on OrderLines deleted both lines when their order was deleted (**2 → 0**). Cascade suits rows that can't exist without their parent; for anything else, decide explicitly. SQL Server doesn't index foreign key columns for you: add the index yourself.",
+      "show": [
+        "s-fk",
+        "s-del",
+        "s-cas"
+      ],
+      "flow": [
+        "a-fk1",
+        "a-fk2"
+      ],
+      "focus": [
+        "k-fk",
+        "k-cas",
+        "s-fk",
+        "s-del",
+        "s-cas"
+      ],
+      "metrics": [
+        {
+          "label": "Unknown customer",
+          "value": "error 547",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Cascade",
+          "value": "2 lines → 0",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "With the default rule, what happens when you delete a customer who still has orders?",
+        "options": [
+          "The orders are deleted too",
+          "The orders' CustomerId becomes NULL",
+          "The delete fails with a foreign key conflict",
+          "The customer is hidden"
+        ],
+        "answer": 2,
+        "explanation": "The default is NO ACTION: the referenced row can't be removed."
+      }
+    },
+    {
+      "title": "UNIQUE and NULL",
+      "kind": "insight",
+      "text": "A **UNIQUE** constraint allows NULLs, but in SQL Server it treats NULL as a value, so only **one** row may have it. A second customer without an email failed with **error 2627**, *The duplicate key value is (<NULL>)*. (The SQL standard and PostgreSQL allow many NULLs; SQL Server doesn't.)\n\nThe fix is a **filtered unique index**: `CREATE UNIQUE INDEX ... ON Customers (Email) WHERE Email IS NOT NULL`. Now any number of NULLs went in, and a duplicate real email still failed, with **error 2601**. EF Core does this for you: `HasIndex(c => c.Email).IsUnique()` on a nullable column generates the filter on SQL Server.",
+      "show": [
+        "s-uq",
+        "s-filt"
+      ],
+      "focus": [
+        "k-uq",
+        "s-uq",
+        "s-filt"
+      ],
+      "metrics": [
+        {
+          "label": "UNIQUE constraint",
+          "value": "1 NULL max",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Filtered index",
+          "value": "many NULLs",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "In SQL Server, a UNIQUE column allows a single NULL; use a filtered unique index (WHERE col IS NOT NULL) for optional unique values.",
+      "question": {
+        "prompt": "Users may leave Email empty, but filled-in emails must be unique. What do you use in SQL Server?",
+        "options": [
+          "A UNIQUE constraint",
+          "A filtered unique index WHERE Email IS NOT NULL",
+          "A CHECK constraint",
+          "An application check only"
+        ],
+        "answer": 1,
+        "explanation": "A UNIQUE constraint would allow only one NULL."
+      }
+    },
+    {
+      "title": "CHECK, NOT NULL and DEFAULT",
+      "kind": "insight",
+      "text": "A **CHECK** constraint rejects rows where its condition is **false**: a total of −5 and a discount of 80 both failed with **error 547**. But it accepts **unknown**: a NULL discount passed `CHECK (Discount BETWEEN 0 AND 50)`. Add `NOT NULL` if the value is required.\n\nA **DEFAULT** fills a column only when the INSERT **omits** it: leaving out Status stored `'Open'`. Passing NULL explicitly doesn't trigger the default; Status is NOT NULL, so that insert failed with **error 515**, *Cannot insert the value NULL into column 'Status'*. ORMs that send every column can hit this.",
+      "show": [
+        "s-ck",
+        "s-cknull",
+        "s-515"
+      ],
+      "focus": [
+        "k-ck",
+        "k-df",
+        "s-ck",
+        "s-cknull",
+        "s-515"
+      ],
+      "metrics": [
+        {
+          "label": "Discount 80",
+          "value": "error 547",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Discount NULL",
+          "value": "accepted",
+          "tone": "warn"
+        },
+        {
+          "label": "Status = NULL",
+          "value": "error 515",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "`CHECK (Age >= 18)` exists and a row is inserted with Age NULL. What happens?",
+        "options": [
+          "It fails",
+          "It's accepted, because the check is unknown, not false",
+          "Age becomes 18",
+          "Age becomes 0"
+        ],
+        "answer": 1,
+        "explanation": "CHECK rejects only false; add NOT NULL to require a value."
+      }
+    },
+    {
+      "title": "NULL and three-valued logic",
+      "kind": "insight",
+      "text": "NULL means **unknown**, so comparing with it gives *unknown*, not true or false. Three orders had a NULL discount. `WHERE Discount = NULL` returned **0**; `WHERE Discount IS NULL` returned **3**. And `WHERE Discount <> 10` also returned **0**: \"unknown is not 10\" is unknown too, so WHERE drops the rows.\n\nThe same logic explains earlier lessons: NULL keys never join, `NOT IN` with a NULL returns nothing, and aggregates skip NULLs. Use `IS NULL` and `IS NOT NULL`, `COALESCE` for defaults, and in SQL Server 2022 `IS DISTINCT FROM`, a NULL-safe comparison: `Discount IS DISTINCT FROM 10` returned all **3**.",
+      "show": [
+        "s-null"
+      ],
+      "focus": [
+        "s-null"
+      ],
+      "metrics": [
+        {
+          "label": "= NULL",
+          "value": "0 rows",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "IS NULL",
+          "value": "3 rows",
+          "tone": "ok"
+        },
+        {
+          "label": "<> 10",
+          "value": "0 rows",
+          "tone": "warn"
+        }
+      ],
+      "keyIdea": "Any comparison with NULL is unknown, and WHERE keeps only true. Test NULLs with IS NULL, never with =.",
+      "question": {
+        "prompt": "A column holds 5, NULL and 7. How many rows does `WHERE col <> 5` return?",
+        "options": [
+          "2",
+          "1",
+          "3",
+          "0"
+        ],
+        "answer": 1,
+        "explanation": "Only 7: NULL <> 5 is unknown."
+      }
+    },
+    {
+      "title": "Normalization",
+      "kind": "insight",
+      "text": "Normalization stores each fact **once**, so it can't disagree with itself. **1NF**: one value per column, no lists in a cell. **2NF**: every non-key column depends on the whole key (in OrderLines, Product depends on OrderId and LineNumber together). **3NF**: non-key columns depend only on the key, not on each other.\n\nWe built `OrdersFlat`, which repeats the customer's city on every order, then updated the city on Ana's newest order only, as a careless app might. Asking for Ana's city returned **two answers: Lisbon and Porto**. That's an **update anomaly**. With a Customers table, the city lives in one row.",
+      "show": [
+        "s-anom"
+      ],
+      "focus": [
+        "s-anom",
+        "tc"
+      ],
+      "metrics": [
+        {
+          "label": "Ana's city",
+          "value": "Lisbon and Porto",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Normalized",
+          "value": "one row to update",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A table stores CustomerCity on every order. Which problem can it cause?",
+        "options": [
+          "Slower inserts only",
+          "Update anomalies: the same customer can end up with different cities",
+          "Foreign key errors",
+          "Identity gaps"
+        ],
+        "answer": 1,
+        "explanation": "A repeated fact can be updated in some places and not others."
+      }
+    },
+    {
+      "title": "Gaps, and when to denormalize",
+      "kind": "insight",
+      "text": "The order ids ended up as **3, 6, 7**: order 1 was deleted on purpose, but 2, 4 and 5 went to inserts that failed a foreign key or a CHECK. Identity values are consumed even when the insert fails or rolls back, so never treat them as gapless business numbers.\n\nDenormalize **deliberately**, for reads, when you've measured a need: a reporting table refreshed by a job, an indexed view, a cached total kept in sync in the same transaction, or a JSON column for data you always read whole. Keep the normalized tables as the source of truth, and keep constraints on them, because they're the only rules no code path can skip.",
+      "show": [
+        "s-ids"
+      ],
+      "focus": [
+        "s-ids",
+        "k-id"
+      ],
+      "metrics": [
+        {
+          "label": "Order ids",
+          "value": "3, 6, 7",
+          "tone": "warn",
+          "icon": "gauge"
+        },
+        {
+          "label": "Taken by failures",
+          "value": "2, 4, 5"
+        }
+      ],
+      "question": {
+        "prompt": "Why do identity columns have gaps?",
+        "options": [
+          "SQL Server bug",
+          "Values used by failed or rolled-back inserts aren't reused",
+          "Deleted rows are renumbered",
+          "Only when the table is full"
+        ],
+        "answer": 1,
+        "explanation": "Identity generation is not transactional."
+      }
+    },
+    {
+      "title": "Constraints in one picture",
+      "kind": "recap",
+      "text": "**Primary keys** identify rows (**2627** on duplicates); **foreign keys** keep references valid (**547**), allow NULL, and default to NO ACTION on delete unless you choose CASCADE. **UNIQUE** in SQL Server allows one NULL; use a **filtered unique index** for optional unique values. **CHECK** rejects false but accepts NULL; **DEFAULT** applies only when the column is omitted (**515** on explicit NULL).\n\nNULL comparisons are unknown (`= NULL` finds **0** rows). Normalize so each fact lives once (Ana's two cities), denormalize only on purpose, and don't expect identity values to be gapless.",
+      "focus": [
+        "s-pk",
+        "s-fk",
+        "s-uq",
+        "s-ck",
+        "s-null",
+        "s-anom"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "the database has the last word",
+          "icon": "gauge"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Constraints are rules enforced by the database on every write. A **primary key** uniquely identifies rows, can't be NULL, can be composite, and in SQL Server is clustered by default. A **foreign key** ensures a column references an existing key; it allows NULL unless declared NOT NULL, and its delete and update rules are NO ACTION by default, or CASCADE, SET NULL or SET DEFAULT. SQL Server doesn't automatically index foreign key columns. **UNIQUE** prevents duplicates but, in SQL Server, allows only one NULL, so optional unique columns use a filtered unique index. **CHECK** validates values but accepts NULL, **NOT NULL** requires a value, and **DEFAULT** applies when the column is omitted.\n\nNULL means unknown: comparisons with it are unknown, so use `IS NULL`. **Normalization** (1NF atomic values, 2NF no partial dependency on a composite key, 3NF no transitive dependency) removes redundancy and update anomalies; denormalize deliberately for read performance. Application-level checks don't replace constraints, because of other clients and race conditions. Identity values aren't gapless: failed and rolled-back inserts consume them.",
+    "codeCaption": "Breaking each constraint on purpose in SQL Server 2022 from C#: primary keys and identity gaps, foreign keys and cascade, UNIQUE with NULL vs a filtered index, CHECK and DEFAULT, NULL comparisons and an update anomaly (needs the Microsoft.Data.SqlClient package and a SQL Server instance)",
+    "code": "using Microsoft.Data.SqlClient;\n\n// A local SQL Server in a container (demo password, not a secret).\nconst string Server = \"Server=localhost;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=True;\";\nconst string Db = Server + \"Database=Shop;\";\n\nawait Try(Server, \"create database\", \"DROP DATABASE IF EXISTS Shop; CREATE DATABASE Shop;\");\nawait Try(Db, \"create tables\", \"\"\"\n    CREATE TABLE Customers (\n        Id int IDENTITY PRIMARY KEY,                     -- primary key: unique, not null, clustered by default\n        Name nvarchar(50) NOT NULL,\n        Email nvarchar(100) NULL CONSTRAINT UQ_Customers_Email UNIQUE);\n    CREATE TABLE Orders (\n        Id int IDENTITY PRIMARY KEY,\n        CustomerId int NULL REFERENCES Customers (Id),   -- foreign key, default ON DELETE NO ACTION\n        Total decimal(8, 2) NOT NULL CHECK (Total >= 0),\n        Discount int NULL CHECK (Discount BETWEEN 0 AND 50),\n        Status varchar(10) NOT NULL DEFAULT 'Open',\n        CreatedAt datetime2 NOT NULL DEFAULT SYSUTCDATETIME());\n    CREATE TABLE OrderLines (\n        OrderId int NOT NULL REFERENCES Orders (Id) ON DELETE CASCADE,\n        LineNumber int NOT NULL,\n        Product nvarchar(20) NOT NULL,\n        PRIMARY KEY (OrderId, LineNumber));                  -- composite key\n    \"\"\");\n\n// 1) Primary keys and identity values.\nawait Try(Db, \"1a) insert Ana\", \"INSERT Customers (Name, Email) VALUES ('Ana', 'ana@example.com')\");\nawait Try(Db, \"1b) insert Ben, rolled back\", \"BEGIN TRAN; INSERT Customers (Name, Email) VALUES ('Ben', 'ben@example.com'); ROLLBACK;\");\nawait Try(Db, \"1c) insert Cy\", \"INSERT Customers (Name, Email) VALUES ('Cy', NULL)\");\nawait Show(\"1d) identity values\", \"SELECT Id, Name FROM Customers ORDER BY Id\");\nawait Try(Db, \"1e) duplicate primary key\", \"SET IDENTITY_INSERT Customers ON; INSERT Customers (Id, Name) VALUES (1, 'Dup'); SET IDENTITY_INSERT Customers OFF;\");\n\n// 2) Foreign keys.\nawait Try(Db, \"2a) order for customer 1\", \"INSERT Orders (CustomerId, Total) VALUES (1, 120)\");\nawait Try(Db, \"2b) order for customer 99\", \"INSERT Orders (CustomerId, Total) VALUES (99, 10)\");\nawait Try(Db, \"2c) guest order, CustomerId NULL\", \"INSERT Orders (CustomerId, Total) VALUES (NULL, 45)\");\nawait Try(Db, \"2d) delete a customer who has orders\", \"DELETE Customers WHERE Id = 1\");\nawait Try(Db, \"2e) two lines for order 1\", \"INSERT OrderLines VALUES (1, 1, 'Keyboard'), (1, 2, 'Mouse')\");\nawait Try(Db, \"2f) delete order 1, lines cascade\", \"DELETE Orders WHERE Id = 1\");\nawait Show(\"2g) lines left\", \"SELECT COUNT(*) FROM OrderLines\");\n\n// 3) UNIQUE treats NULL as a value: SQL Server allows only one NULL. A filtered unique index allows many.\nawait Try(Db, \"3a) second customer with Email NULL\", \"INSERT Customers (Name, Email) VALUES ('Di', NULL)\");\nawait Try(Db, \"3b) swap the constraint for a filtered unique index\", \"\"\"\n    ALTER TABLE Customers DROP CONSTRAINT UQ_Customers_Email;\n    CREATE UNIQUE INDEX UX_Customers_Email ON Customers (Email) WHERE Email IS NOT NULL;\n    \"\"\");\nawait Try(Db, \"3c) second customer with Email NULL, again\", \"INSERT Customers (Name, Email) VALUES ('Di', NULL)\");\nawait Try(Db, \"3d) duplicate email\", \"INSERT Customers (Name, Email) VALUES ('Eve', 'ana@example.com')\");\n\n// 4) CHECK constraints reject false, but accept unknown (NULL).\nawait Try(Db, \"4a) negative total\", \"INSERT Orders (CustomerId, Total) VALUES (NULL, -5)\");\nawait Try(Db, \"4b) discount 80\", \"INSERT Orders (CustomerId, Total, Discount) VALUES (NULL, 10, 80)\");\nawait Try(Db, \"4c) discount NULL\", \"INSERT Orders (CustomerId, Total, Discount) VALUES (NULL, 10, NULL)\");\n\n// 5) DEFAULT applies only when the column is omitted, not when NULL is given.\nawait Try(Db, \"5a) Status omitted\", \"INSERT Orders (Total) VALUES (30)\");\nawait Try(Db, \"5b) Status given as NULL\", \"INSERT Orders (Total, Status) VALUES (30, NULL)\");\n// Failed inserts consume identity values too, so the ids have gaps.\nawait Show(\"5c) order ids\", \"SELECT STRING_AGG(Id, ', ') WITHIN GROUP (ORDER BY Id) FROM Orders\");\nawait Show(\"5d) latest order\", \"SELECT TOP (1) Id, Status, CASE WHEN CreatedAt IS NOT NULL THEN 'set' END AS CreatedAt FROM Orders ORDER BY Id DESC\");\n\n// 6) Three-valued logic: = NULL is never true.\nawait Show(\"6a) WHERE Discount = NULL\", \"SELECT COUNT(*) FROM Orders WHERE Discount = NULL\");\nawait Show(\"6b) WHERE Discount IS NULL\", \"SELECT COUNT(*) FROM Orders WHERE Discount IS NULL\");\nawait Show(\"6c) WHERE Discount <> 10 (all are NULL)\", \"SELECT COUNT(*) FROM Orders WHERE Discount <> 10\");\nawait Show(\"6d) WHERE Discount IS DISTINCT FROM 10 (SQL Server 2022)\", \"SELECT COUNT(*) FROM Orders WHERE Discount IS DISTINCT FROM 10\");\n\n// 7) Why normalize: a city repeated on every order can disagree with itself after a partial update.\nawait Try(Db, \"7a) a denormalized table\", \"\"\"\n    CREATE TABLE OrdersFlat (OrderId int PRIMARY KEY, CustomerName nvarchar(50), CustomerCity nvarchar(50));\n    INSERT OrdersFlat VALUES (1, 'Ana', 'Lisbon'), (2, 'Ana', 'Lisbon'), (3, 'Ana', 'Lisbon');\n    UPDATE OrdersFlat SET CustomerCity = 'Porto' WHERE OrderId = 3;   -- the app updated only the newest order\n    \"\"\");\nawait Show(\"7b) Ana's cities\", \"SELECT DISTINCT CustomerCity FROM OrdersFlat WHERE CustomerName = 'Ana'\");\n\n// Executes a statement and prints rows affected, or the error number and message.\nstatic async Task Try(string cs, string label, string sql)\n{\n    await using var c = new SqlConnection(cs);\n    await c.OpenAsync();\n    try\n    {\n        var n = await new SqlCommand(sql, c).ExecuteNonQueryAsync();\n        Console.WriteLine($\"{label}: ok{(n >= 0 ? $\", {n} row(s)\" : \"\")}\");\n    }\n    catch (SqlException ex)\n    {\n        Console.WriteLine($\"{label}: error {ex.Number}: {ex.Message.Split('\\n')[0]}\");\n    }\n}\n\n// Runs a query and prints its rows.\nstatic async Task Show(string label, string sql)\n{\n    await using var c = new SqlConnection(Db);\n    await c.OpenAsync();\n    await using var r = await new SqlCommand(sql, c).ExecuteReaderAsync();\n    var rows = new List<string>();\n    while (await r.ReadAsync())\n        rows.Add(string.Join(\" | \", Enumerable.Range(0, r.FieldCount).Select(i => r.IsDBNull(i) ? \"NULL\" : Convert.ToString(r.GetValue(i)))));\n    Console.WriteLine($\"{label}: {string.Join(\"; \", rows)}\");\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Relying on application checks instead of UNIQUE or foreign key constraints.",
+      "Expecting a UNIQUE constraint in SQL Server to allow several NULLs.",
+      "Assuming a CHECK constraint rejects NULL.",
+      "Passing NULL explicitly and expecting the column's DEFAULT.",
+      "Writing = NULL instead of IS NULL.",
+      "Using IDENTITY values as gapless business numbers.",
+      "Leaving constraints unnamed, so errors and migrations show generated names.",
+      "Forgetting to index foreign key columns."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which statement about foreign keys in SQL Server is true?",
+      "options": [
+        "They're indexed automatically",
+        "A NULL foreign key value is allowed unless the column is NOT NULL",
+        "They always cascade deletes",
+        "They require the same column name"
+      ],
+      "answer": 1,
+      "explanation": "NULL means no reference; there's no automatic index."
+    },
+    {
+      "prompt": "What's the difference between a primary key and a unique constraint?",
+      "options": [
+        "None",
+        "A primary key can't be NULL and there's only one per table",
+        "Unique constraints can't be indexed",
+        "A primary key allows duplicates"
+      ],
+      "answer": 1,
+      "explanation": "A table can have many unique constraints."
+    },
+    {
+      "prompt": "`WHERE Discount = NULL` returns:",
+      "options": [
+        "Rows with no discount",
+        "No rows",
+        "All rows",
+        "An error"
+      ],
+      "answer": 1,
+      "explanation": "The comparison is unknown; use IS NULL."
+    },
+    {
+      "prompt": "What does third normal form remove?",
+      "options": [
+        "Repeating groups",
+        "Dependencies of non-key columns on other non-key columns",
+        "All NULLs",
+        "Foreign keys"
+      ],
+      "answer": 1,
+      "explanation": "Each non-key column depends only on the key."
+    }
+  ]
+}
