@@ -170,23 +170,32 @@ All five lessons are written in the redesigned format, so modules 1–13 are com
 
 Also: 13 glossary terms for module 13, a test that module 13 is complete, and the "planned lesson" tests now use module 14.
 
-## Outline expanded: 26 modules
+## Syllabus: 27 modules with key topics
 
-An audit of modules 1 to 13 against the topics requested next found them missing or too thin: SQL went only as deep as EF Core needs; JWT was one lesson with no OAuth, OpenID Connect, Entra ID, Auth0, cookies or encryption; Redis and the message broker were in-memory stand-ins; and there was nothing on Azure, logging and monitoring, Docker and Kubernetes, or AI. Twelve planned modules now sit between module 13 and the interview drills, which moved from 14 to 26. Every new lesson is planned, not yet written: 79 new lessons, 149 in total, 70 live.
+An audit of modules 1 to 13 against the topics requested next found them missing or too thin:
+
+- **Covered well:** SOLID (module 3), design patterns (8), clean architecture, CQRS and microservices (11).
+- **Too thin:** SQL only went as deep as EF Core needs (10); JWT was one lesson with no OAuth, OpenID Connect, Entra ID, Auth0, cookies or encryption (9); Redis and the message broker were in-memory stand-ins (11).
+- **Missing:** Azure Service Bus, Key Vault and Functions; WebSockets, SignalR and Firebase push; logging and monitoring; Docker and Kubernetes; Semantic Kernel and agentic AI.
+
+Thirteen planned modules now sit between module 13 and the interview drills, which moved to module 27. Every planned lesson lists its key subtopics (`topics` in course.json), shown on the module page. 86 new lessons, 156 in total, 70 live.
 
 - 14 SQL queries in depth (5 lessons)
-- 15 SQL Server programming and tuning (5)
+- 15 SQL Server programming and tuning (6)
 - 16 SOLID and patterns in practice (6)
 - 17 Authentication and authorization (6)
 - 18 OAuth, identity providers and encryption (5)
 - 19 Caching and Redis (6)
 - 20 Messaging and event-driven systems (7)
-- 21 Architecture in depth (6)
-- 22 Logging and observability (7)
-- 23 Docker and Kubernetes (7)
-- 24 Azure for .NET developers (6)
-- 25 AI and agents in .NET (8)
-- 26 Interview drills (5)
+- 21 Real-time and push notifications (6)
+- 22 Architecture in depth (6)
+- 23 Logging and observability (7)
+- 24 Docker and Kubernetes (7)
+- 25 Azure for .NET developers (6)
+- 26 AI and agents in .NET (8)
+- 27 Interview drills (5)
+
+SQL and identity are split across two modules each to keep the 4 to 8 lessons-per-module rule.
 
 ## Next
 

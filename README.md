@@ -10,7 +10,7 @@ interview, a C# sample, common traps and a short quiz.
 - **Linkable steps:** hash routing, so any step has its own URL, e.g. `#/clr-basics/3` or `#/clr-basics/recap`.
 - **Data-driven:** lessons are JSON files. Adding one needs no UI code.
 
-Curriculum: 26 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, observability, Docker and Kubernetes, Azure and AI, ending with interview drills.
+Curriculum: 27 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, real-time and push notifications, observability, Docker and Kubernetes, Azure and AI, ending with interview drills.
 See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
 
 ## Screenshots
@@ -88,7 +88,7 @@ src/UnderTheHood/            Blazor WebAssembly app
                              CSharpHighlighter, InlineText, ThemeService, INavigator
   Models/                    Course, Lesson, Diagram, ProgressData (+ source-generated JSON context)
   wwwroot/content/
-    course.json              the outline: 26 modules and every planned lesson
+    course.json              the outline: 27 modules and every planned lesson
     glossary.json            glossary terms
     lessons/<id>.json        one file per lesson
 tests/UnderTheHood.Tests/    xUnit + bUnit tests, including content validation
@@ -99,7 +99,8 @@ tests/UnderTheHood.Tests/    xUnit + bUnit tests, including content validation
 
 1. **Outline.** In `src/UnderTheHood/wwwroot/content/course.json`, find the module and the lesson entry (or add
    one). Ids are lowercase words joined by hyphens, unique across the course, and must not be `module`,
-   `progress`, `glossary`, `search` or `about`. Set `"available": true`.
+   `progress`, `glossary`, `search` or `about`. Set `"available": true`. The optional `"topics"` list holds the
+   lesson's key subtopics, shown on the module page; planned lessons must list 3 to 7.
 
 2. **Lesson file.** Create `wwwroot/content/lessons/<id>.json`. The title must match the outline.
 

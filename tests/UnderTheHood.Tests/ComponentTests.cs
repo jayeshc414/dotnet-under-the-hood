@@ -268,7 +268,7 @@ public class ComponentTests : BunitTestBase
         var cut = RenderComponent<HomePage>();
         cut.WaitForState(() => cut.FindAll(".module-card").Count > 0);
 
-        Assert.Equal(26, cut.FindAll(".module-card").Count);
+        Assert.Equal(27, cut.FindAll(".module-card").Count);
         Assert.Contains("Under the Hood .NET", cut.Markup);
         Assert.DoesNotContain("Coming soon", cut.FindAll(".module-card")[0].TextContent);
         Assert.Contains("Coming soon", cut.FindAll(".module-card")[13].TextContent);
@@ -306,6 +306,16 @@ public class ComponentTests : BunitTestBase
         cut.WaitForState(() => cut.FindAll(".lesson-row").Count > 0);
         Assert.Empty(cut.FindAll("a.lesson-row"));
         Assert.Equal(5, cut.FindAll(".badge.soon").Count);
+    }
+
+    [Fact]
+    public void ModulePage_lists_each_lessons_key_topics()
+    {
+        var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "realtime"));
+        cut.WaitForState(() => cut.FindAll(".lesson-row").Count > 0);
+        var lists = cut.FindAll(".lesson-row .topics");
+        Assert.Equal(cut.FindAll(".lesson-row").Count, lists.Count);
+        Assert.Contains("Device registration tokens", cut.Markup);
     }
 
     [Fact]

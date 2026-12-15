@@ -13,7 +13,7 @@ public class CourseNavTests : BunitTestBase
         var cut = RenderComponent<CourseNav>(p => p.Add(x => x.Course, course).Add(x => x.CurrentLessonId, "boxing"));
 
         var buttons = cut.FindAll(".cn-module-btn");
-        Assert.Equal(26, buttons.Count);
+        Assert.Equal(27, buttons.Count);
         Assert.Single(buttons, b => b.GetAttribute("aria-expanded") == "true");
         Assert.Equal("true", buttons[1].GetAttribute("aria-expanded")); // module 2 holds "boxing"
         var current = cut.Find(".cn-lesson.current");

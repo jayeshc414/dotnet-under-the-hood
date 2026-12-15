@@ -53,4 +53,6 @@ public sealed record LessonInfo
     public int Minutes { get; set; } = 10;
     /// <summary>True when the lesson file exists; false for lessons planned for a later milestone.</summary>
     public bool Available { get; set; }
+    /// <summary>Key subtopics the lesson covers, shown in the module's lesson list.</summary>
+    public List<string> Topics { get; set; } = [];
 }

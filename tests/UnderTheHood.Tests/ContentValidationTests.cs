@@ -22,12 +22,24 @@ public class ContentValidationTests
     }
 
     [Fact]
-    public async Task Course_has_twenty_six_numbered_modules()
+    public async Task Every_planned_lesson_lists_its_key_topics()
+    {
+        var course = await Content.GetCourseAsync();
+        Assert.All(course.AllLessons.Where(l => !l.Available), l =>
+        {
+            Assert.InRange(l.Topics.Count, 3, 7);
+            Assert.All(l.Topics, t => Assert.False(string.IsNullOrWhiteSpace(t)));
+            Assert.Equal(l.Topics.Count, l.Topics.Distinct().Count());
+        });
+    }
+
+    [Fact]
+    public async Task Course_has_twenty_seven_numbered_modules()
     {
         var course = await Content.GetCourseAsync();
         Assert.Equal("Under the Hood .NET", course.Title);
-        Assert.Equal(26, course.Modules.Count);
-        Assert.Equal(Enumerable.Range(1, 26), course.Modules.Select(m => m.Number));
+        Assert.Equal(27, course.Modules.Count);
+        Assert.Equal(Enumerable.Range(1, 27), course.Modules.Select(m => m.Number));
         Assert.All(course.Modules, m =>
         {
             Assert.False(string.IsNullOrWhiteSpace(m.Title));
