@@ -1,0 +1,600 @@
+{
+  "id": "patterns-in-dotnet",
+  "title": "Patterns inside .NET",
+  "intro": "You use design patterns every day in ASP.NET Core without naming them. The middleware pipeline is a **chain of responsibility**, `IHttpClientFactory` is a **factory**, `WebApplicationBuilder` and `StringBuilder` are **builders**, and options reload through **observers** and change tokens. Interviewers like this angle because it shows you understand the framework, not just the textbook. Everything below was run on .NET with a real Kestrel server on localhost.",
+  "caseStudy": {
+    "title": "Socket exhaustion from new HttpClient()",
+    "question": "A service calls a pricing API with `using var client = new HttpClient();` inside each request handler. Under load it starts failing with `SocketException: Only one usage of each socket address is normally permitted` (or 'Address already in use'), although the API is healthy. Why, and what's the fix?",
+    "answer": "Each `new HttpClient()` gets its own handler and therefore its **own connection pool**. Disposing it closes the connection, which then sits in TIME_WAIT for a while, so busy services run out of ports. We sent 20 requests with a new client each: the server saw **20 TCP connections**. Through `IHttpClientFactory`, the same 20 requests used **1 connection**.\n\nRegister clients with `AddHttpClient` and inject `HttpClient` (typed clients) or `IHttpClientFactory`. The factory pools `HttpMessageHandler`s and recycles them (every **2 minutes** by default) so DNS changes are still picked up. A single static `HttpClient` with `SocketsHttpHandler.PooledConnectionLifetime` set is also correct outside DI."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "chain"
+      },
+      {
+        "tone": "violet",
+        "label": "factory"
+      },
+      {
+        "tone": "teal",
+        "label": "options"
+      },
+      {
+        "tone": "amber",
+        "label": "builders / observers"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "costly"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zm",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 200,
+        "label": "Middleware: chain of responsibility",
+        "tone": "blue"
+      },
+      {
+        "id": "mA",
+        "kind": "box",
+        "x": 35,
+        "y": 58,
+        "w": 105,
+        "h": 48,
+        "label": "A",
+        "sub": "calls next",
+        "tone": "blue"
+      },
+      {
+        "id": "mB",
+        "kind": "box",
+        "x": 150,
+        "y": 58,
+        "w": 105,
+        "h": 48,
+        "label": "B",
+        "sub": "checks the key",
+        "tone": "blue"
+      },
+      {
+        "id": "mE",
+        "kind": "box",
+        "x": 265,
+        "y": 58,
+        "w": 110,
+        "h": 48,
+        "label": "Endpoint",
+        "sub": "returns ok",
+        "tone": "teal"
+      },
+      {
+        "id": "ma1",
+        "kind": "arrow",
+        "from": "mA",
+        "to": "mB"
+      },
+      {
+        "id": "ma2",
+        "kind": "arrow",
+        "from": "mB",
+        "to": "mE"
+      },
+      {
+        "id": "m-order",
+        "kind": "chip",
+        "x": 35,
+        "y": 132,
+        "w": 340,
+        "h": 28,
+        "label": "A in > B in > endpoint > B out > A out",
+        "tone": "blue"
+      },
+      {
+        "id": "m-stop",
+        "kind": "chip",
+        "x": 35,
+        "y": 172,
+        "w": 340,
+        "h": 28,
+        "label": "/admin: A in > B stops > A out · 401",
+        "tone": "red"
+      },
+      {
+        "id": "zh",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 200,
+        "label": "IHttpClientFactory: a factory",
+        "tone": "violet"
+      },
+      {
+        "id": "h-new",
+        "kind": "chip",
+        "x": 425,
+        "y": 56,
+        "w": 340,
+        "h": 28,
+        "label": "new HttpClient() × 20: 20 connections",
+        "tone": "red"
+      },
+      {
+        "id": "h-fac",
+        "kind": "chip",
+        "x": 425,
+        "y": 96,
+        "w": 340,
+        "h": 28,
+        "label": "CreateClient() × 20: 1 connection",
+        "tone": "green"
+      },
+      {
+        "id": "h-pool",
+        "kind": "chip",
+        "x": 425,
+        "y": 136,
+        "w": 340,
+        "h": 28,
+        "label": "pooled handlers, recycled every 2 min",
+        "tone": "violet"
+      },
+      {
+        "id": "h-named",
+        "kind": "chip",
+        "x": 425,
+        "y": 176,
+        "w": 340,
+        "h": 28,
+        "label": "named and typed clients",
+        "tone": "slate"
+      },
+      {
+        "id": "zo",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Options pattern",
+        "tone": "teal"
+      },
+      {
+        "id": "o-opt",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "IOptions: 10, cached for good",
+        "tone": "teal"
+      },
+      {
+        "id": "o-snap",
+        "kind": "chip",
+        "x": 35,
+        "y": 294,
+        "w": 340,
+        "h": 28,
+        "label": "IOptionsSnapshot: per scope, 10 then 25",
+        "tone": "teal"
+      },
+      {
+        "id": "o-mon",
+        "kind": "chip",
+        "x": 35,
+        "y": 326,
+        "w": 340,
+        "h": 28,
+        "label": "IOptionsMonitor: 25, with OnChange",
+        "tone": "green"
+      },
+      {
+        "id": "o-bad",
+        "kind": "chip",
+        "x": 35,
+        "y": 358,
+        "w": 340,
+        "h": 28,
+        "label": "invalid reload: Reload() throws",
+        "tone": "red"
+      },
+      {
+        "id": "o-start",
+        "kind": "chip",
+        "x": 35,
+        "y": 390,
+        "w": 340,
+        "h": 28,
+        "label": "ValidateOnStart: 75 fails at startup",
+        "tone": "green"
+      },
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Builders and observers",
+        "tone": "amber"
+      },
+      {
+        "id": "b-web",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "WebApplicationBuilder, then Build()",
+        "tone": "amber"
+      },
+      {
+        "id": "b-concat",
+        "kind": "chip",
+        "x": 425,
+        "y": 294,
+        "w": 340,
+        "h": 28,
+        "label": "+= for 2,000 lines: 35,843 KB",
+        "tone": "red"
+      },
+      {
+        "id": "b-sb",
+        "kind": "chip",
+        "x": 425,
+        "y": 326,
+        "w": 340,
+        "h": 28,
+        "label": "StringBuilder: 85 KB",
+        "tone": "green"
+      },
+      {
+        "id": "b-obs",
+        "kind": "chip",
+        "x": 425,
+        "y": 358,
+        "w": 340,
+        "h": 28,
+        "label": "IObservable: 2 of 3 after Dispose",
+        "tone": "amber"
+      },
+      {
+        "id": "b-token",
+        "kind": "chip",
+        "x": 425,
+        "y": 390,
+        "w": 340,
+        "h": 28,
+        "label": "one reload: 5 change callbacks",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Middleware is a chain of responsibility",
+      "kind": "setup",
+      "text": "Each `app.Use(...)` adds a handler that receives the request and a `next` delegate. It can do work, call `next()` to pass the request on, then do more work as the response comes back. Our two middlewares and an endpoint logged **A in > B in > endpoint > B out > A out**: the pipeline nests like Russian dolls.\n\n`WebApplication.Build()` composes these delegates into one `RequestDelegate`, in **registration order**. That's why order matters: exception handling first, then HTTPS redirection, static files, routing, authentication, authorization, and endpoints.",
+      "show": [
+        "zm",
+        "mA",
+        "mB",
+        "mE",
+        "ma1",
+        "ma2",
+        "m-order"
+      ],
+      "focus": [
+        "mA",
+        "mB",
+        "mE",
+        "m-order"
+      ],
+      "metrics": [
+        {
+          "label": "Order",
+          "value": "registration order",
+          "icon": "steps"
+        },
+        {
+          "label": "Pattern",
+          "value": "chain of responsibility"
+        }
+      ]
+    },
+    {
+      "title": "Short-circuiting the chain",
+      "kind": "insight",
+      "text": "A handler in a chain may decide the request stops here. Middleware B returns **401** for `/admin` without a key and never calls `next`: the trace was **A in > B stops > A out**, and the endpoint never ran. Authentication, CORS preflight, static files and response caching all short-circuit this way.\n\nIt also means a middleware registered *after* the one that answers never sees the request. A common bug is calling `UseAuthorization` before `UseAuthentication`, so policies are checked before the user is known, or adding logging after a middleware that already returned.",
+      "show": [
+        "m-stop"
+      ],
+      "focus": [
+        "mB",
+        "m-stop"
+      ],
+      "metrics": [
+        {
+          "label": "/admin without key",
+          "value": "401",
+          "tone": "warn"
+        },
+        {
+          "label": "Endpoint ran",
+          "value": "no",
+          "icon": "steps"
+        }
+      ],
+      "question": {
+        "prompt": "Middleware B returns a response without calling next. What happens to middleware A?",
+        "options": [
+          "It never runs",
+          "Its code after await next() still runs as the response goes back",
+          "It runs twice",
+          "It throws"
+        ],
+        "answer": 1,
+        "explanation": "The trace was A in > B stops > A out."
+      }
+    },
+    {
+      "title": "IHttpClientFactory is a factory",
+      "kind": "insight",
+      "text": "`AddHttpClient(\"self\", ...)` registers a recipe; `factory.CreateClient(\"self\")` builds a configured `HttpClient`. The clients are cheap, but the **handlers** behind them are pooled and shared, and with them the TCP connections.\n\nTwenty requests with `new HttpClient()` each (disposed every time) opened **20 connections** to our server. Twenty `CreateClient()` calls used **1**. The factory recycles handlers after **2 minutes** by default so DNS changes take effect, and lets you attach delegating handlers, such as retries or auth headers, to named and typed clients.",
+      "show": [
+        "zh",
+        "h-new",
+        "h-fac",
+        "h-pool",
+        "h-named"
+      ],
+      "focus": [
+        "h-new",
+        "h-fac"
+      ],
+      "metrics": [
+        {
+          "label": "new HttpClient()",
+          "value": "20 connections",
+          "tone": "risk",
+          "icon": "gauge"
+        },
+        {
+          "label": "Factory",
+          "value": "1 connection",
+          "tone": "ok"
+        }
+      ],
+      "keyIdea": "Don't create and dispose HttpClient per request. Use IHttpClientFactory or typed clients, which reuse pooled handlers and connections.",
+      "question": {
+        "prompt": "Why does IHttpClientFactory avoid socket exhaustion?",
+        "options": [
+          "It disables keep-alive",
+          "It pools and reuses message handlers, and their connections, across clients",
+          "It uses UDP",
+          "It caches responses"
+        ],
+        "answer": 1,
+        "explanation": "20 requests used 1 connection instead of 20."
+      }
+    },
+    {
+      "title": "The options pattern, three ways",
+      "kind": "insight",
+      "text": "`AddOptions<ShopOptions>().BindConfiguration(\"Shop\")` binds a section to a class. Then you choose how fresh it is. **IOptions<T>** is a singleton: we read 10, changed the setting to 25 and reloaded, and it still said **10**. **IOptionsSnapshot<T>** is scoped: the old scope kept **10**, a new scope (a new request) saw **25**. **IOptionsMonitor<T>** is a singleton that always returns the current value, **25**, and raises `OnChange`.\n\nUse IOptions for settings that never change, IOptionsSnapshot in request code, and IOptionsMonitor in singletons and background services. This is also interface segregation in action.",
+      "show": [
+        "zo",
+        "o-opt",
+        "o-snap",
+        "o-mon"
+      ],
+      "focus": [
+        "o-opt",
+        "o-snap",
+        "o-mon"
+      ],
+      "metrics": [
+        {
+          "label": "IOptions",
+          "value": "10"
+        },
+        {
+          "label": "Snapshot, new scope",
+          "value": "25"
+        },
+        {
+          "label": "Monitor",
+          "value": "25",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ],
+      "question": {
+        "prompt": "A singleton background service must see configuration changes. Which should it inject?",
+        "options": [
+          "IOptions<T>",
+          "IOptionsSnapshot<T>",
+          "IOptionsMonitor<T>",
+          "IConfiguration only"
+        ],
+        "answer": 2,
+        "explanation": "IOptionsSnapshot is scoped, so a singleton can't take it."
+      }
+    },
+    {
+      "title": "Validating options",
+      "kind": "insight",
+      "text": "`.Validate(o => o.DiscountPercent is >= 0 and <= 50, ...)` adds a rule. With **ValidateOnStart()**, an app configured with 75 failed in `StartAsync` with *DiscountPercent must be 0-50*, before serving a single request. Without it, the error waits until something first reads the options.\n\nReloads are validated too, and loudly: setting 90 and reloading threw **from `Reload()` itself**, because the monitor rebuilds the options inside the change callback, and `CurrentValue` kept throwing afterwards. Validate configuration at startup, and treat hot reload of critical settings with care.",
+      "show": [
+        "o-bad",
+        "o-start"
+      ],
+      "focus": [
+        "o-bad",
+        "o-start"
+      ],
+      "metrics": [
+        {
+          "label": "Bad value at start",
+          "value": "startup fails",
+          "tone": "ok"
+        },
+        {
+          "label": "Bad value on reload",
+          "value": "Reload() throws",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ]
+    },
+    {
+      "title": "Builders",
+      "kind": "insight",
+      "text": "A **builder** collects configuration step by step, then produces an object in one go. `WebApplication.CreateBuilder()` gives you `Configuration`, `Services`, `Logging` and `WebHost` to configure; `Build()` freezes them into a `WebApplication`. `HostApplicationBuilder`, `DbContextOptionsBuilder` and `UriBuilder` work the same way.\n\n`StringBuilder` is the classic: appending 2,000 lines with `+=` allocated **35,843 KB**, because every step copies the whole string so far. `StringBuilder` allocated **85 KB** for the same text.",
+      "show": [
+        "zb",
+        "b-web",
+        "b-concat",
+        "b-sb"
+      ],
+      "focus": [
+        "b-web",
+        "b-concat",
+        "b-sb"
+      ],
+      "metrics": [
+        {
+          "label": "Concatenation",
+          "value": "35,843 KB",
+          "tone": "risk"
+        },
+        {
+          "label": "StringBuilder",
+          "value": "85 KB",
+          "tone": "ok",
+          "icon": "heap"
+        }
+      ]
+    },
+    {
+      "title": "Observers and change tokens",
+      "kind": "insight",
+      "text": "The **observer** pattern lets a subject push updates to whoever subscribed. C# events are one form. `IObservable<T>` is another: `Subscribe` returns an `IDisposable`, and after disposing it our listener received **2 of 3** quotes. Forgetting to unsubscribe is a classic memory leak, because the subject keeps the observer alive.\n\nConfiguration uses **IChangeToken**: `ChangeToken.OnChange(config.GetReloadToken, ...)` re-registers after each change. One `Reload()` fired our callback **5 times**, because several configuration sources signalled. Make change handlers idempotent.",
+      "show": [
+        "b-obs",
+        "b-token"
+      ],
+      "focus": [
+        "b-obs",
+        "b-token"
+      ],
+      "metrics": [
+        {
+          "label": "After Dispose",
+          "value": "2 of 3 received"
+        },
+        {
+          "label": "One reload",
+          "value": "5 callbacks",
+          "tone": "warn",
+          "icon": "alert"
+        }
+      ]
+    },
+    {
+      "title": "Patterns inside .NET, in one picture",
+      "kind": "recap",
+      "text": "**Chain of responsibility**: middleware runs in registration order and can short-circuit (401, endpoint never ran). **Factory**: `IHttpClientFactory` turned 20 connections into **1**. **Options**: IOptions is fixed, IOptionsSnapshot per request, IOptionsMonitor live; validate on start. **Builder**: `WebApplicationBuilder`, and `StringBuilder` at **85 KB** against 35,843. **Observer**: events, `IObservable<T>` and change tokens; dispose subscriptions and expect repeated callbacks.",
+      "focus": [
+        "m-stop",
+        "h-fac",
+        "o-mon",
+        "b-sb",
+        "b-token"
+      ],
+      "metrics": [
+        {
+          "label": "Patterns",
+          "value": "chain, factory, builder, observer",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "ASP.NET Core is built from classic patterns. The **middleware pipeline** is a chain of responsibility: each component gets the `HttpContext` and a `next` delegate, can act before and after calling it, or short-circuit with a response; order of registration is order of execution. **IHttpClientFactory** is a factory that pools `HttpMessageHandler`s, so clients share connections, avoiding socket exhaustion and stale DNS (handlers are recycled every two minutes by default). **WebApplicationBuilder** and **StringBuilder** are builders: configure step by step, then build once.\n\nThe **options pattern** binds configuration to typed classes: `IOptions<T>` is read once, `IOptionsSnapshot<T>` once per scope, `IOptionsMonitor<T>` is live with `OnChange` notifications, which is the **observer** pattern on top of `IChangeToken`. Options can be validated with data annotations or delegates, and `ValidateOnStart` makes bad configuration fail at startup. Other examples: `ILogger` providers (composite), `DelegatingHandler` (decorator), and `IServiceProvider` itself (a service locator the framework uses internally, which application code should avoid).",
+    "codeCaption": "A real Kestrel app on localhost: middleware order and short-circuiting, TCP connections for new HttpClient() vs IHttpClientFactory, IOptions vs IOptionsSnapshot vs IOptionsMonitor across a reload, options validation, StringBuilder allocations, and an IObservable subscription (references the ASP.NET Core shared framework and Microsoft.Extensions.Http)",
+    "code": "using Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.Extensions.Configuration;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\nusing System.Collections.Concurrent;\nusing System.Text;\nusing Microsoft.Extensions.Options;\nusing Microsoft.Extensions.Primitives;\n\n// Builder: WebApplicationBuilder collects configuration and services, then Build() produces the app.\nvar builder = WebApplication.CreateBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.WebHost.UseUrls(\"http://127.0.0.1:5099\");\nbuilder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { [\"Shop:DiscountPercent\"] = \"10\" });\nbuilder.Services.AddOptions<ShopOptions>().BindConfiguration(\"Shop\")\n    .Validate(o => o.DiscountPercent is >= 0 and <= 50, \"DiscountPercent must be 0-50\").ValidateOnStart();\nbuilder.Services.AddHttpClient(\"self\", c => c.BaseAddress = new Uri(\"http://127.0.0.1:5099\"));\nvar app = builder.Build();\n\n// Chain of responsibility: each middleware gets the request and decides whether to call next.\nvar trace = new ConcurrentQueue<string>();\nvar connections = new ConcurrentDictionary<string, bool>();\napp.Use(async (ctx, next) => { connections[ctx.Connection.Id] = true; trace.Enqueue(\"A in\"); await next(); trace.Enqueue(\"A out\"); });\napp.Use(async (ctx, next) =>\n{\n    if (ctx.Request.Path == \"/admin\" && !ctx.Request.Headers.ContainsKey(\"X-Key\")) { trace.Enqueue(\"B stops\"); ctx.Response.StatusCode = 401; return; }\n    trace.Enqueue(\"B in\"); await next(); trace.Enqueue(\"B out\");\n});\napp.MapGet(\"/{**path}\", () => { trace.Enqueue(\"endpoint\"); return \"ok\"; });\nawait app.StartAsync();\n\nvar factory = app.Services.GetRequiredService<IHttpClientFactory>();\nawait factory.CreateClient(\"self\").GetAsync(\"/orders\");\nConsole.WriteLine($\"1) /orders: {string.Join(\" > \", trace)}\");\ntrace.Clear();\nvar admin = await factory.CreateClient(\"self\").GetAsync(\"/admin\");\nConsole.WriteLine($\"1) /admin without key: {(int)admin.StatusCode}, {string.Join(\" > \", trace)}\");\n\n// Factory: IHttpClientFactory hands out cheap HttpClient objects that share pooled handlers (and their connections).\nconnections.Clear();\nfor (var i = 0; i < 20; i++) { using var c = new HttpClient(); await c.GetAsync(\"http://127.0.0.1:5099/x\"); }\nConsole.WriteLine($\"2) 20 requests with new HttpClient() each: {connections.Count} TCP connections\");\nconnections.Clear();\nfor (var i = 0; i < 20; i++) await factory.CreateClient(\"self\").GetAsync(\"/x\");\nConsole.WriteLine($\"2) 20 requests with IHttpClientFactory: {connections.Count} TCP connections\");\n\n// Options: IOptions is read once, IOptionsSnapshot once per scope (request), IOptionsMonitor always current and observable.\nvar options = app.Services.GetRequiredService<IOptions<ShopOptions>>();\nConsole.WriteLine($\"3) at start: IOptions {options.Value.DiscountPercent}\");   // first read: built and cached for good\nvar monitor = app.Services.GetRequiredService<IOptionsMonitor<ShopOptions>>();\nvar changes = 0;\nmonitor.OnChange(o => changes++);                    // Observer: notified on every reload\nvar config = app.Services.GetRequiredService<IConfiguration>();\nvar tokenCallbacks = 0;\nChangeToken.OnChange(config.GetReloadToken, () => tokenCallbacks++);   // the IChangeToken underneath\nusing (var scope = app.Services.CreateScope())\n{\n    var snapshot = scope.ServiceProvider.GetRequiredService<IOptionsSnapshot<ShopOptions>>();\n    _ = snapshot.Value;\n    config[\"Shop:DiscountPercent\"] = \"25\";\n    ((IConfigurationRoot)config).Reload();\n    Console.WriteLine($\"3) after reload: IOptions {options.Value.DiscountPercent}, snapshot in old scope {snapshot.Value.DiscountPercent}, monitor {monitor.CurrentValue.DiscountPercent}\");\n}\nusing (var scope = app.Services.CreateScope())\n    Console.WriteLine($\"3) new scope snapshot: {scope.ServiceProvider.GetRequiredService<IOptionsSnapshot<ShopOptions>>().Value.DiscountPercent}; OnChange calls {changes}, change token callbacks {tokenCallbacks}, configuration providers {((IConfigurationRoot)config).Providers.Count()}\");\n// An invalid value: the monitor rebuilds the options inside the reload callback, so Reload() itself throws.\nconfig[\"Shop:DiscountPercent\"] = \"90\";\ntry { ((IConfigurationRoot)config).Reload(); }\ncatch (AggregateException ex) { Console.WriteLine($\"3) invalid reload: {ex.GetBaseException().Message}\"); }\ntry { Console.WriteLine($\"3) monitor after the invalid reload: {monitor.CurrentValue.DiscountPercent}\"); }\ncatch (OptionsValidationException ex) { Console.WriteLine($\"3) monitor after the invalid reload throws: {ex.Message}\"); }\nawait app.StopAsync();\n\n// ValidateOnStart: a bad value stops the app at startup instead of at first use.\nvar bad = WebApplication.CreateBuilder();\nbad.Logging.ClearProviders();\nbad.WebHost.UseUrls(\"http://127.0.0.1:5098\");\nbad.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { [\"Shop:DiscountPercent\"] = \"75\" });\nbad.Services.AddOptions<ShopOptions>().BindConfiguration(\"Shop\").Validate(o => o.DiscountPercent is >= 0 and <= 50, \"DiscountPercent must be 0-50\").ValidateOnStart();\ntry { await bad.Build().StartAsync(); } catch (OptionsValidationException ex) { Console.WriteLine($\"4) StartAsync with 75: {ex.Message}\"); }\n\n// Builder again: StringBuilder accumulates parts, then ToString() builds once.\nvar before = GC.GetAllocatedBytesForCurrentThread();\nvar s = \"\"; for (var i = 0; i < 2000; i++) s += \"line \" + i + \"\\n\";\nvar concat = GC.GetAllocatedBytesForCurrentThread() - before;\nbefore = GC.GetAllocatedBytesForCurrentThread();\nvar sb = new StringBuilder(); for (var i = 0; i < 2000; i++) sb.Append(\"line \").Append(i).Append('\\n');\nvar built = sb.ToString();\nConsole.WriteLine($\"5) 2,000 lines: += allocated {concat / 1024:N0} KB, StringBuilder {(GC.GetAllocatedBytesForCurrentThread() - before) / 1024:N0} KB, same text {s == built}\");\n\n// Observer: a C# event and IObservable<T> both push to subscribers; forgetting to unsubscribe keeps them alive.\nvar stock = new StockFeed();\nvar received = new List<string>();\nusing (stock.Subscribe(new Listener(received)))\n{\n    stock.Publish(\"MSFT 410\");\n    stock.Publish(\"MSFT 412\");\n}\nstock.Publish(\"MSFT 415\");                           // after Dispose: not delivered\nConsole.WriteLine($\"6) IObservable: received {received.Count} of 3 ({string.Join(\", \", received)})\");\n\nclass ShopOptions { public int DiscountPercent { get; set; } }\n\nclass StockFeed : IObservable<string>\n{\n    private readonly List<IObserver<string>> _observers = [];\n    public IDisposable Subscribe(IObserver<string> o) { _observers.Add(o); return new Unsubscriber(() => _observers.Remove(o)); }\n    public void Publish(string quote) { foreach (var o in _observers.ToList()) o.OnNext(quote); }\n    private sealed class Unsubscriber(Action remove) : IDisposable { public void Dispose() => remove(); }\n}\nclass Listener(List<string> received) : IObserver<string>\n{\n    public void OnNext(string value) => received.Add(value);\n    public void OnError(Exception error) { }\n    public void OnCompleted() { }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Registering middleware in the wrong order, such as authorization before authentication.",
+      "Expecting middleware after a short-circuit to run.",
+      "Creating and disposing HttpClient per request.",
+      "Holding one static HttpClient forever without PooledConnectionLifetime, so DNS changes are missed.",
+      "Injecting IOptionsSnapshot into a singleton.",
+      "Expecting IOptions<T> to pick up configuration changes.",
+      "Skipping ValidateOnStart, so bad settings fail on first use in production.",
+      "Subscribing to events or observables without unsubscribing."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which pattern does the ASP.NET Core middleware pipeline implement?",
+      "options": [
+        "Singleton",
+        "Chain of responsibility",
+        "Abstract factory",
+        "Memento"
+      ],
+      "answer": 1,
+      "explanation": "Each component decides whether to call next."
+    },
+    {
+      "prompt": "How long does IHttpClientFactory keep a pooled handler by default?",
+      "options": [
+        "Forever",
+        "2 minutes",
+        "1 hour",
+        "Until the client is disposed"
+      ],
+      "answer": 1,
+      "explanation": "Recycling picks up DNS changes."
+    },
+    {
+      "prompt": "Which options interface is scoped?",
+      "options": [
+        "IOptions<T>",
+        "IOptionsSnapshot<T>",
+        "IOptionsMonitor<T>",
+        "IOptionsFactory<T>"
+      ],
+      "answer": 1,
+      "explanation": "It's computed once per scope, such as a request."
+    },
+    {
+      "prompt": "What does ValidateOnStart do?",
+      "options": [
+        "Validates options when first read",
+        "Runs options validation when the host starts, failing startup on bad values",
+        "Validates the DI container",
+        "Checks the connection string"
+      ],
+      "answer": 1,
+      "explanation": "Fail fast instead of on first use."
+    }
+  ]
+}
