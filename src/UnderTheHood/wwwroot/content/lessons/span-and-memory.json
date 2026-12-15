@@ -1,0 +1,479 @@
+{
+  "id": "span-and-memory",
+  "title": "Span<T> and Memory<T>",
+  "intro": "`line.Split(',')` and `Substring` copy characters into new strings every time. `Span<T>` gives you a **view** of memory you already have: a reference plus a length, so slicing is free and nothing is copied. Its strict `ref struct` rules exist because a span might point at the **stack**, and `Memory<T>` is the version you can keep for later.",
+  "caseStudy": {
+    "title": "The log parser that lived in the GC",
+    "question": "An ingestion service parses about 50,000 CSV log lines a second with `line.Split(',')`, then `int.Parse` and `DateTime.Parse` on the parts. It uses a lot of CPU, and a profile shows much of it inside the garbage collector, with a very high allocation rate, though the service keeps almost nothing. Where is the time going, and what would you change?",
+    "answer": "Every line allocates a `string[]` plus a new `string` per field, all of which die immediately. That's mostly **garbage made only to be parsed**, and it drives constant gen 0 GCs. Parse from `ReadOnlySpan<char>` slices of the original line instead (`IndexOf` and `Slice`, or `MemoryExtensions.Split` into a `Span<Range>`). The number and date parsers accept spans directly, and only the fields you keep (an ID, say) need `ToString()`.\n\nMeasure it with BenchmarkDotNet's `[MemoryDiagnoser]`: allocated bytes per line should fall to roughly what you actually keep."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "red",
+        "label": "new copy (allocation)"
+      },
+      {
+        "tone": "green",
+        "label": "view, no copy"
+      },
+      {
+        "tone": "violet",
+        "label": "storable / async-friendly"
+      }
+    ],
+    "elements": [
+      {
+        "id": "stack",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 230,
+        "h": 400,
+        "label": "Stack (locals)",
+        "tone": "slate",
+        "sprite": "stack"
+      },
+      {
+        "id": "heap",
+        "kind": "zone",
+        "x": 270,
+        "y": 20,
+        "w": 510,
+        "h": 270,
+        "label": "Managed heap",
+        "tone": "blue",
+        "sprite": "heap"
+      },
+      {
+        "id": "mz",
+        "kind": "zone",
+        "x": 270,
+        "y": 305,
+        "w": 510,
+        "h": 115,
+        "label": "Memory<T> and the rules",
+        "tone": "violet"
+      },
+      {
+        "id": "line",
+        "kind": "box",
+        "x": 290,
+        "y": 70,
+        "w": 470,
+        "h": 50,
+        "label": "\"2024-05-17,ORD-1042,129.95\"",
+        "sub": "string line (26 chars)",
+        "tone": "blue"
+      },
+      {
+        "id": "seg-date",
+        "kind": "chip",
+        "x": 290,
+        "y": 145,
+        "w": 150,
+        "h": 30,
+        "label": "copy \"2024-05-17\"",
+        "tone": "red"
+      },
+      {
+        "id": "seg-id",
+        "kind": "chip",
+        "x": 450,
+        "y": 195,
+        "w": 130,
+        "h": 30,
+        "label": "copy \"ORD-1042\"",
+        "tone": "red"
+      },
+      {
+        "id": "seg-total",
+        "kind": "chip",
+        "x": 590,
+        "y": 245,
+        "w": 120,
+        "h": 30,
+        "label": "copy \"129.95\"",
+        "tone": "red"
+      },
+      {
+        "id": "arr",
+        "kind": "chip",
+        "x": 600,
+        "y": 145,
+        "w": 160,
+        "h": 30,
+        "label": "string[3]",
+        "tone": "red"
+      },
+      {
+        "id": "sp-date",
+        "kind": "box",
+        "x": 35,
+        "y": 140,
+        "w": 200,
+        "h": 40,
+        "label": "date",
+        "sub": "ref → [0], length 10",
+        "tone": "green"
+      },
+      {
+        "id": "sp-id",
+        "kind": "box",
+        "x": 35,
+        "y": 190,
+        "w": 200,
+        "h": 40,
+        "label": "id",
+        "sub": "ref → [11], length 8",
+        "tone": "green"
+      },
+      {
+        "id": "sp-total",
+        "kind": "box",
+        "x": 35,
+        "y": 240,
+        "w": 200,
+        "h": 40,
+        "label": "total",
+        "sub": "ref → [20], length 6",
+        "tone": "green"
+      },
+      {
+        "id": "a-date",
+        "kind": "arrow",
+        "from": "sp-date",
+        "to": "seg-date",
+        "tone": "green"
+      },
+      {
+        "id": "a-id",
+        "kind": "arrow",
+        "from": "sp-id",
+        "to": "seg-id",
+        "tone": "green",
+        "curve": 35
+      },
+      {
+        "id": "a-total",
+        "kind": "arrow",
+        "from": "sp-total",
+        "to": "seg-total",
+        "tone": "green",
+        "curve": 35
+      },
+      {
+        "id": "parse",
+        "kind": "chip",
+        "x": 35,
+        "y": 70,
+        "w": 200,
+        "h": 30,
+        "label": "decimal.Parse(total)",
+        "tone": "teal"
+      },
+      {
+        "id": "scratch",
+        "kind": "box",
+        "x": 35,
+        "y": 300,
+        "w": 200,
+        "h": 60,
+        "label": "stackalloc char[32]",
+        "sub": "Span<char> on the stack",
+        "tone": "green"
+      },
+      {
+        "id": "mem",
+        "kind": "box",
+        "x": 290,
+        "y": 345,
+        "w": 230,
+        "h": 56,
+        "label": "Memory<byte>",
+        "sub": "array + offset + length",
+        "tone": "violet"
+      },
+      {
+        "id": "r1",
+        "kind": "chip",
+        "x": 540,
+        "y": 335,
+        "w": 220,
+        "h": 24,
+        "label": "span: no class fields",
+        "tone": "red"
+      },
+      {
+        "id": "r2",
+        "kind": "chip",
+        "x": 540,
+        "y": 363,
+        "w": 220,
+        "h": 24,
+        "label": "span: no boxing, no lambdas",
+        "tone": "red"
+      },
+      {
+        "id": "r3",
+        "kind": "chip",
+        "x": 540,
+        "y": 391,
+        "w": 220,
+        "h": 24,
+        "label": "span: not across await",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Split copies everything",
+      "kind": "setup",
+      "text": "`line.Split(',')` allocates a `string[3]` and **three new strings**, copying each field's characters out of `line`. If you only parse them into a date, an ID and a number, all four objects become garbage straight away.\n\nOnce per request that doesn't matter. Once per line of a large log file, it drives the GC.",
+      "show": [
+        "stack",
+        "heap",
+        "mz",
+        "line",
+        "seg-date",
+        "seg-id",
+        "seg-total",
+        "arr"
+      ],
+      "focus": [
+        "seg-date",
+        "seg-id",
+        "seg-total",
+        "arr"
+      ],
+      "metrics": [
+        {
+          "label": "Allocations per line",
+          "value": "4",
+          "tone": "risk",
+          "icon": "heap"
+        },
+        {
+          "label": "Chars copied",
+          "value": "24"
+        }
+      ]
+    },
+    {
+      "title": "A span is a view, not a copy",
+      "kind": "insight",
+      "text": "`ReadOnlySpan<char> date = line.AsSpan(0, 10);` stores just a **reference to the first character and a length**. Slicing (`span[11..19]`, `span.Slice(20)`) only computes a new reference and length: no allocation and no copying, whatever the size.\n\nThe three spans are views into the **same** string. Indexing is still bounds-checked, so a span is as safe as an array.",
+      "show": [
+        "sp-date",
+        "sp-id",
+        "sp-total",
+        "a-date",
+        "a-id",
+        "a-total"
+      ],
+      "hide": [
+        "arr"
+      ],
+      "change": [
+        {
+          "id": "seg-date",
+          "label": "2024-05-17",
+          "tone": "green",
+          "x": 300,
+          "y": 128
+        },
+        {
+          "id": "seg-id",
+          "label": "ORD-1042",
+          "tone": "green",
+          "x": 470,
+          "y": 128
+        },
+        {
+          "id": "seg-total",
+          "label": "129.95",
+          "tone": "green",
+          "x": 620,
+          "y": 128
+        }
+      ],
+      "focus": [
+        "sp-date",
+        "sp-id",
+        "sp-total"
+      ],
+      "metrics": [
+        {
+          "label": "Allocations per line",
+          "value": "0",
+          "tone": "ok",
+          "icon": "heap"
+        },
+        {
+          "label": "Chars copied",
+          "value": "0",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What does `span.Slice(5, 100)` cost on a 1 MB span?",
+        "options": [
+          "Copying 100 elements",
+          "Allocating a new array of 100",
+          "Constant time: a new reference and length",
+          "Copying the remaining 1 MB"
+        ],
+        "answer": 2,
+        "explanation": "A slice is just an offset and a length over the same memory."
+      }
+    },
+    {
+      "title": "Parse straight from spans",
+      "kind": "insight",
+      "text": "Most parsing and formatting APIs have span overloads: `int.Parse`, `decimal.Parse`, `DateOnly.Parse`, `Guid.Parse`, `TryFormat`, and `IndexOf` and `StartsWith` on spans. You can find fields with `IndexOf(',')` and slicing, or `MemoryExtensions.Split` into a `Span<Range>`.\n\nCall `ToString()` only on the parts you **keep**, like the order ID. Everything else is read in place.",
+      "show": [
+        "parse"
+      ],
+      "focus": [
+        "parse",
+        "sp-total"
+      ],
+      "flow": [
+        "a-total"
+      ],
+      "keyIdea": "Allocate for what you keep, not for what you inspect."
+    },
+    {
+      "title": "Spans over stack memory",
+      "kind": "insight",
+      "text": "`Span<char> buffer = stackalloc char[32];` reserves space in the current **stack frame**: no heap allocation, and it vanishes when the method returns. Since C# 7.2 this needs no `unsafe` code when the result is a span.\n\nStacks are small (about 1 MB by default for the main thread), so keep `stackalloc` small and fixed. For bigger or variable sizes, rent from `ArrayPool<T>` instead.",
+      "show": [
+        "scratch"
+      ],
+      "focus": [
+        "scratch"
+      ],
+      "metrics": [
+        {
+          "label": "Allocations per line",
+          "value": "0",
+          "tone": "ok",
+          "icon": "heap"
+        },
+        {
+          "label": "Chars copied",
+          "value": "0",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Why Span is a ref struct",
+      "kind": "insight",
+      "text": "A span might point at a stack frame that will be gone soon, so the compiler makes `Span<T>` a **`ref struct`** that can only live on the stack itself. It **can't** be a field of a class or a normal struct, be boxed or cast to an interface, or be captured by a lambda. It also can't be used **across an `await` or `yield`**: since C# 13 a span local is allowed in an async method, but only between awaits.\n\nThese rules are checked at compile time. A span can never outlive the memory it points to.",
+      "show": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "focus": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "question": {
+        "prompt": "Which of these compiles?",
+        "options": [
+          "`class Parser { Span<char> _buffer; }`",
+          "`object o = span;`",
+          "`Func<int> f = () => span.Length;`",
+          "`void Count(ReadOnlySpan<char> s) { foreach (var c in s) { } }`"
+        ],
+        "answer": 3,
+        "explanation": "Passing spans as parameters and using them as locals is fine; storing them in classes, boxing and capturing them aren't."
+      }
+    },
+    {
+      "title": "Memory<T> for storage and async",
+      "kind": "insight",
+      "text": "`Memory<T>` is an ordinary struct holding an **object** (an array, a string, or a custom `MemoryManager<T>`), an offset and a length. Because it can't point at the stack, it can be stored in fields, kept in collections and used **across `await`**. That's why async APIs like `Stream.ReadAsync(Memory<byte>)` take it.\n\nWhen you need to do the actual work, call `memory.Span` for a fast synchronous view.",
+      "show": [
+        "mem"
+      ],
+      "focus": [
+        "mem"
+      ]
+    },
+    {
+      "title": "When to reach for them",
+      "kind": "recap",
+      "text": "Use `ReadOnlySpan<char>` and `Span<T>` in hot, synchronous code: parsers, formatters, protocol and binary handling. Use `Memory<T>` when the buffer must be stored or cross an `await`, and `ArrayPool<T>` or `stackalloc` for scratch space.\n\nDon't rewrite all your code with spans. Measure allocations with BenchmarkDotNet's `[MemoryDiagnoser]` or `dotnet-counters`, and optimize the paths that actually run millions of times.",
+      "focus": [
+        "sp-total",
+        "mem"
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "`Span<T>` and `ReadOnlySpan<T>` are **views** over contiguous memory: a managed array, a string, `stackalloc` stack memory or native memory. A span is just a reference plus a length, so slicing is O(1) with **no allocation or copying**, and access is still bounds-checked. They let parsing and formatting code avoid temporary strings and arrays, since APIs like `int.Parse`, `TryFormat` and `IndexOf` accept spans.\n\nBecause a span can point at the stack, it's a **`ref struct`**. It can't be stored in a class field, boxed, captured in a lambda, or kept across an `await` or `yield` (C# 13 allows span locals in async methods only between awaits). **`Memory<T>`** is a regular struct over heap-backed memory, so it can be stored and used in async code; you call `.Span` to work with it. In practice I use spans in hot synchronous paths, `Memory<T>` for async I/O buffers, and pooling or `stackalloc` for scratch space, and I measure with `[MemoryDiagnoser]` first.",
+    "codeCaption": "Parsing a line without the temporary strings",
+    "code": "using System.Buffers;\nusing System.Globalization;\n\nconst string line = \"2024-05-17,ORD-1042,129.95\";\n\n// Allocating: an array plus three new strings.\nstring[] parts = line.Split(',');\nConsole.WriteLine(parts[1]);\n\n// Allocation-free: spans are views into the same string.\nReadOnlySpan<char> rest = line;\nint comma = rest.IndexOf(',');\nReadOnlySpan<char> date = rest[..comma];\nrest = rest[(comma + 1)..];\ncomma = rest.IndexOf(',');\nReadOnlySpan<char> id = rest[..comma];\nReadOnlySpan<char> total = rest[(comma + 1)..];\n\nvar order = new Order(\n    DateOnly.Parse(date, CultureInfo.InvariantCulture),\n    id.ToString(),                                    // allocate only what you keep\n    decimal.Parse(total, CultureInfo.InvariantCulture));\nConsole.WriteLine($\"{order.Id} {order.Total}\");\n\n// Or split into ranges without allocating.\nSpan<Range> fields = stackalloc Range[3];\nint count = line.AsSpan().Split(fields, ',');\nConsole.WriteLine($\"{count} fields, first is {line[fields[0]]}\");\n\n// Small scratch buffers can live on the stack.\nSpan<char> buffer = stackalloc char[32];\nif (order.Total.TryFormat(buffer, out int written, \"F2\", CultureInfo.InvariantCulture))\n{\n    Console.WriteLine(buffer[..written].ToString());\n}\n\n// Memory<T> can cross an await; Span<T> can't.\nbyte[] rented = ArrayPool<byte>.Shared.Rent(4096);\ntry\n{\n    using var stream = new MemoryStream(\"hello\"u8.ToArray());\n    Memory<byte> memory = rented.AsMemory();\n    int read = await stream.ReadAsync(memory);\n    Console.WriteLine(read);                          // 5\n}\nfinally\n{\n    ArrayPool<byte>.Shared.Return(rented);\n}\n\nrecord Order(DateOnly Date, string Id, decimal Total);",
+    "traps": [
+      "Assuming `Substring` or `Split` is free: each call copies characters into new strings.",
+      "Trying to store a `Span<T>` in a class field or keep it across an `await`: use `Memory<T>` instead.",
+      "Using large or user-controlled sizes with `stackalloc`, which can overflow the stack and crash the process.",
+      "Returning a span over a `stackalloc` buffer or a pooled array that's about to be returned.",
+      "Calling `ToString()` on every slice and recreating the allocations you were avoiding.",
+      "Rewriting cold code with spans without measuring: the readability cost is real and the gain may be zero."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does a `Span<T>` contain?",
+      "options": [
+        "A copy of the elements",
+        "A reference to the first element and a length",
+        "A pointer to a `List<T>`",
+        "An array and a lock"
+      ],
+      "answer": 1,
+      "explanation": "That's why slicing and passing spans around costs nothing."
+    },
+    {
+      "prompt": "Why can't `Span<T>` be a field of a class?",
+      "options": [
+        "It's too large",
+        "It's a `ref struct` that may point at stack memory, so it must not outlive the stack frame",
+        "Classes can't hold structs",
+        "It isn't thread-safe"
+      ],
+      "answer": 1,
+      "explanation": "A class instance lives on the heap and could outlive the memory a span points to, so the compiler forbids it."
+    },
+    {
+      "prompt": "Which type should an async method use to hold a buffer across `await`?",
+      "options": [
+        "`Span<byte>`",
+        "`Memory<byte>`",
+        "`stackalloc byte[n]`",
+        "`ReadOnlySpan<byte>`"
+      ],
+      "answer": 1,
+      "explanation": "`Memory<T>` is a regular struct over heap memory, so it's allowed across awaits; get `.Span` when you need it synchronously."
+    },
+    {
+      "prompt": "Which call parses a number from part of a string without allocating a substring?",
+      "options": [
+        "`int.Parse(s.Substring(4, 3))`",
+        "`int.Parse(s.AsSpan(4, 3))`",
+        "`Convert.ToInt32(s.Split(',')[1])`",
+        "`int.Parse(s[4..7])` on a `string`"
+      ],
+      "answer": 1,
+      "explanation": "A range on a `string` (`s[4..7]`) calls `Substring` and allocates; on a span it's a slice."
+    }
+  ]
+}
