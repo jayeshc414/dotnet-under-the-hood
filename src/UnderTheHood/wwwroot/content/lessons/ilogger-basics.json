@@ -1,0 +1,498 @@
+{
+  "id": "ilogger-basics",
+  "title": "Logging with ILogger",
+  "intro": "`Microsoft.Extensions.Logging` is the logging abstraction every ASP.NET Core app and library uses: code writes to `ILogger`, and configured providers decide where entries go and which ones are kept. This lesson runs an ASP.NET Core 9 app on a real local port with the default providers, captures what the console logger writes, and measures categories, levels, filters, configuration reloads, scopes and exception logging.",
+  "caseStudy": {
+    "title": "Gigabytes of logs and no stack traces",
+    "question": "A service writes gigabytes of logs a day, mostly framework noise, yet when a payment fails the log line says only \"Payment provider returned 502\", with no stack trace and no way to tell which order it was. Changing log levels needs a redeploy. What would you change?",
+    "answer": "**Filter by category.** At Information, 10 requests produced **50** console lines, **40** of them from `Microsoft.AspNetCore`. Setting that category to Warning in appsettings.json was picked up **577 ms** later, without a restart, and the same requests logged **10** lines.\n\n**Pass the exception, not its message:** `LogError(ex, \"Payment failed for order {OrderId}\", 42)` kept the exception type and stack trace, while `LogError(ex.Message)` lost them. **Use scopes** for context: inside `BeginScope(\"Order {OrderId}\", ...)` every entry carried `Order o-42`, and ASP.NET Core already adds TraceId and RequestPath scopes to each request."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "loggers"
+      },
+      {
+        "tone": "teal",
+        "label": "filtering"
+      },
+      {
+        "tone": "violet",
+        "label": "scopes"
+      },
+      {
+        "tone": "amber",
+        "label": "cost"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "bad"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Loggers and providers",
+        "tone": "blue"
+      },
+      {
+        "id": "c-cat",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "ILogger<OrderService>: Shop.OrderService",
+        "tone": "blue"
+      },
+      {
+        "id": "c-prov",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "providers: Console, Debug, EventSource",
+        "tone": "blue"
+      },
+      {
+        "id": "c-event",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "EventId 1001 OrderLoaded",
+        "tone": "blue"
+      },
+      {
+        "id": "c-fmt",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "console: simple, systemd or JSON",
+        "tone": "blue"
+      },
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Levels and filters",
+        "tone": "teal"
+      },
+      {
+        "id": "l-default",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Default Information: Debug dropped",
+        "tone": "teal"
+      },
+      {
+        "id": "l-payments",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "Shop.Payments: Debug enabled",
+        "tone": "green"
+      },
+      {
+        "id": "l-noisy",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "10 requests: 50 lines, 40 framework",
+        "tone": "red"
+      },
+      {
+        "id": "l-reload",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "edit appsettings: 10 lines, 577 ms",
+        "tone": "green"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Scopes",
+        "tone": "violet"
+      },
+      {
+        "id": "s-scope",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "=> Order o-42 => Attempt 1",
+        "tone": "violet"
+      },
+      {
+        "id": "s-out",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "outside the scope: no OrderId",
+        "tone": "violet"
+      },
+      {
+        "id": "s-aspnet",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "ASP.NET Core adds TraceId, RequestPath",
+        "tone": "green"
+      },
+      {
+        "id": "s-json",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "JSON: State and Scopes as fields",
+        "tone": "green"
+      },
+      {
+        "id": "ze",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Exceptions and cost",
+        "tone": "amber"
+      },
+      {
+        "id": "e-ex",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "LogError(ex, ...): stack trace kept",
+        "tone": "green"
+      },
+      {
+        "id": "e-msg",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "LogError(ex.Message): stack lost",
+        "tone": "red"
+      },
+      {
+        "id": "e-filtered",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "filtered LogDebug: ToString() 0 times",
+        "tone": "amber"
+      },
+      {
+        "id": "e-args",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "but arguments still evaluated",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "ILogger<T>, categories and providers",
+      "kind": "setup",
+      "text": "Inject `ILogger<T>`; the **category** is T's full name, so `ILogger<OrderService>` wrote **info: Shop.OrderService[1001] Loaded order 1**. Categories are what you filter on, so they mirror your namespaces.\n\n`WebApplication.CreateBuilder` registered three **providers** on Linux: **Console**, **Debug** and **EventSource** (EventLog is added on Windows). Every entry goes to every provider that accepts it. An **EventId** (1001 `OrderLoaded`) gives an entry a stable identity to search and alert on.",
+      "show": [
+        "zc",
+        "c-cat",
+        "c-prov",
+        "c-event"
+      ],
+      "focus": [
+        "c-cat",
+        "c-prov"
+      ],
+      "metrics": [
+        {
+          "label": "Category",
+          "value": "Shop.OrderService"
+        },
+        {
+          "label": "Default providers",
+          "value": "3 on Linux"
+        }
+      ]
+    },
+    {
+      "title": "Log levels and filtering",
+      "kind": "insight",
+      "text": "Levels run Trace, Debug, Information, Warning, Error, Critical. A **filter** sets the minimum level per category, and the most specific category prefix wins. With `Default: Information` and `Shop.Payments: Debug`, `Shop.OrderService` had Debug and Trace **off**, while `Shop.Payments.PaymentGateway` had **Debug on**.\n\nFramework categories are noisy. With `Microsoft.AspNetCore` at Information, 10 requests wrote **50** lines: **40** from the framework (request starting, endpoint executing and executed, request finished) and 10 from the app. Most production configurations set `Microsoft.AspNetCore` to **Warning**.",
+      "show": [
+        "zl",
+        "l-default",
+        "l-payments",
+        "l-noisy"
+      ],
+      "focus": [
+        "l-default",
+        "l-payments",
+        "l-noisy"
+      ],
+      "metrics": [
+        {
+          "label": "10 requests",
+          "value": "50 lines"
+        },
+        {
+          "label": "From the framework",
+          "value": "40",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Filters set Default to Information and Shop.Payments to Debug. Is a Debug entry from Shop.Payments.PaymentGateway written?",
+        "options": [
+          "No, Default wins",
+          "Yes: the most specific matching category prefix applies",
+          "Only in Development",
+          "Only to the Debug provider"
+        ],
+        "answer": 1,
+        "explanation": "Its enabled levels included Debug."
+      }
+    },
+    {
+      "title": "Configuring logging in appsettings.json",
+      "kind": "insight",
+      "text": "The `Logging` section configures levels (`LogLevel`), per-provider overrides (`Logging:Console:LogLevel`) and formatter options. The default host loads appsettings.json with **reloadOnChange**, and logging listens for changes.\n\nEditing the file to set `Microsoft.AspNetCore` to Warning took effect **577 ms** later, with no restart: the same 10 requests now logged **10** lines. That lets you turn on Debug for one category during an incident, through config files, environment variables (`Logging__LogLevel__Shop=Debug`) or a configuration service.",
+      "show": [
+        "l-reload"
+      ],
+      "focus": [
+        "l-reload"
+      ],
+      "metrics": [
+        {
+          "label": "Reload",
+          "value": "577 ms, no restart",
+          "tone": "ok"
+        },
+        {
+          "label": "Lines after",
+          "value": "10",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Scopes",
+      "kind": "insight",
+      "text": "`BeginScope` attaches context to every entry written inside it, including from code that knows nothing about it. Inside `Order {OrderId}` and a nested `Attempt {Attempt}`, the console showed **=> Order o-42 => Attempt 1**; after the `using` ended, **Outside the scope** had no order ID. Scopes flow across `await`.\n\nASP.NET Core opens scopes for each request: the framework lines carried **SpanId, TraceId, ConnectionId and RequestPath**, which link log entries to traces. Providers must opt in, here with `IncludeScopes: true`.",
+      "show": [
+        "zs",
+        "s-scope",
+        "s-out",
+        "s-aspnet"
+      ],
+      "focus": [
+        "s-scope",
+        "s-out",
+        "s-aspnet"
+      ],
+      "metrics": [
+        {
+          "label": "Inside scope",
+          "value": "Order o-42, Attempt 1"
+        },
+        {
+          "label": "Per request",
+          "value": "TraceId, RequestPath"
+        }
+      ]
+    },
+    {
+      "title": "Console formatters and structure",
+      "kind": "insight",
+      "text": "The console provider has three formatters: **simple** (human-readable, optionally single-line), **systemd** and **json**. With the JSON formatter, the entry kept its template values as fields: `\"State\":{\"Amount\":19.99,\"Customer\":\"ana\",\"{OriginalFormat}\":\"Charged {Amount} for {Customer}\"}` plus the scope's `OrderId` and `TraceId`.\n\nThat's why message **templates** (`{Amount}`) matter: they're kept as named properties a log store can query, which the next lesson builds on.",
+      "show": [
+        "c-fmt",
+        "s-json"
+      ],
+      "focus": [
+        "s-json"
+      ],
+      "metrics": [
+        {
+          "label": "JSON fields",
+          "value": "Amount, Customer, OrderId"
+        }
+      ]
+    },
+    {
+      "title": "Logging exceptions, and what filtering saves",
+      "kind": "insight",
+      "text": "Pass the exception as the first argument: `LogError(eventId, ex, \"Payment failed for order {OrderId}\", 42)` wrote the message, the exception type and the **stack trace**. `LogError(ex.Message)` wrote just the text: **no stack trace**, no type, no order ID, and a template that changes with every message.\n\nFiltered entries are cheap but not free. A `LogDebug(\"State: {State}\", obj)` below the minimum level called `ToString()` **0** times, but its arguments were still evaluated and value types boxed into a `params object[]`. The high-performance logging lesson removes that cost.",
+      "show": [
+        "ze",
+        "e-ex",
+        "e-msg",
+        "e-filtered",
+        "e-args"
+      ],
+      "focus": [
+        "e-ex",
+        "e-msg",
+        "e-filtered"
+      ],
+      "metrics": [
+        {
+          "label": "LogError(ex, ...)",
+          "value": "stack trace",
+          "tone": "ok"
+        },
+        {
+          "label": "LogError(ex.Message)",
+          "value": "no stack",
+          "tone": "risk"
+        },
+        {
+          "label": "Filtered ToString()",
+          "value": "0 calls"
+        }
+      ],
+      "question": {
+        "prompt": "How should you log a caught exception with ILogger?",
+        "options": [
+          "logger.LogError(ex.Message)",
+          "logger.LogError(ex, \"Payment failed for order {OrderId}\", orderId)",
+          "Console.WriteLine(ex)",
+          "logger.LogError($\"{ex}\")"
+        ],
+        "answer": 1,
+        "explanation": "The exception argument keeps the type and stack trace."
+      }
+    },
+    {
+      "title": "ILogger, in one picture",
+      "kind": "recap",
+      "text": "Inject `ILogger<T>` so the **category** is the type name; the default providers are Console, Debug and EventSource. Filter by category (framework noise was **40 of 50** lines) in appsettings.json, which **reloads** without a restart (577 ms).\n\nUse **scopes** for context (Order o-42; ASP.NET Core adds TraceId), message **templates** so values stay structured, **EventIds** for stable identities, and pass **exceptions** as arguments to keep the stack trace.",
+      "focus": [
+        "c-cat",
+        "l-noisy",
+        "l-reload",
+        "s-scope",
+        "e-ex"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "categories, filters, scopes, exceptions as arguments",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "In .NET, code logs through Microsoft.Extensions.Logging: I inject ILogger<T>, whose category is the type's full name, and call LogInformation, LogWarning and so on with a message template and arguments. Providers such as console, debug, EventSource, or Serilog and OpenTelemetry exporters, decide where entries go. Filters set a minimum level per category, with the most specific prefix winning, and are configured in the Logging section of appsettings.json, which reloads at runtime, so I can raise verbosity during an incident without redeploying. I usually set Microsoft.AspNetCore to Warning because request logs are noisy.\n\nI use scopes to attach context such as an order ID to every entry in a block; ASP.NET Core already adds trace and request scopes. I use templates rather than interpolation so values stay structured, EventIds for important events, and always pass exceptions as the exception argument to keep the stack trace. Filtered-out calls still evaluate arguments, so hot paths use source-generated LoggerMessage methods.",
+    "codeCaption": "ASP.NET Core 9 on a real local Kestrel port, capturing what the console logger writes: the default providers, a category and EventId, enabled levels per category, framework request logs, appsettings.json edited while running, nested scopes, the JSON console formatter, LogError with an exception vs its message, and a filtered Debug call",
+    "code": "// Logging with ILogger in ASP.NET Core 9: categories, levels and filters, the default providers,\n// scopes, configuration from appsettings.json (and reloading it), exceptions and event IDs.\nusing System.Text;\nusing Microsoft.Extensions.Logging.Console;\n\n// Capture what the console logger writes, so we can count and show it.\n// The console logger keeps the Console.Out it found at startup, so install a switchable writer first.\nvar realOut = Console.Out;\nvar tee = new Tee(realOut); Console.SetOut(tee);\nvoid Say(string s) { lock (realOut) realOut.WriteLine(s); }\nasync Task<string> Capture(Func<Task> act) { tee.Start(); try { await act(); await Task.Delay(300); } finally { tee.Stop(); } return tee.Text; }\n\nFile.WriteAllText(\"appsettings.json\", \"\"\"\n{\n  \"Logging\": {\n    \"LogLevel\": { \"Default\": \"Information\", \"Microsoft.AspNetCore\": \"Information\", \"Shop.Payments\": \"Debug\" },\n    \"Console\": { \"FormatterName\": \"simple\", \"FormatterOptions\": { \"SingleLine\": true, \"IncludeScopes\": true } }\n  }\n}\n\"\"\");\nvar builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = Directory.GetCurrentDirectory() });\nbuilder.WebHost.UseUrls(\"http://127.0.0.1:5101\");\nbuilder.Services.AddSingleton<Shop.OrderService>();\nbuilder.Services.AddSingleton<Shop.Payments.PaymentGateway>();\nvar app = builder.Build();\napp.MapGet(\"/orders/{id}\", (int id, Shop.OrderService svc) => svc.Get(id));\nawait app.StartAsync();\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5101\") };\n\n// 1) Providers and categories\nvar providers = app.Services.GetServices<ILoggerProvider>().Select(p => p.GetType().Name);\nSay($\"1) providers registered by WebApplication.CreateBuilder on Linux: {string.Join(\", \", providers)}\");\nvar orders = app.Services.GetRequiredService<Shop.OrderService>();\nvar one = await Capture(async () => { orders.Get(1); await Task.CompletedTask; });\nSay($\"1) ILogger<OrderService> writes: {one.Trim()}\");\n\n// 2) Levels and filtering\nvar lf = app.Services.GetRequiredService<ILoggerFactory>();\nstring Levels(string category) => string.Join(\" \", Enum.GetValues<LogLevel>().Where(l => l != LogLevel.None).Select(l => lf.CreateLogger(category).IsEnabled(l) ? l.ToString()[..4] : \"----\"));\nSay($\"2) enabled levels for Shop.OrderService:      {Levels(\"Shop.OrderService\")}\");\nSay($\"2) enabled levels for Shop.Payments.Gateway:  {Levels(\"Shop.Payments.PaymentGateway\")}\");\nvar reqLogs = await Capture(async () => { for (var i = 0; i < 10; i++) await http.GetAsync($\"/orders/{i}\"); });\nvar lines = reqLogs.Split('\\n', StringSplitOptions.RemoveEmptyEntries);\nSay($\"2) 10 requests with Microsoft.AspNetCore at Information: {lines.Length} console lines, {lines.Count(l => l.Contains(\"Microsoft.AspNetCore\"))} from the framework, e.g. {lines.First(l => l.Contains(\"Request starting\")).Trim()[..90]}…\");\n\n// 3) Changing appsettings.json while running\nvar sw = System.Diagnostics.Stopwatch.StartNew();\nFile.WriteAllText(\"appsettings.json\", File.ReadAllText(\"appsettings.json\").Replace(\"\\\"Microsoft.AspNetCore\\\": \\\"Information\\\"\", \"\\\"Microsoft.AspNetCore\\\": \\\"Warning\\\"\"));\nwhile (lf.CreateLogger(\"Microsoft.AspNetCore.Hosting.Diagnostics\").IsEnabled(LogLevel.Information) && sw.ElapsedMilliseconds < 10_000) await Task.Delay(20);\nvar quiet = await Capture(async () => { for (var i = 0; i < 10; i++) await http.GetAsync($\"/orders/{i}\"); });\nSay($\"3) appsettings.json edited (Microsoft.AspNetCore: Warning): picked up after {sw.ElapsedMilliseconds} ms without a restart; same 10 requests now {quiet.Split('\\n', StringSplitOptions.RemoveEmptyEntries).Length} lines\");\n\n// 4) Scopes\nvar pay = app.Services.GetRequiredService<Shop.Payments.PaymentGateway>();\nvar scoped = await Capture(async () => { await pay.ChargeAsync(\"o-42\", 19.99m); });\nforeach (var l in scoped.Split('\\n', StringSplitOptions.RemoveEmptyEntries)) Say($\"4) {l.Trim()}\");\n\n// 5) The JSON formatter: scopes and template values become fields\nusing (var jf = LoggerFactory.Create(b => b.AddJsonConsole(o => { o.IncludeScopes = true; o.JsonWriterOptions = new() { Indented = false }; })))\n{\n    var log = jf.CreateLogger(\"Shop.Payments.PaymentGateway\");\n    var json = await Capture(async () =>\n    {\n        using (log.BeginScope(new Dictionary<string, object> { [\"OrderId\"] = \"o-42\", [\"TraceId\"] = \"4bf92f35\" }))\n            log.LogInformation(\"Charged {Amount} for {Customer}\", 19.99m, \"ana\");\n        await Task.CompletedTask;\n    });\n    Say($\"5) {json.Trim()}\");\n}\n\n// 6) Exceptions and event IDs\nvar ex = await Capture(async () => { orders.Fail(); await Task.CompletedTask; });\nvar exLines = ex.Split('\\n', StringSplitOptions.RemoveEmptyEntries);\nSay($\"6) LogError(ex, ...): {exLines.Length} lines, starts \\\"{exLines[0].Trim()[..Math.Min(100, exLines[0].Trim().Length)]}\\\", includes the stack trace: {ex.Contains(\"at Shop.OrderService.Fail\")}\");\nvar msgOnly = await Capture(async () => { orders.FailBadly(); await Task.CompletedTask; });\nSay($\"6) LogError(ex.Message): {msgOnly.Split('\\n', StringSplitOptions.RemoveEmptyEntries).Length} line, stack trace included: {msgOnly.Contains(\"at Shop.OrderService\")}\");\n\n// 7) Debug and trace output cost nothing when filtered out?\nvar counted = new Shop.Counted();\norders.Log.LogDebug(\"State: {State}\", counted);   // below the minimum level: not formatted\nSay($\"7) LogDebug with Information as the minimum: ToString() called {counted.Calls} times; but the arguments were still evaluated and boxed\");\nawait app.StopAsync();\n\nsealed class Tee(TextWriter real) : TextWriter\n{\n    readonly StringBuilder sb = new(); volatile bool on;\n    public override Encoding Encoding => real.Encoding;\n    public void Start() { lock (sb) sb.Clear(); on = true; }\n    public void Stop() => on = false;\n    public string Text { get { lock (sb) return sb.ToString(); } }\n    public override void Write(char c) { if (on) lock (sb) sb.Append(c); }\n    public override void Write(string? s) { if (on) lock (sb) sb.Append(s); }\n}\n\nnamespace Shop\n{\n    public sealed class OrderService(ILogger<OrderService> logger)\n    {\n        public ILogger Log => logger;\n        public object Get(int id)\n        {\n            logger.LogInformation(new EventId(1001, \"OrderLoaded\"), \"Loaded order {OrderId}\", id);\n            logger.LogDebug(\"Cache miss for {OrderId}\", id);       // filtered out at Information\n            return new { id };\n        }\n        public void Fail()\n        {\n            try { throw new InvalidOperationException(\"Payment provider returned 502\"); }\n            catch (Exception e) { logger.LogError(new EventId(5001, \"PaymentFailed\"), e, \"Payment failed for order {OrderId}\", 42); }\n        }\n        public void FailBadly()\n        {\n            try { throw new InvalidOperationException(\"Payment provider returned 502\"); }\n            catch (Exception e) { logger.LogError(e.Message); }\n        }\n    }\n    public sealed class Counted { public int Calls; public override string ToString() { Calls++; return \"big state\"; } }\n}\nnamespace Shop.Payments\n{\n    public sealed class PaymentGateway(ILogger<PaymentGateway> logger)\n    {\n        public async Task ChargeAsync(string orderId, decimal amount)\n        {\n            using (logger.BeginScope(\"Order {OrderId}\", orderId))\n            {\n                logger.LogDebug(\"Calling provider for {Amount}\", amount);\n                using (logger.BeginScope(\"Attempt {Attempt}\", 1))\n                    logger.LogInformation(\"Charged {Amount}\", amount);\n            }\n            logger.LogInformation(\"Outside the scope\");\n            await Task.CompletedTask;\n        }\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Logging ex.Message instead of passing the exception.",
+      "Leaving Microsoft.AspNetCore at Information in production.",
+      "Using string interpolation instead of message templates.",
+      "Expecting scopes to appear without IncludeScopes on the provider.",
+      "Redeploying to change log levels instead of using configuration reload.",
+      "Creating loggers with ad-hoc category strings that don't match namespaces.",
+      "Assuming filtered-out log calls cost nothing."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What is the category of ILogger<OrderService> in namespace Shop?",
+      "options": [
+        "OrderService",
+        "Shop.OrderService",
+        "Default",
+        "ILogger"
+      ],
+      "answer": 1,
+      "explanation": "The full type name."
+    },
+    {
+      "prompt": "How can you change log levels in a running ASP.NET Core app?",
+      "options": [
+        "Only by redeploying",
+        "Edit the Logging section of appsettings.json; it reloads on change",
+        "Restart the process",
+        "It's impossible"
+      ],
+      "answer": 1,
+      "explanation": "Picked up after 577 ms."
+    },
+    {
+      "prompt": "What does BeginScope do?",
+      "options": [
+        "Starts a transaction",
+        "Attaches context to every log entry written inside it",
+        "Creates a new logger",
+        "Filters entries"
+      ],
+      "answer": 1,
+      "explanation": "=> Order o-42 => Attempt 1."
+    },
+    {
+      "prompt": "Which providers did WebApplication.CreateBuilder register on Linux?",
+      "options": [
+        "Only Console",
+        "Console, Debug and EventSource",
+        "Serilog",
+        "Application Insights"
+      ],
+      "answer": 1,
+      "explanation": "EventLog is added on Windows."
+    }
+  ]
+}
