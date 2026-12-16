@@ -1,0 +1,528 @@
+{
+  "id": "rabbitmq-fundamentals",
+  "title": "RabbitMQ fundamentals",
+  "intro": "RabbitMQ is a message broker: producers publish messages, and consumers read them from queues, so neither has to be online at the same time as the other. The part that surprises people is the middle. Producers never write to a queue directly: they publish to an **exchange**, which copies each message into the queues whose **bindings** match its **routing key**. This lesson runs RabbitMQ 3.12 locally with RabbitMQ.Client 7 and measures routing for every exchange type, what survives a broker restart, and how quorum queues treat a message that keeps failing.",
+  "caseStudy": {
+    "title": "The orders that vanished after a deploy",
+    "question": "A team publishes order messages to an exchange. After a broker restart during an upgrade, the order queue is still there but empty, and about 1,000 orders are gone. Another time, orders published while a consumer's queue binding was being changed simply disappeared. What went wrong?",
+    "answer": "Two separate settings. A **durable** queue survives a restart, but the messages in it survive only if they were published as **persistent** (delivery mode 2). We measured it: after a restart the durable queue with transient messages had **0 of 1,000**, while the same queue with persistent messages had **1,000 of 1,000**. A non-durable queue was gone entirely.\n\nSecond, an exchange **drops** a message that matches no binding, without an error. Publishing with `mandatory: true` turns that into a basic.return (**312 NO_ROUTE**) that the producer can handle. Persistent messages, durable (preferably quorum) queues, publisher confirms and mandatory publishing together stop messages vanishing."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "routing"
+      },
+      {
+        "tone": "teal",
+        "label": "exchange types"
+      },
+      {
+        "tone": "amber",
+        "label": "durability"
+      },
+      {
+        "tone": "violet",
+        "label": "quorum queues"
+      },
+      {
+        "tone": "green",
+        "label": "safe"
+      },
+      {
+        "tone": "red",
+        "label": "lost"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Basics: exchange, binding, queue",
+        "tone": "blue"
+      },
+      {
+        "id": "b-default",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "default exchange: key = queue name",
+        "tone": "blue"
+      },
+      {
+        "id": "b-drop",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "no matching binding: silently dropped",
+        "tone": "red"
+      },
+      {
+        "id": "b-mand",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "mandatory: returned 312 NO_ROUTE",
+        "tone": "green"
+      },
+      {
+        "id": "b-direct",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "direct: error to alerts and archive",
+        "tone": "blue"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Topic, fanout and headers",
+        "tone": "teal"
+      },
+      {
+        "id": "t-star",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "order.*.created: eu and us created",
+        "tone": "teal"
+      },
+      {
+        "id": "t-hash",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "order.#: all 5 order keys",
+        "tone": "teal"
+      },
+      {
+        "id": "t-fan",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "fanout: 100 to each of 3 queues",
+        "tone": "teal"
+      },
+      {
+        "id": "t-head",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "headers all: 1 match; any: 3",
+        "tone": "teal"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Broker restart",
+        "tone": "amber"
+      },
+      {
+        "id": "d-trans",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "non-durable queue: gone",
+        "tone": "red"
+      },
+      {
+        "id": "d-durable",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "durable queue, transient msgs: 0 of 1,000",
+        "tone": "amber"
+      },
+      {
+        "id": "d-persist",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "durable + persistent: 1,000 of 1,000",
+        "tone": "green"
+      },
+      {
+        "id": "d-speed",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "persistent 22,587 vs transient 28,755/s",
+        "tone": "amber"
+      },
+      {
+        "id": "zq",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Quorum queues",
+        "tone": "violet"
+      },
+      {
+        "id": "q-raft",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "replicated with Raft, always durable",
+        "tone": "violet"
+      },
+      {
+        "id": "q-limit",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "delivery-limit 3: 4 deliveries, then gone",
+        "tone": "green"
+      },
+      {
+        "id": "q-nondur",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "non-durable: 406 PRECONDITION_FAILED",
+        "tone": "amber"
+      },
+      {
+        "id": "q-default",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "RabbitMQ 4: classic mirroring removed",
+        "tone": "violet"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Producers publish to exchanges",
+      "kind": "setup",
+      "text": "The model is **producer → exchange → binding → queue → consumer**. Every broker has a nameless **default exchange** that routes a message to the queue whose name equals the routing key: publishing to `\"\"` with key `emails` put **1** message in the `emails` queue.\n\nPublishing to a named exchange with **no matching binding** silently drops the message: no error, no exception. With `mandatory: true`, the broker returns it instead, and the `BasicReturnAsync` event received **312 NO_ROUTE**.",
+      "show": [
+        "zb",
+        "b-default",
+        "b-drop",
+        "b-mand"
+      ],
+      "focus": [
+        "b-drop",
+        "b-mand"
+      ],
+      "metrics": [
+        {
+          "label": "Unroutable, plain",
+          "value": "dropped",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Unroutable, mandatory",
+          "value": "312 NO_ROUTE",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Direct exchanges: exact keys",
+      "kind": "insight",
+      "text": "A **direct** exchange routes on an exact match between the routing key and the binding key. The `alerts` queue bound `error`; `archive` bound `error`, `warning` and `info`. Publishing error, info, warning and debug put **disk full** in alerts and **three** messages in archive, while **debug** matched nothing and was dropped.\n\nOne message can go to several queues: each binding that matches gets its own copy.",
+      "show": [
+        "b-direct"
+      ],
+      "focus": [
+        "b-direct"
+      ],
+      "metrics": [
+        {
+          "label": "alerts",
+          "value": "1"
+        },
+        {
+          "label": "archive",
+          "value": "3"
+        },
+        {
+          "label": "debug",
+          "value": "dropped",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Topic exchanges: patterns",
+      "kind": "insight",
+      "text": "A **topic** exchange matches dot-separated keys against patterns: `*` matches exactly one word and `#` matches zero or more. Of six keys, `order.*.created` matched **order.eu.created** and **order.us.created** but not `order.created` or `order.eu.created.v2`; `order.#` matched all **5** order keys; `*.us.*` matched **3**, including `payment.us.failed`.\n\nDesign routing keys as `entity.region.event` (or similar) so consumers can subscribe to exactly the slice they need.",
+      "show": [
+        "zt",
+        "t-star",
+        "t-hash"
+      ],
+      "focus": [
+        "t-star",
+        "t-hash"
+      ],
+      "metrics": [
+        {
+          "label": "order.*.created",
+          "value": "2 of 6"
+        },
+        {
+          "label": "order.#",
+          "value": "5 of 6"
+        }
+      ],
+      "question": {
+        "prompt": "Which key does the binding pattern order.*.created match?",
+        "options": [
+          "order.created",
+          "order.eu.created",
+          "order.eu.created.v2",
+          "orders.eu.created"
+        ],
+        "answer": 1,
+        "explanation": "* matches exactly one word."
+      }
+    },
+    {
+      "title": "Fanout and headers exchanges",
+      "kind": "insight",
+      "text": "A **fanout** exchange ignores the routing key and copies every message to every bound queue: **100** messages reached web, mobile and audit, **100** each. Use it for broadcasts where every subscriber needs everything.\n\nA **headers** exchange routes on message headers instead of the key. With `x-match: all` on format=pdf and region=eu, only **pdf/eu** matched; with `x-match: any`, **3** of the 4 did. It's flexible but slower and rarely needed; topic exchanges cover most cases.",
+      "show": [
+        "t-fan",
+        "t-head"
+      ],
+      "focus": [
+        "t-fan",
+        "t-head"
+      ],
+      "metrics": [
+        {
+          "label": "Fanout",
+          "value": "100 x 3 queues"
+        },
+        {
+          "label": "Headers all / any",
+          "value": "1 / 3"
+        }
+      ]
+    },
+    {
+      "title": "Durable queues, persistent messages",
+      "kind": "insight",
+      "text": "We published 1,000 messages to three queues and restarted the broker. The **non-durable** queue was **gone** (404 NOT_FOUND). The **durable** queue survived but held **0 of 1,000**, because those messages were transient. Only the durable queue with **persistent** messages (`Persistent = true`) kept **1,000 of 1,000**.\n\nDurability is a property of both the queue and each message. Exchanges and bindings have their own `durable` flag too.",
+      "show": [
+        "zd",
+        "d-trans",
+        "d-durable",
+        "d-persist"
+      ],
+      "focus": [
+        "d-trans",
+        "d-durable",
+        "d-persist"
+      ],
+      "metrics": [
+        {
+          "label": "Non-durable",
+          "value": "gone",
+          "tone": "risk"
+        },
+        {
+          "label": "Durable, transient",
+          "value": "0 / 1,000",
+          "tone": "warn"
+        },
+        {
+          "label": "Durable, persistent",
+          "value": "1,000 / 1,000",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A durable queue holds messages published without the persistent flag. What remains after a broker restart?",
+        "options": [
+          "All messages",
+          "The queue, but not the messages",
+          "Nothing",
+          "Half of them"
+        ],
+        "answer": 1,
+        "explanation": "The durable queue came back with 0 of 1,000."
+      }
+    },
+    {
+      "title": "What persistence costs",
+      "kind": "insight",
+      "text": "With publisher confirms, 20,000 messages of 1 KB went at **28,755 msg/s** transient and **22,587 msg/s** persistent to a durable queue, on one local node. The disk write costs some throughput but far less than most people fear, because RabbitMQ batches writes and confirms.\n\nFor business messages (orders, payments), persistence is the default choice. Transient messages suit data that's useless once stale, such as live prices.",
+      "show": [
+        "d-speed"
+      ],
+      "focus": [
+        "d-speed"
+      ],
+      "metrics": [
+        {
+          "label": "Transient",
+          "value": "28,755/s"
+        },
+        {
+          "label": "Persistent",
+          "value": "22,587/s",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Quorum queues",
+      "kind": "insight",
+      "text": "A **quorum queue** (`x-queue-type: quorum`) replicates its contents to a majority of nodes with the **Raft** protocol, so it survives a node failure. It's always durable: declaring a non-durable one failed with **406 PRECONDITION_FAILED**. In RabbitMQ 4, classic mirrored queues are removed, and quorum queues are the replicated type to use.\n\nQuorum queues count redeliveries. With `x-delivery-limit: 3`, a message the consumer kept rejecting was delivered **4** times (x-delivery-count 0 to 3) and then dropped, or dead-lettered if a dead-letter exchange is set. RabbitMQ 4 sets a default limit of 20, so a poison message can't loop forever.",
+      "show": [
+        "zq",
+        "q-raft",
+        "q-limit",
+        "q-nondur",
+        "q-default"
+      ],
+      "focus": [
+        "q-raft",
+        "q-limit"
+      ],
+      "metrics": [
+        {
+          "label": "Deliveries",
+          "value": "4, then removed",
+          "tone": "ok"
+        },
+        {
+          "label": "Non-durable",
+          "value": "406"
+        }
+      ]
+    },
+    {
+      "title": "RabbitMQ fundamentals, in one picture",
+      "kind": "recap",
+      "text": "Producers publish to **exchanges**; **bindings** route copies to queues: **direct** for exact keys, **topic** for patterns (`*` one word, `#` any), **fanout** for everyone, **headers** for header matches. A message with no matching binding is **dropped** unless you publish with `mandatory`.\n\nOnly a **durable** queue with **persistent** messages kept **1,000 of 1,000** across a restart, at about 20% lower throughput. Use **quorum queues** for replication and a delivery limit that stops poison messages.",
+      "focus": [
+        "b-mand",
+        "t-star",
+        "d-persist",
+        "q-limit"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "durable queue + persistent message + mandatory",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "In RabbitMQ, producers publish to an **exchange**, not a queue. The exchange routes copies of the message to queues according to **bindings**: a **direct** exchange matches the routing key exactly, a **topic** exchange matches dot-separated patterns where `*` is one word and `#` is zero or more, a **fanout** exchange copies to every bound queue, and a **headers** exchange matches on headers. The default exchange routes by queue name. A message that matches no binding is dropped silently unless it's published as mandatory, in which case it's returned to the producer.\n\nFor reliability, the queue must be **durable** and the message **persistent**; one without the other loses data on a restart. I'd add publisher confirms so the producer knows the broker has the message. For high availability, I use **quorum queues**, which replicate with Raft, are always durable, and have a delivery limit that stops poison messages from being redelivered forever; in RabbitMQ 4, classic mirrored queues are gone, so quorum queues (or streams) are the replicated options.",
+    "codeCaption": "Against a local RabbitMQ 3.12 broker with RabbitMQ.Client 7: the default exchange, an unroutable message with and without mandatory, direct, topic, fanout and headers routing, durability across a broker restart, persistent vs transient throughput with confirms, and a quorum queue with a delivery limit",
+    "code": "// RabbitMQ fundamentals with RabbitMQ.Client 7: the default exchange, unroutable messages,\n// direct, topic, fanout and headers exchanges, durability across a broker restart, and quorum queues.\nusing System.Diagnostics;\nusing System.Text;\nusing RabbitMQ.Client;\nusing RabbitMQ.Client.Events;\n\nvar factory = new ConnectionFactory { HostName = \"localhost\" };\nawait using var conn = await factory.CreateConnectionAsync(\"fundamentals\");\nawait using var ch = await conn.CreateChannelAsync();\n\nasync Task<string[]> Drain(string queue)\n{\n    var list = new List<string>();\n    while (await ch.BasicGetAsync(queue, autoAck: true) is { } r) list.Add(Encoding.UTF8.GetString(r.Body.Span));\n    return list.ToArray();\n}\nasync Task Fresh(string queue, IDictionary<string, object?>? args = null, bool durable = false)\n{\n    await ch.QueueDeleteAsync(queue);\n    await ch.QueueDeclareAsync(queue, durable, exclusive: false, autoDelete: false, arguments: args);\n}\nTask Pub(string exchange, string key, string body, bool mandatory = false, BasicProperties? p = null) =>\n    ch.BasicPublishAsync(exchange, key, mandatory, p ?? new BasicProperties(), Encoding.UTF8.GetBytes(body)).AsTask();\n\n// 1) Default exchange and unroutable messages\nawait Fresh(\"emails\");\nawait Pub(\"\", \"emails\", \"welcome ana\");\nConsole.WriteLine($\"1) default exchange, routing key = queue name: emails has {(await Drain(\"emails\")).Length}\");\nawait ch.ExchangeDeleteAsync(\"orders\");\nawait ch.ExchangeDeclareAsync(\"orders\", ExchangeType.Direct);\nawait Pub(\"orders\", \"created\", \"order 1\");\nint returned = 0; string? replyText = null;\nch.BasicReturnAsync += (_, e) => { returned++; replyText = $\"{e.ReplyCode} {e.ReplyText}\"; return Task.CompletedTask; };\nawait Pub(\"orders\", \"created\", \"order 2\", mandatory: true);\nawait Task.Delay(200);\nConsole.WriteLine($\"1) exchange with no bindings: plain publish silently dropped; mandatory publish returned {returned} ({replyText})\");\n\n// 2) Direct exchange\nawait ch.ExchangeDeleteAsync(\"logs.direct\");\nawait ch.ExchangeDeclareAsync(\"logs.direct\", ExchangeType.Direct);\nawait Fresh(\"alerts\"); await Fresh(\"archive\");\nawait ch.QueueBindAsync(\"alerts\", \"logs.direct\", \"error\");\nforeach (var k in new[] { \"error\", \"warning\", \"info\" }) await ch.QueueBindAsync(\"archive\", \"logs.direct\", k);\nforeach (var (k, m) in new[] { (\"error\", \"disk full\"), (\"info\", \"started\"), (\"warning\", \"slow\"), (\"debug\", \"x=1\") }) await Pub(\"logs.direct\", k, m);\nConsole.WriteLine($\"2) direct: alerts [{string.Join(\", \", await Drain(\"alerts\"))}], archive [{string.Join(\", \", await Drain(\"archive\"))}], debug matched no binding\");\n\n// 3) Topic exchange\nawait ch.ExchangeDeleteAsync(\"events\");\nawait ch.ExchangeDeclareAsync(\"events\", ExchangeType.Topic);\nvar patterns = new[] { (\"eu-created\", \"order.eu.created\"), (\"any-created\", \"order.*.created\"), (\"all-orders\", \"order.#\"), (\"us-anything\", \"*.us.*\") };\nforeach (var (q, p) in patterns) { await Fresh(q); await ch.QueueBindAsync(q, \"events\", p); }\nforeach (var k in new[] { \"order.eu.created\", \"order.us.created\", \"order.us.shipped\", \"order.created\", \"payment.us.failed\", \"order.eu.created.v2\" }) await Pub(\"events\", k, k);\nforeach (var (q, p) in patterns) Console.WriteLine($\"3) topic {p,-18} -> [{string.Join(\", \", await Drain(q))}]\");\n\n// 4) Fanout\nawait ch.ExchangeDeleteAsync(\"prices\");\nawait ch.ExchangeDeclareAsync(\"prices\", ExchangeType.Fanout);\nforeach (var q in new[] { \"web\", \"mobile\", \"audit\" }) { await Fresh(q); await ch.QueueBindAsync(q, \"prices\", \"ignored\"); }\nfor (int i = 0; i < 100; i++) await Pub(\"prices\", \"whatever\", $\"p{i}\");\nConsole.WriteLine($\"4) fanout, 100 messages: web {(await Drain(\"web\")).Length}, mobile {(await Drain(\"mobile\")).Length}, audit {(await Drain(\"audit\")).Length} (routing key ignored)\");\n\n// 5) Headers exchange\nawait ch.ExchangeDeleteAsync(\"docs\");\nawait ch.ExchangeDeclareAsync(\"docs\", ExchangeType.Headers);\nawait Fresh(\"pdf-eu\"); await Fresh(\"pdf-or-eu\");\nawait ch.QueueBindAsync(\"pdf-eu\", \"docs\", \"\", new Dictionary<string, object?> { [\"x-match\"] = \"all\", [\"format\"] = \"pdf\", [\"region\"] = \"eu\" });\nawait ch.QueueBindAsync(\"pdf-or-eu\", \"docs\", \"\", new Dictionary<string, object?> { [\"x-match\"] = \"any\", [\"format\"] = \"pdf\", [\"region\"] = \"eu\" });\nforeach (var (f, r) in new[] { (\"pdf\", \"eu\"), (\"pdf\", \"us\"), (\"csv\", \"eu\"), (\"csv\", \"us\") })\n    await Pub(\"docs\", \"\", $\"{f}/{r}\", p: new BasicProperties { Headers = new Dictionary<string, object?> { [\"format\"] = f, [\"region\"] = r } });\nConsole.WriteLine($\"5) headers: all(format=pdf, region=eu) [{string.Join(\", \", await Drain(\"pdf-eu\"))}]; any [{string.Join(\", \", await Drain(\"pdf-or-eu\"))}]\");\n\n// 6) Durability across a broker restart\nawait Fresh(\"transient-q\", durable: false);\nawait Fresh(\"durable-q\", durable: true);\nawait Fresh(\"durable-persistent-q\", durable: true);\nfor (int i = 0; i < 1000; i++)\n{\n    await Pub(\"\", \"transient-q\", $\"m{i}\");\n    await Pub(\"\", \"durable-q\", $\"m{i}\", p: new BasicProperties { DeliveryMode = DeliveryModes.Transient });\n    await Pub(\"\", \"durable-persistent-q\", $\"m{i}\", p: new BasicProperties { Persistent = true });\n}\nawait Task.Delay(500);\nawait ch.CloseAsync(); await conn.CloseAsync();\nRun(\"rabbitmqctl\", \"-n rabbit@localhost stop_app\"); Run(\"rabbitmqctl\", \"-n rabbit@localhost start_app\");\nawait using var conn2 = await factory.CreateConnectionAsync();\nforeach (var q in new[] { \"transient-q\", \"durable-q\", \"durable-persistent-q\" })\n{\n    await using var ch2 = await conn2.CreateChannelAsync(); // a failed passive declare closes the channel\n    try { var ok = await ch2.QueueDeclarePassiveAsync(q); Console.WriteLine($\"6) after restart: {q,-21} exists, {ok.MessageCount} of 1000 messages\"); }\n    catch (RabbitMQ.Client.Exceptions.OperationInterruptedException e) { Console.WriteLine($\"6) after restart: {q,-21} gone ({e.ShutdownReason?.ReplyCode} {e.ShutdownReason?.ReplyText?.Split(\" - \")[0]})\"); }\n}\n\n// 7) Throughput: transient vs persistent\nawait using var ch3 = await conn2.CreateChannelAsync(new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true));\nforeach (var persistent in new[] { false, true })\n{\n    var q = persistent ? \"speed-durable\" : \"speed-transient\";\n    await ch3.QueueDeclareAsync(q, durable: persistent, exclusive: false, autoDelete: false);\n    await ch3.QueuePurgeAsync(q);\n    var body = new byte[1024];\n    var sw = Stopwatch.StartNew();\n    var tasks = new List<Task>();\n    for (int i = 0; i < 20000; i++) tasks.Add(ch3.BasicPublishAsync(\"\", q, false, new BasicProperties { Persistent = persistent }, body).AsTask());\n    await Task.WhenAll(tasks);\n    var n = (await ch3.QueueDeclarePassiveAsync(q)).MessageCount;\n    Console.WriteLine($\"7) 20,000 x 1 KB with confirms, {(persistent ? \"persistent to a durable queue\" : \"transient\")}: {20000 / sw.Elapsed.TotalSeconds:N0} msg/s ({n} queued)\");\n    await ch3.QueueDeleteAsync(q);\n}\n\n// 8) Quorum queues\nawait using var ch4 = await conn2.CreateChannelAsync();\nawait ch4.QueueDeleteAsync(\"payments\");\nvar qargs = new Dictionary<string, object?> { [\"x-queue-type\"] = \"quorum\", [\"x-delivery-limit\"] = 3 };\nawait ch4.QueueDeclareAsync(\"payments\", durable: true, exclusive: false, autoDelete: false, arguments: qargs);\nawait ch4.BasicPublishAsync(\"\", \"payments\", false, new BasicProperties { Persistent = true }, Encoding.UTF8.GetBytes(\"poison\"));\nawait Task.Delay(300); // let the Raft log commit before polling\nvar seen = new List<string>();\nfor (int attempt = 1; attempt <= 6; attempt++)\n{\n    var r = await ch4.BasicGetAsync(\"payments\", autoAck: false);\n    if (r is null) { seen.Add(\"empty\"); break; }\n    var dc = r.BasicProperties.Headers?.TryGetValue(\"x-delivery-count\", out var v) == true ? v : 0;\n    seen.Add($\"#{attempt} (x-delivery-count {dc})\");\n    await ch4.BasicNackAsync(r.DeliveryTag, false, requeue: true);\n}\nConsole.WriteLine($\"8) quorum queue, delivery-limit 3, consumer keeps failing: {string.Join(\", \", seen)} -> dropped (or dead-lettered if configured)\");\ntry { await ch4.QueueDeclareAsync(\"q-transient\", durable: false, exclusive: false, autoDelete: false, arguments: new Dictionary<string, object?> { [\"x-queue-type\"] = \"quorum\" }); }\ncatch (RabbitMQ.Client.Exceptions.OperationInterruptedException e) { Console.WriteLine($\"8) non-durable quorum queue: {e.ShutdownReason?.ReplyCode} {e.ShutdownReason?.ReplyText}\"); }\nvar ver = conn2.ServerProperties![\"version\"] is byte[] vb ? Encoding.UTF8.GetString(vb) : \"?\";\nConsole.WriteLine($\"8) broker {ver}\");\n\nstatic void Run(string f, string a) { var p = Process.Start(new ProcessStartInfo(f, a) { RedirectStandardOutput = true, RedirectStandardError = true })!; p.WaitForExit(); }",
+    "codeStandalone": false,
+    "traps": [
+      "Publishing to an exchange with no matching binding: the message is dropped silently.",
+      "Durable queue but transient messages: an empty queue after a restart.",
+      "Thinking `*` in a topic pattern matches several words (that's `#`).",
+      "Assuming a fanout exchange uses the routing key.",
+      "Using classic mirrored queues: removed in RabbitMQ 4.",
+      "No delivery limit, so a poison message loops forever.",
+      "Declaring a queue again with different arguments: 406 PRECONDITION_FAILED."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Where does a RabbitMQ producer publish a message?",
+      "options": [
+        "Directly to a queue",
+        "To an exchange, which routes it to queues by bindings",
+        "To a consumer",
+        "To a topic partition"
+      ],
+      "answer": 1,
+      "explanation": "Even the 'queue name' case uses the default exchange."
+    },
+    {
+      "prompt": "What happens to a message that matches no binding?",
+      "options": [
+        "It waits in the exchange",
+        "It's dropped, unless published as mandatory",
+        "The broker throws",
+        "It goes to every queue"
+      ],
+      "answer": 1,
+      "explanation": "With mandatory, it came back as 312 NO_ROUTE."
+    },
+    {
+      "prompt": "Which exchange type copies every message to every bound queue?",
+      "options": [
+        "Direct",
+        "Topic",
+        "Fanout",
+        "Headers"
+      ],
+      "answer": 2,
+      "explanation": "100 messages reached each of 3 queues."
+    },
+    {
+      "prompt": "What does a quorum queue provide over a classic queue?",
+      "options": [
+        "Faster transient messages",
+        "Replication with Raft and a delivery limit for poison messages",
+        "Exactly-once delivery",
+        "Routing by headers"
+      ],
+      "answer": 1,
+      "explanation": "The failing message was delivered 4 times, then removed."
+    }
+  ]
+}
