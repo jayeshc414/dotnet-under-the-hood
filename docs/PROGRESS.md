@@ -287,6 +287,19 @@ All seven lessons are written in the same format, so modules 1–20 are complete
 
 Also: 22 glossary terms for module 20 (318 in total), existing messaging terms linked to the new lessons, and a test that module 20 is complete.
 
+## Module 21 complete: Real-time and push notifications
+
+All six lessons are written in the same format, so modules 1–21 are complete (117 of 156 lessons). The WebSocket, SSE and SignalR samples run ASP.NET Core on real local Kestrel ports (SignalR with JWT bearer and a Redis backplane on a local Redis). No Firebase project is reachable from the sandbox, so the Firebase sample makes one real unauthenticated call to fcm.googleapis.com (401) and then captures the Admin SDK's requests with in-process stand-ins that return FCM's documented responses. The notification-delivery sample uses EF Core with SQLite and fake providers.
+
+- **WebSockets:** a hand-written upgrade request and the Sec-WebSocket-Accept check, HTTP vs WebSocket round trips (180 µs vs 118 µs), a fragmented 100 KB message, two concurrent writers corrupting frames, clean close vs abort, KeepAliveTimeout dropping a silent client in 3.5 s, and 2,000 idle connections at about 27 KB each.
+- **Server-sent events and long polling:** short polling (448 ms late, 60 of 80 responses empty), long polling, the raw text/event-stream format from TypedResults.ServerSentEvents, reconnection with Last-Event-ID (12 of 12 events), and 1,000 open streams.
+- **SignalR hubs:** negotiation and the three transports, All/Others/Caller/groups, transient hubs, a misspelt client method silently ignored vs a compile error with Hub<T>, client results and the 32 KB message limit.
+- **Securing and scaling SignalR:** access_token in the query string and OnMessageReceived, tokens in request logs, Clients.User with unmapped claims (0 delivered, no error) and IUserIdProvider, CloseOnAuthenticationExpiration, two servers with and without a Redis backplane (0 vs 2 messages), and negotiate on the wrong server (404) vs SkipNegotiation.
+- **Push notifications with Firebase:** service-account OAuth (1 token request for 22 sends), notification vs data bodies, the 500-token multicast limit and one HTTP request per token, 48 unregistered tokens out of 1,200, 503 retried by the SDK vs 429 thrown, and topic sends.
+- **Designing notification delivery:** dual writes losing or inventing a notification vs an outbox, fan-out into delivery rows, backoff with jitter and dead letters, duplicates after a lost response and collapse tags, stale-token cleanup (72 deleted), opt-outs, quiet hours in the user's time zone, a daily cap, coalescing and a token-bucket rate limiter.
+
+Also: 23 glossary terms for module 21 (341 in total), existing outbox, retry, access-token and JWT terms linked to the new lessons, and a test that module 21 is complete.
+
 ## Next
 
-- Module 21 (Real-time and push notifications), when asked.
+- Module 22 (Architecture in depth), when asked.

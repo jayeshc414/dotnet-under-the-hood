@@ -86,6 +86,7 @@ public class ContentValidationTests
     [InlineData(18)]
     [InlineData(19)]
     [InlineData(20)]
+    [InlineData(21)]
     public async Task Written_modules_are_complete(int number)
     {
         var course = await Content.GetCourseAsync();
