@@ -351,6 +351,17 @@ Seven more lessons now use the memory scene instead of card diagrams:
 
 The memory scene gained heap bands (generations), pointers that land on a field (slices), labelled references, captions per step, and pointers that enter an object from above or below instead of crossing titles. "What changed" under each step is now worked out from the scene: frames called and returning, locals set, objects allocated, promoted, unreachable or reclaimed.
 
+## Concept scenes, group 2: data structures
+
+Four more lessons now use scenes:
+
+- **LINQ and deferred execution** (memory scene): the Where and Select iterators sit on the heap wrapping their source; MoveNext frames show the pull from the consumer back to the list; one item passes all the way through before the next is read; a second loop re-runs everything; ToList stores a snapshot; OrderBy buffers and a captured variable is read when the query runs.
+- **Concurrent collections and channels:** two threads corrupting a Dictionary bucket; ConcurrentDictionary buckets mapped to 4 locks with lock-free reads; AddOrUpdate's retry giving exactly 50,000 / 50,000; GetOrAdd running its factory 8 times for 8 threads; Lazy<T> bringing that to 1; a bounded channel of 2 making the producer wait; how to choose.
+- **Redis data structures:** a counter and an NX lock with GET vs MGET bars; a listpack hash with HINCRBY, and 513 fields jumping to a hashtable; a list queue and BRPOP; set intersection; a sorted set re-ranking ana from 49,727 to 9,944; HyperLogLog's 14.1 KB against a 46.1 MB set; key name size and whole-key TTLs.
+- **Indexes in depth:** heap pages with forwarded rows; IDENTITY appending against NEWID() splitting pages; page density before and after REBUILD; key lookups from a nonclustered index into the clustered one and the tipping point; a datetime/datetime2 mismatch reading the wrong range; equality-first column order; filtered indexes with literals vs parameters; columnstore segments and an index that is only written.
+
+A new **structure** scene draws these: boxes of rows, cells or chips placed for both layouts, fill bars for sizes and page density, and arrows between boxes or rows (arrows from above into a row run down the box's side instead of across it). Items keep their identity, so a re-ranked row slides to its new place. The content test checks that every box fits both canvases and every arrow's ends exist; "What changed" lists added, changed and removed items.
+
 ## Next
 
 - Module 24 (Docker and Kubernetes), when asked.
