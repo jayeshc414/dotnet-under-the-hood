@@ -1,0 +1,506 @@
+{
+  "id": "app-insights-monitoring",
+  "title": "Monitoring with Application Insights",
+  "intro": "Application Insights is the application monitoring part of Azure Monitor: it stores requests, dependencies, exceptions, logs and metrics, and gives you the application map, failures and performance views, Live Metrics, KQL queries and alerts. For .NET, Microsoft recommends connecting it through OpenTelemetry with the Azure Monitor distro. No Azure subscription was used here: the sample runs ASP.NET Core 10 with Azure.Monitor.OpenTelemetry.AspNetCore 1.6 and points the connection string at a local stand-in for the ingestion endpoint, so we can see exactly what would be sent. The portal views and KQL queries are described, not run.",
+  "caseStudy": {
+    "title": "The bill went up and the dashboards went quiet",
+    "question": "A team added Application Insights to a busy API. The first month's ingestion bill was far higher than expected. After someone enabled sampling to cut costs, a dashboard tile built on `requests | count` showed a quarter of the real traffic. What happened?",
+    "answer": "Two things. First, **volume**: with the default `Information` level, ASP.NET Core, HttpClient and EF Core wrote **12 log records per request**; 200 requests sent **2.2 MB** (gzip) of telemetry. Raising the framework categories to `Warning` cut it to **427 KB**, and the app's own logs were kept.\n\nSecond, **sampling changes what count() means**. With `SamplingRatio = 0.25`, 63 of 200 requests were sent, each with `sampleRate` 25, so each stands for 4. Queries must use `sum(itemCount)`, which estimated **252**. Standard metrics (request rate, failure rate, duration) are pre-aggregated before sampling, so metric charts stay accurate."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "setup"
+      },
+      {
+        "tone": "violet",
+        "label": "failures"
+      },
+      {
+        "tone": "amber",
+        "label": "volume"
+      },
+      {
+        "tone": "teal",
+        "label": "querying"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "bad"
+      }
+    ],
+    "elements": [
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Connecting with OpenTelemetry",
+        "tone": "blue"
+      },
+      {
+        "id": "a-use",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "UseAzureMonitor(): traces, metrics, logs",
+        "tone": "blue"
+      },
+      {
+        "id": "a-conn",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "connection string: ingestion endpoint",
+        "tone": "blue"
+      },
+      {
+        "id": "a-one",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "1 request: Request, 2 dependencies, log",
+        "tone": "blue"
+      },
+      {
+        "id": "a-op",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "all share one operation_Id",
+        "tone": "green"
+      },
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Failures and dependencies",
+        "tone": "violet"
+      },
+      {
+        "id": "b-fail",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "/fail: Request success=False, 500",
+        "tone": "violet"
+      },
+      {
+        "id": "b-ex",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "Exception: type, message, 5 frames",
+        "tone": "violet"
+      },
+      {
+        "id": "b-dup",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "log and rethrow: 2 Exception items",
+        "tone": "red"
+      },
+      {
+        "id": "b-slow",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "slow stock call: 302 of 392 ms",
+        "tone": "amber"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Volume and sampling",
+        "tone": "amber"
+      },
+      {
+        "id": "c-logs",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "framework logs: 12 per request, 2.2 MB",
+        "tone": "red"
+      },
+      {
+        "id": "c-filter",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "framework at Warning: 427 KB",
+        "tone": "green"
+      },
+      {
+        "id": "c-ratio",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "ratio 0.25: 63 kept, estimate 252",
+        "tone": "amber"
+      },
+      {
+        "id": "c-rate",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "default 5 traces/s: 10 of 200 kept",
+        "tone": "amber"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Querying and alerting",
+        "tone": "teal"
+      },
+      {
+        "id": "d-kql",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "KQL: requests | summarize by name",
+        "tone": "teal"
+      },
+      {
+        "id": "d-item",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "sum(itemCount), not count()",
+        "tone": "green"
+      },
+      {
+        "id": "d-live",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "Live Metrics: seconds, not stored",
+        "tone": "teal"
+      },
+      {
+        "id": "d-alert",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "alerts: metric or log query, action group",
+        "tone": "teal"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Connecting through OpenTelemetry",
+      "kind": "setup",
+      "text": "`builder.Services.AddOpenTelemetry().UseAzureMonitor()` from **Azure.Monitor.OpenTelemetry.AspNetCore** sets up tracing, metrics and logging with ASP.NET Core, HttpClient and SqlClient instrumentation, and the Azure Monitor exporter. It reads the **connection string** from `APPLICATIONINSIGHTS_CONNECTION_STRING` or options; the instrumentation-key-only setup is no longer supported for ingestion.\n\nOne request to `/orders/1` produced a **Request**, two **RemoteDependency** items (the custom `PriceOrder` span and the HTTP call to the stock service) and the app's **Message**, sent as gzip JSON in batches. Each request item was **773 bytes** of JSON.",
+      "show": [
+        "za",
+        "a-use",
+        "a-conn",
+        "a-one"
+      ],
+      "focus": [
+        "a-use",
+        "a-one"
+      ],
+      "metrics": [
+        {
+          "label": "Package",
+          "value": "Azure.Monitor.OpenTelemetry.AspNetCore"
+        },
+        {
+          "label": "Items for 1 request",
+          "value": "Request, 2 deps, log"
+        }
+      ]
+    },
+    {
+      "title": "Correlation and the application map",
+      "kind": "insight",
+      "text": "OpenTelemetry's trace ID becomes **operation_Id** and the parent span ID **operation_ParentId**. The request, both dependencies and the log line all had the same operation_Id, which is how the portal shows one **end-to-end transaction** and links a log to its request.\n\nThe OpenTelemetry resource maps to the **cloud role**: `service.name` orders-api became `ai.cloud.role`, and `service.version` became `ai.application.ver` (1.4.2). The **application map** draws one node per role with the dependencies between them, so give every service a distinct name.",
+      "show": [
+        "a-op"
+      ],
+      "focus": [
+        "a-op"
+      ],
+      "metrics": [
+        {
+          "label": "Trace ID",
+          "value": "operation_Id"
+        },
+        {
+          "label": "service.name",
+          "value": "cloud role"
+        }
+      ]
+    },
+    {
+      "title": "Failures",
+      "kind": "insight",
+      "text": "An unhandled exception in `/fail` produced a Request with **success = False** and response code **500**, plus **Exception** items with the type, message and a **parsed stack** of 5 frames, all on the same operation. The **Failures** view groups these by operation, response code and exception type.\n\nBut there were **2** Exception items for one exception: the code called `LogError(ex)` and then rethrew, and Kestrel logged it again. Log an exception where you handle it, or let it propagate, not both, or failure counts double.",
+      "show": [
+        "zb",
+        "b-fail",
+        "b-ex",
+        "b-dup"
+      ],
+      "focus": [
+        "b-fail",
+        "b-ex",
+        "b-dup"
+      ],
+      "metrics": [
+        {
+          "label": "Request",
+          "value": "success=False, 500"
+        },
+        {
+          "label": "Exception items",
+          "value": "2 for 1 throw",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Dependencies, performance and Live Metrics",
+      "kind": "insight",
+      "text": "Dependency items carry type, target, name and duration. For `/orders/13` the request took **392 ms**, and the `GET /stock/slow` dependency **302 ms** of it, which is what the **Performance** view and the transaction timeline point you to. SqlClient calls appear as SQL dependencies; EF Core with SQLite isn't instrumented by the distro.\n\n**Live Metrics** streams request rate, failures, CPU and sample telemetry with about a second's delay, separately from stored data, for watching a deployment. It's on by default and was turned off here (`EnableLiveMetrics = false`): 0 calls were made to its endpoint.",
+      "show": [
+        "b-slow"
+      ],
+      "focus": [
+        "b-slow"
+      ],
+      "metrics": [
+        {
+          "label": "Request",
+          "value": "392 ms"
+        },
+        {
+          "label": "Stock dependency",
+          "value": "302 ms",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Controlling volume and cost",
+      "kind": "insight",
+      "text": "Ingestion is billed by volume. With the default `Information` level, 200 requests sent **3,022** items: **2,400** log records (12 per request from hosting, routing, HttpClient, result execution and EF Core) and **2,286 KB** gzip.\n\nFiltering the `Microsoft` and `System` categories to `Warning` for the OpenTelemetry provider kept 200 app logs, 200 requests and 200 dependencies in **427 KB**, about a fifth. Also set a **daily cap** and retention on the workspace, and watch the ingestion volume itself.",
+      "show": [
+        "zc",
+        "c-logs",
+        "c-filter"
+      ],
+      "focus": [
+        "c-logs",
+        "c-filter"
+      ],
+      "metrics": [
+        {
+          "label": "Default",
+          "value": "2,286 KB",
+          "tone": "risk"
+        },
+        {
+          "label": "Framework at Warning",
+          "value": "427 KB",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Sampling",
+      "kind": "insight",
+      "text": "`SamplingRatio = 0.25` kept **63** of 200 traces, each **complete** (all 63 dependencies and logs belonged to a kept request) and marked `sampleRate` 25. Queries use **sum(itemCount)** to estimate the total: **252**.\n\nSince distro 1.5 the default is **rate-limited**: 5 traces per second. At about 43 requests a second, only **10** of 200 were kept. Set `TracesPerSecond = null` and `SamplingRatio` if you want a fixed percentage. Standard metrics are computed before sampling, so request rates and failure rates in metric charts stay exact.",
+      "show": [
+        "c-ratio",
+        "c-rate"
+      ],
+      "focus": [
+        "c-ratio",
+        "c-rate"
+      ],
+      "metrics": [
+        {
+          "label": "Ratio 0.25",
+          "value": "63 kept"
+        },
+        {
+          "label": "Default 5/s",
+          "value": "10 of 200 kept"
+        }
+      ]
+    },
+    {
+      "title": "KQL queries, alerts and dashboards",
+      "kind": "insight",
+      "text": "Data lands in a **Log Analytics** workspace and is queried with **KQL**: `requests`, `dependencies`, `exceptions`, `traces` and `customMetrics` in Application Insights (AppRequests and so on in the workspace). For example: `requests | where timestamp > ago(1h) | summarize total = sum(itemCount), failed = sumif(itemCount, success == false), p95 = percentile(duration, 95) by name`.\n\n**Alerts** fire on metrics (failure rate above 5% for 5 minutes) or on log queries and notify an **action group** (email, SMS, webhook, runbook). **Dashboards** and **workbooks** pin charts and queries. These weren't run here; the queries are in the code as comments.",
+      "show": [
+        "zd",
+        "d-kql",
+        "d-item",
+        "d-live",
+        "d-alert"
+      ],
+      "focus": [
+        "d-kql",
+        "d-item",
+        "d-alert"
+      ],
+      "metrics": [
+        {
+          "label": "Query language",
+          "value": "KQL"
+        },
+        {
+          "label": "Alerts notify",
+          "value": "action groups"
+        }
+      ],
+      "question": {
+        "prompt": "Sampling keeps 25% of traces. How should a query count requests?",
+        "options": [
+          "count()",
+          "sum(itemCount)",
+          "count() / 4",
+          "dcount(operation_Id)"
+        ],
+        "answer": 1,
+        "explanation": "Each kept item stands for 1 / sample rate items."
+      }
+    },
+    {
+      "title": "Application Insights, in one picture",
+      "kind": "recap",
+      "text": "Connect with `UseAzureMonitor()` and a connection string; traces become requests and dependencies with a shared **operation_Id**, logs become traces, and `service.name` becomes the cloud role. Use the Failures and Performance views, and Live Metrics during deployments.\n\nControl cost: filter framework logs (**2.2 MB → 427 KB**), know the default **5 traces per second** sampler, query with **sum(itemCount)**, avoid duplicate exceptions, and alert on failure rate and latency with action groups.",
+      "focus": [
+        "a-op",
+        "b-dup",
+        "c-filter",
+        "c-rate",
+        "d-item"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "correlate, filter, sample knowingly, sum(itemCount)",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Application Insights is Azure Monitor's application performance monitoring. For .NET I connect it with OpenTelemetry using the Azure Monitor distro: AddOpenTelemetry().UseAzureMonitor() with a connection string, which collects ASP.NET Core requests, HttpClient and SQL dependencies, exceptions, ILogger logs and metrics. Spans map to requests and dependencies, the trace ID becomes operation_Id so the portal can show end-to-end transactions, and service.name becomes the cloud role on the application map.\n\nI use the Failures and Performance views to find failing operations and slow dependencies, Live Metrics during deployments, and KQL against the Log Analytics workspace for anything custom. I set alerts on failure rate, latency and availability, with action groups for notification, and pin key charts to dashboards or workbooks.\n\nFor cost, I filter noisy framework log categories, set a daily cap, and choose sampling deliberately. The current distro rate-limits to 5 traces per second by default; a fixed SamplingRatio keeps whole traces. Sampled queries must use sum(itemCount), while standard metrics are pre-aggregated before sampling. I also avoid logging an exception and rethrowing it, which records it twice.",
+    "codeCaption": "ASP.NET Core 10 with Azure.Monitor.OpenTelemetry.AspNetCore 1.6, exporting to a local stand-in for the Application Insights ingestion endpoint: the request, dependency, exception and log items for one request, a failure, a slow dependency, telemetry volume with and without framework log filtering, and fixed-ratio vs default rate-limited sampling. KQL examples are at the end as comments.",
+    "code": "// Application Insights via the Azure Monitor OpenTelemetry distro, sending to a local stand-in\n// for the ingestion endpoint so we can see exactly what would be sent to Azure.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.IO.Compression;\nusing System.Text.Json;\nusing Azure.Monitor.OpenTelemetry.AspNetCore;\nusing Microsoft.EntityFrameworkCore;\nusing OpenTelemetry;\nusing OpenTelemetry.Instrumentation.AspNetCore;\nusing OpenTelemetry.Instrumentation.Http;\nusing OpenTelemetry.Metrics;\nusing OpenTelemetry.Resources;\nusing OpenTelemetry.Trace;\n\nvar received = new ConcurrentQueue<JsonElement>();\nint posts = 0; long bytesIn = 0; int liveMetricsCalls = 0;\n\n// 1. A stand-in for the ingestion endpoint: accepts POST /v2.1/track (gzip, newline-delimited JSON)\nvar ingest = WebApplication.CreateBuilder();\ningest.Logging.ClearProviders();\ningest.WebHost.UseUrls(\"http://localhost:5141\");\nvar ing = ingest.Build();\ning.MapPost(\"/v2.1/track\", async (HttpRequest req) =>\n{\n    Interlocked.Increment(ref posts);\n    using var ms = new MemoryStream();\n    await req.Body.CopyToAsync(ms);\n    Interlocked.Add(ref bytesIn, ms.Length);\n    ms.Position = 0;\n    Stream s = req.Headers.ContentEncoding.ToString().Contains(\"gzip\") ? new GZipStream(ms, CompressionMode.Decompress) : ms;\n    using var sr = new StreamReader(s);\n    string? line; int n = 0;\n    while ((line = await sr.ReadLineAsync()) != null)\n        if (line.Trim().Length > 0) { received.Enqueue(JsonDocument.Parse(line).RootElement.Clone()); n++; }\n    return Results.Json(new { itemsReceived = n, itemsAccepted = n, errors = Array.Empty<object>() });\n});\ning.Map(\"/{**rest}\", (HttpRequest r) => { Interlocked.Increment(ref liveMetricsCalls); return Results.Ok(); });\nawait ing.StartAsync();\n\n// A downstream \"stock\" service the app depends on\nvar stock = WebApplication.CreateBuilder();\nstock.Logging.ClearProviders();\nstock.WebHost.UseUrls(\"http://localhost:5142\");\nvar st = stock.Build();\nst.MapGet(\"/stock/{sku}\", async (string sku) => { await Task.Delay(sku == \"slow\" ? 300 : 5); return new { sku, qty = 7 }; });\nawait st.StartAsync();\n\n// 2. The app: one call to UseAzureMonitor() wires traces, metrics and logs\nvar b = WebApplication.CreateBuilder();\nb.Logging.ClearProviders();\nb.WebHost.UseUrls(\"http://localhost:5140\");\nb.Services.AddDbContext<Db>(o => o.UseSqlite(\"Data Source=ai.db\"));\nb.Services.AddHttpClient(\"stock\", c => c.BaseAddress = new Uri(\"http://localhost:5142\"));\nb.Services.AddOpenTelemetry()\n    .UseAzureMonitor(o =>\n    {\n        o.ConnectionString = \"InstrumentationKey=00000000-0000-0000-0000-000000000000;IngestionEndpoint=http://localhost:5141/;LiveEndpoint=http://localhost:5141/\";\n        o.SamplingRatio = 1.0f; o.TracesPerSecond = null; // keep everything (the default is 5 traces/s)\n        o.EnableLiveMetrics = false;\n        o.DisableOfflineStorage = true;\n    })\n    .ConfigureResource(r => r.AddService(\"orders-api\", serviceVersion: \"1.4.2\"))\n    .WithTracing(t => t.AddSource(\"Orders\"));\n// In this one process the ingestion stand-in, the stock service and the test client would also be\n// instrumented; keep only the app's own port (5140) and its outgoing calls.\nb.Services.Configure<AspNetCoreTraceInstrumentationOptions>(o => o.Filter = ctx => ctx.Connection.LocalPort == 5140);\nb.Services.Configure<HttpClientTraceInstrumentationOptions>(o => o.FilterHttpRequestMessage = r => r.RequestUri!.Port == 5142);\nvar app = b.Build();\nvar src = new ActivitySource(\"Orders\");\nusing (var scope = app.Services.CreateScope())\n{\n    var db = scope.ServiceProvider.GetRequiredService<Db>();\n    db.Database.EnsureDeleted(); db.Database.EnsureCreated();\n    db.Orders.AddRange(Enumerable.Range(1, 20).Select(i => new Order { Id = i, Sku = i == 13 ? \"slow\" : $\"sku-{i}\" }));\n    db.SaveChanges();\n}\napp.MapGet(\"/orders/{id:int}\", async (int id, Db db, IHttpClientFactory f, ILogger<Program> log) =>\n{\n    var o = await db.Orders.FindAsync(id);\n    if (o is null) return Results.NotFound();\n    using (var a = src.StartActivity(\"PriceOrder\")) { a?.SetTag(\"order.id\", id); await Task.Delay(2); }\n    var s = await f.CreateClient(\"stock\").GetFromJsonAsync<JsonElement>($\"/stock/{o.Sku}\");\n    log.LogInformation(\"Order {OrderId} priced, stock {Qty}\", id, s.GetProperty(\"qty\").GetInt32());\n    return Results.Ok(new { o.Id, o.Sku });\n});\napp.MapGet(\"/fail\", (ILogger<Program> log) =>\n{\n    try { throw new InvalidOperationException(\"Payment provider rejected card\"); }\n    catch (Exception ex) { log.LogError(ex, \"Checkout failed for {OrderId}\", 99); throw; }\n});\nawait app.StartAsync();\n\nvar http = new HttpClient { BaseAddress = new Uri(\"http://localhost:5140\") };\nasync Task Flush(IServiceProvider sp)\n{\n    await Task.Delay(300); // the server activity ends just after the response is sent\n    sp.GetService<TracerProvider>()?.ForceFlush(10000);\n    sp.GetService<MeterProvider>()?.ForceFlush(10000);\n    // logs go through a batch processor that exports every 5 s; wait for it\n    await Task.Delay(6000);\n}\nstring Type(JsonElement e) => e.GetProperty(\"name\").GetString()!.Replace(\"Microsoft.ApplicationInsights.\", \"\");\nJsonElement Data(JsonElement e) => e.GetProperty(\"data\").GetProperty(\"baseData\");\nstring Tag(JsonElement e, string k) => e.GetProperty(\"tags\").TryGetProperty(k, out var v) ? v.GetString()! : \"-\";\n\n// 3. One request: what arrives?\nawait http.GetAsync(\"/orders/1\");\nawait Flush(app.Services);\nvar batch = received.ToArray(); received.Clear();\nConsole.WriteLine($\"1) one request -> {batch.Length} items in {posts} POST(s), {bytesIn} bytes gzip: \" +\n    string.Join(\", \", batch.GroupBy(Type).OrderBy(g => g.Key).Select(g => $\"{g.Key} {g.Count()}\")));\nvar reqItem = batch.First(e => Type(e) == \"Request\");\nvar rd = Data(reqItem);\nConsole.WriteLine($\"1) Request: name='{rd.GetProperty(\"name\")}' url={rd.GetProperty(\"url\")} responseCode={rd.GetProperty(\"responseCode\")} duration={rd.GetProperty(\"duration\")} success={rd.GetProperty(\"success\")}\");\nConsole.WriteLine($\"1) tags: ai.cloud.role={Tag(reqItem, \"ai.cloud.role\")} ai.application.ver={Tag(reqItem, \"ai.application.ver\")} ai.operation.id={Tag(reqItem, \"ai.operation.id\")}\");\nforeach (var d in batch.Where(e => Type(e) == \"RemoteDependency\"))\n{\n    var dd = Data(d);\n    Console.WriteLine($\"1) Dependency: type={dd.GetProperty(\"type\")} target={(dd.TryGetProperty(\"target\", out var t) ? t.ToString() : \"-\")} name='{dd.GetProperty(\"name\")}' duration={dd.GetProperty(\"duration\")} same operation={Tag(d, \"ai.operation.id\") == Tag(reqItem, \"ai.operation.id\")} parent={Tag(d, \"ai.operation.parentId\")}\");\n}\nvar msg = batch.FirstOrDefault(e => Type(e) == \"Message\" && Data(e).GetProperty(\"properties\").GetProperty(\"CategoryName\").GetString() == \"Program\");\nif (msg.ValueKind != JsonValueKind.Undefined)\n    Console.WriteLine($\"1) Message: '{Data(msg).GetProperty(\"message\")}' severity={Data(msg).GetProperty(\"severityLevel\")} props={Data(msg).GetProperty(\"properties\")} same operation={Tag(msg, \"ai.operation.id\") == Tag(reqItem, \"ai.operation.id\")}\");\nvar raw = JsonSerializer.Serialize(reqItem);\nConsole.WriteLine($\"1) request envelope {raw.Length} bytes of JSON\");\n\n// 4. A failure: request + exception\nawait http.GetAsync(\"/fail\");\nawait Flush(app.Services);\nbatch = received.ToArray(); received.Clear();\nvar fr = batch.First(e => Type(e) == \"Request\");\nConsole.WriteLine($\"2) /fail -> \" + string.Join(\", \", batch.GroupBy(Type).OrderBy(g => g.Key).Select(g => $\"{g.Key} {g.Count()}\")) +\n    $\"; Request success={Data(fr).GetProperty(\"success\")} responseCode={Data(fr).GetProperty(\"responseCode\")}\");\nforeach (var ex in batch.Where(e => Type(e) == \"Exception\"))\n{\n    var x = Data(ex).GetProperty(\"exceptions\")[0];\n    Console.WriteLine($\"2) Exception from {(Data(ex).TryGetProperty(\"properties\", out var pr) && pr.TryGetProperty(\"CategoryName\", out var cn) ? cn.GetString() : \"the request span\")}: {x.GetProperty(\"typeName\")}: {x.GetProperty(\"message\")}; stack {(x.TryGetProperty(\"stack\", out var stck) ? stck.GetString()!.Split('\\n').Length + \" lines\" : (x.TryGetProperty(\"parsedStack\", out var ps) ? ps.GetArrayLength() + \" frames\" : \"none\"))}; same operation={Tag(ex, \"ai.operation.id\") == Tag(fr, \"ai.operation.id\")}\");\n}\n\n// 5. Slow dependency shows up in the dependency duration\nawait http.GetAsync(\"/orders/13\");\nawait Flush(app.Services);\nbatch = received.ToArray(); received.Clear();\nvar slowDep = batch.Where(e => Type(e) == \"RemoteDependency\" && Data(e).GetProperty(\"type\").GetString()!.StartsWith(\"Http\")).First();\nConsole.WriteLine($\"3) /orders/13: request {Data(batch.First(e => Type(e) == \"Request\")).GetProperty(\"duration\")}, HTTP dependency {Data(slowDep).GetProperty(\"name\")} {Data(slowDep).GetProperty(\"duration\")}\");\n\n// 6. Volume: 200 requests at SamplingRatio 1.0\nposts = 0; bytesIn = 0;\nfor (int i = 0; i < 200; i++) await http.GetAsync($\"/orders/{i % 20 + 1}\");\nawait Flush(app.Services);\nbatch = received.ToArray(); received.Clear();\nConsole.WriteLine($\"4) 200 requests, sampling 1.0: {batch.Length} items ({string.Join(\", \", batch.GroupBy(Type).OrderBy(g => g.Key).Select(g => $\"{g.Key} {g.Count()}\"))}), {posts} POSTs, {bytesIn / 1024.0:F1} KB gzip\");\nConsole.WriteLine(\"4) messages by category: \" + string.Join(\", \", batch.Where(e => Type(e) == \"Message\").GroupBy(e => Data(e).GetProperty(\"properties\").GetProperty(\"CategoryName\").GetString()).OrderByDescending(g => g.Count()).Select(g => $\"{g.Key} {g.Count()}\")));\nConsole.WriteLine(\"4) metric names: \" + string.Join(\", \", batch.Where(e => Type(e) == \"Metric\").SelectMany(e => Data(e).GetProperty(\"metrics\").EnumerateArray().Select(m => m.GetProperty(\"name\").GetString())).Distinct().OrderBy(x => x)));\nvar full = batch.Length;\nawait app.StopAsync(); await app.DisposeAsync();\n\n// 7. Same load under other sampling settings\nasync Task Sampled(string label, Action<AzureMonitorOptions> configure)\n{\n    var b2 = WebApplication.CreateBuilder();\n    b2.Logging.ClearProviders();\n    b2.WebHost.UseUrls(\"http://localhost:5140\");\n    b2.Services.AddDbContext<Db>(o => o.UseSqlite(\"Data Source=ai.db\"));\n    b2.Services.AddHttpClient(\"stock\", c => c.BaseAddress = new Uri(\"http://localhost:5142\"));\n    b2.Services.AddOpenTelemetry().UseAzureMonitor(o =>\n    {\n        o.ConnectionString = \"InstrumentationKey=00000000-0000-0000-0000-000000000000;IngestionEndpoint=http://localhost:5141/\";\n        o.EnableLiveMetrics = false; o.DisableOfflineStorage = true;\n        configure(o);\n    }).ConfigureResource(r => r.AddService(\"orders-api\"));\n    b2.Services.Configure<AspNetCoreTraceInstrumentationOptions>(o => o.Filter = ctx => ctx.Connection.LocalPort == 5140);\n    b2.Services.Configure<HttpClientTraceInstrumentationOptions>(o => o.FilterHttpRequestMessage = r => r.RequestUri!.Port == 5142);\n    b2.Logging.AddFilter<OpenTelemetry.Logs.OpenTelemetryLoggerProvider>(\"Microsoft\", LogLevel.Warning);\n    b2.Logging.AddFilter<OpenTelemetry.Logs.OpenTelemetryLoggerProvider>(\"System\", LogLevel.Warning);\n    var app2 = b2.Build();\n    app2.MapGet(\"/orders/{id:int}\", async (int id, Db db, IHttpClientFactory f, ILogger<Program> log) =>\n    {\n        var o = await db.Orders.FindAsync(id);\n        var s = await f.CreateClient(\"stock\").GetFromJsonAsync<JsonElement>($\"/stock/{o!.Sku}\");\n        log.LogInformation(\"Order {OrderId} priced\", id);\n        return Results.Ok();\n    });\n    await app2.StartAsync();\n    received.Clear(); posts = 0; bytesIn = 0;\n    var sw = Stopwatch.StartNew();\n    for (int i = 0; i < 200; i++) await http.GetAsync($\"/orders/{i % 20 + 1}\");\n    var secs = sw.Elapsed.TotalSeconds;\n    await Flush(app2.Services);\n    var got = received.ToArray(); received.Clear();\n    var reqs = got.Where(e => Type(e) == \"Request\").ToArray();\n    // the ratio sampler sets the envelope's sampleRate; the rate-limited sampler records microsoft.sample_rate\n    var rates = reqs.Select(r => r.TryGetProperty(\"sampleRate\", out var v) ? v.GetDouble()\n        : Data(r).GetProperty(\"properties\").TryGetProperty(\"microsoft.sample_rate\", out var m) ? double.Parse(m.GetString()!) : 100).ToArray();\n    var estimate = rates.Sum(r => 100 / r);\n    var ops = reqs.Select(r => Tag(r, \"ai.operation.id\")).ToHashSet();\n    var deps = got.Where(e => Type(e) == \"RemoteDependency\").ToArray();\n    var msgs = got.Where(e => Type(e) == \"Message\").ToArray();\n    Console.WriteLine($\"{label}: 200 requests in {secs:F1} s -> Request {reqs.Length}, RemoteDependency {deps.Length} ({deps.Count(d => ops.Contains(Tag(d, \"ai.operation.id\")))} with their request), Message {msgs.Length}, {bytesIn / 1024.0:F1} KB; sampleRate {string.Join(\"/\", rates.Distinct().Select(r => r.ToString(\"0.##\")))} -> estimated requests {estimate:F0}\");\n    await app2.StopAsync(); await app2.DisposeAsync();\n}\nawait Sampled(\"5) SamplingRatio 0.25\", o => { o.SamplingRatio = 0.25f; o.TracesPerSecond = null; });\nawait Sampled(\"6) SamplingRatio 1.0, framework logs filtered to Warning\", o => { o.SamplingRatio = 1f; o.TracesPerSecond = null; });\nawait Sampled(\"7) defaults (rate-limited, 5 traces/s)\", o => { });\nConsole.WriteLine($\"8) live metrics endpoint calls while disabled: {liveMetricsCalls}\");\n\nclass Db(DbContextOptions<Db> o) : DbContext(o) { public DbSet<Order> Orders => Set<Order>(); }\nclass Order { public int Id { get; set; } public string Sku { get; set; } = \"\"; }\npublic partial class Program;\n\n// KQL in Application Insights (Logs). Not run here: no Azure subscription was used.\n// Failure rate and p95 per operation; with sampling, count with sum(itemCount), not count()\n//   requests\n//   | where timestamp > ago(1h)\n//   | summarize total = sum(itemCount), failed = sumif(itemCount, success == false),\n//               p95 = percentile(duration, 95) by name\n//   | extend failureRate = round(100.0 * failed / total, 1)\n//   | order by failed desc\n// Exceptions by type\n//   exceptions | where timestamp > ago(24h) | summarize sum(itemCount) by type, outerMessage\n// Slow dependencies\n//   dependencies | where duration > 250 | summarize calls = sum(itemCount), avg(duration) by target, name\n// Everything in one operation (one end-to-end transaction)\n//   union requests, dependencies, traces, exceptions\n//   | where operation_Id == \"e5f645da1491c563ccac497c18a01286\"\n//   | order by timestamp asc",
+    "codeStandalone": false,
+    "traps": [
+      "Leaving framework logs at Information and paying for 12 log records per request.",
+      "Using count() on sampled data instead of sum(itemCount).",
+      "Not knowing the distro now samples to 5 traces per second by default.",
+      "Logging an exception and rethrowing it, so it's recorded twice.",
+      "The same cloud role name for every service, which collapses the application map.",
+      "Instrumentation-key-only configuration instead of a connection string.",
+      "Alerts with no action group, or none at all, so nobody hears about failures."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which call connects an ASP.NET Core app to Application Insights through OpenTelemetry?",
+      "options": [
+        "services.AddApplicationInsightsTelemetry() only",
+        "services.AddOpenTelemetry().UseAzureMonitor()",
+        "app.UseInsights()",
+        "builder.Logging.AddAzure()"
+      ],
+      "answer": 1,
+      "explanation": "From Azure.Monitor.OpenTelemetry.AspNetCore."
+    },
+    {
+      "prompt": "What links a request to its dependencies and logs?",
+      "options": [
+        "Timestamps",
+        "The shared operation_Id (the trace ID)",
+        "The cloud role",
+        "The URL"
+      ],
+      "answer": 1,
+      "explanation": "All items in one trace had the same operation_Id."
+    },
+    {
+      "prompt": "What was the biggest source of telemetry volume with default log levels?",
+      "options": [
+        "Metrics",
+        "Framework log records, 12 per request",
+        "Requests",
+        "Exceptions"
+      ],
+      "answer": 1,
+      "explanation": "2,400 of 3,022 items."
+    },
+    {
+      "prompt": "What does the Azure Monitor distro sample by default today?",
+      "options": [
+        "Nothing, 100%",
+        "5 traces per second (rate-limited)",
+        "10%",
+        "Only failures"
+      ],
+      "answer": 1,
+      "explanation": "Set TracesPerSecond = null and a SamplingRatio for a fixed percentage."
+    }
+  ]
+}
