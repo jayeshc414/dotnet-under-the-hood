@@ -337,6 +337,20 @@ The card-and-arrow diagrams are replaced, for three lessons, by scenes drawn for
 
 Each scene has a wide layout (1000×620) and a tall phone layout (600×820), works in both themes, and supports Back and Replay. Other lessons keep the existing diagram engine. A content test checks every scene step: memory references resolve, every chained entry's hash modulo the bucket count matches its bucket, and every join link and result row is in range.
 
+## Concept scenes, group 1: memory lessons
+
+Seven more lessons now use the memory scene instead of card diagrams:
+
+- **Value types vs reference types:** a struct's fields sit inside the variable and are copied on assignment; a class variable holds a reference, two variables share one Person, and changing Name repoints it at a new string.
+- **Boxing and unboxing:** the box appears on the heap with its header and MethodTable, keeps 42 after `n = 7`, unboxes by copy, throws for `(long)o`, hides in `params object[]`, disappears with `List<int>`, and a loop leaves garbage boxes (24 B each).
+- **Strings and immutability:** two literals share one interned object, `+` allocates a new string, `+=` in a loop leaves a trail of garbage, StringBuilder appends into one buffer, `==` compares content, and a span points into the middle of a string.
+- **GC generations:** the heap is split into gen 0, 1 and 2; roots mark the live objects, garbage fades, survivors slide into gen 1, a write from gen 2 to a young object marks a card, and mid-life objects die in gen 2.
+- **Span<T> and Memory<T>:** Split's array and three strings, against three spans pointing into the string's fields; parsing keeps one string; stackalloc lives in a frame; a span field is CS8345; Memory survives an await inside the boxed state machine; ArrayPool reuses an array.
+- **Inside async/await:** the stub with the state machine struct, MoveNext running synchronously, the box and incomplete Task at the first await, the pool thread picking up the continuation, state -2 and SetResult, the never-suspending fast path, and a Faulted task holding its exception.
+- **Lambdas and closures:** the captured local moves into a display-class object, the cached delegate of a non-capturing lambda against a closure and delegate per call, one shared closure for `for` against three for `foreach`, a closure created at method entry, a static lambda with state, and an event handler keeping a form alive.
+
+The memory scene gained heap bands (generations), pointers that land on a field (slices), labelled references, captions per step, and pointers that enter an object from above or below instead of crossing titles. "What changed" under each step is now worked out from the scene: frames called and returning, locals set, objects allocated, promoted, unreachable or reclaimed.
+
 ## Next
 
 - Module 24 (Docker and Kubernetes), when asked.
