@@ -1,0 +1,514 @@
+{
+  "id": "grpc",
+  "title": "gRPC",
+  "intro": "gRPC is a contract-first RPC framework: you describe services and messages in a .proto file, and tooling generates strongly typed clients and servers that talk Protocol Buffers over HTTP/2. ASP.NET Core hosts it natively. This lesson runs a gRPC service and a REST endpoint on real local Kestrel ports and measures message sizes, unary and streaming calls, deadlines, errors, contract changes and JSON transcoding.",
+  "caseStudy": {
+    "title": "\"Switch everything to gRPC, it's faster\"",
+    "question": "An architect proposes replacing all internal REST APIs with gRPC because \"it's faster\". Some internal calls hang for minutes during incidents, a public browser app uses the same APIs, and teams change contracts often. What would you tell them?",
+    "answer": "gRPC's wins are real but specific. Messages are smaller (**182 bytes** of protobuf vs **583** of JSON for one order), calls multiplex over HTTP/2, streaming is built in, and the .proto is a typed, versionable contract. But per call it isn't automatically faster: on localhost a sequential unary call took **677 µs** against **424 µs** for REST over HTTP/1.1.\n\nThe hangs are fixed by **deadlines**, which gRPC propagates: a 100 ms deadline failed with `DeadlineExceeded` and the server's token cancelled its work. Browsers can't call gRPC directly (an HTTP/1.1 client got **400**), so expose REST through **JSON transcoding**. And contracts must keep **field numbers** stable: renumbering a field silently produced an empty name."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "contract"
+      },
+      {
+        "tone": "teal",
+        "label": "streaming"
+      },
+      {
+        "tone": "violet",
+        "label": "errors"
+      },
+      {
+        "tone": "amber",
+        "label": "trade-off"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "breaks"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Contracts and the wire",
+        "tone": "blue"
+      },
+      {
+        "id": "p-proto",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": ".proto: service, messages, field numbers",
+        "tone": "blue"
+      },
+      {
+        "id": "p-size",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "protobuf 182 bytes vs JSON 583",
+        "tone": "green"
+      },
+      {
+        "id": "p-add",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "added field: old client keeps it",
+        "tone": "green"
+      },
+      {
+        "id": "p-renum",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "field number changed: name \"\"",
+        "tone": "red"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Call types",
+        "tone": "teal"
+      },
+      {
+        "id": "s-unary",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "unary: 677 µs vs REST 424 µs",
+        "tone": "amber"
+      },
+      {
+        "id": "s-multi",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "2,000 concurrent on one connection",
+        "tone": "green"
+      },
+      {
+        "id": "s-server",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "server stream: 10,000 ticks, 83 ms",
+        "tone": "teal"
+      },
+      {
+        "id": "s-client",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "client stream and bidirectional chat",
+        "tone": "teal"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Deadlines and errors",
+        "tone": "violet"
+      },
+      {
+        "id": "d-deadline",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "100 ms deadline: DeadlineExceeded",
+        "tone": "green"
+      },
+      {
+        "id": "d-server",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "server token cancelled, work stopped",
+        "tone": "green"
+      },
+      {
+        "id": "d-none",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "no deadline: waits as long as it takes",
+        "tone": "red"
+      },
+      {
+        "id": "d-status",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "NotFound status code and trailers",
+        "tone": "violet"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Reach and transcoding",
+        "tone": "amber"
+      },
+      {
+        "id": "t-h1",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "HTTP/1.1 client: 400, HTTP/2 only",
+        "tone": "red"
+      },
+      {
+        "id": "t-json",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "GET /v1/orders/42: JSON from the service",
+        "tone": "green"
+      },
+      {
+        "id": "t-404",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "NotFound becomes HTTP 404",
+        "tone": "green"
+      },
+      {
+        "id": "t-web",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "browsers: gRPC-Web or transcoding",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Protocol Buffers and contracts",
+      "kind": "setup",
+      "text": "The `.proto` file defines the `Orders` service and its messages; `Grpc.Tools` generates C# types, an `OrdersBase` class to implement and an `OrdersClient`. Each field has a **number**, and the number, not the name, goes on the wire.\n\nThe encoding is compact binary: the order started `08 2A` (field 1, varint 42) then `12 08 \"Ana Lima\"` (field 2, 8 bytes). The whole order with 10 lines was **182 bytes** in protobuf, against **583** for the REST endpoint's JSON and **702** for protobuf's JSON format.",
+      "show": [
+        "zp",
+        "p-proto",
+        "p-size"
+      ],
+      "focus": [
+        "p-proto",
+        "p-size"
+      ],
+      "metrics": [
+        {
+          "label": "Protobuf",
+          "value": "182 bytes",
+          "tone": "ok"
+        },
+        {
+          "label": "REST JSON",
+          "value": "583 bytes"
+        }
+      ]
+    },
+    {
+      "title": "Unary calls and HTTP/2",
+      "kind": "insight",
+      "text": "A **unary** call is one request and one response, like REST. Sequentially, on localhost, gRPC took **677 µs** per call and REST/JSON over HTTP/1.1 **424 µs**: serialisation is cheaper, but HTTP/2 framing and gRPC's pipeline cost something, and on a fast local network that dominates. Measure before claiming gRPC is faster.\n\nIts advantage shows under concurrency and over real networks: **2,000 concurrent calls** shared **one** HTTP/2 connection and finished in **196 ms**. Create one `GrpcChannel` per server and reuse it; channels are expensive, clients are cheap.",
+      "show": [
+        "zs",
+        "s-unary",
+        "s-multi"
+      ],
+      "focus": [
+        "s-unary",
+        "s-multi"
+      ],
+      "metrics": [
+        {
+          "label": "gRPC unary",
+          "value": "677 µs"
+        },
+        {
+          "label": "REST",
+          "value": "424 µs"
+        },
+        {
+          "label": "2,000 concurrent",
+          "value": "196 ms",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "In the run, a sequential gRPC unary call on localhost was slower than REST. What's the right conclusion?",
+        "options": [
+          "gRPC is always slower",
+          "gRPC's benefits are smaller payloads, multiplexing, streaming and contracts; per-call speed must be measured for your case",
+          "REST is always faster",
+          "HTTP/2 is broken"
+        ],
+        "answer": 1,
+        "explanation": "677 µs vs 424 µs locally, but 182 vs 583 bytes on the wire."
+      }
+    },
+    {
+      "title": "Streaming: server, client and bidirectional",
+      "kind": "insight",
+      "text": "gRPC streams messages over one call. **Server streaming** (`returns (stream PriceTick)`) sent **10,000** ticks in **83 ms**. **Client streaming** uploaded **1,000** readings and got one summary back (average 24.5, max 29). **Bidirectional** streaming let the client and server send independently: a support chat answered \"yes, it shipped today\".\n\nIn C# streams are `IServerStreamWriter<T>` and `IAsyncStreamReader<T>`, read with `await foreach`. Streams suit feeds, uploads and long-lived conversations, but keep them bounded and handle reconnects: a broken connection ends the stream.",
+      "show": [
+        "s-server",
+        "s-client"
+      ],
+      "focus": [
+        "s-server",
+        "s-client"
+      ],
+      "metrics": [
+        {
+          "label": "Server stream",
+          "value": "10,000 in 83 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "Client stream",
+          "value": "1,000 → 1"
+        }
+      ]
+    },
+    {
+      "title": "Deadlines and cancellation",
+      "kind": "insight",
+      "text": "Every gRPC call should have a **deadline**. A call with a 100 ms deadline to a method that takes 500 ms failed with **DeadlineExceeded** after **137 ms**. The deadline travels to the server (the `grpc-timeout` header), so `ServerCallContext.CancellationToken` fired after **125 ms** and the server **stopped working**. Pass that token to everything the method calls.\n\nWithout a deadline the client waited the full **502 ms**, and a hung server would block it forever. Cancelling a stream works the same way: the client cancelled a 1,000,000-tick stream after 50 messages and the server stopped after sending **316**.",
+      "show": [
+        "zd",
+        "d-deadline",
+        "d-server",
+        "d-none"
+      ],
+      "focus": [
+        "d-deadline",
+        "d-server",
+        "d-none"
+      ],
+      "metrics": [
+        {
+          "label": "With deadline",
+          "value": "fails at 137 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "Server",
+          "value": "cancelled at 125 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "No deadline",
+          "value": "waits",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "What happens on the server when a client's gRPC deadline expires?",
+        "options": [
+          "Nothing",
+          "ServerCallContext.CancellationToken is cancelled, so the server can stop the work",
+          "The server restarts",
+          "The response is cached"
+        ],
+        "answer": 1,
+        "explanation": "The server's token fired after 125 ms."
+      }
+    },
+    {
+      "title": "Errors and contract evolution",
+      "kind": "insight",
+      "text": "gRPC errors are **status codes**, not HTTP statuses: the service threw `RpcException` with **NotFound** and \"order 9999 not found\", and the client received the code, the detail and a **trailer** (`searched-region=eu-west`). Use the standard codes (NotFound, InvalidArgument, Unavailable, DeadlineExceeded) so clients and retry policies understand them.\n\nContracts evolve by **field number**. A v1 client read v2 bytes fine and even **kept** the unknown `email` field when re-serialising. But moving `name` from field 2 to field 3 made it read **\"\"**, with no error. Never reuse or change field numbers; mark removed ones `reserved`.",
+      "show": [
+        "d-status",
+        "p-add",
+        "p-renum"
+      ],
+      "focus": [
+        "d-status",
+        "p-add",
+        "p-renum"
+      ],
+      "metrics": [
+        {
+          "label": "Added field",
+          "value": "kept",
+          "tone": "ok"
+        },
+        {
+          "label": "Renumbered field",
+          "value": "silently empty",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Browsers, transcoding and gRPC vs REST",
+      "kind": "insight",
+      "text": "gRPC needs HTTP/2 end to end. An HTTP/1.1 client on the gRPC port got **400 \"An HTTP/1.x request was sent to an HTTP/2 only endpoint\"**, and browsers can't control HTTP/2 framing at all. Options are **gRPC-Web** (a proxy-friendly variant, `app.UseGrpcWeb()`) or **gRPC-JSON transcoding**.\n\nWith `AddJsonTranscoding()` and a `google.api.http` annotation, the same service answered **GET /v1/orders/42** with JSON, and NotFound became **HTTP 404**. Pick gRPC for internal service-to-service calls, streaming and polyglot contracts; pick REST for public and browser APIs, caching and simple tooling, or offer both from one implementation.",
+      "show": [
+        "zt",
+        "t-h1",
+        "t-json",
+        "t-404",
+        "t-web"
+      ],
+      "focus": [
+        "t-h1",
+        "t-json",
+        "t-404"
+      ],
+      "metrics": [
+        {
+          "label": "HTTP/1.1 client",
+          "value": "400",
+          "tone": "risk"
+        },
+        {
+          "label": "Transcoded GET",
+          "value": "200 JSON",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "gRPC, in one picture",
+      "kind": "recap",
+      "text": "A **.proto** contract generates typed clients and servers; messages are compact (**182** vs **583** bytes) and evolve by **field number** (renumbering silently emptied a field). Calls multiplex over **HTTP/2**, but a unary call isn't automatically faster (**677 µs** vs **424 µs** locally).\n\nUse **streaming** for feeds and uploads, always set **deadlines** (the server stopped at **125 ms**), return proper **status codes**, and reach browsers through **transcoding** or gRPC-Web.",
+      "focus": [
+        "p-size",
+        "s-multi",
+        "d-deadline",
+        "p-renum",
+        "t-json"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "stable field numbers, deadlines, HTTP/2, REST at the edge",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "gRPC is contract-first RPC over HTTP/2. I define services and messages in a .proto file, and Grpc.Tools generates C# message types, a service base class and a typed client. Messages are Protocol Buffers, a compact binary format where each field is identified by its number, so contracts evolve safely by adding fields and never reusing or changing numbers. It supports unary calls and server, client and bidirectional streaming, with many concurrent calls multiplexed over one connection, so I create a GrpcChannel once and reuse it.\n\nI always set deadlines; they propagate to the server, whose ServerCallContext.CancellationToken lets it stop work. Errors use gRPC status codes and trailers. gRPC fits internal service-to-service communication, streaming and polyglot systems, but per-call speed isn't guaranteed to beat REST, and it needs HTTP/2 end to end, which browsers and some proxies don't support. For those I use gRPC-Web or JSON transcoding, which exposes the same service as REST endpoints.",
+    "codeCaption": "gRPC on ASP.NET Core 9 with Grpc.AspNetCore and JSON transcoding, on real local Kestrel ports (HTTP/2-only for gRPC): the .proto contract, protobuf vs JSON sizes and bytes, unary vs REST, concurrent calls, server, client and bidirectional streaming, deadlines and cancellation, status codes and trailers, an HTTP/1.1 client, field additions and renumbering, and a transcoded GET",
+    "code": "// Protos/shop.proto (compiled by Grpc.Tools into C# types and a client and service base class)\n// syntax = \"proto3\";\n// option csharp_namespace = \"Shop.Grpc\";\n// package shop.v1;\n// import \"google/api/annotations.proto\";\n// import \"google/protobuf/timestamp.proto\";\n//\n// service Orders {\n//   rpc GetOrder (GetOrderRequest) returns (Order) {\n//     option (google.api.http) = { get: \"/v1/orders/{id}\" };\n//   }\n//   rpc WatchPrices (WatchRequest) returns (stream PriceTick);\n//   rpc UploadReadings (stream Reading) returns (ReadingSummary);\n//   rpc Chat (stream ChatMessage) returns (stream ChatMessage);\n//   rpc SlowReport (GetOrderRequest) returns (Order);\n// }\n//\n// message GetOrderRequest { int32 id = 1; }\n// message OrderLine { string sku = 1; int32 quantity = 2; int64 price_cents = 3; }\n// message Order {\n//   int32 id = 1;\n//   string customer = 2;\n//   repeated OrderLine lines = 3;\n//   google.protobuf.Timestamp created_at = 4;\n//   Status status = 5;\n// }\n// enum Status { STATUS_UNSPECIFIED = 0; STATUS_OPEN = 1; STATUS_SHIPPED = 2; }\n// message WatchRequest { string sku = 1; int32 count = 2; }\n// message PriceTick { string sku = 1; int64 price_cents = 2; int32 seq = 3; }\n// message Reading { double celsius = 1; }\n// message ReadingSummary { int32 count = 1; double average = 2; double max = 3; }\n// message ChatMessage { string from = 1; string text = 2; }\n//\n// // Contract evolution\n// message CustomerV1 { int32 id = 1; string name = 2; }\n// message CustomerV2 { int32 id = 1; string name = 2; string email = 3; }\n// message CustomerRenumbered { int32 id = 1; string name = 3; }\n\n// gRPC on ASP.NET Core 9, on real local Kestrel ports: Protocol Buffers on the wire,\n// unary vs REST/JSON, server, client and bidirectional streaming, deadlines and cancellation,\n// status codes, contract evolution and gRPC-JSON transcoding.\nusing System.Diagnostics;\nusing System.Net;\nusing System.Net.Http.Json;\nusing Google.Protobuf;\nusing Google.Protobuf.WellKnownTypes;\nusing Grpc.Core;\nusing Grpc.Net.Client;\nusing Microsoft.AspNetCore.Server.Kestrel.Core;\nusing Shop.Grpc;\n\nvar builder = WebApplication.CreateBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.WebHost.ConfigureKestrel(k =>\n{\n    k.Listen(IPAddress.Loopback, 5084, o => o.Protocols = HttpProtocols.Http2);        // gRPC without TLS needs HTTP/2 only\n    k.Listen(IPAddress.Loopback, 5085, o => o.Protocols = HttpProtocols.Http1AndHttp2);\n});\nbuilder.Services.AddGrpc().AddJsonTranscoding();\nvar app = builder.Build();\napp.MapGrpcService<OrdersService>();\napp.MapGet(\"/rest/orders/{id:int}\", (int id) => Results.Json(RestOrder.From(OrdersService.Make(id))));\nawait app.StartAsync();\n\nusing var channel = GrpcChannel.ForAddress(\"http://127.0.0.1:5084\");\nvar client = new Orders.OrdersClient(channel);\nvar rest = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5085\") };\n\n// 1) Protocol Buffers on the wire\nvar sample = OrdersService.Make(42);\nvar protoBytes = sample.ToByteArray();\nvar json = JsonFormatter.Default.Format(sample);\nvar restJson = await rest.GetStringAsync(\"/rest/orders/42\");\nConsole.WriteLine($\"1) order with {sample.Lines.Count} lines: protobuf {protoBytes.Length} bytes, protobuf JSON {json.Length} bytes, the REST endpoint's JSON {restJson.Length} bytes\");\nConsole.WriteLine($\"1) first bytes: {Convert.ToHexString(protoBytes[..12])} (field 1 varint 42, field 2 length-delimited \\\"{sample.Customer}\\\")\");\n\n// 2) Unary calls vs REST\nawait client.GetOrderAsync(new GetOrderRequest { Id = 1 }); await rest.GetFromJsonAsync<RestOrder>(\"/rest/orders/1\");\nvar sw = Stopwatch.StartNew();\nfor (var i = 0; i < 2000; i++) await client.GetOrderAsync(new GetOrderRequest { Id = i });\nvar tGrpc = sw.Elapsed.TotalMicroseconds / 2000; sw.Restart();\nfor (var i = 0; i < 2000; i++) await rest.GetFromJsonAsync<RestOrder>($\"/rest/orders/{i}\");\nvar tRest = sw.Elapsed.TotalMicroseconds / 2000;\nConsole.WriteLine($\"2) 2,000 sequential calls: gRPC unary {tGrpc:0} µs per call, REST/JSON over HTTP/1.1 {tRest:0} µs per call\");\nvar many = Enumerable.Range(0, 2000).Select(i => client.GetOrderAsync(new GetOrderRequest { Id = i }).ResponseAsync);\nsw.Restart(); await Task.WhenAll(many);\nConsole.WriteLine($\"2) 2,000 concurrent gRPC calls multiplexed over one HTTP/2 connection: {sw.ElapsedMilliseconds} ms\");\n\n// 3) Streaming\nsw.Restart(); var ticks = 0;\nusing (var call = client.WatchPrices(new WatchRequest { Sku = \"BOOK\", Count = 10_000 }))\n    await foreach (var t in call.ResponseStream.ReadAllAsync()) ticks++;\nConsole.WriteLine($\"3) server streaming: {ticks:N0} price ticks in {sw.ElapsedMilliseconds} ms on one call\");\nusing (var up = client.UploadReadings())\n{\n    for (var i = 0; i < 1000; i++) await up.RequestStream.WriteAsync(new Reading { Celsius = 20 + (i % 10) });\n    await up.RequestStream.CompleteAsync();\n    var sum = await up;\n    Console.WriteLine($\"3) client streaming: sent 1,000 readings, one response: count {sum.Count}, average {sum.Average:0.0}, max {sum.Max}\");\n}\nusing (var chat = client.Chat())\n{\n    var replies = new List<string>();\n    var reader = Task.Run(async () => { await foreach (var m in chat.ResponseStream.ReadAllAsync()) replies.Add($\"{m.From}: {m.Text}\"); });\n    foreach (var text in new[] { \"hello\", \"is order 42 shipped?\" }) await chat.RequestStream.WriteAsync(new ChatMessage { From = \"ana\", Text = text });\n    await chat.RequestStream.CompleteAsync(); await reader;\n    Console.WriteLine($\"3) bidirectional: {string.Join(\" | \", replies)}\");\n}\n\n// 4) Deadlines and cancellation\nsw.Restart();\ntry { await client.SlowReportAsync(new GetOrderRequest { Id = 1 }, deadline: DateTime.UtcNow.AddMilliseconds(100)); }\ncatch (RpcException e) { Console.WriteLine($\"4) deadline 100 ms on a 500 ms method: {e.StatusCode} after {sw.ElapsedMilliseconds} ms\"); }\nawait Task.Delay(100);\nConsole.WriteLine($\"4) the server saw: {OrdersService.SlowOutcome}\");\nsw.Restart(); await client.SlowReportAsync(new GetOrderRequest { Id = 1 });\nConsole.WriteLine($\"4) no deadline: waited {sw.ElapsedMilliseconds} ms (a hung server would block forever)\");\nusing (var cts = new CancellationTokenSource())\n{\n    var got = 0;\n    try\n    {\n        using var call = client.WatchPrices(new WatchRequest { Sku = \"TV\", Count = 1_000_000 }, cancellationToken: cts.Token);\n        await foreach (var t in call.ResponseStream.ReadAllAsync(cts.Token)) if (++got == 50) cts.Cancel();\n    }\n    catch (RpcException e) when (e.StatusCode == StatusCode.Cancelled) { }\n    await Task.Delay(100);\n    Console.WriteLine($\"4) client cancelled a 1,000,000-tick stream after {got}: server stopped after sending {OrdersService.LastStreamSent:N0}\");\n}\n\n// 5) Errors are status codes\ntry { await client.GetOrderAsync(new GetOrderRequest { Id = 9999 }); }\ncatch (RpcException e) { Console.WriteLine($\"5) missing order: StatusCode.{e.StatusCode} \\\"{e.Status.Detail}\\\", trailer searched-region={e.Trailers.GetValue(\"searched-region\")}\"); }\nvar h1 = new HttpClient();   // an HTTP/1.1 client against the HTTP/2-only gRPC port\ntry { var resp = await h1.PostAsync(\"http://127.0.0.1:5084/shop.v1.Orders/GetOrder\", new ByteArrayContent([])); Console.WriteLine($\"5) HTTP/1.1 client on the gRPC port: HTTP {(int)resp.StatusCode}, version {resp.Version}, body \\\"{(await resp.Content.ReadAsStringAsync()).Trim()}\\\"\"); }\ncatch (HttpRequestException e) { Console.WriteLine($\"5) HTTP/1.1 client on the gRPC port: {e.GetType().Name} ({e.HttpRequestError})\"); }\n\n// 6) Contract evolution: field numbers are the contract\nvar v2 = new CustomerV2 { Id = 7, Name = \"Ana\", Email = \"ana@example.com\" };\nvar asV1 = CustomerV1.Parser.ParseFrom(v2.ToByteArray());\nConsole.WriteLine($\"6) v2 bytes read by a v1 client: id {asV1.Id}, name {asV1.Name}; re-serialised and read as v2, email = {CustomerV2.Parser.ParseFrom(asV1.ToByteArray()).Email} (unknown fields kept)\");\nvar v1Bytes = new CustomerV1 { Id = 7, Name = \"Ana\" }.ToByteArray();\nvar renumbered = CustomerRenumbered.Parser.ParseFrom(v1Bytes);\nConsole.WriteLine($\"6) name moved from field 2 to field 3: id {renumbered.Id}, name \\\"{renumbered.Name}\\\" (no error)\");\n\n// 7) gRPC-JSON transcoding: the same service as a REST endpoint\nvar tr = await rest.GetAsync(\"/v1/orders/42\");\nvar trBody = await tr.Content.ReadAsStringAsync();\nConsole.WriteLine($\"7) GET /v1/orders/42: {(int)tr.StatusCode} {tr.Content.Headers.ContentType?.MediaType} {trBody[..Math.Min(140, trBody.Length)]}…\");\nvar tr404 = await rest.GetAsync(\"/v1/orders/9999\");\nConsole.WriteLine($\"7) GET /v1/orders/9999: HTTP {(int)tr404.StatusCode}\");\nawait app.StopAsync();\n\npublic sealed class OrdersService : Orders.OrdersBase\n{\n    public static string SlowOutcome = \"\";\n    public static int LastStreamSent;\n\n    public static Order Make(int id)\n    {\n        var o = new Order { Id = id, Customer = \"Ana Lima\", Status = Shop.Grpc.Status.Open, CreatedAt = Timestamp.FromDateTime(new DateTime(2026, 12, 16, 9, 0, 0, DateTimeKind.Utc)) };\n        for (var i = 0; i < 10; i++) o.Lines.Add(new OrderLine { Sku = $\"SKU-{i:000}\", Quantity = i + 1, PriceCents = 1999 });\n        return o;\n    }\n    public override Task<Order> GetOrder(GetOrderRequest r, ServerCallContext ctx)\n    {\n        if (r.Id == 9999) throw new RpcException(new Grpc.Core.Status(StatusCode.NotFound, $\"order {r.Id} not found\"), new Metadata { { \"searched-region\", \"eu-west\" } });\n        return Task.FromResult(Make(r.Id));\n    }\n    public override async Task WatchPrices(WatchRequest r, IServerStreamWriter<PriceTick> stream, ServerCallContext ctx)\n    {\n        LastStreamSent = 0;\n        try\n        {\n            for (var i = 0; i < r.Count; i++)\n            {\n                ctx.CancellationToken.ThrowIfCancellationRequested();\n                await stream.WriteAsync(new PriceTick { Sku = r.Sku, PriceCents = 1000 + i % 50, Seq = i });\n                LastStreamSent++;\n            }\n        }\n        catch (Exception) when (ctx.CancellationToken.IsCancellationRequested) { }\n    }\n    public override async Task<ReadingSummary> UploadReadings(IAsyncStreamReader<Reading> stream, ServerCallContext ctx)\n    {\n        var all = new List<double>();\n        await foreach (var r in stream.ReadAllAsync()) all.Add(r.Celsius);\n        return new ReadingSummary { Count = all.Count, Average = all.Average(), Max = all.Max() };\n    }\n    public override async Task Chat(IAsyncStreamReader<ChatMessage> requests, IServerStreamWriter<ChatMessage> responses, ServerCallContext ctx)\n    {\n        await foreach (var m in requests.ReadAllAsync())\n            await responses.WriteAsync(new ChatMessage { From = \"support\", Text = m.Text.EndsWith('?') ? \"yes, it shipped today\" : $\"{m.Text} {m.From}\" });\n    }\n    public override async Task<Order> SlowReport(GetOrderRequest r, ServerCallContext ctx)\n    {\n        var sw = Stopwatch.StartNew();\n        try { await Task.Delay(500, ctx.CancellationToken); SlowOutcome = $\"completed in {sw.ElapsedMilliseconds} ms\"; }\n        catch (OperationCanceledException) { SlowOutcome = $\"CancellationToken fired after {sw.ElapsedMilliseconds} ms, work stopped (deadline {ctx.Deadline:HH:mm:ss.fff})\"; throw; }\n        return Make(r.Id);\n    }\n}\n\npublic record RestLine(string Sku, int Quantity, long PriceCents);\npublic record RestOrder(int Id, string Customer, List<RestLine> Lines, DateTime CreatedAt, string Status)\n{\n    public static RestOrder From(Order o) => new(o.Id, o.Customer, o.Lines.Select(l => new RestLine(l.Sku, l.Quantity, l.PriceCents)).ToList(), o.CreatedAt.ToDateTime(), o.Status.ToString());\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Calls without deadlines, so a hung server blocks callers indefinitely.",
+      "Not passing ServerCallContext.CancellationToken to downstream work.",
+      "Changing or reusing field numbers in a .proto.",
+      "Creating a new GrpcChannel per call.",
+      "Assuming gRPC is always faster than REST without measuring.",
+      "Exposing gRPC directly to browsers or through HTTP/1.1-only proxies.",
+      "Mapping every error to Internal or Unknown instead of meaningful status codes.",
+      "Unbounded streams with no plan for reconnects."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What identifies a field on the protobuf wire?",
+      "options": [
+        "Its name",
+        "Its field number",
+        "Its position in the class",
+        "Its type"
+      ],
+      "answer": 1,
+      "explanation": "Renumbering a field made it read empty."
+    },
+    {
+      "prompt": "Which gRPC call type fits a live price feed?",
+      "options": [
+        "Unary",
+        "Server streaming",
+        "Client streaming",
+        "None"
+      ],
+      "answer": 1,
+      "explanation": "10,000 ticks over one call."
+    },
+    {
+      "prompt": "How can a browser app use a gRPC service?",
+      "options": [
+        "Directly with fetch",
+        "Through gRPC-Web or JSON transcoding",
+        "Only via WebSockets",
+        "It can't"
+      ],
+      "answer": 1,
+      "explanation": "GET /v1/orders/42 returned JSON."
+    },
+    {
+      "prompt": "Why set a deadline on every gRPC call?",
+      "options": [
+        "It's required by the protocol",
+        "So calls fail fast and the server can cancel work instead of hanging forever",
+        "For caching",
+        "To enable streaming"
+      ],
+      "answer": 1,
+      "explanation": "Without one the client simply waited."
+    }
+  ]
+}
