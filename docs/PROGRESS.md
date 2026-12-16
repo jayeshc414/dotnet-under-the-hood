@@ -260,6 +260,19 @@ All five lessons are written in the same format, so modules 1–18 are complete 
 
 Also: 19 glossary terms for module 18 (276 in total), the SQL injection term linked to the new lesson, and a test that module 18 is complete.
 
+## Module 19 complete: Caching and Redis
+
+All six lessons are written in the same format, so modules 1–19 are complete (104 of 156 lessons). The samples run against a real Redis 7 server (port 6380, plus throwaway servers for persistence, eviction and replication) with StackExchange.Redis and ASP.NET Core 9 on TestServer.
+
+- **Redis fundamentals:** a 96 µs round trip, 121 bytes per small key, atomic INCR (10,000 of 10,000) vs GET/SET (1,667), KEYS blocking another client for 402 ms vs SCAN, TTL expiry, eviction policies at a 4 MB limit (noeviction OOM, allkeys-lru, volatile-lru with no TTLs), persistence (none, RDB, AOF) after a crash, and a replica with WAIT.
+- **Redis data structures:** MGET vs 100 GETs (0.25 vs 10.4 ms), hashes and the listpack threshold, a BRPOP queue, sets, a sorted-set leaderboard (ZREVRANK in 0.11 ms), HyperLogLog (0.71% off in 14 KB vs a 46 MB set) and the cost of long key names.
+- **StackExchange.Redis in .NET:** a multiplexer per request (139 ms, 200 connections) vs a shared one (12.4 ms), awaited vs pipelined vs fire-and-forget, a timeout behind a slow script, conditional transactions, a Lua stock decrement that stops overselling, serialization size, IDistributedCache's hash layout and HybridCache (one factory call for 100 requests).
+- **Cache patterns:** cache-aside (95% hits), its stale read and write race, write-through, write-behind losing 300 updates in a crash, versioned keys vs SCAN+DEL, a stampede (200 queries vs 1 with a lock), TTL jitter and a two-level cache kept in sync with pub/sub.
+- **Output and response caching:** response caching bypassed by client headers, output caching (0.36 ms vs 95 ms) and its careful default policy, vary-by-query (2 entries instead of 4), tag eviction, a Redis store shared by two instances, and a cache-everything policy leaking one user's page to another.
+- **Redis beyond caching:** pub/sub losing messages for an offline subscriber, a stream with a consumer group, pending entries and XAUTOCLAIM, locks with owner-checked release and fencing tokens, a sliding-window rate limit vs a fixed window (10 vs 20 passing), and session state shared by two instances.
+
+Also: 20 glossary terms for module 19 (296 in total), existing caching and messaging terms linked to the new lessons, and a test that module 19 is complete.
+
 ## Next
 
-- Module 19 (Caching and Redis), when asked.
+- Module 20 (Messaging and event-driven systems), when asked.
