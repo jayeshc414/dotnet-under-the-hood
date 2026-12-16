@@ -1,0 +1,489 @@
+{
+  "id": "docker-basics",
+  "title": "Docker basics",
+  "intro": "A container image packages an app with the files it needs; a container is a running, isolated process started from that image. This lesson drives a real Docker Engine (29.9) from a small C# program: pulling the .NET base images, inspecting layers, tagging and pushing to a local registry, persisting data with volumes, wiring containers together on a network, and seeing what a container shares with its host.",
+  "caseStudy": {
+    "title": "The data disappeared and the wrong version shipped",
+    "question": "A team runs their API and a small database in containers. After a redeploy, the database was empty. The same week, production pulled `shop/api:latest` and got an image nobody had tested. What did they misunderstand?",
+    "answer": "A container's changes live in its **writable layer**, which is deleted with the container: a file written without a volume was gone in the next container (exit 1 reading it), while a **named volume** kept `order-1` and `order-2` across two throwaway containers. Databases need volumes.\n\nTags are **movable names**. Building again moved `shop/api:latest` to a new image while `shop/api:1.0` still pointed at the old one. Deploy explicit version tags, or pin the **digest** (`@sha256:...`), which never changes."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "images"
+      },
+      {
+        "tone": "violet",
+        "label": "registries"
+      },
+      {
+        "tone": "amber",
+        "label": "storage"
+      },
+      {
+        "tone": "teal",
+        "label": "networking"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "bad"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zi",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Images and containers",
+        "tone": "blue"
+      },
+      {
+        "id": "i-layers",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "aspnet:9.0: 6 layers, 3 from runtime-deps",
+        "tone": "blue"
+      },
+      {
+        "id": "i-pull",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "pull: 3 'Already exists', 3 downloaded",
+        "tone": "green"
+      },
+      {
+        "id": "i-diff",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "container: thin writable layer (docker diff)",
+        "tone": "blue"
+      },
+      {
+        "id": "i-gone",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "rm the container: its changes are gone",
+        "tone": "red"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Registries and tags",
+        "tone": "violet"
+      },
+      {
+        "id": "t-move",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": ":latest moved to a new image",
+        "tone": "red"
+      },
+      {
+        "id": "t-ver",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": ":1.0 still the old image",
+        "tone": "violet"
+      },
+      {
+        "id": "t-reg",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "registry:3 container on port 5000",
+        "tone": "violet"
+      },
+      {
+        "id": "t-digest",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "pull by @sha256 digest: immutable",
+        "tone": "green"
+      },
+      {
+        "id": "zv",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Volumes and bind mounts",
+        "tone": "amber"
+      },
+      {
+        "id": "v-none",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "no volume: new container, file missing",
+        "tone": "red"
+      },
+      {
+        "id": "v-named",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "named volume: order-1, order-2 survive",
+        "tone": "green"
+      },
+      {
+        "id": "v-bind",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "bind mount: host file, read-only",
+        "tone": "amber"
+      },
+      {
+        "id": "v-ro",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "write to :ro mount: Read-only file system",
+        "tone": "amber"
+      },
+      {
+        "id": "zn",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Networking and isolation",
+        "tone": "teal"
+      },
+      {
+        "id": "n-port",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "-p 8085:80: host gets 200",
+        "tone": "teal"
+      },
+      {
+        "id": "n-dns",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "user network: http://web2 by name",
+        "tone": "green"
+      },
+      {
+        "id": "n-kernel",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "same kernel as the host: 6.18.44",
+        "tone": "teal"
+      },
+      {
+        "id": "n-oom",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "--memory 32m: exit 137, OOMKilled",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Images are stacks of layers",
+      "kind": "setup",
+      "text": "An **image** is a stack of read-only **layers** plus metadata (entry point, environment, ports). `mcr.microsoft.com/dotnet/runtime-deps:9.0` (Debian plus native dependencies) had **3** layers; `aspnet:9.0` had **6**, and its first 3 were identical to runtime-deps.\n\nLayers are stored and downloaded once: pulling aspnet after runtime-deps reported **3 layers \"Already exists\"** and downloaded only 3. Images that share base layers share disk and download time (180 MB and 331 MB here, much of it shared).",
+      "show": [
+        "zi",
+        "i-layers",
+        "i-pull"
+      ],
+      "focus": [
+        "i-layers",
+        "i-pull"
+      ],
+      "metrics": [
+        {
+          "label": "aspnet:9.0",
+          "value": "6 layers, 331 MB"
+        },
+        {
+          "label": "Shared with runtime-deps",
+          "value": "3 layers"
+        }
+      ]
+    },
+    {
+      "title": "Containers add a writable layer",
+      "kind": "insight",
+      "text": "A **container** is an image plus a thin **writable layer** and a running process. After writing a file and deleting one, `docker diff` showed `A /tmp/note.txt` and `D /etc/motd`. The image was unchanged, and another container from the same image didn't see the file.\n\nRemoving the container removed its changes: a new container had no note.txt. Treat containers as **disposable**: config comes from environment variables, data goes in volumes. `docker run --rm alpine true` took about **300 ms** here, start to finish.",
+      "show": [
+        "i-diff",
+        "i-gone"
+      ],
+      "focus": [
+        "i-diff",
+        "i-gone"
+      ],
+      "metrics": [
+        {
+          "label": "docker diff",
+          "value": "A note.txt, D motd"
+        },
+        {
+          "label": "Run and exit",
+          "value": "~300 ms"
+        }
+      ]
+    },
+    {
+      "title": "Registries, tags and digests",
+      "kind": "insight",
+      "text": "Images are named `registry/repository:tag` and live in **registries**: Docker Hub, mcr.microsoft.com, Azure Container Registry, GitHub Container Registry. A **tag** is a movable pointer: rebuilding moved `shop/api:latest` from one image to another, while `shop/api:1.0` kept the first, and `:latest` printed v2.\n\nA **digest** (`@sha256:...`) names the content itself and can't change. `aspnet:9.0` resolved to a digest; a local `registry:3` container on port 5000 accepted a push in **134 ms**, and pulling by digest returned exactly that image. Base tags like `9.0` also move when Microsoft ships patches, which is how you get security fixes.",
+      "show": [
+        "zt",
+        "t-move",
+        "t-ver",
+        "t-reg",
+        "t-digest"
+      ],
+      "focus": [
+        "t-move",
+        "t-ver",
+        "t-digest"
+      ],
+      "metrics": [
+        {
+          "label": ":latest",
+          "value": "moved",
+          "tone": "risk"
+        },
+        {
+          "label": "@sha256",
+          "value": "immutable",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "How do you guarantee production runs exactly the image you tested?",
+        "options": [
+          "Use :latest",
+          "Deploy by digest, or by a unique version tag you never reuse",
+          "Rebuild on the server",
+          "Use the base image's tag"
+        ],
+        "answer": 1,
+        "explanation": "Tags move; digests don't."
+      }
+    },
+    {
+      "title": "Volumes and bind mounts",
+      "kind": "insight",
+      "text": "Without a volume, a file written in one container was missing from the next (exit 1). A **named volume** (`-v orders-data:/data`) is managed by Docker and outlives containers: after two throwaway containers it held `order-1` and `order-2`.\n\nA **bind mount** (`-v /host/path:/app/config:ro`) maps a host directory into the container, handy for config and source code in development. With `:ro` the container read the host's settings.json, and its write failed with **Read-only file system**. Prefer named volumes for data and bind mounts for development.",
+      "show": [
+        "zv",
+        "v-none",
+        "v-named",
+        "v-bind",
+        "v-ro"
+      ],
+      "focus": [
+        "v-none",
+        "v-named",
+        "v-ro"
+      ],
+      "metrics": [
+        {
+          "label": "Without a volume",
+          "value": "data lost",
+          "tone": "risk"
+        },
+        {
+          "label": "Named volume",
+          "value": "2 orders kept",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Networking and ports",
+      "kind": "insight",
+      "text": "Each container has its own network stack. `-p 8085:80` **published** web1's port 80 on the host, which got **200**; web2 had no `-p`, so nothing on the host could reach it.\n\nContainers on the same **user-defined network** reach each other by **container name** through Docker's DNS: web1 fetched `http://web2/` and got `hello-from-web2`. A container on the default bridge couldn't resolve `web2` (`bad address`). Compose creates a network per project for this reason.",
+      "show": [
+        "zn",
+        "n-port",
+        "n-dns"
+      ],
+      "focus": [
+        "n-port",
+        "n-dns"
+      ],
+      "metrics": [
+        {
+          "label": "Published port",
+          "value": "200"
+        },
+        {
+          "label": "By name on shop-net",
+          "value": "works"
+        }
+      ]
+    },
+    {
+      "title": "Containers vs virtual machines",
+      "kind": "insight",
+      "text": "A container is a **process on the host's kernel**, isolated with **namespaces** (its own PIDs, network, filesystem view) and limited with **cgroups**. Inside both the Alpine and the Debian-based aspnet images, `uname -r` showed the host's kernel, **6.18.44**; `ps` showed only the container's own process as PID 1.\n\nWith `--memory 32m` the cgroup limit was 33,554,432 bytes, and a process allocating forever was killed: **exit 137**, `OOMKilled=true`. A **VM** runs its own kernel on virtual hardware: stronger isolation, but more memory and a full boot. Windows and macOS run Linux containers inside a small VM.",
+      "show": [
+        "n-kernel",
+        "n-oom"
+      ],
+      "focus": [
+        "n-kernel",
+        "n-oom"
+      ],
+      "metrics": [
+        {
+          "label": "Kernel",
+          "value": "the host's"
+        },
+        {
+          "label": "Over the memory limit",
+          "value": "exit 137",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Docker, in one picture",
+      "kind": "recap",
+      "text": "Images are shared, read-only **layers**; containers add a disposable **writable layer**. **Tags** move and **digests** don't, so deploy versions you can trace. Keep data in **volumes**, publish only the ports you need, and connect containers by name on a user-defined network.\n\nContainers share the host **kernel**: they start in a fraction of a second and are isolated with namespaces and limited with cgroups, which is why exceeding a memory limit ends in an OOM kill (137).",
+      "focus": [
+        "i-pull",
+        "i-gone",
+        "t-digest",
+        "v-named",
+        "n-dns",
+        "n-oom"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "immutable images, disposable containers, data in volumes",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A Docker image is an immutable stack of read-only layers plus metadata such as the entry point. Layers are content-addressed and shared, so images built on the same base reuse downloads and disk. A container is a running process started from an image, with a thin writable layer on top; anything written there is lost when the container is removed. So containers should be disposable: configuration comes from environment variables, and data goes in volumes. Named volumes are managed by Docker and outlive containers; bind mounts map host directories and are mainly for development.\n\nImages live in registries such as Docker Hub, MCR, ACR or GHCR, named repository:tag. Tags are mutable pointers, so for deployments I use unique version tags or pin the sha256 digest.\n\nFor networking, ports must be published with -p to be reachable from the host. Containers on the same user-defined network reach each other by name through Docker's DNS.\n\nUnlike a VM, which virtualises hardware and runs its own kernel, a container shares the host kernel and is isolated with namespaces and limited with cgroups. That makes containers lighter and faster to start, with weaker isolation. Exceeding a memory limit gets the process OOM-killed, exit code 137.",
+    "codeCaption": "A C# program driving the real Docker CLI (Docker Engine 29.9): base-image layers and shared pulls, a container's writable layer, tags vs digests with a local registry, named volumes and a read-only bind mount, published ports and DNS on a user-defined network, and the shared kernel and a cgroup memory limit",
+    "code": "// Docker basics, driven from C#: every step runs the real docker CLI against a local Docker Engine.\nusing System.Diagnostics;\nusing System.Text.Json;\n\nstatic (string Out, int Code, double Ms) Docker(string args)\n{\n    var sw = Stopwatch.StartNew();\n    var psi = new ProcessStartInfo(\"docker\", args) { RedirectStandardOutput = true, RedirectStandardError = true };\n    using var p = Process.Start(psi)!;\n    var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();\n    p.WaitForExit();\n    return ((o.Result + e.Result).Trim(), p.ExitCode, sw.Elapsed.TotalMilliseconds);\n}\nstatic string D(string args) => Docker(args).Out;\nstatic string[] Layers(string image) =>\n    JsonSerializer.Deserialize<string[]>(D($\"image inspect -f \\\"{{{{json .RootFS.Layers}}}}\\\" {image}\"))!;\nusing var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };\nasync Task<string> Get(string url) { try { return $\"{(int)(await http.GetAsync(url)).StatusCode}\"; } catch (Exception ex) { return ex.GetType().Name; } }\nforeach (var c in new[] { \"web1\", \"web2\", \"reg\", \"ca\", \"cb\", \"v1\", \"cm\" }) D($\"rm -f {c}\");\nD(\"volume rm orders-data\"); D(\"network rm shop-net\");\n\n// 1. Images are stacks of read-only layers, shared between images\nD(\"rmi mcr.microsoft.com/dotnet/aspnet:9.0 mcr.microsoft.com/dotnet/runtime:9.0 mcr.microsoft.com/dotnet/runtime-deps:9.0\");\nvar pull1 = Docker(\"pull mcr.microsoft.com/dotnet/runtime-deps:9.0\");\nvar pull2 = Docker(\"pull mcr.microsoft.com/dotnet/aspnet:9.0\");\nvar deps = Layers(\"mcr.microsoft.com/dotnet/runtime-deps:9.0\");\nvar asp = Layers(\"mcr.microsoft.com/dotnet/aspnet:9.0\");\nConsole.WriteLine($\"1) runtime-deps:9.0 {deps.Length} layers; aspnet:9.0 {asp.Length} layers, the first {asp.Zip(deps).TakeWhile(z => z.First == z.Second).Count()} identical to runtime-deps\");\nConsole.WriteLine($\"1) pull output for aspnet: {pull2.Out.Split('\\n').Count(l => l.Contains(\"Already exists\"))} layers 'Already exists', {pull2.Out.Split('\\n').Count(l => l.Contains(\"Pull complete\"))} downloaded\");\nConsole.WriteLine($\"1) sizes: {D(\"image ls --format \\\"{{.Repository}}:{{.Tag}} {{.Size}}\\\" mcr.microsoft.com/dotnet/runtime-deps:9.0\")}; {D(\"image ls --format \\\"{{.Repository}}:{{.Tag}} {{.Size}}\\\" mcr.microsoft.com/dotnet/aspnet:9.0\")}\");\n\n// 2. A container is an image plus a thin writable layer\nD(\"run -d --name ca alpine:3.22 sleep 300\");\nD(\"run -d --name cb alpine:3.22 sleep 300\");\nD(\"exec ca sh -c \\\"echo hello > /tmp/note.txt; rm /etc/motd\\\"\");\nConsole.WriteLine($\"2) docker diff a: {D(\"diff ca\").Replace(\"\\n\", \" \")}; container b sees note.txt: {Docker(\"exec cb cat /tmp/note.txt\").Code == 0}\");\nD(\"rm -f ca\"); D(\"run -d --name ca alpine:3.22 sleep 300\");\nConsole.WriteLine($\"2) after rm and run again, note.txt exists: {Docker(\"exec ca cat /tmp/note.txt\").Code == 0}\");\nD(\"rm -f ca cb\");\nvar starts = Enumerable.Range(0, 5).Select(_ => Docker(\"run --rm alpine:3.22 true\").Ms).ToArray();\nConsole.WriteLine($\"2) docker run --rm alpine true: {string.Join(\", \", starts.Select(s => $\"{s:F0}\"))} ms\");\n\n// 3. Tags are movable names; digests are immutable\nvar digest = D(\"image inspect -f \\\"{{index .RepoDigests 0}}\\\" mcr.microsoft.com/dotnet/aspnet:9.0\");\nConsole.WriteLine($\"3) aspnet:9.0 resolves to {digest[..Math.Min(digest.Length, 70)]}...\");\nFile.WriteAllText(\"Dockerfile.v1\", \"FROM alpine:3.22\\nRUN echo v1 > /version\\n\");\nFile.WriteAllText(\"Dockerfile.v2\", \"FROM alpine:3.22\\nRUN echo v2 > /version\\n\");\nD(\"build -q -t shop/api:latest -t shop/api:1.0 -f Dockerfile.v1 .\");\nvar id1 = D(\"image inspect -f {{.Id}} shop/api:latest\");\nD(\"build -q -t shop/api:latest -f Dockerfile.v2 .\");\nvar id2 = D(\"image inspect -f {{.Id}} shop/api:latest\");\nConsole.WriteLine($\"3) shop/api:latest moved: {id1[7..19]} -> {id2[7..19]}; shop/api:1.0 still {D(\"image inspect -f {{.Id}} shop/api:1.0\")[7..19]}; :latest now says {D(\"run --rm shop/api:latest cat /version\")}\");\n\n// A private registry is just another container\nD(\"run -d --name reg -p 5000:5000 registry:3\");\nawait Task.Delay(1000);\nD(\"tag shop/api:1.0 localhost:5000/shop/api:1.0\");\nvar push = Docker(\"push localhost:5000/shop/api:1.0\");\nvar pushedDigest = push.Out.Split('\\n').Last(l => l.Contains(\"digest:\")).Split(\"digest: \")[1].Split(' ')[0];\nD(\"rmi localhost:5000/shop/api:1.0\");\nvar byDigest = Docker($\"pull localhost:5000/shop/api@{pushedDigest}\");\nConsole.WriteLine($\"3) pushed to localhost:5000 in {push.Ms:F0} ms, digest {pushedDigest[..19]}...; pull by digest exit {byDigest.Code}; catalog {await http.GetStringAsync(\"http://localhost:5000/v2/_catalog\")}\");\n\n// 4. Volumes and bind mounts\nD(\"run --name v1 alpine:3.22 sh -c \\\"mkdir -p /data; echo order-1 > /data/orders.txt\\\"\");\nConsole.WriteLine($\"4) no volume, new container reads /data/orders.txt: exit {Docker(\"run --rm alpine:3.22 cat /data/orders.txt\").Code}\");\nD(\"rm -f v1\");\nD(\"volume create orders-data\");\nD(\"run --rm -v orders-data:/data alpine:3.22 sh -c \\\"echo order-1 >> /data/orders.txt\\\"\");\nD(\"run --rm -v orders-data:/data alpine:3.22 sh -c \\\"echo order-2 >> /data/orders.txt\\\"\");\nConsole.WriteLine($\"4) named volume after two throwaway containers: [{D(\"run --rm -v orders-data:/data alpine:3.22 cat /data/orders.txt\").Replace(\"\\n\", \", \")}]; mountpoint {D(\"volume inspect -f {{.Mountpoint}} orders-data\")}\");\nvar hostDir = Path.Combine(Environment.CurrentDirectory, \"config\"); Directory.CreateDirectory(hostDir);\nFile.WriteAllText(Path.Combine(hostDir, \"settings.json\"), \"{\\\"Feature\\\":\\\"on\\\"}\");\nvar before = D($\"run --rm -v {hostDir}:/app/config:ro alpine:3.22 cat /app/config/settings.json\");\nvar roWrite = Docker($\"run --rm -v {hostDir}:/app/config:ro alpine:3.22 sh -c \\\"echo x > /app/config/settings.json\\\"\");\nConsole.WriteLine($\"4) bind mount (read-only) sees host file {before}; write attempt exit {roWrite.Code}: {roWrite.Out}\");\n\n// 5. Networking and ports\nD(\"network create shop-net\");\nD(\"run -d --name web1 --network shop-net -p 8085:80 busybox:1.37 sh -c \\\"echo hello-from-web1 > /index.html; httpd -f -p 80 -h /\\\"\");\nD(\"run -d --name web2 --network shop-net busybox:1.37 sh -c \\\"echo hello-from-web2 > /index.html; httpd -f -p 80 -h /\\\"\");\nawait Task.Delay(800);\nConsole.WriteLine($\"5) host -> localhost:8085 (published): {await Get(\"http://localhost:8085/\")}; web2 has no -p, its container port 80 from host: {D(\"port web2\") switch { \"\" => \"not published\", var x => x }}\");\nConsole.WriteLine($\"5) web1 -> http://web2 by name on shop-net: {D(\"exec web1 wget -qO- http://web2/\")}\");\nD(\"run -d --name cm busybox:1.37 sleep 300\");\nvar dflt = Docker(\"exec cm wget -qO- -T 2 http://web2/\");\nConsole.WriteLine($\"5) a container on the default bridge -> http://web2: exit {dflt.Code} ({dflt.Out.Split('\\n')[0]})\");\nD(\"rm -f cm\");\n\n// 6. Containers share the host kernel; isolation is namespaces and cgroups\nConsole.WriteLine($\"6) host kernel {Environment.OSVersion.Version}, kernel inside alpine {D(\"run --rm alpine:3.22 uname -r\")}, inside the aspnet (Debian) image {D(\"run --rm mcr.microsoft.com/dotnet/aspnet:9.0 uname -r\")}\");\nConsole.WriteLine($\"6) processes visible inside a container: {D(\"run --rm alpine:3.22 ps -o pid,comm\").Replace(\"\\n\", \" | \")}\");\nvar oom = Docker(\"run --name cm --memory 32m alpine:3.22 sh -c \\\"cat /sys/fs/cgroup/memory.max 2>/dev/null || cat /sys/fs/cgroup/memory/memory.limit_in_bytes; tail /dev/zero\\\"\");\nConsole.WriteLine($\"6) --memory 32m: memory limit {oom.Out.Split('\\n')[0]}; allocating forever -> exit {oom.Code}, OOMKilled={D(\"inspect -f {{.State.OOMKilled}} cm\")}\");\nD(\"rm -f cm web1 web2 reg\"); D(\"network rm shop-net\"); D(\"volume rm orders-data\");",
+    "codeStandalone": false,
+    "traps": [
+      "Writing data inside a container without a volume, then losing it on redeploy.",
+      "Deploying :latest, so nobody knows which image is running.",
+      "Assuming a tag always points at the same image.",
+      "Expecting containers to resolve each other by name on the default bridge network.",
+      "Publishing every port (or a database port) to the host when only other containers need it.",
+      "Thinking a container is a lightweight VM with its own kernel.",
+      "Not setting memory limits, or not recognising exit code 137 as an OOM kill."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What happens to files written in a container's filesystem when the container is removed?",
+      "options": [
+        "They're saved into the image",
+        "They're lost, unless written to a volume",
+        "They move to the registry",
+        "They're kept in the next container"
+      ],
+      "answer": 1,
+      "explanation": "The writable layer is deleted with the container."
+    },
+    {
+      "prompt": "Why did pulling aspnet:9.0 download only 3 layers?",
+      "options": [
+        "Compression",
+        "Its first 3 layers were already present from runtime-deps",
+        "The registry cached it",
+        "Docker skips small layers"
+      ],
+      "answer": 1,
+      "explanation": "Layers are shared by content."
+    },
+    {
+      "prompt": "How do two containers on a user-defined network reach each other?",
+      "options": [
+        "Only by IP",
+        "By container name through Docker's DNS",
+        "Through published host ports only",
+        "They can't"
+      ],
+      "answer": 1,
+      "explanation": "web1 fetched http://web2/."
+    },
+    {
+      "prompt": "A container exits with code 137 and OOMKilled=true. What happened?",
+      "options": [
+        "A crash in .NET",
+        "It exceeded its memory limit and the kernel killed it",
+        "The image was missing",
+        "A network timeout"
+      ],
+      "answer": 1,
+      "explanation": "The cgroup memory limit was enforced."
+    }
+  ]
+}
