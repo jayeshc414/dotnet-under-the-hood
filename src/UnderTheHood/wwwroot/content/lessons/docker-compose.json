@@ -1,0 +1,488 @@
+{
+  "id": "docker-compose",
+  "title": "Docker Compose",
+  "intro": "Docker Compose describes several containers, their network, volumes, configuration and startup order in one compose.yaml, and runs them with one command. This lesson runs a .NET 9 API (built with `dotnet publish /t:PublishContainer`), SQL Server 2022 and Redis 8 together with Compose v5 on a real Docker Engine, then tests startup ordering, persistence, configuration and secrets, and using Compose for integration tests.",
+  "caseStudy": {
+    "title": "It works on the second try",
+    "question": "A developer runs `docker compose up` for an API, SQL Server and Redis. Sometimes the API exits at startup with a SqlException; running `up` again usually works. The API has `depends_on: [sql, redis]`. Why?",
+    "answer": "Plain `depends_on` only waits for the SQL container to **start**, not for SQL Server to accept logins, which took about **6 seconds** here. With SqlClient's default 15-second connect timeout the API happened to wait it out (connected after **5.7 s**); with a 2-second timeout it **crashed with a SqlException**, and with `restart: on-failure` it succeeded after **2 restarts**.\n\nThe fix is a **healthcheck** on SQL Server (`sqlcmd ... SELECT 1`) and `depends_on: sql: condition: service_healthy`: the API started **7.6 s** after SQL, once it was healthy, with 0 restarts. Apps should still retry connections, because dependencies also restart in production."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "services"
+      },
+      {
+        "tone": "violet",
+        "label": "startup"
+      },
+      {
+        "tone": "teal",
+        "label": "config"
+      },
+      {
+        "tone": "amber",
+        "label": "testing"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "bad"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Services, network, volumes",
+        "tone": "blue"
+      },
+      {
+        "id": "s-three",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "api + SQL Server 2022 + Redis 8",
+        "tone": "blue"
+      },
+      {
+        "id": "s-net",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "network shop_default: 'sql', 'redis' by name",
+        "tone": "blue"
+      },
+      {
+        "id": "s-cache",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "GET /orders/1: miss, then hit",
+        "tone": "green"
+      },
+      {
+        "id": "s-vol",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "down keeps 3 orders; down -v: 0",
+        "tone": "amber"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Startup order",
+        "tone": "violet"
+      },
+      {
+        "id": "d-started",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "service_started: api waited 5.7 s",
+        "tone": "amber"
+      },
+      {
+        "id": "d-crash",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "2 s connect timeout: SqlException, exit",
+        "tone": "red"
+      },
+      {
+        "id": "d-healthy",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "service_healthy: api 7.6 s after sql",
+        "tone": "green"
+      },
+      {
+        "id": "d-wait",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "up --wait: api still 0.5 s from ready",
+        "tone": "violet"
+      },
+      {
+        "id": "ze",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Configuration and secrets",
+        "tone": "teal"
+      },
+      {
+        "id": "e-env",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "Sql__Connection maps to Sql:Connection",
+        "tone": "teal"
+      },
+      {
+        "id": "e-dotenv",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": ".env supplies ${SA_PASSWORD}",
+        "tone": "teal"
+      },
+      {
+        "id": "e-inspect",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "env var password: visible in inspect",
+        "tone": "red"
+      },
+      {
+        "id": "e-secret",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "secret file /run/secrets: not in inspect",
+        "tone": "green"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Compose for integration tests",
+        "tone": "amber"
+      },
+      {
+        "id": "t-proj",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "-p test-a / -p test-b: isolated stacks",
+        "tone": "amber"
+      },
+      {
+        "id": "t-port",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "random host ports 32770, 32771",
+        "tone": "amber"
+      },
+      {
+        "id": "t-time",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "up ~8 s, down -v ~11 s, 0 left over",
+        "tone": "amber"
+      },
+      {
+        "id": "t-tc",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "or Testcontainers from the test code",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Services, networks and volumes",
+      "kind": "setup",
+      "text": "`compose.yaml` declares **services** (`api`, `sql`, `redis`), each from an image with ports, environment and volumes. Compose created a network **shop_default** where each service is reachable by its **service name**, so the connection strings say `Server=sql` and `redis:6379`.\n\nThe API wrote orders to SQL Server and cached reads in Redis: `GET /orders/1` returned `sku-0` with **X-Cache: miss**, then **hit**. Only the API publishes a port (8090); the database and cache are reachable only inside the network.",
+      "show": [
+        "zs",
+        "s-three",
+        "s-net",
+        "s-cache"
+      ],
+      "focus": [
+        "s-three",
+        "s-net"
+      ],
+      "metrics": [
+        {
+          "label": "Network",
+          "value": "shop_default"
+        },
+        {
+          "label": "Second read",
+          "value": "X-Cache: hit"
+        }
+      ]
+    },
+    {
+      "title": "Volumes keep data across down and up",
+      "kind": "insight",
+      "text": "SQL Server's data directory is the named volume **sqldata** (`shop_sqldata`). After inserting 3 orders, `docker compose down` removed the containers and network but **kept the volume**: after `up` again the count was still **3**.\n\n`docker compose down -v` also removes volumes, and the next `up` started with **0** orders. That's what you want for clean test runs and exactly what you don't want for a local database you care about.",
+      "show": [
+        "s-vol"
+      ],
+      "focus": [
+        "s-vol"
+      ],
+      "metrics": [
+        {
+          "label": "down, up",
+          "value": "3 orders",
+          "tone": "ok"
+        },
+        {
+          "label": "down -v, up",
+          "value": "0 orders",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "depends_on and health checks",
+      "kind": "insight",
+      "text": "With `depends_on: [sql, redis]`, Compose starts the API as soon as those containers are **running**. SQL Server needs several seconds to accept logins: the API's first connection took **5.7 s** with the default 15-second timeout, and with a 2-second timeout the API **exited with a SqlException**. `restart: on-failure` papered over it with **2 restarts**.\n\nA `healthcheck` on sql (`sqlcmd -Q 'SELECT 1'`) and redis (`redis-cli ping`), with `condition: service_healthy`, made Compose start the API **7.6 s** after SQL, when it was healthy, with **0 restarts**.",
+      "show": [
+        "zd",
+        "d-started",
+        "d-crash",
+        "d-healthy"
+      ],
+      "focus": [
+        "d-crash",
+        "d-healthy"
+      ],
+      "metrics": [
+        {
+          "label": "service_started",
+          "value": "crash, 2 restarts",
+          "tone": "risk"
+        },
+        {
+          "label": "service_healthy",
+          "value": "0 restarts",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What does depends_on: [sql] guarantee on its own?",
+        "options": [
+          "SQL Server accepts connections",
+          "The sql container has started",
+          "The database exists",
+          "Nothing"
+        ],
+        "answer": 1,
+        "explanation": "Use condition: service_healthy with a healthcheck to wait for readiness."
+      }
+    },
+    {
+      "title": "up --wait and what \"ready\" means",
+      "kind": "insight",
+      "text": "`docker compose up -d --wait` returned in about **9 s**, when every service was running and every healthcheck passed. The API has **no healthcheck** (the aspnet image has no curl), so \"running\" isn't \"listening\": the first successful request came **502 ms** after `--wait` returned.\n\nGive services you wait on a healthcheck, or have scripts and tests poll the endpoint, as the sample does. The same distinction between running and ready is behind Kubernetes readiness probes.",
+      "show": [
+        "d-wait"
+      ],
+      "focus": [
+        "d-wait"
+      ],
+      "metrics": [
+        {
+          "label": "up --wait",
+          "value": "~9 s"
+        },
+        {
+          "label": "API ready after",
+          "value": "+502 ms"
+        }
+      ]
+    },
+    {
+      "title": "Environment variables and secrets",
+      "kind": "insight",
+      "text": "Environment variables configure .NET through double underscores: `Sql__Connection` became `Sql:Connection`. Values like `${SA_PASSWORD}` come from a **.env** file next to compose.yaml, which should stay out of source control.\n\nEnvironment variables are visible to anyone who can run **docker inspect**: SQL Server's `MSSQL_SA_PASSWORD` was there in plain text. The API got its password as a Compose **secret**, a file mounted at `/run/secrets/sa_password`, and its environment didn't contain it. In production, use the platform's secret store, such as Kubernetes secrets or Azure Key Vault.",
+      "show": [
+        "ze",
+        "e-env",
+        "e-dotenv",
+        "e-inspect",
+        "e-secret"
+      ],
+      "focus": [
+        "e-env",
+        "e-inspect",
+        "e-secret"
+      ],
+      "metrics": [
+        {
+          "label": "Env var",
+          "value": "in docker inspect",
+          "tone": "risk"
+        },
+        {
+          "label": "Secret file",
+          "value": "not in inspect",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Compose for integration tests",
+      "kind": "insight",
+      "text": "Compose gives tests real dependencies. With `-p test-a` and `-p test-b`, two copies of the whole stack ran **side by side**, isolated by project name (separate networks, containers and volumes). Publishing `8080` with no host port gave each a **random host port** (32770, 32771), read back with `docker compose port`.\n\nEach stack took about **8 s** to come up and **11 s** for `down -v`, and nothing was left over. **Testcontainers for .NET** does the same from test code, starting containers per test class and cleaning up automatically.",
+      "show": [
+        "zt",
+        "t-proj",
+        "t-port",
+        "t-time",
+        "t-tc"
+      ],
+      "focus": [
+        "t-proj",
+        "t-port",
+        "t-time"
+      ],
+      "metrics": [
+        {
+          "label": "Two stacks",
+          "value": "20.1 s total"
+        },
+        {
+          "label": "Leftovers",
+          "value": "0",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Docker Compose, in one picture",
+      "kind": "recap",
+      "text": "One file describes the services, a shared network where they're reached by **name**, and **named volumes** that survive `down` (but not `down -v`). Use **healthchecks with service_healthy** for startup order, and still retry in the app.\n\nConfigure with environment variables and `.env`, keep passwords in **secrets** rather than inspectable env vars, and use project names and random ports to run isolated copies for integration tests.",
+      "focus": [
+        "s-net",
+        "s-vol",
+        "d-healthy",
+        "e-secret",
+        "t-proj"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "names, volumes, healthy dependencies, secrets",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Docker Compose defines a multi-container application in compose.yaml: services built from images, with their ports, environment, volumes and dependencies, all on a project network where services reach each other by service name. I use it for local development and integration tests, for example an API with SQL Server and Redis.\n\nData that must survive goes in named volumes, which docker compose down keeps and down -v removes. For startup order, plain depends_on only waits for the container to start, not for the dependency to be ready. I add healthchecks, such as sqlcmd SELECT 1 for SQL Server or redis-cli ping, and use condition: service_healthy. The application should still retry connections.\n\nConfiguration comes from environment variables, with double underscores mapping to nested .NET configuration keys, and from a .env file kept out of source control. Secrets are better passed as Compose secrets, mounted as files, because environment variables appear in docker inspect. For integration tests I run isolated stacks with unique project names and random host ports, or use Testcontainers from the test code. Production orchestration is usually Kubernetes or a managed container service rather than Compose.",
+    "codeCaption": "A .NET 9 API, SQL Server 2022 and Redis 8 under Docker Compose v5, driven from C#: startup with plain depends_on (2-second and 15-second connect timeouts, and restart: on-failure) vs service_healthy, up --wait, Redis caching, volumes across down and down -v, an environment variable vs a secret in docker inspect, and two isolated test stacks on random ports. compose.yaml is at the top as comments.",
+    "code": "// compose.yaml:\n//   name: shop\n//   services:\n//     api:\n//       image: shop/compose-api:1.0\n//       ports: [\"${API_PUBLISH:-8090:8080}\"]\n//       environment:\n//         Sql__Connection: \"Server=sql;Database=shop;User Id=sa;TrustServerCertificate=true\"\n//         Redis: \"redis:6379\"\n//       secrets: [sa_password]\n//       depends_on:\n//         sql: { condition: service_healthy }\n//         redis: { condition: service_healthy }\n//     sql:\n//       image: mcr.microsoft.com/mssql/server:2022-latest\n//       environment:\n//         ACCEPT_EULA: \"Y\"\n//         MSSQL_SA_PASSWORD: ${SA_PASSWORD}\n//       volumes: [sqldata:/var/opt/mssql]\n//       healthcheck:\n//         test: [\"CMD-SHELL\", \"/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \\\"$$MSSQL_SA_PASSWORD\\\" -Q 'SELECT 1' -b -o /dev/null\"]\n//         interval: 2s\n//         timeout: 3s\n//         retries: 60\n//         start_period: 5s\n//     redis:\n//       image: redis:8-alpine\n//       healthcheck:\n//         test: [\"CMD\", \"redis-cli\", \"ping\"]\n//         interval: 2s\n//   volumes:\n//     sqldata:\n//   secrets:\n//     sa_password:\n//       file: ./sa_password.txt\n// compose.started.yaml is the same file with \"depends_on: [sql, redis]\", \"restart: ${API_RESTART:-no}\" and\n// \";Connect Timeout=${SQL_CONNECT_TIMEOUT:-15}\" on the connection string.\n// .env holds SA_PASSWORD; sa_password.txt holds the same password for the api secret. Neither is committed.\n\n// Docker Compose: an API (shop/compose-api, built with dotnet publish /t:PublishContainer), SQL Server 2022 and Redis 8,\n// driven from C# with the real `docker compose` CLI (Compose v5).\nusing System.Diagnostics;\nusing System.Text.RegularExpressions;\n\nvar dir = \"/tmp/claude-0/s/733195683552/scratchpad/m24c\";\n(string Out, int Code, double Ms) Compose(string args, Dictionary<string, string>? env = null)\n{\n    var sw = Stopwatch.StartNew();\n    var psi = new ProcessStartInfo(\"docker\", args) { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = dir };\n    foreach (var (k, v) in env ?? []) psi.Environment[k] = v;\n    using var p = Process.Start(psi)!;\n    var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();\n    p.WaitForExit();\n    return ((o.Result + e.Result).Trim(), p.ExitCode, sw.Elapsed.TotalMilliseconds);\n}\nusing var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };\n// The api service has no healthcheck, so --wait only waits until its container is running, not listening\nasync Task<double> WaitForApi(int port = 8090)\n{\n    var sw = Stopwatch.StartNew();\n    while (sw.Elapsed.TotalSeconds < 60)\n    {\n        try { if ((await http.GetAsync($\"http://localhost:{port}/orders/count\")).IsSuccessStatusCode) break; } catch { }\n        await Task.Delay(20);\n    }\n    return sw.Elapsed.TotalMilliseconds;\n}\nCompose(\"compose down -v\"); Compose(\"compose -f compose.started.yaml down -v\");\n\n// 1. depends_on without health: the API starts as soon as the SQL container starts, before SQL Server accepts logins\nforeach (var timeout in new[] { \"15\", \"2\" })\n{\n    var env = new Dictionary<string, string> { [\"SQL_CONNECT_TIMEOUT\"] = timeout };\n    Compose(\"compose -f compose.started.yaml up -d\", env);\n    var t0 = Stopwatch.StartNew();\n    string state = \"\";\n    while (t0.Elapsed.TotalSeconds < 40)\n    {\n        state = Compose(\"compose -f compose.started.yaml ps -a api --format {{.State}}\").Out;\n        var logs = Compose(\"compose -f compose.started.yaml logs api\").Out;\n        if (state == \"exited\" || logs.Contains(\"Now listening\")) break;\n        await Task.Delay(200);\n    }\n    var log = Compose(\"compose -f compose.started.yaml logs api\").Out.Split('\\n');\n    var line = log.FirstOrDefault(l => l.Contains(\"connected to SQL Server\")) ?? log.FirstOrDefault(l => l.Contains(\"SqlException\")) ?? \"\";\n    Console.WriteLine($\"1) service_started, Connect Timeout={timeout}: api {state}{(state == \"exited\" ? \" (code \" + Compose(\"inspect -f {{.State.ExitCode}} shop-api-1\").Out + \")\" : \"\")}; {line.Split('|').Last().Trim()[..Math.Min(140, line.Split('|').Last().Trim().Length)]}\");\n    if (timeout == \"2\")\n    {\n        Compose(\"compose -f compose.started.yaml down\");\n        var t1 = Stopwatch.StartNew();\n        Compose(\"compose -f compose.started.yaml up -d\", new() { [\"SQL_CONNECT_TIMEOUT\"] = \"2\", [\"API_RESTART\"] = \"on-failure\" });\n        await WaitForApi();\n        Console.WriteLine($\"1) ... with restart: on-failure: first success after {t1.Elapsed.TotalSeconds:F1} s, restarts: {Compose(\"inspect -f {{.RestartCount}} shop-api-1\").Out}\");\n    }\n    Compose(\"compose -f compose.started.yaml down -v\");\n}\n\n// 2. depends_on with condition: service_healthy, and up --wait\nvar up = Compose(\"compose up -d --wait\");\nConsole.WriteLine($\"2) compose up --wait: exit {up.Code} in {up.Ms / 1000:F1} s; restarts: {Compose(\"inspect -f {{.RestartCount}} shop-api-1\").Out}\");\nvar firstOk = await WaitForApi();\nConsole.WriteLine($\"2) api had no healthcheck: first successful request {firstOk:F0} ms after --wait returned\");\nConsole.WriteLine($\"2) ps: {string.Join(\"; \", Compose(\"compose ps --format \\\"{{.Service}} {{.Status}}\\\"\").Out.Split('\\n'))}\");\nvar sqlHealthy = Compose(\"inspect -f {{.State.Health.Status}} shop-sql-1\").Out;\nvar apiStart = DateTime.Parse(Compose(\"inspect -f {{.State.StartedAt}} shop-api-1\").Out);\nvar sqlStart = DateTime.Parse(Compose(\"inspect -f {{.State.StartedAt}} shop-sql-1\").Out);\nConsole.WriteLine($\"2) sql is {sqlHealthy}; api started {(apiStart - sqlStart).TotalSeconds:F1} s after sql\");\nConsole.WriteLine($\"2) network: {Compose(\"network ls --filter name=shop --format {{.Name}}\").Out}; api resolves 'sql' and 'redis' by service name\");\n\n// 3. Using it: SQL Server and Redis behind the API\nfor (int i = 0; i < 3; i++) await http.PostAsync($\"http://localhost:8090/orders/sku-{i}\", null);\nvar g1 = await http.GetAsync(\"http://localhost:8090/orders/1\");\nvar g2 = await http.GetAsync(\"http://localhost:8090/orders/1\");\nConsole.WriteLine($\"3) GET /orders/1: {await g1.Content.ReadAsStringAsync()} X-Cache {g1.Headers.GetValues(\"X-Cache\").First()}, then {g2.Headers.GetValues(\"X-Cache\").First()}; count {await http.GetStringAsync(\"http://localhost:8090/orders/count\")}\");\n\n// 4. Volumes: down keeps named volumes, down -v removes them\nCompose(\"compose down\");\nCompose(\"compose up -d --wait\"); await WaitForApi();\nConsole.WriteLine($\"4) after down + up: orders {await http.GetStringAsync(\"http://localhost:8090/orders/count\")}; volume {Compose(\"volume ls --filter name=shop_sqldata --format {{.Name}}\").Out}\");\nCompose(\"compose down -v\");\nCompose(\"compose up -d --wait\"); await WaitForApi();\nConsole.WriteLine($\"4) after down -v + up: orders {await http.GetStringAsync(\"http://localhost:8090/orders/count\")}\");\n\n// 5. Environment variables vs secrets\nvar sqlEnv = Compose(\"inspect -f \\\"{{range .Config.Env}}{{println .}}{{end}}\\\" shop-sql-1\").Out;\nvar apiEnv = Compose(\"inspect -f \\\"{{range .Config.Env}}{{println .}}{{end}}\\\" shop-api-1\").Out;\nvar pw = File.ReadAllText(Path.Combine(dir, \"sa_password.txt\"));\nConsole.WriteLine($\"5) docker inspect sql shows the password: {sqlEnv.Contains(pw)}; api env shows it: {apiEnv.Contains(pw)}; api says {await http.GetStringAsync(\"http://localhost:8090/env\")}\");\nConsole.WriteLine($\"5) api env vars from compose: {string.Join(\", \", apiEnv.Split('\\n').Where(l => l.StartsWith(\"Sql__\") || l.StartsWith(\"Redis\")).Select(l => l.Split('=')[0]))}\");\nCompose(\"compose down -v\");\n\n// 6. Compose for integration tests: two isolated copies side by side, random host ports\nvar sw = Stopwatch.StartNew();\nvar runs = await Task.WhenAll(new[] { \"test-a\", \"test-b\" }.Select(async p =>\n{\n    var env = new Dictionary<string, string> { [\"API_PUBLISH\"] = \"8080\" };\n    var u = await Task.Run(() => Compose($\"compose -p {p} up -d --wait\", env));\n    var port = Compose($\"compose -p {p} port api 8080\").Out.Split(':').Last();\n    await WaitForApi(int.Parse(port));\n    var post = await http.PostAsync($\"http://localhost:{port}/orders/test\", null);\n    var count = await http.GetStringAsync($\"http://localhost:{port}/orders/count\");\n    var d = await Task.Run(() => Compose($\"compose -p {p} down -v\", env));\n    return $\"{p}: up {u.Ms / 1000:F1} s on host port {port}, POST {(int)post.StatusCode}, count {count}, down -v {d.Ms / 1000:F1} s\";\n}));\nforeach (var r in runs) Console.WriteLine($\"6) {r}\");\nConsole.WriteLine($\"6) both test environments in {sw.Elapsed.TotalSeconds:F1} s; leftover containers: {Compose(\"ps -aq --filter name=test-\").Out.Split('\\n', StringSplitOptions.RemoveEmptyEntries).Length}\");",
+    "codeStandalone": false,
+    "traps": [
+      "Assuming depends_on waits for the dependency to be ready.",
+      "Using restart policies to hide startup races.",
+      "Running docker compose down -v on a local database you need.",
+      "Passing passwords as environment variables that anyone can read with docker inspect.",
+      "Committing the .env file.",
+      "Fixed host ports in test stacks, so parallel runs collide.",
+      "Using localhost inside a container to reach another service instead of its service name."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "How does the API container reach SQL Server in Compose?",
+      "options": [
+        "localhost:1433",
+        "By the service name, Server=sql",
+        "Through the host's published port only",
+        "By container ID"
+      ],
+      "answer": 1,
+      "explanation": "Compose's network resolves service names."
+    },
+    {
+      "prompt": "How do you start the API only once SQL Server accepts connections?",
+      "options": [
+        "depends_on: [sql]",
+        "A healthcheck on sql and depends_on with condition: service_healthy",
+        "restart: always",
+        "A longer sleep in the entry point"
+      ],
+      "answer": 1,
+      "explanation": "service_started only waits for the container."
+    },
+    {
+      "prompt": "What does docker compose down -v do that down doesn't?",
+      "options": [
+        "Stops containers",
+        "Removes named volumes, deleting their data",
+        "Removes images",
+        "Removes the .env file"
+      ],
+      "answer": 1,
+      "explanation": "After down -v the order count was 0."
+    },
+    {
+      "prompt": "Why pass a password as a Compose secret rather than an environment variable?",
+      "options": [
+        "Secrets are encrypted in the image",
+        "Environment variables are visible in docker inspect; secrets are mounted files",
+        "Env vars can't hold passwords",
+        "Secrets are faster"
+      ],
+      "answer": 1,
+      "explanation": "MSSQL_SA_PASSWORD appeared in docker inspect."
+    }
+  ]
+}
