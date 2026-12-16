@@ -1,0 +1,499 @@
+{
+  "id": "signalr-hubs",
+  "title": "SignalR hubs",
+  "intro": "**SignalR** is ASP.NET Core's real-time framework. Instead of raw sockets, you write a **hub**: a class whose methods clients call and which calls methods on clients. SignalR negotiates the best transport (WebSockets, then server-sent events, then long polling), serializes calls, keeps one writer per connection, and adds groups, user targeting and reconnection. This lesson runs ASP.NET Core 10 on a real Kestrel port with three .NET clients and measures negotiation, message targeting, the three transports, hub lifetime, strongly typed hubs, client results and the message size limit.",
+  "caseStudy": {
+    "title": "The notifications that never arrived",
+    "question": "A team adds a `NotifyOrderShipped` call to their hub with `Clients.User(id).SendAsync(\"RecieveNotification\", ...)`. It compiles, tests pass, and nobody gets notifications. Separately, a hub keeps a `List<string>` of online users in a private field, and it's always empty. What's going on?",
+    "answer": "With an untyped `Hub`, client method names are **strings**. A misspelt name is sent happily, the client has no handler for it, and **nothing fails**: our client received **0** messages with no error anywhere. A strongly typed hub, `Hub<IChatClient>`, turns the method name into an interface call, so the typo **can't compile**.\n\nThe empty list is hub lifetime: a hub instance is created **per invocation**, so a counter kept in a field returned **1, 1, 1** for three calls. Shared state belongs in a singleton service, a cache or a database (or `Context.Items` for per-connection data)."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "transports"
+      },
+      {
+        "tone": "teal",
+        "label": "targeting"
+      },
+      {
+        "tone": "violet",
+        "label": "hub rules"
+      },
+      {
+        "tone": "amber",
+        "label": "limits"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "pitfall"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Connecting",
+        "tone": "blue"
+      },
+      {
+        "id": "t-neg",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "POST negotiate: token + 3 transports",
+        "tone": "blue"
+      },
+      {
+        "id": "t-ws",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "WebSockets: invoke 307 µs",
+        "tone": "green"
+      },
+      {
+        "id": "t-sse",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "Server-sent events: 491 µs",
+        "tone": "blue"
+      },
+      {
+        "id": "t-lp",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "long polling: 548 µs",
+        "tone": "blue"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Who receives what",
+        "tone": "teal"
+      },
+      {
+        "id": "c-all",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Clients.All: ana, ben, cleo",
+        "tone": "teal"
+      },
+      {
+        "id": "c-others",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "Clients.Others (ana sends): ben, cleo",
+        "tone": "teal"
+      },
+      {
+        "id": "c-caller",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "Clients.Caller: ana only",
+        "tone": "teal"
+      },
+      {
+        "id": "c-group",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "Group order-42: ana and cleo",
+        "tone": "green"
+      },
+      {
+        "id": "zh",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Hub rules",
+        "tone": "violet"
+      },
+      {
+        "id": "h-field",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "counter in a hub field: 1, 1, 1",
+        "tone": "red"
+      },
+      {
+        "id": "h-typo",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "\"RecieveMessage\" typo: 0 received, no error",
+        "tone": "red"
+      },
+      {
+        "id": "h-typed",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "Hub<IChatClient>: the typo won't compile",
+        "tone": "green"
+      },
+      {
+        "id": "h-result",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "client result: server awaited ben's reply",
+        "tone": "violet"
+      },
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Limits and clients",
+        "tone": "amber"
+      },
+      {
+        "id": "l-size",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "40 KB message: connection closed",
+        "tone": "red"
+      },
+      {
+        "id": "l-default",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "MaximumReceiveMessageSize: 32 KB",
+        "tone": "amber"
+      },
+      {
+        "id": "l-push",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "2,000 pushes in 15 to 18 ms",
+        "tone": "green"
+      },
+      {
+        "id": "l-js",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "clients: @microsoft/signalr, .NET, Java",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Negotiation and transports",
+      "kind": "setup",
+      "text": "A client first POSTs to `/hubs/chat/negotiate`. The server answered with a **connectionToken** and the transports it supports: **WebSockets, ServerSentEvents, LongPolling**. The client picks the best one both sides support and falls back if it fails.\n\nThe same hub call took **307 µs** over WebSockets, **491 µs** over SSE (the client's calls go as separate POSTs) and **548 µs** over long polling. Server pushes were fast on all three: 2,000 in **15 to 18 ms**. WebSockets is the default; the others keep apps working behind proxies that block upgrades.",
+      "show": [
+        "zt",
+        "t-neg",
+        "t-ws",
+        "t-sse",
+        "t-lp"
+      ],
+      "focus": [
+        "t-neg",
+        "t-ws"
+      ],
+      "metrics": [
+        {
+          "label": "WebSockets",
+          "value": "307 µs",
+          "tone": "ok",
+          "icon": "gauge"
+        },
+        {
+          "label": "SSE",
+          "value": "491 µs"
+        },
+        {
+          "label": "Long polling",
+          "value": "548 µs"
+        }
+      ]
+    },
+    {
+      "title": "Hub methods and Clients",
+      "kind": "insight",
+      "text": "Clients call hub methods by name (`InvokeAsync(\"SendToAll\", text)`), and the hub calls client methods through `Clients`. When ana sent with **Clients.All**, all three got it; with **Clients.Others**, ben and cleo did; with **Clients.Caller**, only ana did.\n\nAna and cleo joined the group **order-42** with `Groups.AddToGroupAsync`, and ben's message to the group reached **only them**. Groups are cheap and ad hoc, ideal for \"everyone watching order 42\". Groups aren't persisted: clients must rejoin after reconnecting.",
+      "show": [
+        "zc",
+        "c-all",
+        "c-others",
+        "c-caller",
+        "c-group"
+      ],
+      "focus": [
+        "c-others",
+        "c-caller",
+        "c-group"
+      ],
+      "metrics": [
+        {
+          "label": "All",
+          "value": "3"
+        },
+        {
+          "label": "Others",
+          "value": "2"
+        },
+        {
+          "label": "Group",
+          "value": "ana + cleo"
+        }
+      ],
+      "question": {
+        "prompt": "Ana calls a hub method that uses Clients.Others. Who receives the message?",
+        "options": [
+          "Only ana",
+          "Everyone except ana",
+          "Everyone",
+          "Only the group"
+        ],
+        "answer": 1,
+        "explanation": "Ben and cleo received \"hello others\"."
+      }
+    },
+    {
+      "title": "Hubs are transient",
+      "kind": "insight",
+      "text": "SignalR creates a new hub instance for **every** invocation and disposes it afterwards. A counter in a hub field returned **1, 1, 1** for three calls on the same connection.\n\nDon't keep state in hub fields, and don't keep a hub reference to call later. Inject a singleton service for shared state, use a database or cache for anything that must survive restarts, use `Context.Items` for per-connection data, and use `IHubContext<THub>` to send from outside a hub (a background service, a controller).",
+      "show": [
+        "zh",
+        "h-field"
+      ],
+      "focus": [
+        "h-field"
+      ],
+      "metrics": [
+        {
+          "label": "Three calls",
+          "value": "1, 1, 1",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ]
+    },
+    {
+      "title": "Strongly typed hubs",
+      "kind": "insight",
+      "text": "With an untyped `Hub`, the hub sends `SendAsync(\"RecieveMessage\", ...)`: a string. The misspelling went out, the client had no handler with that name, and it received **0** messages, **with no error** on either side.\n\n`ChatHub : Hub<IChatClient>` declares client methods in an interface (`Task ReceiveMessage(string from, string text)`), so `Clients.All.ReceiveMessage(...)` is checked by the compiler. Clients still subscribe by name (`connection.On(\"ReceiveMessage\", ...)`), so share the names as constants with .NET clients.",
+      "show": [
+        "h-typo",
+        "h-typed"
+      ],
+      "focus": [
+        "h-typo",
+        "h-typed"
+      ],
+      "metrics": [
+        {
+          "label": "Typo, untyped hub",
+          "value": "0 received, no error",
+          "tone": "risk"
+        },
+        {
+          "label": "Hub<IChatClient>",
+          "value": "compile error",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What does Hub<T> give you over Hub?",
+        "options": [
+          "Faster transports",
+          "Client methods checked by the compiler through an interface",
+          "Persistent groups",
+          "Authentication"
+        ],
+        "answer": 1,
+        "explanation": "The misspelt method name would not compile."
+      }
+    },
+    {
+      "title": "Client results",
+      "kind": "insight",
+      "text": "Since .NET 7, a hub can call **one** client and await its return value: `await Clients.Client(id).GetLocalTime()`. Ana asked the server for ben's time; the hub invoked ben's handler and returned **\"09:41 Europe/Lisbon\"**.\n\nIt works only with a single target (not All or groups), and the hub method waits while the client answers, so use a timeout or cancellation token. It's handy for asking a device for its state, or confirming a user action.",
+      "show": [
+        "h-result"
+      ],
+      "focus": [
+        "h-result"
+      ],
+      "metrics": [
+        {
+          "label": "Answer from ben",
+          "value": "09:41 Europe/Lisbon",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Message size and clients",
+      "kind": "insight",
+      "text": "By default, a hub accepts messages up to **32 KB** (`MaximumReceiveMessageSize`). Cleo sent **40 KB**: the call failed with **HubException**, and the server **closed the connection**. Raise the limit only where needed (`AddSignalR(o => o.MaximumReceiveMessageSize = ...)`), and upload large data over plain HTTP instead.\n\nClients exist for JavaScript (`@microsoft/signalr`), .NET, Java and Swift, all speaking the same JSON (or MessagePack) hub protocol. Enable `WithAutomaticReconnect()` on clients, and rejoin groups in the `Reconnected` handler.",
+      "show": [
+        "zl",
+        "l-size",
+        "l-default",
+        "l-push",
+        "l-js"
+      ],
+      "focus": [
+        "l-size",
+        "l-default"
+      ],
+      "metrics": [
+        {
+          "label": "40 KB message",
+          "value": "connection closed",
+          "tone": "risk"
+        },
+        {
+          "label": "Default limit",
+          "value": "32 KB"
+        }
+      ]
+    },
+    {
+      "title": "SignalR hubs, in one picture",
+      "kind": "recap",
+      "text": "Clients **negotiate**, then use WebSockets (**307 µs**), SSE or long polling. Hubs target **All, Caller, Others, Groups** and users. Hubs are **transient** (a field counted **1, 1, 1**), so state lives elsewhere and `IHubContext` sends from outside.\n\nUse **Hub<T>** so a misspelt client method can't silently deliver **0** messages. Client results let a hub await one client's answer, and messages over **32 KB** close the connection unless you raise the limit.",
+      "focus": [
+        "t-neg",
+        "c-group",
+        "h-field",
+        "h-typed",
+        "l-size"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "typed hub, no state in hubs, rejoin groups",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "SignalR is ASP.NET Core's real-time library. Clients negotiate a transport (WebSockets first, then server-sent events, then long polling) and talk to a **hub**: clients invoke hub methods, and the hub calls client methods through `Clients.All`, `Caller`, `Others`, `Group(name)`, `User(id)` or `Client(connectionId)`. Groups are lightweight and must be rejoined after a reconnect.\n\nHubs are transient, created per invocation, so I keep no state in fields; shared state goes in singletons or a store, and I use `IHubContext<T>` to push from background services or controllers. I use strongly typed hubs, `Hub<IClient>`, so client method names are compile-checked. I know the default 32 KB message limit, client results for asking one client a question, and `WithAutomaticReconnect` on clients. For scale-out across servers, I add a Redis backplane or use Azure SignalR Service, and I authenticate connections like any endpoint.",
+    "codeCaption": "ASP.NET Core 10 on a real local Kestrel port with three .NET SignalR clients: the negotiate response, All, Others, Caller and a group, invoke latency and server pushes over each transport, hub lifetime, an untyped hub with a misspelt client method vs Hub<IChatClient>, a client result and a 40 KB message",
+    "code": "// SignalR hubs in ASP.NET Core 10 on a real Kestrel port: negotiation, Clients.All/Caller/Others/Group,\n// the three transports, hub lifetime, strongly typed hubs, client results and the message size limit.\nusing System.Diagnostics;\nusing System.Text.Json;\nusing Microsoft.AspNetCore.Http.Connections;\nusing Microsoft.AspNetCore.SignalR;\nusing Microsoft.AspNetCore.SignalR.Client;\n\nvar builder = WebApplication.CreateBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.WebHost.UseUrls(\"http://127.0.0.1:5073\");\nbuilder.Services.AddSignalR();\nvar app = builder.Build();\napp.MapHub<ChatHub>(\"/hubs/chat\");\napp.MapHub<LooseHub>(\"/hubs/loose\");\nawait app.StartAsync();\nconst string Url = \"http://127.0.0.1:5073\";\n\n// 1) Negotiation\nusing var http = new HttpClient();\nvar neg = await http.PostAsync($\"{Url}/hubs/chat/negotiate?negotiateVersion=1\", null);\nvar doc = JsonDocument.Parse(await neg.Content.ReadAsStringAsync()).RootElement;\nConsole.WriteLine($\"1) POST /hubs/chat/negotiate: connectionToken {doc.GetProperty(\"connectionToken\").GetString()!.Length} chars, transports {string.Join(\", \", doc.GetProperty(\"availableTransports\").EnumerateArray().Select(t => t.GetProperty(\"transport\").GetString()))}\");\n\nasync Task<HubConnection> Connect(string name, HttpTransportType transport = HttpTransportType.WebSockets, string hub = \"chat\")\n{\n    var c = new HubConnectionBuilder().WithUrl($\"{Url}/hubs/{hub}?user={name}\", o => o.Transports = transport).Build();\n    await c.StartAsync();\n    return c;\n}\nvar inbox = new Dictionary<string, List<string>>();\nHubConnection Listen(HubConnection c, string name)\n{\n    inbox[name] = new();\n    c.On<string, string>(\"ReceiveMessage\", (from, text) => { lock (inbox) inbox[name].Add(text); });\n    return c;\n}\nvar ana = Listen(await Connect(\"ana\"), \"ana\");\nvar ben = Listen(await Connect(\"ben\"), \"ben\");\nvar cleo = Listen(await Connect(\"cleo\"), \"cleo\");\n\n// 2) Who receives what\nawait ana.InvokeAsync(\"SendToAll\", \"hello all\");\nawait ana.InvokeAsync(\"SendToOthers\", \"hello others\");\nawait ana.InvokeAsync(\"Echo\", \"echo me\");\nawait ana.InvokeAsync(\"JoinGroup\", \"order-42\"); await cleo.InvokeAsync(\"JoinGroup\", \"order-42\");\nawait ben.InvokeAsync(\"SendToGroup\", \"order-42\", \"order 42 shipped\");\nawait Task.Delay(300);\nforeach (var n in new[] { \"ana\", \"ben\", \"cleo\" }) Console.WriteLine($\"2) {n} received: {string.Join(\", \", inbox[n])}\");\n\n// 3) Transports\nforeach (var t in new[] { HttpTransportType.WebSockets, HttpTransportType.ServerSentEvents, HttpTransportType.LongPolling })\n{\n    var c = await Connect(\"bench\", t);\n    for (int i = 0; i < 50; i++) await c.InvokeAsync<int>(\"Add\", i, 1);\n    var sw = Stopwatch.StartNew();\n    for (int i = 0; i < 500; i++) await c.InvokeAsync<int>(\"Add\", i, 1);\n    var inv = sw.Elapsed.TotalMicroseconds / 500;\n    int got = 0; var done = new TaskCompletionSource();\n    c.On<int>(\"Tick\", n => { if (Interlocked.Increment(ref got) == 2000) done.TrySetResult(); });\n    sw.Restart();\n    await c.InvokeAsync(\"Ticks\", 2000);\n    await done.Task.WaitAsync(TimeSpan.FromSeconds(30));\n    Console.WriteLine($\"3) {t,-16}: invoke round trip {inv,6:F0} µs; 2,000 server pushes received in {sw.ElapsedMilliseconds,5} ms\");\n    await c.DisposeAsync();\n}\n\n// 4) Hub lifetime: a new hub instance per invocation\nvar counts = new List<int>();\nfor (int i = 0; i < 3; i++) counts.Add(await ana.InvokeAsync<int>(\"CountInField\"));\nConsole.WriteLine($\"4) a counter kept in a hub field, 3 calls: {string.Join(\", \", counts)} (hubs are transient; keep state in a singleton, a database or Context.Items)\");\n\n// 5) Strings vs a strongly typed hub\nvar loose = await Connect(\"dan\", hub: \"loose\");\nint looseGot = 0; loose.On<string, string>(\"ReceiveMessage\", (_, _) => looseGot++);\nawait loose.InvokeAsync(\"Send\", \"hi\");\nawait Task.Delay(300);\nConsole.WriteLine($\"5) untyped hub calls SendAsync(\\\"RecieveMessage\\\") (a typo): client received {looseGot}, no error anywhere; ChatHub : Hub<IChatClient> can't compile the typo\");\n\n// 6) Client results: the server asks one client and awaits its answer\nben.On(\"GetLocalTime\", () => \"09:41 Europe/Lisbon\");\nConsole.WriteLine($\"6) server invoked ben and awaited the result: \\\"{await ana.InvokeAsync<string>(\"AskTime\", \"ben\")}\\\"\");\n\n// 7) Message size limit\nvar closed = new TaskCompletionSource<Exception?>();\ncleo.Closed += e => { closed.TrySetResult(e); return Task.CompletedTask; };\ntry { await cleo.InvokeAsync(\"Echo\", new string('x', 40_000)).WaitAsync(TimeSpan.FromSeconds(5)); }\ncatch (Exception e) { Console.WriteLine($\"7) a 40 KB message (MaximumReceiveMessageSize defaults to 32 KB): {e.GetType().Name}; connection {cleo.State}\"); }\nvar why = await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));\nConsole.WriteLine($\"7) closed with: {why?.Message}\");\nawait app.StopAsync();\n\npublic interface IChatClient\n{\n    Task ReceiveMessage(string from, string text);\n    Task Tick(int n);\n    Task<string> GetLocalTime();\n}\n\npublic class ChatHub : Hub<IChatClient>\n{\n    int calls; // a field: lives only as long as this hub instance\n    string User => Context.GetHttpContext()!.Request.Query[\"user\"].ToString();\n    public Task SendToAll(string text) => Clients.All.ReceiveMessage(User, text);\n    public Task SendToOthers(string text) => Clients.Others.ReceiveMessage(User, text);\n    public Task Echo(string text) => Clients.Caller.ReceiveMessage(User, text);\n    public Task JoinGroup(string group) => Groups.AddToGroupAsync(Context.ConnectionId, group);\n    public Task SendToGroup(string group, string text) => Clients.Group(group).ReceiveMessage(User, text);\n    public int Add(int a, int b) => a + b;\n    public async Task Ticks(int n) { for (int i = 0; i < n; i++) await Clients.Caller.Tick(i); }\n    public int CountInField() => ++calls;\n    public async Task<string> AskTime(string user)\n    {\n        var id = Connections.ByUser[user];\n        return await Clients.Client(id).GetLocalTime(); // a client result (.NET 7+)\n    }\n    public override Task OnConnectedAsync() { Connections.ByUser[User] = Context.ConnectionId; return base.OnConnectedAsync(); }\n}\npublic static class Connections { public static System.Collections.Concurrent.ConcurrentDictionary<string, string> ByUser = new(); }\n\npublic class LooseHub : Hub\n{\n    public Task Send(string text) => Clients.All.SendAsync(\"RecieveMessage\", \"dan\", text); // misspelled method name\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Keeping state in hub fields.",
+      "Misspelt client method names on untyped hubs: silently dropped.",
+      "Expecting group membership to survive a reconnect.",
+      "Sending large payloads over the hub (32 KB default limit).",
+      "Storing a hub instance to call later instead of IHubContext.",
+      "Client results to a group or All (only one client is allowed).",
+      "No automatic reconnect on clients."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "In what order does SignalR prefer transports?",
+      "options": [
+        "Long polling, SSE, WebSockets",
+        "WebSockets, server-sent events, long polling",
+        "SSE only",
+        "gRPC, WebSockets"
+      ],
+      "answer": 1,
+      "explanation": "The negotiate response listed them in that order."
+    },
+    {
+      "prompt": "Why did a hub field counter return 1, 1, 1?",
+      "options": [
+        "A bug in SignalR",
+        "A new hub instance is created for each invocation",
+        "Each call used a different connection",
+        "Fields are thread-static"
+      ],
+      "answer": 1,
+      "explanation": "Hubs are transient."
+    },
+    {
+      "prompt": "How do you send to clients from a background service?",
+      "options": [
+        "new ChatHub()",
+        "Inject IHubContext<ChatHub>",
+        "Keep a static hub reference",
+        "You can't"
+      ],
+      "answer": 1,
+      "explanation": "Hub instances only exist during an invocation."
+    },
+    {
+      "prompt": "What happens when a client sends a 40 KB message with default settings?",
+      "options": [
+        "It's split automatically",
+        "The call fails and the connection is closed (32 KB limit)",
+        "It's compressed",
+        "It's queued"
+      ],
+      "answer": 1,
+      "explanation": "Cleo's connection ended Disconnected."
+    }
+  ]
+}
