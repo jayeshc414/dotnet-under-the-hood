@@ -1,0 +1,501 @@
+{
+  "id": "sse-and-polling",
+  "title": "Server-sent events and long polling",
+  "intro": "Not every live feature needs a two-way socket. Order status, notifications, progress bars and dashboards only need the server to tell the client something changed. This lesson compares three ways of doing that over plain HTTP: **short polling**, **long polling** and **server-sent events** (SSE). It runs them on a real Kestrel port with ASP.NET Core 10, which added `TypedResults.ServerSentEvents`, and measures latency, wasted requests, the SSE wire format, reconnection and the cost of open streams.",
+  "caseStudy": {
+    "title": "The status page that hammered the API",
+    "question": "An order-tracking page polls `GET /orders/{id}/status` every 250 ms so customers see changes quickly. API traffic is ten times what it should be, mostly empty responses, and the product owner still says updates feel slow. What would you change?",
+    "answer": "Short polling trades load for latency. With updates about a second apart, polling every 250 ms made **80** requests for 20 updates, **60** of them empty, and updates still arrived **130 ms** late on average. Polling every second cut requests to 21 but raised the delay to **448 ms**.\n\nThe server should push instead. **Long polling** held each request until something changed: **0.4 ms** delay, **20** requests, **0** empty. **Server-sent events** kept one response open and streamed every change at **0.7 ms**, reconnecting automatically with `Last-Event-ID`, so nothing was missed. For a one-way status feed, SSE is the simplest fit."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "polling"
+      },
+      {
+        "tone": "teal",
+        "label": "SSE"
+      },
+      {
+        "tone": "violet",
+        "label": "reconnection"
+      },
+      {
+        "tone": "amber",
+        "label": "watch out"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "wasteful"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Polling",
+        "tone": "blue"
+      },
+      {
+        "id": "p-1s",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "every 1 s: 448 ms late, 5 of 21 empty",
+        "tone": "amber"
+      },
+      {
+        "id": "p-250",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "every 250 ms: 130 ms late, 60 of 80 empty",
+        "tone": "red"
+      },
+      {
+        "id": "p-long",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "long polling: 0.4 ms late, 0 empty",
+        "tone": "green"
+      },
+      {
+        "id": "p-hold",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "held request returns when there's news",
+        "tone": "blue"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Server-sent events",
+        "tone": "teal"
+      },
+      {
+        "id": "s-type",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Content-Type: text/event-stream",
+        "tone": "teal"
+      },
+      {
+        "id": "s-wire",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "event: / data: / id: / retry: lines",
+        "tone": "teal"
+      },
+      {
+        "id": "s-typed",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "TypedResults.ServerSentEvents (.NET 10)",
+        "tone": "green"
+      },
+      {
+        "id": "s-lat",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "12 updates: 0.7 ms late on average",
+        "tone": "green"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Reconnection",
+        "tone": "violet"
+      },
+      {
+        "id": "r-cut",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "server cut the stream every 5 events",
+        "tone": "amber"
+      },
+      {
+        "id": "r-retry",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "client waits retry: 500 ms, reconnects",
+        "tone": "violet"
+      },
+      {
+        "id": "r-last",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "sends Last-Event-ID, server resumes",
+        "tone": "violet"
+      },
+      {
+        "id": "r-gap",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "ids 1 to 12: no gaps, no duplicates",
+        "tone": "green"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Cost and choice",
+        "tone": "amber"
+      },
+      {
+        "id": "c-mem",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "1,000 open streams: about 22 KB each",
+        "tone": "amber"
+      },
+      {
+        "id": "c-h1",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "HTTP/1.1: 6 connections per origin",
+        "tone": "red"
+      },
+      {
+        "id": "c-buf",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "proxies must not buffer the response",
+        "tone": "amber"
+      },
+      {
+        "id": "c-choose",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "server to client only: SSE is enough",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Short polling",
+      "kind": "setup",
+      "text": "The client asks every N milliseconds whether anything is new. With 20 updates about a second apart, polling every **1 s** delivered them **448 ms** late on average, with **5** of **21** requests empty. Polling every **250 ms** cut the delay to **130 ms** but cost **80** requests, **60** of them empty.\n\nThe delay averages half the interval, and the load is clients ÷ interval whether or not anything changes. Short polling is fine for slow-changing data and few clients, and it works through every proxy.",
+      "show": [
+        "zp",
+        "p-1s",
+        "p-250"
+      ],
+      "focus": [
+        "p-1s",
+        "p-250"
+      ],
+      "metrics": [
+        {
+          "label": "Every 1 s",
+          "value": "448 ms late"
+        },
+        {
+          "label": "Every 250 ms",
+          "value": "60 of 80 empty",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Long polling",
+      "kind": "insight",
+      "text": "With long polling, the server **holds** the request until there's news (or a timeout, here 20 s) and then answers; the client immediately asks again. The 20 updates arrived **0.4 ms** late with exactly **20** requests and **0** empty.\n\nIt's plain HTTP, so it works anywhere, and it was SignalR's last-resort transport. The costs are a held request per client, a new request after every message, and care at the edges: a message that arrives between two polls must be kept, which is why the client passes `after=<last id>`.",
+      "show": [
+        "p-long",
+        "p-hold"
+      ],
+      "focus": [
+        "p-long",
+        "p-hold"
+      ],
+      "metrics": [
+        {
+          "label": "Delay",
+          "value": "0.4 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "Requests",
+          "value": "20, none empty",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "How does long polling differ from short polling?",
+        "options": [
+          "It polls less often on a timer",
+          "The server holds each request open until there's new data or a timeout",
+          "It uses WebSockets",
+          "It caches responses"
+        ],
+        "answer": 1,
+        "explanation": "0.4 ms delay with no empty responses."
+      }
+    },
+    {
+      "title": "Server-sent events on the wire",
+      "kind": "insight",
+      "text": "SSE keeps **one HTTP response open** and writes events into it. The response had `Content-Type: text/event-stream` and `Cache-Control: no-store, no-cache`, and each event was a few text lines followed by a blank line: `event: status`, `data: paid|…`, `id: 1`, `retry: 500`.\n\nIn ASP.NET Core 10, return `TypedResults.ServerSentEvents(asyncEnumerable)` with `SseItem<T>` values (on .NET 9, write the lines to the response yourself). Browsers read it with `EventSource`; .NET clients with `SseParser` from System.Net.ServerSentEvents. Updates arrived **0.7 ms** late on average.",
+      "show": [
+        "zs",
+        "s-type",
+        "s-wire",
+        "s-typed",
+        "s-lat"
+      ],
+      "focus": [
+        "s-wire",
+        "s-typed"
+      ],
+      "metrics": [
+        {
+          "label": "Content-Type",
+          "value": "text/event-stream"
+        },
+        {
+          "label": "Delay",
+          "value": "0.7 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Automatic reconnection with Last-Event-ID",
+      "kind": "insight",
+      "text": "Connections drop: deploys, proxies and mobile networks cut long responses. We made the server end each stream after **5** events. The client waited the server's `retry:` interval (**500 ms**), reconnected and sent **Last-Event-ID** with the last id it had seen; the server resumed after it. Over **3** connections the client received ids **1 to 12** with **no gaps and no duplicates**.\n\n`EventSource` does this automatically in browsers. Your part is giving every event an `id` and making the endpoint resume from `Last-Event-ID`.",
+      "show": [
+        "zr",
+        "r-cut",
+        "r-retry",
+        "r-last",
+        "r-gap"
+      ],
+      "focus": [
+        "r-last",
+        "r-gap"
+      ],
+      "metrics": [
+        {
+          "label": "Connections",
+          "value": "3"
+        },
+        {
+          "label": "Events",
+          "value": "12 of 12",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "How does an SSE client avoid missing events after a reconnect?",
+        "options": [
+          "It replays the whole stream",
+          "It sends Last-Event-ID, and the server resumes after that id",
+          "It polls once",
+          "It can't"
+        ],
+        "answer": 1,
+        "explanation": "Ids 1 to 12 arrived with no gaps."
+      }
+    },
+    {
+      "title": "What open streams cost",
+      "kind": "insight",
+      "text": "Each SSE client holds a response and a connection. **1,000** open streams added about **21 MB** of managed heap, about **22 KB** each for both ends, in the same range as WebSockets. Plan for concurrent connections.\n\nOver **HTTP/1.1**, browsers allow about **6 connections per origin**, so a seventh tab with an SSE stream can stall the page's other requests; HTTP/2 multiplexes streams and removes the limit. Reverse proxies must not buffer the response (for nginx, `X-Accel-Buffering: no`), and response compression must not hold back events.",
+      "show": [
+        "zc",
+        "c-mem",
+        "c-h1",
+        "c-buf"
+      ],
+      "focus": [
+        "c-mem",
+        "c-h1",
+        "c-buf"
+      ],
+      "metrics": [
+        {
+          "label": "1,000 streams",
+          "value": "about 21 MB"
+        },
+        {
+          "label": "HTTP/1.1 limit",
+          "value": "6 per origin",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Choosing SSE, WebSockets or SignalR",
+      "kind": "insight",
+      "text": "Use **short polling** for rare changes and simple clients. Use **SSE** when only the server sends: it's plain HTTP (auth headers, cookies, HTTP/2 and proxies work), reconnection and resume are built in, and it's text only. Use **WebSockets** when the client sends often too (chat, games, collaborative editing) or you need binary frames.\n\nUse **SignalR** when you want the framework to handle it: it negotiates WebSockets, then SSE, then long polling, and adds groups, user targeting, reconnection and scale-out.",
+      "show": [
+        "c-choose"
+      ],
+      "focus": [
+        "c-choose",
+        "p-long",
+        "s-typed"
+      ],
+      "metrics": [
+        {
+          "label": "One-way",
+          "value": "SSE"
+        },
+        {
+          "label": "Two-way",
+          "value": "WebSockets / SignalR"
+        }
+      ]
+    },
+    {
+      "title": "Polling and SSE, in one picture",
+      "kind": "recap",
+      "text": "**Short polling** costs latency or load: **448 ms** late every 1 s, or **60 of 80** requests empty every 250 ms. **Long polling** answered in **0.4 ms** with no empty responses. **SSE** streamed updates at **0.7 ms** over one response (`text/event-stream`, `TypedResults.ServerSentEvents` in .NET 10), and `Last-Event-ID` resumed **12 of 12** events across dropped connections.\n\nWatch connection costs (about **22 KB** per stream), the HTTP/1.1 six-connection limit, and buffering proxies.",
+      "focus": [
+        "p-250",
+        "p-long",
+        "s-typed",
+        "r-gap",
+        "c-h1"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "one-way push: SSE with ids; two-way: WebSockets",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "There are three plain-HTTP ways to get server updates to a client. **Short polling** asks on a timer: simple and proxy-friendly, but the delay is about half the interval, and most requests are empty when changes are rare. **Long polling** holds each request until there's news or a timeout, so latency is low and empty responses disappear, but each message costs a new request and the client must pass its last-seen position.\n\n**Server-sent events** keep one response open with `Content-Type: text/event-stream` and write `event:`, `data:`, `id:` and `retry:` lines. Browsers consume it with `EventSource`, which reconnects automatically and sends `Last-Event-ID`, so the server can resume without gaps. In ASP.NET Core 10, I return `TypedResults.ServerSentEvents`. It's one-way and text-only, and I watch the HTTP/1.1 six-connections-per-origin limit, buffering proxies and per-connection memory. I'd pick SSE for one-way feeds such as notifications and progress, WebSockets for two-way or binary traffic, and SignalR when I want transport negotiation, groups and scale-out handled for me.",
+    "codeCaption": "ASP.NET Core 10 on a real local Kestrel port: short polling at two intervals, long polling, an SSE endpoint with TypedResults.ServerSentEvents and its raw wire format, a client reconnecting with Last-Event-ID after the server cuts the stream, and 1,000 open streams",
+    "code": "// Short polling, long polling and server-sent events in ASP.NET Core 10 on a real Kestrel port:\n// latency and wasted requests, the text/event-stream wire format, TypedResults.ServerSentEvents,\n// reconnection with Last-Event-ID, and the cost of open streams.\nusing System.Diagnostics;\nusing System.Net.ServerSentEvents;\nusing System.Runtime.CompilerServices;\nusing System.Threading.Channels;\n\nvar builder = WebApplication.CreateBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.WebHost.UseUrls(\"http://127.0.0.1:5072\");\nvar app = builder.Build();\n\n// an order-status feed: events numbered 1, 2, 3...\nvar feed = new List<(int Id, string Status, long At)>();\nvar changed = new SemaphoreSlim(0);\nvar waiters = new List<TaskCompletionSource>();\nvoid Emit(string status)\n{\n    lock (feed)\n    {\n        feed.Add((feed.Count + 1, status, Stopwatch.GetTimestamp()));\n        foreach (var w in waiters) w.TrySetResult();\n        waiters.Clear();\n    }\n}\nTask NextChange() { var t = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); lock (feed) waiters.Add(t); return t.Task; }\nint requests = 0;\n\n// short polling: return whatever is new since 'after'\napp.MapGet(\"/poll\", (int after) => { Interlocked.Increment(ref requests); lock (feed) return feed.Where(e => e.Id > after).Select(e => new { e.Id, e.Status, e.At }).ToList(); });\n// long polling: hold the request until something new arrives or 20 s pass\napp.MapGet(\"/longpoll\", async (int after, CancellationToken ct) =>\n{\n    Interlocked.Increment(ref requests);\n    var wait = NextChange();\n    lock (feed) if (feed.Any(e => e.Id > after)) return feed.Where(e => e.Id > after).Select(e => new { e.Id, e.Status, e.At }).ToList();\n    await Task.WhenAny(wait, Task.Delay(20_000, ct));\n    lock (feed) return feed.Where(e => e.Id > after).Select(e => new { e.Id, e.Status, e.At }).ToList();\n});\n// server-sent events: one long response, resuming after Last-Event-ID\nint sseConnections = 0, dropAfter = int.MaxValue;\napp.MapGet(\"/sse\", (HttpContext ctx, CancellationToken ct) =>\n{\n    Interlocked.Increment(ref requests);\n    var last = int.TryParse(ctx.Request.Headers[\"Last-Event-ID\"], out var l) ? l : 0;\n    return TypedResults.ServerSentEvents(Stream(last, ct));\n});\nasync IAsyncEnumerable<SseItem<string>> Stream(int after, [EnumeratorCancellation] CancellationToken ct)\n{\n    Interlocked.Increment(ref sseConnections);\n    int sent = 0;\n    try\n    {\n        while (!ct.IsCancellationRequested)\n        {\n            var wait = NextChange();\n            List<(int Id, string Status, long At)> fresh;\n            lock (feed) fresh = feed.Where(e => e.Id > after).ToList();\n            foreach (var e in fresh)\n            {\n                yield return new SseItem<string>($\"{e.Status}|{e.At}\", \"status\") { EventId = e.Id.ToString(), ReconnectionInterval = TimeSpan.FromMilliseconds(500) };\n                after = e.Id;\n                if (++sent == dropAfter) yield break; // e.g. a proxy or deploy cuts the connection\n            }\n            await Task.WhenAny(wait, Task.Delay(Timeout.Infinite, ct));\n        }\n    }\n    finally { Interlocked.Decrement(ref sseConnections); }\n}\nawait app.StartAsync();\nusing var http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5072\"), Timeout = Timeout.InfiniteTimeSpan };\ndouble Ms(long from) => (Stopwatch.GetTimestamp() - from) * 1000.0 / Stopwatch.Frequency;\nvar rnd = new Random(3);\nasync Task Producer(int count) { for (int i = 0; i < count; i++) { await Task.Delay(rnd.Next(200, 1800)); Emit($\"step {i + 1}\"); } }\n\n// 1) Short polling every second\nasync Task<(double avg, int reqs, int empty)> RunPolling(bool longPoll, int events, int intervalMs = 1000)\n{\n    lock (feed) feed.Clear();\n    requests = 0;\n    var delays = new List<double>(); int after = 0, empty = 0;\n    var producer = Producer(events);\n    while (delays.Count < events)\n    {\n        var got = await http.GetFromJsonAsync<List<Ev>>(longPoll ? $\"/longpoll?after={after}\" : $\"/poll?after={after}\");\n        if (got!.Count == 0) empty++;\n        foreach (var e in got) { delays.Add(Ms(e.At)); after = e.Id; }\n        if (!longPoll && delays.Count < events) await Task.Delay(intervalMs);\n    }\n    await producer;\n    return (delays.Average(), requests, empty);\n}\nforeach (var interval in new[] { 1000, 250 })\n{\n    var (avg, reqs, empty) = await RunPolling(false, 20, interval);\n    Console.WriteLine($\"1) short polling every {interval} ms, 20 updates about 1 s apart: average delay {avg:F0} ms, {reqs} requests, {empty} returned nothing new\");\n}\nvar (longAvg, longReqs, longEmpty) = await RunPolling(true, 20);\nConsole.WriteLine($\"2) long polling, 20 updates: average delay {longAvg:F1} ms, {longReqs} requests, {longEmpty} empty (a held request returns as soon as there's news)\");\n\n// 3) SSE wire format\nlock (feed) feed.Clear();\nEmit(\"paid\"); Emit(\"packed\");\nusing (var req = new HttpRequestMessage(HttpMethod.Get, \"/sse\"))\n{\n    using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);\n    var reader = new StreamReader(await resp.Content.ReadAsStreamAsync());\n    var lines = new List<string>();\n    while (lines.Count(l => l == \"\") < 2) lines.Add((await reader.ReadLineAsync())!);\n    Console.WriteLine($\"3) Content-Type: {resp.Content.Headers.ContentType}; Cache-Control: {resp.Headers.CacheControl}\");\n    Console.WriteLine($\"3) on the wire: {string.Join(\" ⏎ \", lines.Select(l => l.Length > 40 ? l[..40] + \"…\" : l))}\");\n}\n\n// 4) SSE latency, and reconnection with Last-Event-ID\nlock (feed) feed.Clear();\ndropAfter = 5;\nvar received = new List<int>(); var sseDelays = new List<double>(); int connects = 0; string? lastId = null;\nvar producer4 = Producer(12);\nwhile (received.Count < 12)\n{\n    connects++;\n    using var req = new HttpRequestMessage(HttpMethod.Get, \"/sse\");\n    if (lastId is not null) req.Headers.Add(\"Last-Event-ID\", lastId); // what EventSource does on reconnect\n    using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);\n    var parser = SseParser.Create(await resp.Content.ReadAsStreamAsync());\n    await foreach (var item in parser.EnumerateAsync())\n    {\n        received.Add(int.Parse(parser.LastEventId)); lastId = parser.LastEventId;\n        sseDelays.Add(Ms(long.Parse(item.Data.Split('|')[1])));\n        if (received.Count == 12) break;\n    }\n    if (received.Count < 12) await Task.Delay(parser.ReconnectionInterval);\n}\nawait producer4;\nConsole.WriteLine($\"4) SSE, 12 updates: average delay {sseDelays.Average():F1} ms over {connects} connections (the server cut each after 5 events); ids received {string.Join(\",\", received)}: no gaps, no duplicates\");\n\n// 5) Open streams are cheap but not free\ndropAfter = int.MaxValue;\nGC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();\nvar m0 = GC.GetTotalMemory(true); var c0 = sseConnections;\nvar cts = new CancellationTokenSource();\nvar streams = new List<HttpResponseMessage>();\nvar clients = Enumerable.Range(0, 20).Select(_ => new HttpClient(new SocketsHttpHandler { MaxConnectionsPerServer = 1000 }) { BaseAddress = new Uri(\"http://127.0.0.1:5072\"), Timeout = Timeout.InfiniteTimeSpan }).ToList();\nfor (int i = 0; i < 1000; i++) streams.Add(await clients[i % 20].GetAsync(\"/sse\", HttpCompletionOption.ResponseHeadersRead, cts.Token));\nawait Task.Delay(500);\nGC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();\nvar m1 = GC.GetTotalMemory(true);\nConsole.WriteLine($\"5) 1,000 open SSE streams: server-side streams +{sseConnections - c0}; managed heap +{(m1 - m0) / 1024.0 / 1024:F1} MB (about {(m1 - m0) / 1000 / 1024.0:F1} KB each, both ends)\");\ncts.Cancel(); foreach (var s in streams) s.Dispose();\nawait app.StopAsync();\n\nrecord Ev(int Id, string Status, long At);",
+    "codeStandalone": false,
+    "traps": [
+      "Polling fast to hide latency, and multiplying server load.",
+      "Long polling that loses messages arriving between two polls.",
+      "SSE events without ids, so reconnects lose or repeat data.",
+      "Proxies or compression buffering the event stream.",
+      "Many SSE tabs over HTTP/1.1 exhausting the browser's connections.",
+      "Using WebSockets for a one-way feed that SSE would handle.",
+      "Forgetting that EventSource can't set custom headers (use cookies, or a token in the query string)."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What is the main cost of short polling every 250 ms?",
+      "options": [
+        "High latency",
+        "Most requests return nothing, so load grows with clients ÷ interval",
+        "It needs WebSockets",
+        "It can't use HTTP/2"
+      ],
+      "answer": 1,
+      "explanation": "60 of 80 requests were empty."
+    },
+    {
+      "prompt": "What Content-Type does an SSE response use?",
+      "options": [
+        "application/json",
+        "text/event-stream",
+        "application/octet-stream",
+        "text/plain"
+      ],
+      "answer": 1,
+      "explanation": "Kestrel sent text/event-stream."
+    },
+    {
+      "prompt": "Which header lets an SSE endpoint resume after a reconnect?",
+      "options": [
+        "If-None-Match",
+        "Last-Event-ID",
+        "Retry-After",
+        "Range"
+      ],
+      "answer": 1,
+      "explanation": "The client sent it, and ids 1 to 12 arrived without gaps."
+    },
+    {
+      "prompt": "When are WebSockets a better choice than SSE?",
+      "options": [
+        "For a notifications feed",
+        "When the client also sends frequent messages or binary data",
+        "For progress bars",
+        "Never"
+      ],
+      "answer": 1,
+      "explanation": "SSE is one-way and text-only."
+    }
+  ]
+}
