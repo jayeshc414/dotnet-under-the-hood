@@ -1,0 +1,504 @@
+{
+  "id": "signalr-auth-scale",
+  "title": "Securing and scaling SignalR",
+  "intro": "A SignalR app that works on one developer machine meets two new problems in production: who is on the other end of each connection, and what happens when there's more than one server. This lesson runs ASP.NET Core 10 on real Kestrel ports with JWT bearer authentication and Redis, and measures how tokens reach a hub, how messages find a user, what happens when a token expires during a connection, and what breaks with two servers without a backplane or sticky sessions.",
+  "caseStudy": {
+    "title": "Half the users miss the announcement",
+    "question": "A SignalR app moves from one server to two behind a load balancer. Announcements sent with `Clients.All` now reach about half the users, user-targeted notifications reach some people and not others, and clients that fall back to long polling fail to connect with 404s. What changed?",
+    "answer": "Each server only knows its own connections. Without a backplane, a broadcast sent on server 1 reached ana (server 1) but **0** messages reached ben on server 2. With `AddStackExchangeRedis`, servers publish through Redis and subscribe to each other: ben received **both** messages within **29 ms**.\n\nThe 404s come from negotiation: the connection ID is created on the server that handled `negotiate`. When the next request landed on server 2, it answered **404 \"No Connection with that ID\"**. Either enable sticky sessions on the load balancer, or use WebSockets only with `SkipNegotiation`, which connected to either server. Azure SignalR Service removes both problems by holding the connections itself."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "auth"
+      },
+      {
+        "tone": "teal",
+        "label": "users"
+      },
+      {
+        "tone": "violet",
+        "label": "scale-out"
+      },
+      {
+        "tone": "amber",
+        "label": "load balancing"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "breaks"
+      }
+    ],
+    "elements": [
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Authenticating connections",
+        "tone": "blue"
+      },
+      {
+        "id": "a-none",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "[Authorize] hub, no token: 401",
+        "tone": "blue"
+      },
+      {
+        "id": "a-query",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "?access_token= without the event: 401",
+        "tone": "red"
+      },
+      {
+        "id": "a-event",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "OnMessageReceived reads it: Open",
+        "tone": "green"
+      },
+      {
+        "id": "a-log",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "request log shows access_token=eyJ...",
+        "tone": "red"
+      },
+      {
+        "id": "zu",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Sending to users",
+        "tone": "teal"
+      },
+      {
+        "id": "u-tabs",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Clients.User(\"ana\"): both tabs got 1",
+        "tone": "green"
+      },
+      {
+        "id": "u-unmapped",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "MapInboundClaims false: 0, no error",
+        "tone": "red"
+      },
+      {
+        "id": "u-provider",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "IUserIdProvider reading sub: 1",
+        "tone": "green"
+      },
+      {
+        "id": "u-expiry",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "token expired: still receiving after 4 s",
+        "tone": "red"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Expiry and scale-out",
+        "tone": "violet"
+      },
+      {
+        "id": "s-close",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "CloseOnAuthenticationExpiration: 2.0 s",
+        "tone": "green"
+      },
+      {
+        "id": "s-none",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "no backplane: ben on server 2 got 0",
+        "tone": "red"
+      },
+      {
+        "id": "s-redis",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "Redis backplane: ben got 2, in 29 ms",
+        "tone": "green"
+      },
+      {
+        "id": "s-sub",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "servers publish and subscribe via Redis",
+        "tone": "violet"
+      },
+      {
+        "id": "zk",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Sticky sessions and services",
+        "tone": "amber"
+      },
+      {
+        "id": "k-404",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "negotiate on 1, poll on 2: 404",
+        "tone": "red"
+      },
+      {
+        "id": "k-skip",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "WebSockets + SkipNegotiation: no sticky",
+        "tone": "green"
+      },
+      {
+        "id": "k-affinity",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "other transports need affinity",
+        "tone": "amber"
+      },
+      {
+        "id": "k-azure",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "Azure SignalR Service holds connections",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Authenticating hub connections",
+      "kind": "setup",
+      "text": "Hubs use the normal ASP.NET Core authentication: `[Authorize]` on `OrdersHub`, with JWT bearer configured. A connection with no token got **401** at negotiate. The .NET client sends the token from `AccessTokenProvider` in the Authorization header.\n\nBrowsers can't set headers on WebSocket or `EventSource` requests, so the JavaScript client sends it as **?access_token=**. Without help, JwtBearer ignores the query string: **401**. An `OnMessageReceived` event that copies `access_token` into `context.Token` for `/hubs` paths made the connection **Open**.",
+      "show": [
+        "za",
+        "a-none",
+        "a-query",
+        "a-event"
+      ],
+      "focus": [
+        "a-query",
+        "a-event"
+      ],
+      "metrics": [
+        {
+          "label": "Query token, no event",
+          "value": "401",
+          "tone": "risk"
+        },
+        {
+          "label": "With OnMessageReceived",
+          "value": "Open",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Tokens in URLs end up in logs",
+      "kind": "insight",
+      "text": "Query strings are logged. The ASP.NET Core request log line read **Request starting HTTP/1.1 GET …/hubs/orders?access_token=eyJhbGci…**: a bearer token, in plain text, in the logs. Proxies, load balancers and browser history can record it too.\n\nKeep hub tokens **short-lived** and narrowly scoped, avoid logging full URLs on hub paths (or redact `access_token`), and prefer cookies for same-site browser apps, where no token is needed in the URL.",
+      "show": [
+        "a-log"
+      ],
+      "focus": [
+        "a-log"
+      ],
+      "metrics": [
+        {
+          "label": "Logged",
+          "value": "access_token=eyJ…",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ],
+      "question": {
+        "prompt": "Why does the SignalR JavaScript client put the access token in the query string?",
+        "options": [
+          "It's more secure",
+          "Browsers can't set custom headers on WebSocket and EventSource requests",
+          "SignalR requires it",
+          "For caching"
+        ],
+        "answer": 1,
+        "explanation": "And that's why OnMessageReceived must read it, and why it ends up in logs."
+      }
+    },
+    {
+      "title": "Sending to users: IUserIdProvider",
+      "kind": "insight",
+      "text": "`Clients.User(id)` sends to every connection of a user. By default the user ID is the **NameIdentifier** claim, which JwtBearer maps from `sub`. Ana had two tabs open, and **both** got the message.\n\nWith `MapInboundClaims = false` (common in new apps), `sub` stays `sub`, there's no NameIdentifier, and `Clients.User(\"ana\")` delivered **0**, **with no error**. A custom `IUserIdProvider` returning the `sub` claim fixed it: **1**. Always check which claim identifies your users.",
+      "show": [
+        "zu",
+        "u-tabs",
+        "u-unmapped",
+        "u-provider"
+      ],
+      "focus": [
+        "u-tabs",
+        "u-unmapped",
+        "u-provider"
+      ],
+      "metrics": [
+        {
+          "label": "Two tabs",
+          "value": "1 + 1",
+          "tone": "ok"
+        },
+        {
+          "label": "Unmapped sub",
+          "value": "0, no error",
+          "tone": "risk"
+        },
+        {
+          "label": "Custom provider",
+          "value": "1",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Tokens expire, connections don't",
+      "kind": "insight",
+      "text": "Authentication happens when the connection starts. With a token valid for **2 s**, the connection was still **Connected** after 4 s and still received messages: a revoked or expired user keeps listening.\n\nSetting `CloseOnAuthenticationExpiration = true` on `MapHub` (.NET 8+) closed the connection at **2.0 s**, when the token expired, and the client got nothing more. Clients then reconnect with a fresh token from `AccessTokenProvider`.",
+      "show": [
+        "u-expiry",
+        "zs",
+        "s-close"
+      ],
+      "focus": [
+        "u-expiry",
+        "s-close"
+      ],
+      "metrics": [
+        {
+          "label": "Default",
+          "value": "still connected",
+          "tone": "risk"
+        },
+        {
+          "label": "CloseOnAuthenticationExpiration",
+          "value": "closed at 2.0 s",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A user's token expires while their SignalR connection is open. What happens by default?",
+        "options": [
+          "The connection closes",
+          "Nothing: the connection keeps working until it ends",
+          "The next message fails",
+          "The hub re-authenticates"
+        ],
+        "answer": 1,
+        "explanation": "Without CloseOnAuthenticationExpiration it stayed connected."
+      }
+    },
+    {
+      "title": "Scale-out with a Redis backplane",
+      "kind": "insight",
+      "text": "With two servers, each holds only its own connections. A broadcast and a message for ben were sent on server 1: ana (server 1) got the broadcast, while ben on server 2 got **0**.\n\n`AddSignalR().AddStackExchangeRedis(...)` makes every server publish hub messages to Redis pub/sub and deliver what the others publish. Ben then got **2** messages within **29 ms**. The backplane carries every message to every server, so very high fan-out or message rates eventually need Azure SignalR Service or partitioning.",
+      "show": [
+        "s-none",
+        "s-redis",
+        "s-sub"
+      ],
+      "focus": [
+        "s-none",
+        "s-redis"
+      ],
+      "metrics": [
+        {
+          "label": "No backplane",
+          "value": "0 on server 2",
+          "tone": "risk"
+        },
+        {
+          "label": "Redis backplane",
+          "value": "2 in 29 ms",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Sticky sessions",
+      "kind": "insight",
+      "text": "Negotiation creates a connection ID on the server that handled it. Every later request for that connection must reach the **same** server: a long-polling request sent to server 2 got **404 \"No Connection with that ID\"**. Server-sent events and long polling therefore need **sticky sessions** (session affinity) on the load balancer.\n\nIf every client can use WebSockets, set `SkipNegotiation = true` with the WebSockets transport: the connection is one request, and it worked on **either** server. **Azure SignalR Service** takes connections off your servers entirely; your app only sends to it.",
+      "show": [
+        "zk",
+        "k-404",
+        "k-skip",
+        "k-affinity",
+        "k-azure"
+      ],
+      "focus": [
+        "k-404",
+        "k-skip"
+      ],
+      "metrics": [
+        {
+          "label": "Wrong server",
+          "value": "404"
+        },
+        {
+          "label": "WebSockets, no negotiate",
+          "value": "any server",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Securing and scaling SignalR, in one picture",
+      "kind": "recap",
+      "text": "Authenticate hubs like any endpoint, and read `access_token` from the query string for browsers, accepting that it reaches logs (**access_token=eyJ…**), so keep tokens short-lived. Check the claim behind `Clients.User`: unmapped `sub` delivered **0**. Set `CloseOnAuthenticationExpiration`, or expired users keep listening.\n\nWith several servers, add a **backplane** (0 vs **2** messages) and either **sticky sessions** or WebSockets with `SkipNegotiation` (the wrong server gave **404**), or move connections to Azure SignalR Service.",
+      "focus": [
+        "a-event",
+        "u-unmapped",
+        "s-close",
+        "s-redis",
+        "k-404"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "token in query, right user claim, backplane, affinity",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "SignalR hubs use standard ASP.NET Core authentication: I put `[Authorize]` on the hub and configure JWT bearer. Browsers can't send headers on WebSockets or EventSource, so the JS client passes `access_token` in the query string, and I read it in `JwtBearerEvents.OnMessageReceived` for hub paths only. Because URLs get logged, those tokens are short-lived and I keep them out of logs. Authentication happens at connect time, so I enable `CloseOnAuthenticationExpiration` to drop connections when the token expires, and clients reconnect with a new token.\n\nTo target users, `Clients.User` relies on `IUserIdProvider`, which defaults to the NameIdentifier claim; if I don't map inbound claims, I supply a provider that reads `sub`. For scale-out, each server only knows its own connections, so I add a Redis backplane or use Azure SignalR Service. Negotiation pins a connection to a server, so I need sticky sessions unless all clients use WebSockets with `SkipNegotiation`, and the load balancer must allow WebSocket upgrades and long idle timeouts.",
+    "codeCaption": "ASP.NET Core 10 on real local Kestrel ports with JWT bearer and Redis on port 6380: tokens in the query string with and without OnMessageReceived, the request log, Clients.User with two tabs, unmapped claims and a custom IUserIdProvider, token expiry with and without CloseOnAuthenticationExpiration, two servers with and without a Redis backplane, and negotiation across servers",
+    "code": "// Securing and scaling SignalR in ASP.NET Core 10 on real Kestrel ports: JWT authentication for hub\n// connections, access_token in the query string, IUserIdProvider, token expiry, and two servers with and\n// without a Redis backplane and sticky sessions.\nusing System.IdentityModel.Tokens.Jwt;\nusing System.Net.WebSockets;\nusing System.Security.Claims;\nusing System.Text;\nusing Microsoft.AspNetCore.Authentication.JwtBearer;\nusing Microsoft.AspNetCore.Authorization;\nusing Microsoft.AspNetCore.Http.Connections;\nusing Microsoft.AspNetCore.SignalR;\nusing Microsoft.AspNetCore.SignalR.Client;\nusing Microsoft.IdentityModel.Tokens;\n\nvar key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(\"a-demo-signing-key-of-at-least-32-bytes!\"));\nstring Token(string sub, TimeSpan life) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(\"shop\", \"shop-api\",\n    [new Claim(\"sub\", sub)], DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.Add(life), new SigningCredentials(key, SecurityAlgorithms.HmacSha256)));\nvar logLines = new List<string>();\n\nasync Task<WebApplication> Server(int port, bool queryToken, bool mapInbound, bool redis, bool customUserId = false, bool closeOnExpiry = false)\n{\n    var b = WebApplication.CreateBuilder();\n    b.Logging.ClearProviders();\n    b.Logging.AddProvider(new ListLogger(logLines));\n    b.Logging.AddFilter(\"Microsoft.AspNetCore.Hosting.Diagnostics\", LogLevel.Information).AddFilter((c, l) => c!.StartsWith(\"Microsoft.AspNetCore.Hosting\"));\n    b.WebHost.UseUrls($\"http://127.0.0.1:{port}\");\n    b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>\n    {\n        o.MapInboundClaims = mapInbound;\n        o.TokenValidationParameters = new() { ValidIssuer = \"shop\", ValidAudience = \"shop-api\", IssuerSigningKey = key, ClockSkew = TimeSpan.Zero };\n        if (queryToken)\n            o.Events = new JwtBearerEvents\n            {\n                OnMessageReceived = ctx =>\n                {\n                    var t = ctx.Request.Query[\"access_token\"];\n                    if (!string.IsNullOrEmpty(t) && ctx.HttpContext.Request.Path.StartsWithSegments(\"/hubs\")) ctx.Token = t;\n                    return Task.CompletedTask;\n                }\n            };\n    });\n    b.Services.AddAuthorization();\n    var sr = b.Services.AddSignalR();\n    if (redis) sr.AddStackExchangeRedis(\"localhost:6380\", o => o.Configuration.ChannelPrefix = StackExchange.Redis.RedisChannel.Literal(\"shop\"));\n    if (customUserId) b.Services.AddSingleton<IUserIdProvider, SubUserIdProvider>();\n    var app = b.Build();\n    app.UseAuthentication(); app.UseAuthorization();\n    app.MapHub<OrdersHub>(\"/hubs/orders\", o => o.CloseOnAuthenticationExpiration = closeOnExpiry);\n    app.MapPost(\"/ship/{user}\", async (string user, IHubContext<OrdersHub> hub) => { await hub.Clients.User(user).SendAsync(\"Shipped\", $\"order for {user} shipped\"); return \"sent\"; });\n    app.MapPost(\"/broadcast\", async (IHubContext<OrdersHub> hub) => { await hub.Clients.All.SendAsync(\"Shipped\", \"sale starts now\"); return \"sent\"; });\n    await app.StartAsync();\n    return app;\n}\nasync Task<HubConnection> Client(int port, string? token, List<string> inbox, HttpTransportType t = HttpTransportType.WebSockets, bool skipNegotiation = false)\n{\n    var c = new HubConnectionBuilder().WithUrl($\"http://127.0.0.1:{port}/hubs/orders\", o => { o.Transports = t; o.SkipNegotiation = skipNegotiation; if (token is not null) o.AccessTokenProvider = () => Task.FromResult<string?>(token); }).Build();\n    c.On<string>(\"Shipped\", m => { lock (inbox) inbox.Add(m); });\n    await c.StartAsync();\n    return c;\n}\nstring Short(Exception e) => e.Message.Length > 70 ? e.Message[..70] : e.Message;\n\n// 1) A browser can't set headers on a WebSocket: the token goes in the query string\nvar s1 = await Server(5074, queryToken: false, mapInbound: true, redis: false);\nvar anaToken = Token(\"ana\", TimeSpan.FromMinutes(10));\nasync Task<string> BrowserLike(int port)\n{\n    using var ws = new ClientWebSocket();\n    try { await ws.ConnectAsync(new Uri($\"ws://127.0.0.1:{port}/hubs/orders?access_token={anaToken}\"), default); return $\"{ws.State}\"; }\n    catch (WebSocketException e) { return Short(e); }\n}\ntry { await Client(5074, null, new()); } catch (Exception e) { Console.WriteLine($\"1) no token: {Short(e)}\"); }\nConsole.WriteLine($\"1) WebSocket with ?access_token=, no OnMessageReceived: {await BrowserLike(5074)}\");\nawait s1.StopAsync();\nvar s2 = await Server(5074, queryToken: true, mapInbound: true, redis: false);\nConsole.WriteLine($\"1) with OnMessageReceived reading access_token for /hubs: {await BrowserLike(5074)}\");\nvar leaked = logLines.FirstOrDefault(l => l.Contains(\"access_token=ey\"));\nConsole.WriteLine($\"1) the request log line: {(leaked is null ? \"none\" : leaked[..Math.Min(leaked.Length, 110)] + \"…\")}\");\n\n// 2) Sending to users: IUserIdProvider\nvar ana1 = new List<string>(); var ana2 = new List<string>();\nvar c1 = await Client(5074, anaToken, ana1); var c2 = await Client(5074, anaToken, ana2); // two tabs\nusing var http = new HttpClient();\nawait http.PostAsync(\"http://127.0.0.1:5074/ship/ana\", null); await Task.Delay(300);\nConsole.WriteLine($\"2) Clients.User(\\\"ana\\\"), default IUserIdProvider (NameIdentifier, mapped from sub): tab 1 got {ana1.Count}, tab 2 got {ana2.Count}\");\nawait c1.DisposeAsync(); await c2.DisposeAsync(); await s2.StopAsync();\nvar s3 = await Server(5074, true, mapInbound: false, redis: false);\nvar x1 = new List<string>(); var cx = await Client(5074, anaToken, x1);\nawait http.PostAsync(\"http://127.0.0.1:5074/ship/ana\", null); await Task.Delay(300);\nConsole.WriteLine($\"2) MapInboundClaims = false (sub stays \\\"sub\\\"): delivered {x1.Count}, no error\");\nawait cx.DisposeAsync(); await s3.StopAsync();\nvar s4 = await Server(5074, true, mapInbound: false, redis: false, customUserId: true);\nvar y1 = new List<string>(); var cy = await Client(5074, anaToken, y1);\nawait http.PostAsync(\"http://127.0.0.1:5074/ship/ana\", null); await Task.Delay(300);\nConsole.WriteLine($\"2) with a custom IUserIdProvider reading \\\"sub\\\": delivered {y1.Count}\");\nawait cy.DisposeAsync(); await s4.StopAsync();\n\n// 3) Token expiry\nforeach (var close in new[] { false, true })\n{\n    var s = await Server(5074, true, true, false, closeOnExpiry: close);\n    var inbox = new List<string>();\n    var c = await Client(5074, Token(\"ana\", TimeSpan.FromSeconds(2)), inbox);\n    var closedAt = new TaskCompletionSource<double>(); var sw = System.Diagnostics.Stopwatch.StartNew();\n    c.Closed += _ => { closedAt.TrySetResult(sw.Elapsed.TotalSeconds); return Task.CompletedTask; };\n    await Task.Delay(4000);\n    await http.PostAsync(\"http://127.0.0.1:5074/ship/ana\", null); await Task.Delay(300);\n    Console.WriteLine($\"3) token valid 2 s, CloseOnAuthenticationExpiration = {close}: after 4 s connection {c.State}{(closedAt.Task.IsCompleted ? $\" (closed at {closedAt.Task.Result:F1} s)\" : \"\")}, messages still received {inbox.Count}\");\n    await c.DisposeAsync(); await s.StopAsync();\n}\n\n// 4) Two servers: without and with a Redis backplane\nforeach (var redis in new[] { false, true })\n{\n    var a = await Server(5074, true, true, redis); var b = await Server(5075, true, true, redis);\n    var ia = new List<string>(); var ib = new List<string>();\n    var ca = await Client(5074, Token(\"ana\", TimeSpan.FromMinutes(5)), ia); var cb = await Client(5075, Token(\"ben\", TimeSpan.FromMinutes(5)), ib);\n    await Task.Delay(1000); // the backplane subscribes to Redis in the background after startup\n    var sw = System.Diagnostics.Stopwatch.StartNew();\n    await http.PostAsync(\"http://127.0.0.1:5074/broadcast\", null);\n    await http.PostAsync(\"http://127.0.0.1:5074/ship/ben\", null);\n    while (ib.Count < 2 && sw.ElapsedMilliseconds < 1500) await Task.Delay(1);\n    Console.WriteLine($\"4) {(redis ? \"Redis backplane\" : \"no backplane  \")}: broadcast and ship/ben sent on server 1; ana (server 1) got {ia.Count}, ben (server 2) got {ib.Count}{(redis ? $\" in {sw.ElapsedMilliseconds} ms\" : \"\")}\");\n    await ca.DisposeAsync(); await cb.DisposeAsync(); await a.StopAsync(); await b.StopAsync();\n}\n\n// 5) Sticky sessions: negotiate on one server, connect on another\n{\n    var a = await Server(5074, true, true, true); var b = await Server(5075, true, true, true);\n    var neg = await http.PostAsync($\"http://127.0.0.1:5074/hubs/orders/negotiate?negotiateVersion=1&access_token={anaToken}\", null);\n    var id = System.Text.Json.JsonDocument.Parse(await neg.Content.ReadAsStringAsync()).RootElement.GetProperty(\"connectionToken\").GetString();\n    var lp = await http.GetAsync($\"http://127.0.0.1:5075/hubs/orders?id={id}&access_token={anaToken}\");\n    Console.WriteLine($\"5) negotiated on server 1, long-poll request routed to server 2: {(int)lp.StatusCode} \\\"{(await lp.Content.ReadAsStringAsync()).Trim()}\\\"\");\n    var iz = new List<string>(); var cz = await Client(5075, anaToken, iz, skipNegotiation: true);\n    Console.WriteLine($\"5) WebSockets with SkipNegotiation: {cz.State} on any server, no stickiness needed\");\n    await cz.DisposeAsync(); await a.StopAsync(); await b.StopAsync();\n}\n\n[Authorize]\npublic class OrdersHub : Hub { }\n\npublic class SubUserIdProvider : IUserIdProvider\n{\n    public string? GetUserId(HubConnectionContext connection) => connection.User?.FindFirst(\"sub\")?.Value;\n}\npublic class ListLogger(List<string> lines) : ILoggerProvider\n{\n    public ILogger CreateLogger(string category) => new L(lines);\n    public void Dispose() { }\n    class L(List<string> lines) : ILogger\n    {\n        public IDisposable? BeginScope<T>(T state) where T : notnull => null;\n        public bool IsEnabled(LogLevel level) => true;\n        public void Log<T>(LogLevel level, EventId id, T state, Exception? ex, Func<T, Exception?, string> f) { lock (lines) lines.Add(f(state, ex)); }\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Forgetting OnMessageReceived, so browsers get 401 on hubs.",
+      "Reading access_token from the query string on every path, not just hubs.",
+      "Long-lived tokens in URLs that end up in logs.",
+      "Clients.User silently sending nothing because the user ID claim isn't mapped.",
+      "Expired or revoked users staying connected.",
+      "Two servers and no backplane: broadcasts reach some users.",
+      "Long polling or SSE behind a load balancer without sticky sessions."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "How does a browser SignalR client send its JWT over WebSockets?",
+      "options": [
+        "Authorization header",
+        "access_token in the query string",
+        "A cookie only",
+        "In the first message"
+      ],
+      "answer": 1,
+      "explanation": "Browsers can't set headers on WebSocket requests."
+    },
+    {
+      "prompt": "Clients.User(\"ana\") delivers nothing after setting MapInboundClaims = false. Why?",
+      "options": [
+        "Ana is offline",
+        "The default IUserIdProvider looks for NameIdentifier, which is no longer mapped from sub",
+        "Users need groups",
+        "JWTs can't identify users"
+      ],
+      "answer": 1,
+      "explanation": "A custom provider reading sub fixed it."
+    },
+    {
+      "prompt": "Why does a broadcast reach only some users with two servers?",
+      "options": [
+        "Rate limiting",
+        "Each server only knows its own connections; a backplane is needed",
+        "WebSockets drop messages",
+        "Groups are full"
+      ],
+      "answer": 1,
+      "explanation": "Ben on server 2 got 0 without Redis and 2 with it."
+    },
+    {
+      "prompt": "When are sticky sessions unnecessary for SignalR?",
+      "options": [
+        "Never",
+        "When clients use WebSockets with SkipNegotiation",
+        "With long polling",
+        "With a Redis backplane alone"
+      ],
+      "answer": 1,
+      "explanation": "Without negotiate, the connection is a single request."
+    }
+  ]
+}
