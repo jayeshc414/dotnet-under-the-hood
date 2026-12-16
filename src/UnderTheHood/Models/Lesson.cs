@@ -10,6 +10,9 @@ public sealed record Lesson
     /// <summary>An optional real-world puzzle shown on the first step, with its answer behind a disclosure.</summary>
     public CaseStudy? CaseStudy { get; set; }
     public Diagram Diagram { get; set; } = new();
+
+    /// <summary>A concept-specific scene drawn instead of <see cref="Diagram"/>, or null.</summary>
+    public SceneSpec? Scene { get; set; }
     public List<LessonStep> Steps { get; set; } = [];
     public WrapUp WrapUp { get; set; } = new();
     public List<Question> Quiz { get; set; } = [];
@@ -45,6 +48,9 @@ public sealed record LessonStep
 
     /// <summary>Two or three readouts shown on the stage from this step on (until a later step sets new ones).</summary>
     public List<StageMetric> Metrics { get; set; } = [];
+
+    /// <summary>The scene's state at this step, when the lesson has a <see cref="Lesson.Scene"/>.</summary>
+    public SceneFrame? Scene { get; set; }
 }
 
 /// <summary>A small card on the diagram stage, such as "Heap allocations: 1".</summary>

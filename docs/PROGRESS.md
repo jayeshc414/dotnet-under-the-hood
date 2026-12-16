@@ -327,6 +327,16 @@ All seven lessons are written in the same format, so modules 1–23 are complete
 
 Also: 29 glossary terms for module 23 (394 in total), the active health check term linked to the new lesson, and a test that module 23 is complete.
 
+## Concept scenes pilot
+
+The card-and-arrow diagrams are replaced, for three lessons, by scenes drawn for the concept itself. Each step stores the complete state to show, and the scene animates from the previous state to the new one.
+
+- **Memory** (stack-and-heap): stack frames push and pop, locals hold values or reference dots, pointers draw into heap objects, unreachable objects fade to garbage, a closure becomes a display-class object plus a delegate.
+- **Hash table** (dictionary-internals): the key goes through GetHashCode() and % buckets; the buckets array and entries table fill in; collisions chain through next; Remove puts a slot on the free list; resize to 17 rehashes every entry; a mutated key lands in an empty bucket.
+- **Join grids** (sql-joins): real Customers and Orders tables, matched rows linked, the result grid building row by row; outer rows padded with NULL; ON vs WHERE; FULL; row duplication through a second join; UNION and the other set operations.
+
+Each scene has a wide layout (1000×620) and a tall phone layout (600×820), works in both themes, and supports Back and Replay. Other lessons keep the existing diagram engine. A content test checks every scene step: memory references resolve, every chained entry's hash modulo the bucket count matches its bucket, and every join link and result row is in range.
+
 ## Next
 
 - Module 24 (Docker and Kubernetes), when asked.

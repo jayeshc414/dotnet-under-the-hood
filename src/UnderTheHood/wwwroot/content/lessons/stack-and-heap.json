@@ -3,91 +3,465 @@
   "title": "The stack and the heap",
   "intro": "\"Value types live on the stack\" is the answer interviewers hear most, and the one they push back on. Here is what actually decides where data lives.",
   "diagram": {
-    "width": 800,
-    "height": 440,
-    "elements": [
-      { "id": "stack", "kind": "zone", "x": 20, "y": 20, "w": 340, "h": 400, "label": "Thread's stack", "sub": "one per thread · grows with each call", "tone": "slate" },
-      { "id": "heap", "kind": "zone", "x": 430, "y": 20, "w": 350, "h": 400, "label": "Managed heap", "sub": "shared by all threads · cleaned by the GC", "tone": "blue" },
-
-      { "id": "fMain", "kind": "zone", "x": 35, "y": 325, "w": 310, "h": 82, "label": "Main()", "tone": "teal" },
-      { "id": "c-args", "kind": "chip", "x": 50, "y": 367, "w": 90, "h": 28, "label": "args ●", "tone": "teal" },
-      { "id": "c-func", "kind": "chip", "x": 150, "y": 367, "w": 180, "h": 28, "label": "Func<int> next ●", "tone": "violet" },
-
-      { "id": "fProc", "kind": "zone", "x": 35, "y": 225, "w": 310, "h": 88, "label": "Process(id)", "tone": "amber" },
-      { "id": "c-id", "kind": "chip", "x": 50, "y": 270, "w": 80, "h": 28, "label": "id = 42", "tone": "amber" },
-      { "id": "c-money", "kind": "chip", "x": 140, "y": 270, "w": 100, "h": 28, "label": "m: Money", "tone": "green" },
-      { "id": "c-order", "kind": "chip", "x": 250, "y": 270, "w": 85, "h": 28, "label": "order ●", "tone": "blue" },
-
-      { "id": "bump", "kind": "chip", "x": 460, "y": 100, "w": 290, "h": 30, "label": "allocating = bumping a pointer", "tone": "amber" },
-      { "id": "obj", "kind": "box", "x": 460, "y": 170, "w": 290, "h": 120, "label": "Order object #1", "sub": "Id, Lines, Total", "tone": "blue" },
-      { "id": "c-total", "kind": "chip", "x": 480, "y": 250, "w": 250, "h": 28, "label": "Total: Money, stored inline", "tone": "green" },
-      { "id": "a-order", "kind": "arrow", "from": "c-order", "to": "obj", "tone": "blue" },
-
-      { "id": "closure", "kind": "box", "x": 460, "y": 330, "w": 290, "h": 60, "label": "Closure object", "sub": "captured local: int count", "tone": "violet" },
-      { "id": "a-func", "kind": "arrow", "from": "c-func", "to": "closure", "tone": "violet" }
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "kind": "box",
+        "tone": "teal",
+        "label": "stack frame / value stored in place"
+      },
+      {
+        "kind": "box",
+        "tone": "amber",
+        "label": "heap object"
+      },
+      {
+        "kind": "arrow",
+        "tone": "teal",
+        "label": "reference"
+      },
+      {
+        "kind": "dashed",
+        "tone": "slate",
+        "label": "unreachable (garbage)"
+      }
     ]
+  },
+  "scene": {
+    "type": "memory"
   },
   "steps": [
     {
       "title": "Each thread has a stack",
       "text": "Every thread gets its own **stack**: a block of memory reserved when the thread starts (commonly 1 MB on Windows and 8 MB for a Linux main thread; secondary threads vary). It holds one **frame** per active method call.\n\nThe **managed heap** is shared by all threads and is where objects live until the garbage collector reclaims them.",
-      "show": ["stack", "heap", "fMain", "c-args"],
-      "focus": ["stack", "heap"]
+      "scene": {
+        "code": "static void Main() => Process(42);",
+        "stack": [
+          {
+            "id": "main",
+            "name": "Main()",
+            "slots": [],
+            "state": "hot"
+          }
+        ],
+        "heap": []
+      }
     },
     {
       "title": "A call pushes a frame",
       "text": "Calling `Process(42)` pushes a new frame on top of `Main`'s: room for its parameters and locals, plus the return address. Pushing and popping a frame is just moving the stack pointer, which is why it is so cheap.\n\nThe JIT is free to keep many locals in **CPU registers** instead, so \"on the stack\" really means \"owned by this call\".",
-      "show": ["fProc", "c-id"],
-      "focus": ["fProc"]
+      "scene": {
+        "code": "Process(42);   // push a frame: parameters, locals, return address",
+        "stack": [
+          {
+            "id": "main",
+            "name": "Main()",
+            "slots": []
+          },
+          {
+            "id": "p",
+            "name": "Process(int id)",
+            "state": "new",
+            "slots": [
+              {
+                "name": "return to",
+                "value": "Main"
+              },
+              {
+                "name": "id",
+                "value": "42"
+              }
+            ]
+          }
+        ],
+        "heap": []
+      }
     },
     {
       "title": "Value-type locals live in the frame",
       "text": "`int id` and a struct local like `Money m` are stored directly in the frame (or registers). No heap allocation, nothing for the GC to do.\n\nThat is the true part of the popular answer: **a local variable of a value type** usually lives on the stack.",
-      "show": ["c-money"],
-      "focus": ["c-id", "c-money"]
+      "scene": {
+        "code": "Money m = new Money(12.50m, \"EUR\");   // struct",
+        "stack": [
+          {
+            "id": "main",
+            "name": "Main()",
+            "slots": []
+          },
+          {
+            "id": "p",
+            "name": "Process(int id)",
+            "state": "hot",
+            "slots": [
+              {
+                "name": "return to",
+                "value": "Main"
+              },
+              {
+                "name": "id",
+                "value": "42"
+              },
+              {
+                "name": "m",
+                "value": "{ 12.50, \"EUR\" }",
+                "tone": "teal"
+              }
+            ]
+          }
+        ],
+        "heap": []
+      }
     },
     {
       "title": "new for a class allocates on the heap",
       "text": "`var order = new Order(id);` allocates the object on the heap. The local `order` in the frame holds only the reference.\n\nAllocation itself is fast: each thread has a small **allocation context** in gen 0, and allocating is mostly bumping a pointer. The cost comes later, when the GC has to find and compact live objects.",
-      "show": ["c-order", "obj", "a-order", "bump"],
-      "focus": ["c-order", "obj", "bump"],
-      "flow": ["a-order"]
+      "scene": {
+        "code": "var order = new Order(id);   // class",
+        "stack": [
+          {
+            "id": "main",
+            "name": "Main()",
+            "slots": []
+          },
+          {
+            "id": "p",
+            "name": "Process(int id)",
+            "state": "hot",
+            "slots": [
+              {
+                "name": "return to",
+                "value": "Main"
+              },
+              {
+                "name": "id",
+                "value": "42"
+              },
+              {
+                "name": "m",
+                "value": "{ 12.50, \"EUR\" }"
+              },
+              {
+                "name": "order",
+                "ref": "o1"
+              }
+            ]
+          }
+        ],
+        "heap": [
+          {
+            "id": "o1",
+            "type": "Order",
+            "fields": [
+              {
+                "name": "Id",
+                "value": "42"
+              },
+              {
+                "name": "Total",
+                "value": "{ 0, null }"
+              }
+            ],
+            "state": "new"
+          }
+        ]
+      }
     },
     {
       "title": "A struct inside an object lives on the heap",
       "text": "`Order` has a field `Money Total`, and `Money` is a struct. Its data is stored **inline, inside the Order object**, on the heap.\n\nSo a value type lives wherever its container lives: in a frame when it is a local, in an object when it is a field, in an array's memory when it is an element.",
-      "show": ["c-total"],
-      "focus": ["c-total"],
       "question": {
         "prompt": "`class Order { public Money Total; }` where `Money` is a struct. Where is `Total`'s data stored?",
-        "options": ["On the stack, because Money is a value type", "Inside the Order object on the heap", "In a separate heap object that Order references", "In a CPU register"],
+        "options": [
+          "On the stack, because Money is a value type",
+          "Inside the Order object on the heap",
+          "In a separate heap object that Order references",
+          "In a CPU register"
+        ],
         "answer": 1,
         "explanation": "Fields are stored in their containing object. Value-type fields are inline, not separately allocated."
+      },
+      "scene": {
+        "code": "order.Total = m;   // the struct is copied into the object",
+        "stack": [
+          {
+            "id": "main",
+            "name": "Main()",
+            "slots": []
+          },
+          {
+            "id": "p",
+            "name": "Process(int id)",
+            "state": "hot",
+            "slots": [
+              {
+                "name": "return to",
+                "value": "Main"
+              },
+              {
+                "name": "id",
+                "value": "42"
+              },
+              {
+                "name": "m",
+                "value": "{ 12.50, \"EUR\" }"
+              },
+              {
+                "name": "order",
+                "ref": "o1"
+              }
+            ]
+          }
+        ],
+        "heap": [
+          {
+            "id": "o1",
+            "type": "Order",
+            "fields": [
+              {
+                "name": "Id",
+                "value": "42"
+              },
+              {
+                "name": "Total",
+                "value": "{ 12.50, \"EUR\" }",
+                "tone": "teal"
+              }
+            ],
+            "state": "hot"
+          }
+        ]
       }
     },
     {
       "title": "Returning pops the frame",
       "text": "When `Process` returns, its frame is gone instantly: `id`, `m` and the `order` reference disappear with it.\n\nThe Order **object** does not. It stays on the heap until a garbage collection notices that nothing references it any more. Reclaiming stack memory is free; reclaiming heap memory is the GC's job.",
-      "hide": ["fProc", "c-id", "c-money", "c-order"],
-      "change": [{ "id": "obj", "label": "Order object #1", "sub": "unreachable, waiting for GC", "tone": "red" }],
-      "focus": ["obj"]
+      "scene": {
+        "code": "return;   // the frame is gone, the object is not",
+        "stack": [
+          {
+            "id": "main",
+            "name": "Main()",
+            "slots": [],
+            "state": "hot"
+          },
+          {
+            "id": "p",
+            "name": "Process(int id)",
+            "state": "popped",
+            "slots": [
+              {
+                "name": "return to",
+                "value": "Main"
+              },
+              {
+                "name": "id",
+                "value": "42"
+              },
+              {
+                "name": "m",
+                "value": "{ 12.50, \"EUR\" }"
+              },
+              {
+                "name": "order",
+                "ref": "o1"
+              }
+            ]
+          }
+        ],
+        "heap": [
+          {
+            "id": "o1",
+            "type": "Order",
+            "fields": [
+              {
+                "name": "Id",
+                "value": "42"
+              },
+              {
+                "name": "Total",
+                "value": "{ 12.50, \"EUR\" }",
+                "tone": "teal"
+              }
+            ],
+            "state": "garbage"
+          }
+        ]
+      }
     },
     {
       "title": "Captured locals move to the heap",
       "text": "Some locals can't live in a frame because they must outlive it. When a lambda **captures** a local (`int count = 0; Func<int> next = () => ++count;`), the compiler moves `count` into a hidden **closure object** on the heap.\n\nThe same happens to locals in `async` methods and iterators (`yield return`): they become fields of a compiler-generated state machine, which is boxed onto the heap when the method has to wait.",
-      "show": ["c-func", "closure", "a-func"],
-      "focus": ["c-func", "closure"],
-      "flow": ["a-func"]
+      "scene": {
+        "code": "int count = 0; Func<int> next = () => ++count;",
+        "stack": [
+          {
+            "id": "main",
+            "name": "Main()",
+            "slots": []
+          },
+          {
+            "id": "c",
+            "name": "Counter()",
+            "state": "new",
+            "slots": [
+              {
+                "name": "return to",
+                "value": "Main"
+              },
+              {
+                "name": "next",
+                "ref": "d1"
+              }
+            ]
+          }
+        ],
+        "heap": [
+          {
+            "id": "o1",
+            "type": "Order",
+            "fields": [
+              {
+                "name": "Id",
+                "value": "42"
+              },
+              {
+                "name": "Total",
+                "value": "{ 12.50, \"EUR\" }",
+                "tone": "teal"
+              }
+            ],
+            "state": "garbage"
+          },
+          {
+            "id": "c1",
+            "type": "<>c__DisplayClass0_0",
+            "state": "new",
+            "fields": [
+              {
+                "name": "count",
+                "value": "0",
+                "tone": "amber"
+              }
+            ]
+          },
+          {
+            "id": "d1",
+            "type": "Func<int>",
+            "state": "new",
+            "fields": [
+              {
+                "name": "Target",
+                "ref": "c1"
+              },
+              {
+                "name": "Method",
+                "value": "<Counter>b__0"
+              }
+            ]
+          }
+        ]
+      }
     },
     {
       "title": "Stack space is small and fast",
       "text": "The stack is fast because it is simple, and limited because it is small. Infinite recursion fills it and throws `StackOverflowException`, which **cannot be caught**: the process is terminated.\n\nYou can deliberately use stack memory for short-lived buffers with `stackalloc` and `Span<T>`, e.g. `Span<byte> buffer = stackalloc byte[256];`. Keep such buffers small.",
-      "focus": ["stack"],
       "question": {
         "prompt": "What happens when deep recursion causes a `StackOverflowException` in .NET?",
-        "options": ["You can catch it and continue", "The runtime grows the stack automatically", "The process is terminated; it cannot be caught", "The GC frees old frames"],
+        "options": [
+          "You can catch it and continue",
+          "The runtime grows the stack automatically",
+          "The process is terminated; it cannot be caught",
+          "The GC frees old frames"
+        ],
         "answer": 2,
         "explanation": "Since .NET 2.0, stack overflow kills the process. Guard recursion depth or use an explicit stack/queue."
+      },
+      "scene": {
+        "code": "Span<byte> buffer = stackalloc byte[256];   // no heap, no GC",
+        "stack": [
+          {
+            "id": "main",
+            "name": "Main()",
+            "slots": []
+          },
+          {
+            "id": "s",
+            "name": "Parse(string text)",
+            "state": "new",
+            "slots": [
+              {
+                "name": "return to",
+                "value": "Main"
+              },
+              {
+                "name": "text",
+                "ref": "t1"
+              },
+              {
+                "name": "buffer",
+                "value": "256 bytes here",
+                "tone": "green"
+              }
+            ]
+          }
+        ],
+        "heap": [
+          {
+            "id": "o1",
+            "type": "Order",
+            "fields": [
+              {
+                "name": "Id",
+                "value": "42"
+              },
+              {
+                "name": "Total",
+                "value": "{ 12.50, \"EUR\" }",
+                "tone": "teal"
+              }
+            ],
+            "state": "garbage"
+          },
+          {
+            "id": "c1",
+            "type": "<>c__DisplayClass0_0",
+            "state": "garbage",
+            "fields": [
+              {
+                "name": "count",
+                "value": "0"
+              }
+            ]
+          },
+          {
+            "id": "d1",
+            "type": "Func<int>",
+            "state": "garbage",
+            "fields": [
+              {
+                "name": "Target",
+                "ref": "c1"
+              },
+              {
+                "name": "Method",
+                "value": "<Counter>b__0"
+              }
+            ]
+          },
+          {
+            "id": "t1",
+            "type": "string",
+            "state": "new",
+            "fields": [
+              {
+                "name": "chars",
+                "value": "\"42,17,9\""
+              }
+            ]
+          }
+        ]
       }
     }
   ],
@@ -106,25 +480,45 @@
   "quiz": [
     {
       "prompt": "Which of these `int` values is stored on the heap?",
-      "options": ["A local `int x` in a normal method", "An `int` parameter", "An `int` field of a class instance", "An `int` held in a CPU register"],
+      "options": [
+        "A local `int x` in a normal method",
+        "An `int` parameter",
+        "An `int` field of a class instance",
+        "An `int` held in a CPU register"
+      ],
       "answer": 2,
       "explanation": "Fields live inside their object, and class instances are on the heap."
     },
     {
       "prompt": "Why does a local captured by a lambda end up on the heap?",
-      "options": ["Lambdas can only read heap memory", "The lambda may run after the method returns, so the variable must outlive the frame", "The JIT moves all locals to the heap in Release builds", "It doesn't; captured locals stay on the stack"],
+      "options": [
+        "Lambdas can only read heap memory",
+        "The lambda may run after the method returns, so the variable must outlive the frame",
+        "The JIT moves all locals to the heap in Release builds",
+        "It doesn't; captured locals stay on the stack"
+      ],
       "answer": 1,
       "explanation": "The compiler hoists captured locals into a closure class so the delegate can keep using them."
     },
     {
       "prompt": "What happens to a heap object when the method that created it returns?",
-      "options": ["It is freed immediately", "It stays until the GC finds it unreachable", "It is moved to the stack", "It is finalized right away"],
+      "options": [
+        "It is freed immediately",
+        "It stays until the GC finds it unreachable",
+        "It is moved to the stack",
+        "It is finalized right away"
+      ],
       "answer": 1,
       "explanation": "Only the frame is popped. The object is reclaimed at some later GC if nothing references it."
     },
     {
       "prompt": "What is true about thread stacks in .NET?",
-      "options": ["All threads share one stack", "Each thread has its own stack; the heap is shared", "Stacks are managed by the garbage collector", "The stack grows without limit"],
+      "options": [
+        "All threads share one stack",
+        "Each thread has its own stack; the heap is shared",
+        "Stacks are managed by the garbage collector",
+        "The stack grows without limit"
+      ],
       "answer": 1,
       "explanation": "Stacks are per thread and fixed in size; the managed heap is shared and collected by the GC."
     }

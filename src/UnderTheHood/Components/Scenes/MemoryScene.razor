@@ -1,0 +1,198 @@
+@* The stack and the heap: frames push and pop on a thread's stack, objects are allocated on the shared heap,
+   and references are drawn as pointers from slots to objects. Parts keep their identity by id, so a step that
+   pushes a frame drops it in, a pop lifts it away, and pointers draw themselves. *@
+@using UnderTheHood.Models
+@using UnderTheHood.Services
+
+<g class="sc-memory">
+    <g class="sc-panel-group">
+        <rect class="sc-panel" x="@N(L.StackX)" y="@N(L.Top)" width="@N(L.StackW)" height="@N(L.Bottom - L.Top)" rx="16" />
+        <g><text class="sc-panel-title" x="@N(L.StackX + 16)" y="@N(L.Top + 28)">Stack</text></g>
+        <g><text class="sc-panel-sub" x="@N(L.StackX + L.StackW - 16)" y="@N(L.Top + 28)" text-anchor="end">one per thread · grows ↑</text></g>
+        <rect class="sc-panel heap" x="@N(L.HeapX)" y="@N(L.Top)" width="@N(L.HeapW)" height="@N(L.Bottom - L.Top)" rx="16" />
+        <g><text class="sc-panel-title" x="@N(L.HeapX + 16)" y="@N(L.Top + 28)">Managed heap</text></g>
+        <g><text class="sc-panel-sub" x="@N(L.HeapX + L.HeapW - 16)" y="@N(L.Top + 28)" text-anchor="end">shared · GC</text></g>
+    </g>
+
+    @* Frames, bottom (oldest) to top (running). *@
+    @foreach (var f in _frames)
+    {
+        <g @key="@("f-" + f.Frame.Id)" class="sc-move" style="@Move(f.X, f.Y)">
+            <g class="@($"sc-frame sc-in state-{Css(f.Frame.State)}")">
+                <rect class="sc-box" width="@N(f.W)" height="@N(f.H)" rx="10" />
+                <rect class="sc-box-head" width="@N(f.W)" height="@N(L.HeadH)" rx="10" />
+                <rect class="sc-box-head-fill" x="1" y="@N(L.HeadH - 10)" width="@N(f.W - 2)" height="10" />
+                <g><text class="sc-box-title" x="14" y="@N(L.HeadH / 2 + 6)">@f.Frame.Name</text></g>
+                @if (f.Frame.State == "hot" || f.Frame.State == "new")
+                {
+                    <g><text class="sc-sp" x="@N(f.W - 12)" y="@N(L.HeadH / 2 + 6)" text-anchor="end">◀ running</text></g>
+                }
+                @if (f.Frame.Slots.Count == 0)
+                {
+                    <g><text class="sc-empty" x="14" y="@N(L.HeadH + L.SlotH / 2 + 6)">(no locals)</text></g>
+                }
+                @for (var i = 0; i < f.Frame.Slots.Count; i++)
+                {
+                    var s = f.Frame.Slots[i];
+                    var y = L.HeadH + i * L.SlotH;
+                    <g @key="@("s-" + s.Name)" class="@($"sc-slot{(s.Tone.Length > 0 ? " tone-" + s.Tone : "")}")">
+                        @if (s.Tone.Length > 0)
+                        {
+                            <rect class="sc-slot-fill" x="6" y="@N(y + 4)" width="@N(f.W - 12)" height="@N(L.SlotH - 8)" rx="6" />
+                        }
+                        <g><text class="sc-slot-name" x="14" y="@N(y + L.SlotH / 2 + 6)">@s.Name</text></g>
+                        @if (s.Ref.Length > 0)
+                        {
+                            <circle class="sc-ref-dot" cx="@N(f.W - 22)" cy="@N(y + L.SlotH / 2)" r="6" />
+                            <g><text class="sc-slot-value ref" x="@N(f.W - 36)" y="@N(y + L.SlotH / 2 + 6)" text-anchor="end">ref</text></g>
+                        }
+                        else
+                        {
+                            <g><text class="sc-slot-value" x="@N(f.W - 14)" y="@N(y + L.SlotH / 2 + 6)" text-anchor="end">@s.Value</text></g>
+                        }
+                    </g>
+                }
+            </g>
+        </g>
+    }
+
+    @foreach (var o in _objects)
+    {
+        <g @key="@("o-" + o.Obj.Id)" class="sc-move" style="@Move(o.X, o.Y)">
+            <g class="@($"sc-object sc-in state-{Css(o.Obj.State)}")">
+                <rect class="sc-box" width="@N(o.W)" height="@N(o.H)" rx="10" />
+                <rect class="sc-box-head obj" width="@N(o.W)" height="@N(L.HeadH)" rx="10" />
+                <rect class="sc-box-head-fill obj" x="1" y="@N(L.HeadH - 10)" width="@N(o.W - 2)" height="10" />
+                <g><text class="sc-box-title" x="14" y="@N(L.HeadH / 2 + 6)">@o.Obj.Type</text></g>
+                @if (o.Obj.State == "garbage")
+                {
+                    <g><text class="sc-garbage" x="@N(o.W - 4)" y="-6" text-anchor="end">unreachable</text></g>
+                }
+                @for (var i = 0; i < o.Obj.Fields.Count; i++)
+                {
+                    var s = o.Obj.Fields[i];
+                    var y = L.HeadH + i * L.SlotH;
+                    <g @key="@("s-" + s.Name)" class="@($"sc-slot{(s.Tone.Length > 0 ? " tone-" + s.Tone : "")}")">
+                        @if (s.Tone.Length > 0)
+                        {
+                            <rect class="sc-slot-fill" x="6" y="@N(y + 4)" width="@N(o.W - 12)" height="@N(L.SlotH - 8)" rx="6" />
+                        }
+                        <g><text class="sc-slot-name" x="14" y="@N(y + L.SlotH / 2 + 6)">@s.Name</text></g>
+                        @if (s.Ref.Length > 0)
+                        {
+                            <circle class="sc-ref-dot" cx="@N(o.W - 22)" cy="@N(y + L.SlotH / 2)" r="6" />
+                            <g><text class="sc-slot-value ref" x="@N(o.W - 36)" y="@N(y + L.SlotH / 2 + 6)" text-anchor="end">ref</text></g>
+                        }
+                        else
+                        {
+                            <g><text class="sc-slot-value" x="@N(o.W - 14)" y="@N(y + L.SlotH / 2 + 6)" text-anchor="end">@s.Value</text></g>
+                        }
+                    </g>
+                }
+            </g>
+        </g>
+    }
+
+    @* Pointers last, so they draw over the boxes. *@
+    <g class="sc-pointers">
+        @foreach (var p in _pointers)
+        {
+            <path @key="@p.Key" class="@($"sc-ptr{(p.Dead ? " dead" : "")}")" d="@p.Path" style="@($"d: path('{p.Path}');")" pathLength="1" />
+            <circle @key="@(p.Key + "-tip")" class="@($"sc-ptr-tip{(p.Dead ? " dead" : "")}")" r="5" cx="@N(p.TipX)" cy="@N(p.TipY)" />
+        }
+    </g>
+</g>
+
+@code {
+    [Parameter, EditorRequired] public SceneFrame Frame { get; set; } = new();
+    [Parameter] public bool Tall { get; set; }
+
+    private sealed record Layout(double StackX, double StackW, double HeapX, double HeapW, double Top, double Bottom,
+                                 int HeapCols, double HeadH, double SlotH, double Gap);
+
+    private Layout L => Tall
+        ? new Layout(12, 282, 306, 282, 84, 808, 1, 40, 36, 12)
+        : new Layout(24, 380, 448, 528, 84, 604, 2, 40, 34, 12);
+
+    private sealed record PlacedFrame(MemFrame Frame, double X, double Y, double W, double H);
+    private sealed record PlacedObject(HeapObject Obj, double X, double Y, double W, double H);
+    private sealed record Pointer(string Key, string Path, double TipX, double TipY, bool Dead);
+
+    private List<PlacedFrame> _frames = [];
+    private List<PlacedObject> _objects = [];
+    private List<Pointer> _pointers = [];
+
+    protected override void OnParametersSet()
+    {
+        var l = L;
+        // Frames stack upwards from the bottom of the stack panel.
+        _frames = [];
+        var w = l.StackW - 32;
+        var bottom = l.Bottom - 16;
+        foreach (var f in Frame.Stack)
+        {
+            var h = l.HeadH + Math.Max(1, f.Slots.Count) * l.SlotH + 6;
+            bottom -= h;
+            _frames.Add(new PlacedFrame(f, l.StackX + 16, bottom, w, h));
+            bottom -= l.Gap;
+        }
+
+        // Objects fill the heap column by column, in the order they were allocated.
+        _objects = [];
+        var colW = (l.HeapW - 16 - 16 * l.HeapCols) / l.HeapCols;
+        var colY = Enumerable.Repeat(l.Top + 48, l.HeapCols).ToArray();
+        for (var i = 0; i < Frame.Heap.Count; i++)
+        {
+            var o = Frame.Heap[i];
+            var col = i % l.HeapCols;
+            var h = l.HeadH + Math.Max(1, o.Fields.Count) * l.SlotH + 6;
+            _objects.Add(new PlacedObject(o, l.HeapX + 16 + col * (colW + 16), colY[col], colW, h));
+            colY[col] += h + l.Gap + 14;
+        }
+
+        var byId = _objects.ToDictionary(o => o.Obj.Id);
+        _pointers = [];
+        foreach (var f in _frames)
+        {
+            for (var i = 0; i < f.Frame.Slots.Count; i++)
+            {
+                var s = f.Frame.Slots[i];
+                if (s.Ref.Length == 0 || !byId.TryGetValue(s.Ref, out var target)) continue;
+                var sx = f.X + f.W - 22;
+                var sy = f.Y + l.HeadH + i * l.SlotH + l.SlotH / 2;
+                _pointers.Add(Link($"{f.Frame.Id}.{s.Name}->{s.Ref}", sx, sy, target, f.Frame.State == "popped"));
+            }
+        }
+        foreach (var o in _objects)
+        {
+            for (var i = 0; i < o.Obj.Fields.Count; i++)
+            {
+                var s = o.Obj.Fields[i];
+                if (s.Ref.Length == 0 || !byId.TryGetValue(s.Ref, out var target)) continue;
+                var sx = o.X + o.W - 22;
+                var sy = o.Y + l.HeadH + i * l.SlotH + l.SlotH / 2;
+                _pointers.Add(Link($"{o.Obj.Id}.{s.Name}->{s.Ref}", sx, sy, target, o.Obj.State == "garbage"));
+            }
+        }
+    }
+
+    // A curve from a slot's dot to the left edge of the target object's header (or its right edge when the target is to the left).
+    private Pointer Link(string key, double sx, double sy, PlacedObject t, bool dead)
+    {
+        var tx = t.X + 2;
+        var ty = t.Y + L.HeadH / 2;
+        if (tx < sx)
+        {
+            // Heap to heap, target to the left or below: loop out to the right and come back.
+            tx = t.X + t.W - 2;
+            var bulge = Math.Max(sx, tx) + 46;
+            return new Pointer(key, $"M{N(sx)} {N(sy)} C{N(bulge)} {N(sy)} {N(bulge)} {N(ty)} {N(tx + 8)} {N(ty)}", tx + 8, ty, dead);
+        }
+        var dx = Math.Max(40, (tx - sx) * 0.5);
+        return new Pointer(key, $"M{N(sx)} {N(sy)} C{N(sx + dx)} {N(sy)} {N(tx - dx)} {N(ty)} {N(tx - 8)} {N(ty)}", tx - 8, ty, dead);
+    }
+
+    private static string Css(string state) => state.Length == 0 ? "idle" : state;
+    private static string Move(double x, double y) => $"transform: translate({N(x)}px, {N(y)}px);";
+    private static string N(double v) => DiagramEngine.F(v);
+}

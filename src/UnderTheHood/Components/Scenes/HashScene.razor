@@ -1,0 +1,159 @@
+@* Dictionary internals: a key is hashed into a bucket, the bucket points into a flat entries array, collisions
+   chain through "next" indexes, and a resize re-buckets every entry. Buckets and entries keep their identity by
+   index, so values and links change in place between steps. *@
+@using UnderTheHood.Models
+@using UnderTheHood.Services
+
+<g class="sc-hash">
+    @* The hashing pipeline: key → hash code → % size → bucket *@
+    @{ var p = Frame.Probe; }
+    <g class="@($"sc-pipe{(p is null ? " idle" : "")}")">
+        @for (var i = 0; i < PipeLabels.Length; i++)
+        {
+            var (x, y) = PipePos(i);
+            <g class="sc-move" style="@Move(x, y)">
+                <rect class="@($"sc-pill{(i == 3 ? " out" : "")}")" width="@N(L.PipeW)" height="@N(L.PipeH)" rx="@N(L.PipeH / 2)" />
+                <g><text class="sc-pill-cap" x="@N(L.PipeW / 2)" y="17" text-anchor="middle">@PipeLabels[i]</text></g>
+                <g><text @key="@($"pv{i}-{PipeValue(i)}")" class="sc-pill-val sc-flip" x="@N(L.PipeW / 2)" y="@N(L.PipeH - 13)" text-anchor="middle">@PipeValue(i)</text></g>
+            </g>
+            @if (i < PipeLabels.Length - 1)
+            {
+                var (nx, ny) = PipePos(i + 1);
+                <path class="sc-pipe-arrow" d="@PipeArrow(x, y, nx, ny)" />
+            }
+        }
+        @if (p is not null && p.Note.Length > 0)
+        {
+            <g><text @key="@("note-" + p.Note)" class="sc-note sc-flip" x="@N(L.NoteX)" y="@N(L.NoteY)" text-anchor="@(Tall ? "middle" : "start")">@p.Note</text></g>
+        }
+    </g>
+
+    @* _buckets *@
+    <g><text class="sc-col-title" x="@N(L.BucketX)" y="@N(L.ColTop - 24)">_buckets[@Frame.Buckets.Count]</text></g>
+    @for (var b = 0; b < Frame.Buckets.Count; b++)
+    {
+        var y = BucketY(b);
+        var hot = Frame.HotBuckets.Contains(b) || (p is not null && p.Bucket == b && p.Mod == Frame.Buckets.Count);
+        <g @key="@("b" + b)" class="sc-move" style="@Move(L.BucketX, y)">
+            <g class="@($"sc-bucket sc-in{(hot ? " hot" : "")}{(Frame.Buckets[b] < 0 ? " empty" : "")}")">
+                <rect class="sc-cell" width="@N(L.BucketW)" height="@N(RowH - 4)" rx="6" />
+                <g><text class="sc-idx" x="10" y="@N((RowH - 4) / 2 + 5)">@b</text></g>
+                <g><text class="sc-cell-val" x="@N(L.BucketW - 10)" y="@N((RowH - 4) / 2 + 5)" text-anchor="end">@(Frame.Buckets[b] < 0 ? "–" : $"→[{Frame.Buckets[b]}]")</text></g>
+            </g>
+        </g>
+    }
+
+    @* _entries *@
+    <g><text class="sc-col-title" x="@N(L.EntryX)" y="@N(L.ColTop - 24)">_entries[@Frame.Entries.Count]</text></g>
+    <g class="sc-move" style="@Move(L.EntryX, L.ColTop - 2)">
+        @foreach (var (label, x) in EntryColumns)
+        {
+            <g><text class="sc-th" x="@N(x)" y="-4">@label</text></g>
+        }
+    </g>
+    @for (var e = 0; e < Frame.Entries.Count; e++)
+    {
+        var en = Frame.Entries[e];
+        var y = BucketY(e);
+        <g @key="@("e" + e)" class="sc-move" style="@Move(L.EntryX, y)">
+            <g class="@($"sc-entry sc-in state-{(en.State.Length == 0 ? "used" : en.State)}")">
+                <rect class="sc-cell" width="@N(L.EntryW)" height="@N(RowH - 4)" rx="6" />
+                @{ var cy = (RowH - 4) / 2 + 5; }
+                <g><text class="sc-idx" x="10" y="@N(cy)">[@e]</text></g>
+                @if (en.State is "empty")
+                {
+                    <g><text class="sc-cell-val faint" x="@N(EntryColumns[1].X)" y="@N(cy)">–</text></g>
+                }
+                else if (en.State is "free")
+                {
+                    <g><text class="sc-cell-val faint" x="@N(EntryColumns[1].X)" y="@N(cy)">free</text></g>
+                }
+                else
+                {
+                    <g><text class="sc-cell-val" x="@N(EntryColumns[1].X)" y="@N(cy)">@en.Hash</text></g>
+                    <g><text class="sc-cell-val key" x="@N(EntryColumns[2].X)" y="@N(cy)">"@en.Key"</text></g>
+                    <g><text class="sc-cell-val" x="@N(EntryColumns[3].X)" y="@N(cy)">@en.Value</text></g>
+                    <g><text class="sc-cell-val" x="@N(EntryColumns[4].X)" y="@N(cy)">@(en.Next < 0 ? "−1" : en.Next.ToString())</text></g>
+                }
+            </g>
+        </g>
+    }
+
+    @* Links: bucket → first entry, and entry → next entry in the chain. *@
+    <g class="sc-pointers">
+        @for (var b = 0; b < Frame.Buckets.Count; b++)
+        {
+            var target = Frame.Buckets[b];
+            if (target < 0 || target >= Frame.Entries.Count) continue;
+            var sx = L.BucketX + L.BucketW;
+            var sy = BucketY(b) + (RowH - 4) / 2;
+            var tx = L.EntryX;
+            var ty = BucketY(target) + (RowH - 4) / 2;
+            var dx = (tx - sx) * 0.5;
+            var path = $"M{N(sx)} {N(sy)} C{N(sx + dx)} {N(sy)} {N(tx - dx)} {N(ty)} {N(tx - 6)} {N(ty)}";
+            var hot = Frame.HotBuckets.Contains(b) || (p is not null && p.Bucket == b && p.Mod == Frame.Buckets.Count);
+            <path @key="@($"bl{b}-{target}")" class="@($"sc-ptr{(hot ? " hot" : "")}")" d="@path" pathLength="1" />
+            <circle @key="@($"bt{b}-{target}")" class="sc-ptr-tip" r="4" cx="@N(tx - 6)" cy="@N(ty)" />
+        }
+        @for (var e = 0; e < Frame.Entries.Count; e++)
+        {
+            var en = Frame.Entries[e];
+            if (en.Next < 0 || en.State is "empty" or "free") continue;
+            var sx = L.EntryX + L.EntryW;
+            var sy = BucketY(e) + (RowH - 4) / 2;
+            var ty = BucketY(en.Next) + (RowH - 4) / 2;
+            var bulge = sx + 26 + Math.Abs(ty - sy) * 0.25;
+            var path = $"M{N(sx)} {N(sy)} C{N(bulge)} {N(sy)} {N(bulge)} {N(ty)} {N(sx + 6)} {N(ty)}";
+            <path @key="@($"nx{e}-{en.Next}")" class="sc-ptr chain" d="@path" pathLength="1" />
+            <circle @key="@($"nt{e}-{en.Next}")" class="sc-ptr-tip chain" r="4" cx="@N(sx + 6)" cy="@N(ty)" />
+        }
+    </g>
+</g>
+
+@code {
+    [Parameter, EditorRequired] public SceneFrame Frame { get; set; } = new();
+    [Parameter] public bool Tall { get; set; }
+
+    private static readonly string[] PipeLabels = ["key", "GetHashCode()", "% buckets", "bucket"];
+
+    private sealed record Layout(double PipeX, double PipeY, double PipeW, double PipeH, double PipeStep, bool PipeAcross,
+                                 double NoteX, double NoteY, double BucketX, double BucketW, double EntryX, double EntryW,
+                                 double ColTop, double ColBottom);
+
+    private Layout L => Tall
+        ? new Layout(14, 76, 132, 62, 146, true, 300, 170, 14, 112, 176, 360, 236, 808)
+        : new Layout(24, 92, 210, 62, 92, false, 24, 470, 288, 130, 486, 430, 104, 604);
+
+    // Row height shrinks when the arrays grow (7 → 17 rows).
+    private double RowH => Math.Min(Tall ? 64 : 64, (L.ColBottom - L.ColTop) / Math.Max(7, Math.Max(Frame.Buckets.Count, Frame.Entries.Count)));
+
+    private double BucketY(int i) => L.ColTop + i * RowH;
+
+    private (string Label, double X)[] EntryColumns => Tall
+        ? [("", 10), ("hash", 54), ("key", 136), ("val", 236), ("next", 300)]
+        : [("", 10), ("hashCode", 64), ("key", 180), ("value", 286), ("next", 364)];
+
+    private (double X, double Y) PipePos(int i) =>
+        L.PipeAcross ? (L.PipeX + i * L.PipeStep, L.PipeY) : (L.PipeX, L.PipeY + i * L.PipeStep);
+
+    private string PipeArrow(double x, double y, double nx, double ny) =>
+        L.PipeAcross
+            ? $"M{N(x + L.PipeW + 2)} {N(y + L.PipeH / 2)} L{N(nx - 4)} {N(ny + L.PipeH / 2)}"
+            : $"M{N(x + L.PipeW / 2)} {N(y + L.PipeH + 2)} L{N(nx + L.PipeW / 2)} {N(ny - 4)}";
+
+    private string PipeValue(int i)
+    {
+        var p = Frame.Probe;
+        if (p is null) return "…";
+        return i switch
+        {
+            0 => $"\"{p.Key}\"",
+            1 => p.Hash,
+            2 => $"% {p.Mod}",
+            _ => p.Bucket.ToString(),
+        };
+    }
+
+    private static string Move(double x, double y) => $"transform: translate({N(x)}px, {N(y)}px);";
+    private static string N(double v) => DiagramEngine.F(v);
+}

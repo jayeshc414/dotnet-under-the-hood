@@ -173,7 +173,10 @@ public class ContentValidationTests
         var elements = lesson.Diagram.Elements;
         var byId = elements.ToDictionary(e => e.Id);   // throws on duplicate ids
 
-        Assert.NotEmpty(elements);
+        if (lesson.Scene is null)
+        {
+            Assert.NotEmpty(elements);
+        }
         foreach (var e in elements)
         {
             Assert.False(string.IsNullOrWhiteSpace(e.Id));
@@ -220,6 +223,85 @@ public class ContentValidationTests
             foreach (var c in s.Change.Where(c => c.Tone is not null))
             {
                 Assert.True(DiagramElement.Tones.Contains(c.Tone!), $"{where}: unknown tone '{c.Tone}'");
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(AvailableLessonIds))]
+    public async Task Scenes_have_a_valid_state_for_every_step(string id)
+    {
+        var lesson = (await Content.GetLessonAsync(id))!;
+        if (lesson.Scene is not { } scene)
+        {
+            Assert.All(lesson.Steps, s => Assert.Null(s.Scene));
+            return;
+        }
+
+        Assert.Contains(scene.Type, SceneSpec.Types);
+        Assert.Empty(lesson.Diagram.Elements);
+        Assert.NotEmpty(lesson.Diagram.Legend);
+        foreach (var l in lesson.Diagram.Legend)
+        {
+            Assert.True(DiagramElement.Tones.Contains(l.Tone), $"{id}: legend tone '{l.Tone}'");
+            Assert.False(string.IsNullOrWhiteSpace(l.Label));
+        }
+        for (var i = 0; i < lesson.Steps.Count; i++)
+        {
+            var where = $"{id} step {i + 1}";
+            var f = lesson.Steps[i].Scene;
+            Assert.True(f is not null, $"{where}: missing scene state");
+            Assert.True(lesson.Steps[i].Show.Count + lesson.Steps[i].Focus.Count == 0, $"{where}: diagram ids in a scene lesson");
+            Assert.False(string.IsNullOrWhiteSpace(SceneEngine.Describe(scene.Type, f!)), $"{where}: no description");
+            switch (scene.Type)
+            {
+                case "memory":
+                    Assert.NotEmpty(f!.Stack);
+                    var objects = f.Heap.Select(o => o.Id).ToHashSet();
+                    Assert.Equal(f.Heap.Count, objects.Count);
+                    Assert.Equal(f.Stack.Count, f.Stack.Select(s => s.Id).Distinct().Count());
+                    foreach (var slot in f.Stack.SelectMany(s => s.Slots).Concat(f.Heap.SelectMany(o => o.Fields)).Where(s => s.Ref.Length > 0))
+                    {
+                        Assert.True(objects.Contains(slot.Ref), $"{where}: '{slot.Name}' points at missing object '{slot.Ref}'");
+                    }
+                    Assert.All(f.Stack, s => Assert.Contains(s.State, new[] { "", "new", "popped", "hot" }));
+                    Assert.All(f.Heap, o => Assert.Contains(o.State, new[] { "", "new", "garbage", "hot" }));
+                    break;
+                case "hashtable":
+                    Assert.NotEmpty(f!.Buckets);
+                    Assert.All(f.Buckets, b => Assert.InRange(b, -1, f.Entries.Count - 1));
+                    Assert.All(f.Entries, e => Assert.InRange(e.Next, -1, f.Entries.Count - 1));
+                    Assert.All(f.Entries, e => Assert.Contains(e.State, new[] { "", "new", "hot", "free", "empty" }));
+                    if (f.Probe is { } p)
+                    {
+                        Assert.InRange(p.Bucket, 0, p.Mod - 1);
+                        if (int.TryParse(p.Hash, out var hash)) Assert.Equal(hash % p.Mod, p.Bucket);
+                    }
+                    // Every used entry is reachable from exactly the bucket its cached hash selects.
+                    for (var b = 0; b < f.Buckets.Count; b++)
+                    {
+                        for (var e = f.Buckets[b]; e >= 0; e = f.Entries[e].Next)
+                        {
+                            Assert.Equal(b, int.Parse(f.Entries[e].Hash) % f.Buckets.Count);
+                        }
+                    }
+                    break;
+                case "join":
+                    Assert.NotNull(f!.Left);
+                    Assert.NotNull(f.Right);
+                    foreach (var link in f.Links)
+                    {
+                        Assert.Equal(2, link.Count);
+                        Assert.InRange(link[0], 0, f.Left!.Rows.Count - 1);
+                        Assert.InRange(link[1], 0, f.Right!.Rows.Count - 1);
+                    }
+                    if (f.Result is { } r)
+                    {
+                        Assert.Equal(r.Rows.Count, r.Rows.Select(x => x.Id).Distinct().Count());
+                        Assert.All(r.Rows, x => Assert.Equal(r.Columns.Count, x.Cells.Count));
+                        Assert.All(r.Rows, x => Assert.Contains(x.State, new[] { "", "outer", "removed", "dup" }));
+                    }
+                    break;
             }
         }
     }

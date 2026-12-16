@@ -1,0 +1,117 @@
+@* SQL joins as real result grids: rows of the two inputs light up when the join condition matches them, links
+   show which pairs matched, and the result grid fills row by row. Result rows keep their identity by id, so a
+   different join or ORDER BY moves them instead of redrawing them. *@
+@using UnderTheHood.Models
+@using UnderTheHood.Services
+
+<g class="sc-join">
+    @if (Frame.Left is { } left)
+    {
+        @Table(left, "lt", L.LeftX, L.LeftW, "left")
+    }
+    @if (Frame.Right is { } right)
+    {
+        @Table(right, "rt", L.RightX, L.RightW, "right")
+    }
+
+    <g class="sc-pointers">
+        @foreach (var pair in Frame.Links.Where(p => p.Count == 2))
+        {
+            var sy = RowY(pair[0]) + RowH / 2;
+            var ty = RowY(pair[1]) + RowH / 2;
+            var sx = L.LeftX + L.LeftW;
+            var tx = L.RightX;
+            var dx = (tx - sx) * 0.45;
+            var path = $"M{N(sx + 4)} {N(sy)} C{N(sx + dx)} {N(sy)} {N(tx - dx)} {N(ty)} {N(tx - 4)} {N(ty)}";
+            <path @key="@($"lk{pair[0]}-{pair[1]}")" class="sc-ptr join" d="@path" pathLength="1" />
+        }
+    </g>
+
+    @if (Frame.Result is { } result)
+    {
+        var cols = result.Columns.Count;
+        var colW = L.ResultW / Math.Max(1, cols);
+        <g class="@(ResultRowH < 22 ? "sc-result sc-tight" : "sc-result")">
+            <g><text class="sc-col-title" x="@N(L.ResultX)" y="@N(L.ResultTop - 12)">@result.Title</text></g>
+            <g class="sc-move" style="@Move(L.ResultX, L.ResultTop)">
+                <rect class="sc-grid-head" width="@N(L.ResultW)" height="@N(ResultRowH - 3)" rx="5" />
+                @for (var c = 0; c < cols; c++)
+                {
+                    <g><text class="sc-th" x="@N(c * colW + 12)" y="@N((ResultRowH - 3) / 2 + 4)">@result.Columns[c]</text></g>
+                }
+            </g>
+            @for (var r = 0; r < result.Rows.Count; r++)
+            {
+                var row = result.Rows[r];
+                <g @key="@("rr-" + row.Id)" class="sc-move" style="@Move(L.ResultX, L.ResultTop + (r + 1) * ResultRowH)">
+                    <g class="@($"sc-row sc-in state-{(row.State.Length == 0 ? "match" : row.State)}")" style="@($"--i: {r};")">
+                        <rect class="sc-cell" width="@N(L.ResultW)" height="@N(ResultRowH - 3)" rx="5" />
+                        @for (var c = 0; c < row.Cells.Count && c < cols; c++)
+                        {
+                            var v = row.Cells[c];
+                            <g><text class="@($"sc-cell-val{(v == "NULL" ? " null" : "")}")" x="@N(c * colW + 12)" y="@N((ResultRowH - 3) / 2 + 5)">@v</text></g>
+                        }
+                    </g>
+                </g>
+            }
+            @if (result.Footer.Length > 0)
+            {
+                <g><text @key="@("ft-" + result.Footer)" class="sc-note sc-flip" x="@N(L.ResultX)" y="@N(L.ResultTop + (result.Rows.Count + 1) * ResultRowH + 24)">@result.Footer</text></g>
+            }
+        </g>
+    }
+</g>
+
+@code {
+    [Parameter, EditorRequired] public SceneFrame Frame { get; set; } = new();
+    [Parameter] public bool Tall { get; set; }
+
+    private sealed record Layout(double LeftX, double LeftW, double RightX, double RightW, double TableTop,
+                                 double ResultX, double ResultW, double ResultTop, double ResultBottom);
+
+    private Layout L => Tall
+        ? new Layout(12, 214, 286, 302, 104, 12, 576, 470, 808)
+        : new Layout(24, 300, 520, 456, 100, 24, 952, 400, 612);
+
+    private int InputRows => Math.Max(Frame.Left?.Rows.Count ?? 0, Frame.Right?.Rows.Count ?? 0);
+
+    // Input rows share one height so links run straight across; it shrinks for long tables.
+    private double RowH => Math.Min(Tall ? 38 : 30, (L.ResultTop - 40 - L.TableTop) / Math.Max(6, InputRows + 1));
+
+    private double RowY(int row) => L.TableTop + (row + 1) * RowH;
+
+    private double ResultRowH => Math.Min(Tall ? 38 : 30, (L.ResultBottom - 30 - L.ResultTop) / Math.Max(6, (Frame.Result?.Rows.Count ?? 0) + 1));
+
+    private RenderFragment Table(JoinTable t, string key, double x, double w, string side) => __builder =>
+    {
+        var cols = t.Columns.Count;
+        var colW = w / Math.Max(1, cols);
+        <g class="@($"sc-table {side}")">
+            <g><text class="sc-col-title" x="@N(x)" y="@N(L.TableTop - 12)">@t.Name</text></g>
+            <g class="sc-move" style="@Move(x, L.TableTop)">
+                <rect class="sc-grid-head" width="@N(w)" height="@N(RowH)" rx="6" />
+                @for (var c = 0; c < cols; c++)
+                {
+                    <g><text class="sc-th" x="@N(c * colW + 10)" y="@N(RowH / 2 + 5)">@t.Columns[c]</text></g>
+                }
+            </g>
+            @for (var r = 0; r < t.Rows.Count; r++)
+            {
+                var state = r < t.States.Count ? t.States[r] : "";
+                <g @key="@($"{key}{r}")" class="sc-move" style="@Move(x, RowY(r))">
+                    <g class="@($"sc-row sc-in state-{(state.Length == 0 ? "idle" : state)}")" style="@($"--i: {r};")">
+                        <rect class="sc-cell" width="@N(w)" height="@N(RowH - 3)" rx="5" />
+                        @for (var c = 0; c < t.Rows[r].Count && c < cols; c++)
+                        {
+                            var v = t.Rows[r][c];
+                            <g><text class="@($"sc-cell-val{(v == "NULL" ? " null" : "")}")" x="@N(c * colW + 10)" y="@N((RowH - 3) / 2 + 5)">@v</text></g>
+                        }
+                    </g>
+                </g>
+            }
+        </g>
+    };
+
+    private static string Move(double x, double y) => $"transform: translate({N(x)}px, {N(y)}px);";
+    private static string N(double v) => DiagramEngine.F(v);
+}
