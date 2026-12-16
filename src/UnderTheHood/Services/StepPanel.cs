@@ -28,6 +28,13 @@ public static class StepPanel
     /// </summary>
     public static IReadOnlyList<string> WhatChanged(Lesson lesson, int step)
     {
+        if (lesson.Scene is { } scene)
+        {
+            return scene.Type == "memory" && step > 1
+                ? SceneEngine.MemoryChanges(SceneEngine.FrameAt(lesson, step - 1), SceneEngine.FrameAt(lesson, step)).Distinct().Take(5).ToList()
+                : scene.Type == "memory" && step == 1 ? SceneEngine.MemoryChanges(new SceneFrame(), SceneEngine.FrameAt(lesson, 1)).Distinct().Take(5).ToList()
+                : [];
+        }
         var before = DiagramEngine.FrameAt(lesson, step - 1);
         var after = DiagramEngine.FrameAt(lesson, step);
         var diff = StagePlayer.Diff(SceneState.Build(lesson, before, step - 1), SceneState.Build(lesson, after, step));

@@ -16,7 +16,7 @@ public static class SceneEngine
     {
         "memory" =>
             $"Stack, bottom to top: {Join(f.Stack.Select(s => s.Name + (s.State == "popped" ? " (returning)" : "") + Slots(s.Slots)))}. " +
-            $"Heap: {Join(f.Heap.Select(o => o.Type + (o.State == "garbage" ? " (unreachable)" : "") + Slots(o.Fields)))}.",
+            $"Heap: {Join(f.Heap.Select(o => o.Type + (o.Region.Length > 0 ? $" in {o.Region}" : "") + (o.State == "garbage" ? " (unreachable)" : "") + Slots(o.Fields)))}.",
         "hashtable" =>
             (f.Probe is { } p ? $"Key \"{p.Key}\" has hash {p.Hash}; {p.Hash} % {p.Mod} = bucket {p.Bucket}. {p.Note}. " : "") +
             $"{f.Buckets.Count} buckets; entries: {Join(f.Entries.Select((e, i) => e.State is "empty" ? null : e.State == "free" ? $"[{i}] free" : $"[{i}] \"{e.Key}\" = {e.Value}, next {e.Next}").OfType<string>())}.",
@@ -26,11 +26,63 @@ public static class SceneEngine
     };
 
     private static string Slots(List<Slot> slots) =>
-        slots.Count == 0 ? "" : " (" + string.Join(", ", slots.Select(s => s.Ref.Length > 0 ? $"{s.Name} → reference" : $"{s.Name} = {s.Value}")) + ")";
+        slots.Count == 0 ? "" : " (" + string.Join(", ", slots.Select(s => s.Ref.Length > 0 ? $"{s.Name} → reference{(s.Value.Length > 0 ? " (" + s.Value + ")" : "")}" : $"{s.Name} = {s.Value}")) + ")";
 
     private static string Join(IEnumerable<string> parts)
     {
         var list = parts.ToList();
         return list.Count == 0 ? "empty" : string.Join("; ", list);
+    }
+
+    /// <summary>
+    /// What a memory step did, from the difference between two frames: frames pushed and returning, locals and fields
+    /// that appeared or changed, objects allocated, promoted to another band, or left unreachable.
+    /// </summary>
+    public static IEnumerable<string> MemoryChanges(SceneFrame before, SceneFrame after)
+    {
+        var types = after.Heap.ToDictionary(o => o.Id, o => o.Type);
+        string Show(Slot s) => s.Ref.Length > 0
+            ? $"{s.Name} → {(types.TryGetValue(s.Ref, out var t) ? t : "object")}{(s.Value.Length > 0 ? $" ({s.Value})" : "")}"
+            : $"{s.Name} = {s.Value}";
+        static bool Same(Slot a, Slot b) => a.Value == b.Value && a.Ref == b.Ref && a.RefField == b.RefField;
+
+        var oldFrames = before.Stack.ToDictionary(f => f.Id);
+        foreach (var f in after.Stack)
+        {
+            if (!oldFrames.TryGetValue(f.Id, out var old) || old.State == "popped")
+            {
+                if (f.State != "popped") yield return $"{f.Name} called";
+            }
+            else if (f.State == "popped") yield return $"{f.Name} returns";
+            var oldSlots = old is null || old.State == "popped" ? [] : old.Slots.ToDictionary(s => s.Name);
+            if (f.State == "popped") continue;
+            foreach (var s in f.Slots)
+            {
+                if (!oldSlots.TryGetValue(s.Name, out var o)) yield return Show(s);
+                else if (!Same(o, s)) yield return $"{Show(s)} (updated)";
+            }
+        }
+
+        var oldObjects = before.Heap.ToDictionary(o => o.Id);
+        foreach (var o in after.Heap)
+        {
+            if (!oldObjects.TryGetValue(o.Id, out var old))
+            {
+                if (o.State != "garbage") yield return $"{o.Type} allocated{(o.Region.Length > 0 ? $" in {o.Region}" : "")}";
+                continue;
+            }
+            if (o.State == "garbage" && old.State != "garbage") yield return $"{o.Type} unreachable";
+            if (o.Region != old.Region && o.Region.Length > 0) yield return $"{o.Type} promoted to {o.Region}";
+            var oldFields = old.Fields.ToDictionary(s => s.Name);
+            foreach (var s in o.Fields)
+            {
+                if (!oldFields.TryGetValue(s.Name, out var f) || !Same(f, s)) yield return $"{o.Type}.{Show(s)} (updated)";
+            }
+        }
+        // Garbage that disappears was reclaimed; live objects that disappear belong to an earlier example and go unmentioned.
+        foreach (var o in before.Heap.Where(o => !types.ContainsKey(o.Id) && o.State == "garbage"))
+        {
+            yield return $"{o.Type} reclaimed";
+        }
     }
 }

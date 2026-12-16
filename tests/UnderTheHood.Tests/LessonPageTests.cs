@@ -229,13 +229,14 @@ public class LessonPageTests : BunitTestBase
         Assert.NotNull(cut.Find(".case-study details summary"));
         Assert.True(cut.Find(".controls .btn.secondary").HasAttribute("disabled"));
         Assert.Contains("Next: Boxing: object o = n;", cut.Find(".controls .btn.primary").TextContent);
-        Assert.Contains("n : int", cut.Find(".what-changed").TextContent);
+        Assert.Contains("n = 42", cut.Find(".what-changed").TextContent);
 
         var two = RenderLesson("boxing", 2);
         Assert.Equal("insight", two.Find(".kind-pill").TextContent);
         Assert.Empty(two.FindAll(".case-study"));
         Assert.Contains("heap allocation", two.Find(".key-idea").TextContent);
-        Assert.Contains("Boxed Int32", two.Find(".what-changed").TextContent);
+        Assert.Contains("Int32 (boxed) allocated", two.Find(".what-changed").TextContent);
+        Assert.Contains("o → Int32 (boxed)", two.Find(".what-changed").TextContent);
         Assert.Contains("Step 2 of 8", two.Find("[role=status]").TextContent);
 
         var last = RenderLesson("boxing", 8);

@@ -24,6 +24,13 @@ public sealed record SceneFrame
     public List<MemFrame> Stack { get; set; } = [];
     public List<HeapObject> Heap { get; set; } = [];
 
+    /// <summary>Optional bands that divide the heap (for example "gen 0", "gen 1", "gen 2"); objects name theirs in <see cref="HeapObject.Region"/>.</summary>
+    public List<string> Regions { get; set; } = [];
+
+    /// <summary>Optional captions replacing the default stack and heap panel subtitles (for example which thread is running).</summary>
+    public string StackLabel { get; set; } = "";
+    public string HeapLabel { get; set; } = "";
+
     // hashtable
     public HashProbe? Probe { get; set; }
 
@@ -62,6 +69,9 @@ public sealed record Slot
     /// <summary>The id of the heap object this slot points at, or empty for a value stored in place.</summary>
     public string Ref { get; set; } = "";
 
+    /// <summary>With <see cref="Ref"/>: the name of the target object's field the pointer lands on (a span pointing into the middle of a string).</summary>
+    public string RefField { get; set; } = "";
+
     /// <summary>Optional tone for the slot (see <see cref="DiagramElement.Tones"/>).</summary>
     public string Tone { get; set; } = "";
 }
@@ -71,6 +81,9 @@ public sealed record HeapObject
     public string Id { get; set; } = "";
     public string Type { get; set; } = "";
     public List<Slot> Fields { get; set; } = [];
+
+    /// <summary>The heap band the object sits in, one of <see cref="SceneFrame.Regions"/>; empty when the heap has no bands.</summary>
+    public string Region { get; set; } = "";
 
     /// <summary>"" (live), "new" (just allocated), "garbage" (unreachable) or "hot" (the step's subject).</summary>
     public string State { get; set; } = "";

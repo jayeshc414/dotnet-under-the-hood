@@ -266,6 +266,13 @@ public class ContentValidationTests
                     }
                     Assert.All(f.Stack, s => Assert.Contains(s.State, new[] { "", "new", "popped", "hot" }));
                     Assert.All(f.Heap, o => Assert.Contains(o.State, new[] { "", "new", "garbage", "hot" }));
+                    // Banded heaps: every object sits in a declared band, and only banded heaps name bands.
+                    Assert.All(f.Heap, o => Assert.True(f.Regions.Count == 0 ? o.Region.Length == 0 : f.Regions.Contains(o.Region), $"{where}: {o.Id} region '{o.Region}'"));
+                    // A pointer into a field must land on a field the target has.
+                    foreach (var slot in f.Stack.SelectMany(s => s.Slots).Concat(f.Heap.SelectMany(o => o.Fields)).Where(s => s.RefField.Length > 0))
+                    {
+                        Assert.Contains(f.Heap.Single(o => o.Id == slot.Ref).Fields, x => x.Name == slot.RefField);
+                    }
                     break;
                 case "hashtable":
                     Assert.NotEmpty(f!.Buckets);
