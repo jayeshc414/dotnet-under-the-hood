@@ -1,0 +1,508 @@
+{
+  "id": "api-gateway-yarp",
+  "title": "API gateways and YARP",
+  "intro": "An API gateway is the single entry point in front of a set of services: it routes requests, balances load, checks health and applies cross-cutting policies such as authentication and rate limits. YARP (Yet Another Reverse Proxy) is Microsoft's toolkit for building one in ASP.NET Core. This lesson runs a YARP gateway in front of three real local backend services and measures routing, load balancing, failover, edge policies, a backend-for-frontend and the gateway's own cost.",
+  "caseStudy": {
+    "title": "Every service checks tokens differently",
+    "question": "A system has six services exposed directly to the internet. Each validates tokens its own way, two forgot rate limits, the mobile app makes five calls per screen, and when one instance of a service dies, a share of requests fail until someone removes it from DNS. How would a gateway help, and what does it cost?",
+    "answer": "Put a gateway such as YARP in front. Unauthenticated requests got **401** and tokens without the `orders.read` scope got **403**, while the backend saw **0** of those requests. A per-client rate limit returned **429** to the 6th and 7th searches without affecting other clients. A **backend-for-frontend** endpoint turned the mobile screen into **1** request composed from two services.\n\nWith **active health checks**, a stopped instance was out of rotation **594 ms** later and the next 100 requests had **0** failures; without them, **50 of 100** failed with 502. The cost: an extra hop (**+531 µs** per request locally) and a critical component that must itself be redundant."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "routing"
+      },
+      {
+        "tone": "teal",
+        "label": "load balancing"
+      },
+      {
+        "tone": "violet",
+        "label": "policies"
+      },
+      {
+        "tone": "amber",
+        "label": "BFF"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "cost or failure"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Routes and clusters",
+        "tone": "blue"
+      },
+      {
+        "id": "r-route",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "/api/catalog/{**rest} -> catalog cluster",
+        "tone": "blue"
+      },
+      {
+        "id": "r-transform",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "strip /api: backend sees /catalog/items/7",
+        "tone": "green"
+      },
+      {
+        "id": "r-fwd",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "X-Forwarded-For, -Host, -Proto added",
+        "tone": "blue"
+      },
+      {
+        "id": "r-404",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "no matching route: 404 at the gateway",
+        "tone": "blue"
+      },
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Load balancing and health",
+        "tone": "teal"
+      },
+      {
+        "id": "l-rr",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "RoundRobin: orders-1 50, orders-2 50",
+        "tone": "teal"
+      },
+      {
+        "id": "l-nohc",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "instance down, no checks: 50 of 100 502",
+        "tone": "red"
+      },
+      {
+        "id": "l-hc",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "active checks: out of rotation in 594 ms",
+        "tone": "green"
+      },
+      {
+        "id": "l-after",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "then 0 failed, orders-1 100",
+        "tone": "green"
+      },
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Policies at the edge",
+        "tone": "violet"
+      },
+      {
+        "id": "a-401",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "no token 401, wrong scope 403",
+        "tone": "green"
+      },
+      {
+        "id": "a-zero",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "backend requests while rejected: 0",
+        "tone": "green"
+      },
+      {
+        "id": "a-200",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "valid token: 200, header forwarded",
+        "tone": "violet"
+      },
+      {
+        "id": "a-429",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "5 per 10 s per client: 6th and 7th 429",
+        "tone": "green"
+      },
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "BFF and costs",
+        "tone": "amber"
+      },
+      {
+        "id": "b-bff",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "BFF: 1 request, 2 services composed",
+        "tone": "green"
+      },
+      {
+        "id": "b-shape",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "each frontend gets its own shape",
+        "tone": "amber"
+      },
+      {
+        "id": "b-cost",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "gateway hop: +531 µs per request",
+        "tone": "red"
+      },
+      {
+        "id": "b-spof",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "single point of failure: run several",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "What an API gateway does",
+      "kind": "setup",
+      "text": "A gateway is a **reverse proxy** with policies: clients talk to one host, and the gateway forwards each request to the right service. It centralises **routing**, **load balancing**, **health checks**, **TLS termination**, **authentication**, **rate limiting**, request and response **transforms**, and sometimes **aggregation**.\n\nYARP is a library rather than a product: you add `AddReverseProxy()` to an ASP.NET Core app, configure **routes** (what to match) and **clusters** (where to send it), and use the normal ASP.NET Core middleware for everything else.",
+      "show": [
+        "zr",
+        "r-route"
+      ],
+      "focus": [
+        "r-route"
+      ],
+      "metrics": [
+        {
+          "label": "Entry points",
+          "value": "1"
+        },
+        {
+          "label": "Backends",
+          "value": "3"
+        }
+      ]
+    },
+    {
+      "title": "Routes, clusters and transforms",
+      "kind": "insight",
+      "text": "The `catalog` route matches `/api/catalog/{**rest}` and sends it to the `catalog` cluster. A `PathRemovePrefix` **transform** strips `/api`, so the backend saw **/catalog/items/7**. YARP added **X-Forwarded-For** (127.0.0.1), **X-Forwarded-Host** (127.0.0.1:5090) and **X-Forwarded-Proto** (http), so backends can see the original client; they should trust these headers only from the gateway.\n\nA path that matched no route got **404** at the gateway. Configuration can come from appsettings.json or code (`LoadFromMemory` here) and can be reloaded without a restart.",
+      "show": [
+        "r-transform",
+        "r-fwd",
+        "r-404"
+      ],
+      "focus": [
+        "r-transform",
+        "r-fwd"
+      ],
+      "metrics": [
+        {
+          "label": "Backend path",
+          "value": "/catalog/items/7"
+        },
+        {
+          "label": "Unknown path",
+          "value": "404"
+        }
+      ]
+    },
+    {
+      "title": "Load balancing and health checks",
+      "kind": "insight",
+      "text": "The `orders` cluster has two destinations. With **RoundRobin**, 100 requests split **50 / 50**. YARP also offers PowerOfTwoChoices (the default), LeastRequests, Random and FirstAlphabetical, plus session affinity.\n\nThen orders-2 was stopped. Through a cluster **without** health checks, **50 of 100** requests failed with **502**. With **active health checks** (a GET to `/health` every 500 ms, removed after consecutive failures), orders-2 was **out of rotation 594 ms** later and the next 100 requests had **0 failures**, all served by orders-1. Passive health checks, which watch real traffic for errors, complement them.",
+      "show": [
+        "zl",
+        "l-rr",
+        "l-nohc",
+        "l-hc",
+        "l-after"
+      ],
+      "focus": [
+        "l-rr",
+        "l-nohc",
+        "l-hc"
+      ],
+      "metrics": [
+        {
+          "label": "RoundRobin",
+          "value": "50 / 50"
+        },
+        {
+          "label": "No health checks",
+          "value": "50 of 100 failed",
+          "tone": "risk"
+        },
+        {
+          "label": "Active checks",
+          "value": "0 failed",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "One of two backend instances dies. What did active health checks change?",
+        "options": [
+          "Nothing",
+          "The gateway removed the instance from rotation, so requests stopped failing",
+          "The instance restarted",
+          "Requests were cached"
+        ],
+        "answer": 1,
+        "explanation": "0 failures after detection, against 50 of 100 without checks."
+      }
+    },
+    {
+      "title": "Authentication and authorization at the gateway",
+      "kind": "insight",
+      "text": "Each route can name an ASP.NET Core **authorization policy**. The `orders` route requires an authenticated user with the `orders.read` scope, checked by the gateway's JWT bearer middleware: no token got **401**, a token with only `catalog.read` got **403**, and the backends received **0** of those requests.\n\nA valid token got **200**, and the `Authorization` header was **forwarded**, so the service can still check finer-grained permissions. The gateway is a first line of defence, not a replacement for authorization in each service (defence in depth).",
+      "show": [
+        "za",
+        "a-401",
+        "a-zero",
+        "a-200"
+      ],
+      "focus": [
+        "a-401",
+        "a-zero",
+        "a-200"
+      ],
+      "metrics": [
+        {
+          "label": "No token",
+          "value": "401"
+        },
+        {
+          "label": "Wrong scope",
+          "value": "403"
+        },
+        {
+          "label": "Reached backend",
+          "value": "0",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "If the gateway validates tokens, should backend services still check authorization?",
+        "options": [
+          "No, never",
+          "Yes: the gateway rejects obvious failures early, but services still enforce their own permissions",
+          "Only for GET requests",
+          "Only in development"
+        ],
+        "answer": 1,
+        "explanation": "The token is forwarded so services can check it."
+      }
+    },
+    {
+      "title": "Rate limiting per client",
+      "kind": "insight",
+      "text": "Routes can also name a **rate limiter policy** from ASP.NET Core's `AddRateLimiter`. The `search` route used a fixed window of **5 requests per 10 seconds**, partitioned by the `X-Client-Id` header: the mobile app's 7 searches returned **200 200 200 200 200 429 429**, while partner-x still got **200**.\n\nPartition by API key, user or client ID rather than one global limit, so one noisy client can't starve the others. With several gateway instances, each counts separately unless the limiter uses shared state such as Redis.",
+      "show": [
+        "a-429"
+      ],
+      "focus": [
+        "a-429"
+      ],
+      "metrics": [
+        {
+          "label": "mobile-app",
+          "value": "5 × 200, 2 × 429"
+        },
+        {
+          "label": "partner-x",
+          "value": "200",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Backends for frontends, and what a gateway costs",
+      "kind": "insight",
+      "text": "A **backend for frontend** (BFF) is a gateway, or an endpoint in one, shaped for one client. The mobile order screen made **1** request; the BFF called Orders and Catalog in parallel and returned only `{\"order\":\"/orders/42\",\"item\":\"/catalog/items/42\"}`. Web and mobile can each get their own BFF, owned by the frontend team.\n\nGateways aren't free. Through YARP, 1,000 sequential requests took **830 µs** each against **299 µs** direct: **+531 µs** per request on localhost. The gateway is also a **single point of failure** and a potential bottleneck: run several instances, keep business logic out of it, and avoid turning it into a shared monolith that every team must change.",
+      "show": [
+        "zb",
+        "b-bff",
+        "b-shape",
+        "b-cost",
+        "b-spof"
+      ],
+      "focus": [
+        "b-bff",
+        "b-cost",
+        "b-spof"
+      ],
+      "metrics": [
+        {
+          "label": "Mobile screen",
+          "value": "1 request",
+          "tone": "ok"
+        },
+        {
+          "label": "Gateway hop",
+          "value": "+531 µs",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "API gateways, in one picture",
+      "kind": "recap",
+      "text": "A gateway gives clients **one entry point**: YARP **routes** to **clusters**, **transforms** paths (the backend saw `/catalog/items/7`) and adds forwarded headers. It **balances load** (50 / 50) and, with **active health checks**, removed a dead instance (0 failures vs **50 of 100**).\n\nIt applies **policies at the edge**: 401/403 before any backend was touched, per-client **429**s. A **BFF** shapes responses per frontend (1 request). The price is an extra hop (**+531 µs**) and a component that must be redundant and kept thin.",
+      "focus": [
+        "r-transform",
+        "l-hc",
+        "a-zero",
+        "a-429",
+        "b-bff"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "route, balance, check health, enforce policies, stay thin",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "An API gateway is a reverse proxy that gives clients one entry point and handles cross-cutting concerns: routing to services, load balancing, health checks, TLS termination, authentication, rate limiting, header and path transforms, and sometimes aggregation. In .NET I'd build it with YARP: routes match incoming requests, clusters define destinations and a load-balancing policy, transforms rewrite paths and headers, and active and passive health checks take failing instances out of rotation. Because YARP is ASP.NET Core, each route can use the standard authorization and rate-limiting policies.\n\nI validate tokens at the gateway to reject bad requests early, but forward them so services still enforce their own permissions. For different clients I use backends for frontends, each shaped for one UI and owned by its team. I keep business logic out of the gateway, run several instances because it's on every request's path, and remember it adds a network hop and latency. Managed alternatives include Azure API Management and Application Gateway.",
+    "codeCaption": "YARP 2.3 on ASP.NET Core 9 in front of three real local backend services: routes, clusters and a PathRemovePrefix transform, forwarded headers, RoundRobin load balancing, an instance stopped with and without active health checks, JWT authorization and a per-client rate limit on routes, a backend-for-frontend endpoint, and the gateway's latency",
+    "code": "// An API gateway with YARP on ASP.NET Core 9, in front of real local backend services:\n// routing and transforms, forwarded headers, load balancing, health checks, authentication\n// and rate limiting at the gateway, a backend-for-frontend endpoint, and the gateway's overhead.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.Net.Http.Headers;\nusing System.Net.Http.Json;\nusing System.Security.Claims;\nusing System.Text;\nusing System.Threading.RateLimiting;\nusing Microsoft.AspNetCore.Authentication.JwtBearer;\nusing Microsoft.IdentityModel.JsonWebTokens;\nusing Microsoft.IdentityModel.Tokens;\nusing Yarp.ReverseProxy.Configuration;\n\nvar hits = new ConcurrentDictionary<string, int>();\n// ---- backends: two Orders instances and a Catalog service ----\nasync Task<WebApplication> Backend(string name, int port)\n{\n    var b = WebApplication.CreateBuilder(); b.Logging.ClearProviders(); b.WebHost.UseUrls($\"http://127.0.0.1:{port}\");\n    var app = b.Build();\n    app.MapGet(\"/health\", () => \"ok\");\n    app.MapGet(\"/{**path}\", (HttpRequest r) =>\n    {\n        hits.AddOrUpdate(name, 1, (_, n) => n + 1);\n        return Results.Json(new\n        {\n            servedBy = name, path = r.Path.Value,\n            forwardedFor = r.Headers[\"X-Forwarded-For\"].ToString(), forwardedHost = r.Headers[\"X-Forwarded-Host\"].ToString(),\n            forwardedProto = r.Headers[\"X-Forwarded-Proto\"].ToString(), hasAuthorization = r.Headers.Authorization.Count > 0,\n        });\n    });\n    await app.StartAsync(); return app;\n}\nvar orders1 = await Backend(\"orders-1\", 5091);\nvar orders2 = await Backend(\"orders-2\", 5092);\nvar catalog = await Backend(\"catalog\", 5093);\n\n// ---- the gateway ----\nvar key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(\"gateway-demo-signing-key-0123456789abcdef\"));\nvar gb = WebApplication.CreateBuilder(); gb.Logging.ClearProviders(); gb.WebHost.UseUrls(\"http://127.0.0.1:5090\");\ngb.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o => { o.MapInboundClaims = false; o.TokenValidationParameters = new()\n{ ValidIssuer = \"https://id.example\", ValidAudience = \"shop-api\", IssuerSigningKey = key }; });\ngb.Services.AddAuthorization(o => o.AddPolicy(\"orders\", p => p.RequireAuthenticatedUser().RequireClaim(\"scope\", \"orders.read\")));\ngb.Services.AddRateLimiter(o =>\n{\n    o.RejectionStatusCode = 429;\n    o.AddPolicy(\"per-client\", ctx => RateLimitPartition.GetFixedWindowLimiter(\n        ctx.Request.Headers[\"X-Client-Id\"].ToString(), _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromSeconds(10) }));\n});\nvar stripApi = new[] { new Dictionary<string, string> { [\"PathRemovePrefix\"] = \"/api\" } };\nvar health = new HealthCheckConfig { Active = new ActiveHealthCheckConfig { Enabled = true, Interval = TimeSpan.FromMilliseconds(500), Timeout = TimeSpan.FromMilliseconds(300), Policy = \"ConsecutiveFailures\", Path = \"/health\" } };\nvar ordersDest = new Dictionary<string, DestinationConfig> { [\"orders-1\"] = new() { Address = \"http://127.0.0.1:5091\" }, [\"orders-2\"] = new() { Address = \"http://127.0.0.1:5092\" } };\ngb.Services.AddReverseProxy().LoadFromMemory(\n    [\n        new RouteConfig { RouteId = \"orders\", ClusterId = \"orders\", AuthorizationPolicy = \"orders\", Match = new() { Path = \"/api/orders/{**rest}\" }, Transforms = stripApi },\n        new RouteConfig { RouteId = \"public-orders\", ClusterId = \"orders\", Match = new() { Path = \"/api/public/orders/{**rest}\" }, Transforms = stripApi },\n        new RouteConfig { RouteId = \"unchecked\", ClusterId = \"orders-unchecked\", Match = new() { Path = \"/unchecked/orders/{**rest}\" } },\n        new RouteConfig { RouteId = \"catalog\", ClusterId = \"catalog\", Match = new() { Path = \"/api/catalog/{**rest}\" }, Transforms = stripApi },\n        new RouteConfig { RouteId = \"search\", ClusterId = \"catalog\", RateLimiterPolicy = \"per-client\", Match = new() { Path = \"/api/search\" }, Transforms = stripApi },\n    ],\n    [\n        new ClusterConfig { ClusterId = \"orders\", LoadBalancingPolicy = \"RoundRobin\", HealthCheck = health, Destinations = ordersDest },\n        new ClusterConfig { ClusterId = \"orders-unchecked\", LoadBalancingPolicy = \"RoundRobin\", Destinations = ordersDest },\n        new ClusterConfig { ClusterId = \"catalog\", Destinations = new Dictionary<string, DestinationConfig> { [\"catalog\"] = new() { Address = \"http://127.0.0.1:5093\" } } },\n    ]);\ngb.Services.AddHttpClient();\nvar gateway = gb.Build();\ngateway.UseAuthentication(); gateway.UseAuthorization(); gateway.UseRateLimiter();\n// A backend-for-frontend endpoint: one call from the mobile app, composed from two services\ngateway.MapGet(\"/bff/mobile/order-screen/{id}\", async (string id, IHttpClientFactory f) =>\n{\n    var http = f.CreateClient();\n    var order = http.GetFromJsonAsync<Echo>($\"http://127.0.0.1:5091/orders/{id}\");\n    var item = http.GetFromJsonAsync<Echo>($\"http://127.0.0.1:5093/catalog/items/{id}\");\n    await Task.WhenAll(order, item);\n    return new { order = order.Result!.Path, item = item.Result!.Path };   // only what the screen needs\n});\ngateway.MapReverseProxy();\nawait gateway.StartAsync();\nawait Task.Delay(1200);   // let the first health checks run\nvar client = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5090\") };\n\n// 1) Routing and transforms\nvar echo = await client.GetFromJsonAsync<Echo>(\"/api/catalog/items/7\");\nConsole.WriteLine($\"1) GET /api/catalog/items/7 -> {echo!.ServedBy} saw path {echo.Path}, X-Forwarded-For {echo.ForwardedFor}, X-Forwarded-Host {echo.ForwardedHost}, X-Forwarded-Proto {echo.ForwardedProto}\");\nvar none = await client.GetAsync(\"/api/unknown\");\nConsole.WriteLine($\"1) GET /api/unknown: {(int)none.StatusCode} (no route)\");\n\n// 2) Load balancing\nhits.Clear();\nfor (var i = 0; i < 100; i++) await client.GetAsync($\"/api/public/orders/{i}\");\nConsole.WriteLine($\"2) 100 requests, RoundRobin: {string.Join(\", \", hits.OrderBy(h => h.Key).Select(h => $\"{h.Key} {h.Value}\"))}\");\n\n// 3) An instance dies: with and without active health checks\nawait orders2.StopAsync();\nvar sw = Stopwatch.StartNew(); var firstClean = -1L;\nwhile (sw.ElapsedMilliseconds < 5000)\n{\n    var batch = 0; for (var i = 0; i < 10; i++) if (!(await client.GetAsync($\"/api/public/orders/{i}\")).IsSuccessStatusCode) batch++;\n    if (batch == 0) { firstClean = sw.ElapsedMilliseconds; break; }\n    await Task.Delay(100);\n}\nhits.Clear(); var errors = 0;\nfor (var i = 0; i < 100; i++) if (!(await client.GetAsync($\"/api/public/orders/{i}\")).IsSuccessStatusCode) errors++;\nConsole.WriteLine($\"3) cluster with active health checks (every 500 ms): orders-2 out of rotation {firstClean} ms after it stopped; next 100 requests: {errors} failed, {string.Join(\", \", hits.Select(h => $\"{h.Key} {h.Value}\"))}\");\nerrors = 0;\nfor (var i = 0; i < 100; i++) if (!(await client.GetAsync($\"/unchecked/orders/{i}\")).IsSuccessStatusCode) errors++;\nConsole.WriteLine($\"3) the same destinations without health checks: {errors} of 100 requests failed with 502\");\n\n// 4) Authentication at the gateway\nhits.Clear();\nvar anon = await client.GetAsync(\"/api/orders/42\");\nstring Token(string scope) => new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor\n{\n    Issuer = \"https://id.example\", Audience = \"shop-api\", Expires = DateTime.UtcNow.AddMinutes(5),\n    Subject = new ClaimsIdentity([new Claim(\"sub\", \"ana\"), new Claim(\"scope\", scope)]),\n    SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256),\n});\nvar wrong = new HttpRequestMessage(HttpMethod.Get, \"/api/orders/42\"); wrong.Headers.Authorization = new AuthenticationHeaderValue(\"Bearer\", Token(\"catalog.read\"));\nvar wrongResp = await client.SendAsync(wrong);\nConsole.WriteLine($\"4) no token: {(int)anon.StatusCode}; token without orders.read: {(int)wrongResp.StatusCode}; backend requests so far: {hits.Values.Sum()}\");\nvar good = new HttpRequestMessage(HttpMethod.Get, \"/api/orders/42\"); good.Headers.Authorization = new AuthenticationHeaderValue(\"Bearer\", Token(\"orders.read\"));\nvar goodResp = await client.SendAsync(good);\nvar goodEcho = await goodResp.Content.ReadFromJsonAsync<Echo>();\nConsole.WriteLine($\"4) valid token: {(int)goodResp.StatusCode} from {goodEcho!.ServedBy}, Authorization header forwarded: {goodEcho.HasAuthorization}\");\n\n// 5) Rate limiting per client\nvar codes = new List<int>();\nfor (var i = 0; i < 7; i++)\n{\n    var req = new HttpRequestMessage(HttpMethod.Get, \"/api/search\"); req.Headers.Add(\"X-Client-Id\", \"mobile-app\");\n    codes.Add((int)(await client.SendAsync(req)).StatusCode);\n}\nvar other = new HttpRequestMessage(HttpMethod.Get, \"/api/search\"); other.Headers.Add(\"X-Client-Id\", \"partner-x\");\nConsole.WriteLine($\"5) 7 searches from mobile-app (5 per 10 s): {string.Join(\" \", codes)}; then partner-x: {(int)(await client.SendAsync(other)).StatusCode}\");\n\n// 6) Backend for frontend\nvar bff = await client.GetStringAsync(\"/bff/mobile/order-screen/42\");\nConsole.WriteLine($\"6) mobile order screen through the BFF: 1 request, body {bff}\");\n\n// 7) The gateway's overhead\nvar direct = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5093\") };\nfor (var i = 0; i < 50; i++) { await direct.GetAsync(\"/catalog/x\"); await client.GetAsync(\"/api/catalog/x\"); }\nsw.Restart(); for (var i = 0; i < 1000; i++) await direct.GetAsync(\"/catalog/x\");\nvar tDirect = sw.Elapsed.TotalMicroseconds / 1000; sw.Restart();\nfor (var i = 0; i < 1000; i++) await client.GetAsync(\"/api/catalog/x\");\nvar tGateway = sw.Elapsed.TotalMicroseconds / 1000;\nConsole.WriteLine($\"7) 1,000 sequential requests: direct {tDirect:0} µs, through YARP {tGateway:0} µs (+{tGateway - tDirect:0} µs per request)\");\n\nawait gateway.StopAsync(); await orders1.StopAsync(); await catalog.StopAsync();\n\nrecord Echo(string ServedBy, string Path, string ForwardedFor, string ForwardedHost, string ForwardedProto, bool HasAuthorization);",
+    "codeStandalone": false,
+    "traps": [
+      "Exposing services directly, each with its own auth and limits.",
+      "No health checks, so a dead instance keeps receiving traffic.",
+      "Relying only on the gateway for authorization.",
+      "Trusting X-Forwarded-* headers from anyone, not just the gateway.",
+      "One global rate limit that lets one client starve the others.",
+      "Putting business logic in the gateway.",
+      "Running a single gateway instance.",
+      "One huge shared BFF for every frontend."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "In YARP, what's the difference between a route and a cluster?",
+      "options": [
+        "They're the same",
+        "A route matches incoming requests; a cluster is the set of destinations they're sent to",
+        "A cluster is a Kubernetes concept",
+        "Routes are for gRPC only"
+      ],
+      "answer": 1,
+      "explanation": "Routes point at clusters by ClusterId."
+    },
+    {
+      "prompt": "What did active health checks change when an instance stopped?",
+      "options": [
+        "Nothing",
+        "The instance was removed from rotation within about 0.6 s, and requests stopped failing",
+        "It restarted the instance",
+        "It returned 503 to all clients"
+      ],
+      "answer": 1,
+      "explanation": "Without them, 50 of 100 requests failed."
+    },
+    {
+      "prompt": "What is a backend for frontend?",
+      "options": [
+        "A database",
+        "A gateway or endpoint shaped for one client type, composing service calls into what that UI needs",
+        "A CDN",
+        "A message broker"
+      ],
+      "answer": 1,
+      "explanation": "The mobile screen became one request."
+    },
+    {
+      "prompt": "What's a cost of adding a gateway?",
+      "options": [
+        "None",
+        "An extra network hop and a critical component that must be redundant",
+        "It disables HTTPS",
+        "It requires gRPC"
+      ],
+      "answer": 1,
+      "explanation": "+531 µs per request locally."
+    }
+  ]
+}
