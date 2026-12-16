@@ -11,7 +11,7 @@ public sealed record SceneSpec
     public string Type { get; set; } = "";
 
     public static readonly IReadOnlySet<string> Types =
-        new HashSet<string>(StringComparer.Ordinal) { "memory", "hashtable", "join" };
+        new HashSet<string>(StringComparer.Ordinal) { "memory", "hashtable", "join", "structure" };
 }
 
 /// <summary>The state of a scene at one step. Only the fields for the lesson's scene type are used.</summary>
@@ -48,6 +48,77 @@ public sealed record SceneFrame
 
     /// <summary>Pairs of [left row, right row] that the join condition matched, drawn as links.</summary>
     public List<List<int>> Links { get; set; } = [];
+
+    // structure
+    public List<StructNode> Nodes { get; set; } = [];
+    public List<StructEdge> Edges { get; set; } = [];
+}
+
+/// <summary>
+/// A part of a data structure scene: a box with a title and its contents, drawn as rows (a table, a page, a hash),
+/// cells (an array, a queue, a list), chips (a set) or just a box. Placed explicitly for both layouts.
+/// </summary>
+public sealed record StructNode
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+
+    /// <summary>A short caption beside the title (a box shows it as its body).</summary>
+    public string Sub { get; set; } = "";
+
+    /// <summary>"rows", "cells", "chips" or "box".</summary>
+    public string Kind { get; set; } = "rows";
+    public List<StructItem> Items { get; set; } = [];
+
+    /// <summary>Position in the wide layout (1000 × 620).</summary>
+    public StructPos At { get; set; } = new();
+
+    /// <summary>Position in the tall phone layout (600 × 820).</summary>
+    public StructPos Tall { get; set; } = new();
+
+    public string Tone { get; set; } = "";
+
+    /// <summary>"" , "new", "hot", "dim" or "garbage".</summary>
+    public string State { get; set; } = "";
+
+    public static readonly IReadOnlySet<string> Kinds = new HashSet<string>(StringComparer.Ordinal) { "rows", "cells", "chips", "box" };
+    public static readonly IReadOnlySet<string> States = new HashSet<string>(StringComparer.Ordinal) { "", "new", "hot", "dim", "garbage" };
+}
+
+public sealed record StructPos
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double W { get; set; }
+}
+
+public sealed record StructItem
+{
+    /// <summary>Identity for animation and edges; defaults to <see cref="Text"/>.</summary>
+    public string Id { get; set; } = "";
+    public string Text { get; set; } = "";
+    public string Value { get; set; } = "";
+    public string Tone { get; set; } = "";
+
+    /// <summary>"", "new", "hot", "dim" or "gone".</summary>
+    public string State { get; set; } = "";
+
+    /// <summary>Optional 0–1 bar drawn behind a row (how full a page is, a share of memory).</summary>
+    public double? Fill { get; set; }
+
+    public string Key => Id.Length > 0 ? Id : Text;
+
+    public static readonly IReadOnlySet<string> States = new HashSet<string>(StringComparer.Ordinal) { "", "new", "hot", "dim", "gone" };
+}
+
+/// <summary>An arrow between nodes or items, written "node" or "node/item".</summary>
+public sealed record StructEdge
+{
+    public string From { get; set; } = "";
+    public string To { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string Tone { get; set; } = "";
+    public bool Dashed { get; set; }
 }
 
 public sealed record MemFrame

@@ -1,0 +1,166 @@
+@* A data structure scene: boxes holding rows, cells or chips (pages of an index, a Redis hash, a channel's queue,
+   a set), placed by the lesson, with arrows between boxes or between items. Boxes and items keep their identity
+   by id, so a row that moves (a sorted set re-ranking, a page splitting) slides to its new place. *@
+@using UnderTheHood.Models
+@using UnderTheHood.Services
+
+<g class="st-scene">
+    @foreach (var n in Frame.Nodes)
+    {
+        var b = StructLayout.NodeBox(n, Tall);
+        var items = StructLayout.Items(n, b.W);
+        <g @key="@("n-" + n.Id)" class="sc-move" style="@Move(b.X, b.Y)">
+            <g class="@($"st-node sc-in state-{Css(n.State)}{(n.Tone.Length > 0 ? " tone-" + n.Tone : "")}")">
+                <rect class="st-box" width="@N(b.W)" height="@N(b.H)" rx="10" />
+                <path class="st-head" d="@HeadPath(b.W, n.Kind == "box" && n.Sub.Length == 0 ? b.H : StructLayout.HeadH, n.Kind == "box" && n.Sub.Length == 0)" />
+                @{ var subInHead = n.Kind != "box" && n.Sub.Length > 0; var titleRoom = b.W - 24 - (subInHead ? Math.Min(n.Sub.Length * 7 + 16, b.W * 0.5) : 0); }
+                <g><text class="st-title" x="12" y="25" textLength="@Fit(n.Title, titleRoom, 9.6)" lengthAdjust="spacingAndGlyphs">@n.Title</text></g>
+                @if (subInHead)
+                {
+                    <g><text class="st-sub" x="@N(b.W - 12)" y="25" text-anchor="end" textLength="@Fit(n.Sub, b.W * 0.5 - 16, 7)" lengthAdjust="spacingAndGlyphs">@n.Sub</text></g>
+                }
+                else if (n.Kind == "box" && n.Sub.Length > 0)
+                {
+                    <g><text @key="@n.Sub" class="st-body sc-flip" x="12" y="@N(StructLayout.HeadH + 23)" textLength="@Fit(n.Sub, b.W - 24, 7.6)" lengthAdjust="spacingAndGlyphs">@n.Sub</text></g>
+                }
+                @for (var i = 0; i < n.Items.Count; i++)
+                {
+                    var it = n.Items[i];
+                    var ib = items[i];
+                    <g @key="@("i-" + it.Key)" class="@($"st-item sc-move state-{Css(it.State)}{(it.Tone.Length > 0 ? " tone-" + it.Tone : "")}")" style="@Move(ib.X, ib.Y)">
+                        <g class="sc-in" style="@($"--i:{i}")">
+                            <rect class="st-cell" width="@N(ib.W)" height="@N(ib.H)" rx="@(n.Kind == "chips" ? N(ib.H / 2) : "5")" />
+                            @if (it.Fill is { } fill)
+                            {
+                                <rect class="st-fillbar" x="2" y="2" width="@N(Math.Max(0, (ib.W - 4) * Math.Clamp(fill, 0, 1)))" height="@N(ib.H - 4)" rx="4" />
+                            }
+                            @switch (n.Kind)
+                            {
+                                case "rows":
+                                    <g><text class="st-text" x="10" y="@N(ib.H / 2 + 5)" textLength="@Fit(it.Text, it.Value.Length > 0 ? ib.W * 0.55 : ib.W - 20, 9)" lengthAdjust="spacingAndGlyphs">@it.Text</text></g>
+                                    @if (it.Value.Length > 0)
+                                    {
+                                        <g><text @key="@it.Value" class="st-val sc-flip" x="@N(ib.W - 10)" y="@N(ib.H / 2 + 5)" text-anchor="end" textLength="@Fit(it.Value, ib.W - 30 - Math.Min(it.Text.Length * 9, ib.W * 0.55), 9)" lengthAdjust="spacingAndGlyphs">@it.Value</text></g>
+                                    }
+                                    break;
+                                case "cells":
+                                    <g><text class="st-text" x="@N(ib.W / 2)" y="@N(it.Value.Length > 0 ? 23 : ib.H / 2 + 5)" text-anchor="middle" textLength="@Fit(it.Text, ib.W - 8, 9)" lengthAdjust="spacingAndGlyphs">@it.Text</text></g>
+                                    @if (it.Value.Length > 0)
+                                    {
+                                        <g><text @key="@it.Value" class="st-val small sc-flip" x="@N(ib.W / 2)" y="43" text-anchor="middle" textLength="@Fit(it.Value, ib.W - 8, 7.8)" lengthAdjust="spacingAndGlyphs">@it.Value</text></g>
+                                    }
+                                    break;
+                                default:
+                                    <g><text class="st-text" x="@N(ib.W / 2)" y="@N(ib.H / 2 + 5)" text-anchor="middle" textLength="@Fit(Chip(it), ib.W - 12, 9)" lengthAdjust="spacingAndGlyphs">@Chip(it)</text></g>
+                                    break;
+                            }
+                        </g>
+                    </g>
+                }
+            </g>
+        </g>
+    }
+
+    <g class="st-edges">
+        @foreach (var e in _edges)
+        {
+            <path @key="@e.Key" class="@($"sc-ptr st-edge{(e.Edge.Dashed ? " dashed" : "")}{(e.Edge.Tone.Length > 0 ? " tone-" + e.Edge.Tone : "")}")" d="@e.Path" style="@($"d: path('{e.Path}');")" pathLength="1" />
+            <circle @key="@(e.Key + "-tip")" class="@($"sc-ptr-tip st-edge-tip{(e.Edge.Tone.Length > 0 ? " tone-" + e.Edge.Tone : "")}")" r="5" cx="@N(e.TipX)" cy="@N(e.TipY)" />
+            @if (e.Edge.Label.Length > 0)
+            {
+                var lw = e.Edge.Label.Length * 7.6 + 16;
+                <g @key="@(e.Key + "-label")" class="st-edge-label sc-flip">
+                    @{ var lx = Math.Clamp(e.LabelX, lw / 2 + 4, CanvasW - lw / 2 - 4); }
+                    <rect x="@N(lx - lw / 2)" y="@N(e.LabelY - 12)" width="@N(lw)" height="24" rx="12" />
+                    <text x="@N(lx)" y="@N(e.LabelY + 5)" text-anchor="middle">@e.Edge.Label</text>
+                </g>
+            }
+        }
+    </g>
+</g>
+
+@code {
+    [Parameter, EditorRequired] public SceneFrame Frame { get; set; } = new();
+    [Parameter] public bool Tall { get; set; }
+
+    private sealed record DrawnEdge(string Key, StructEdge Edge, string Path, double TipX, double TipY, double LabelX, double LabelY);
+    private List<DrawnEdge> _edges = [];
+
+    protected override void OnParametersSet()
+    {
+        _edges = [];
+        foreach (var e in Frame.Edges)
+        {
+            if (StructLayout.Resolve(Frame, e.From, Tall) is not { } from || StructLayout.Resolve(Frame, e.To, Tall) is not { } to) continue;
+            var tRow = to.Node.Kind == "rows" && to.Item >= 0;
+            var host = StructLayout.NodeBox(to.Node, Tall);
+            var sideways = to.Box.X > from.Box.Right + 6 || to.Box.Right < from.Box.X - 6;
+            _edges.Add(tRow && !sideways && from.Box.Bottom <= host.Y && from.Node != to.Node
+                ? Gutter(e, from.Box, to.Box, host)
+                : Route(e, from.Box, from.Node.Kind == "rows" && from.Item >= 0, to.Box, tRow));
+        }
+    }
+
+    private double CanvasW => Tall ? StructLayout.TallW : StructLayout.WideW;
+
+    // Picks a side of each end by where the other end is, then draws a curve leaving and entering along those sides.
+    // Rows are left and right only (their tops and bottoms touch other rows); control points stay on the canvas.
+    private DrawnEdge Route(StructEdge e, StructLayout.Box s, bool sRow, StructLayout.Box t, bool tRow)
+    {
+        (double X, double Y, double Dx, double Dy) a, z;
+        if (t.X > s.Right + 6) { a = (s.Right, s.Cy, 1, 0); z = (t.X, t.Cy, -1, 0); }
+        else if (t.Right < s.X - 6) { a = (s.X, s.Cy, -1, 0); z = (t.Right, t.Cy, 1, 0); }
+        else
+        {
+            var down = t.Y >= s.Cy;
+            var sideS = t.Cx >= s.Cx ? (s.Right, s.Cy, 1.0, 0.0) : (s.X, s.Cy, -1.0, 0.0);
+            var sideT = s.Cx <= t.Cx ? (t.X, t.Cy, -1.0, 0.0) : (t.Right, t.Cy, 1.0, 0.0);
+            a = sRow ? sideS : down ? (s.Cx, s.Bottom, 0, 1) : (s.Cx, s.Y, 0, -1);
+            z = tRow ? sideT : down ? (t.Cx, t.Y, 0, -1) : (t.Cx, t.Bottom, 0, 1);
+        }
+
+        var ex = z.X + z.Dx * 7;
+        var ey = z.Y + z.Dy * 7;
+        var dist = Math.Sqrt((ex - a.X) * (ex - a.X) + (ey - a.Y) * (ey - a.Y));
+        double Reach(double dx) => dx != 0 ? Math.Clamp(dist * 0.35, 24, 60) : Math.Max(32, dist * 0.42);
+        var c1x = Math.Clamp(a.X + a.Dx * Reach(a.Dx), 4, CanvasW - 4); var c1y = a.Y + a.Dy * Reach(a.Dx);
+        var c2x = Math.Clamp(ex + z.Dx * Reach(z.Dx), 4, CanvasW - 4); var c2y = ey + z.Dy * Reach(z.Dx);
+        var path = $"M{N(a.X)} {N(a.Y)} C{N(c1x)} {N(c1y)} {N(c2x)} {N(c2y)} {N(ex)} {N(ey)}";
+        var lx = (a.X + 3 * c1x + 3 * c2x + ex) / 8;
+        var ly = (a.Y + 3 * c1y + 3 * c2y + ey) / 8;
+        return new DrawnEdge($"{e.From}->{e.To}", e, path, ex, ey, lx, ly);
+    }
+
+    // From above into a row of a box: down to just above the box, along its side gutter, then into the row,
+    // so the arrow doesn't cut across the rows on the way.
+    private DrawnEdge Gutter(StructEdge e, StructLayout.Box s, StructLayout.Box t, StructLayout.Box host)
+    {
+        const double r = 8;
+        var left = s.Cx <= host.Cx;
+        var gx = left ? host.X - 6 : host.Right + 6;
+        var dir = gx > s.Cx ? 1 : -1;
+        var y1 = Math.Max(s.Bottom + r + 2, host.Y - 10);
+        var tx = left ? t.X - 1 : t.Right + 1;
+        var path = $"M{N(s.Cx)} {N(s.Bottom)} V{N(y1 - r)} Q{N(s.Cx)} {N(y1)} {N(s.Cx + dir * r)} {N(y1)} H{N(gx - dir * r)} " +
+                   $"Q{N(gx)} {N(y1)} {N(gx)} {N(y1 + r)} V{N(t.Cy - r)} Q{N(gx)} {N(t.Cy)} {N(gx + (left ? r : -r))} {N(t.Cy)} H{N(tx)}";
+        return new DrawnEdge($"{e.From}->{e.To}", e, path, tx, t.Cy, (s.Cx + gx) / 2, y1);
+    }
+
+    // A header with rounded top corners (and rounded bottom ones when the header is the whole box).
+    private static string HeadPath(double w, double h, bool whole)
+    {
+        const double r = 10;
+        return whole
+            ? $"M0 {N(r)} Q0 0 {N(r)} 0 H{N(w - r)} Q{N(w)} 0 {N(w)} {N(r)} V{N(h - r)} Q{N(w)} {N(h)} {N(w - r)} {N(h)} H{N(r)} Q0 {N(h)} 0 {N(h - r)} Z"
+            : $"M0 {N(h)} V{N(r)} Q0 0 {N(r)} 0 H{N(w - r)} Q{N(w)} 0 {N(w)} {N(r)} V{N(h)} Z";
+    }
+
+    private static string Chip(StructItem i) => i.Value.Length > 0 ? $"{i.Text} {i.Value}" : i.Text;
+
+    private static string? Fit(string text, double available, double advance) =>
+        text.Length * advance > available ? N(Math.Max(16, available)) : null;
+
+    private static string Css(string state) => state.Length == 0 ? "idle" : state;
+    private static string Move(double x, double y) => $"transform: translate({N(x)}px, {N(y)}px);";
+    private static string N(double v) => DiagramEngine.F(v);
+}

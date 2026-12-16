@@ -274,6 +274,31 @@ public class ContentValidationTests
                         Assert.Contains(f.Heap.Single(o => o.Id == slot.Ref).Fields, x => x.Name == slot.RefField);
                     }
                     break;
+                case "structure":
+                    Assert.NotEmpty(f!.Nodes);
+                    Assert.Equal(f.Nodes.Count, f.Nodes.Select(n => n.Id).Distinct().Count());
+                    foreach (var n in f.Nodes)
+                    {
+                        Assert.Contains(n.Kind, StructNode.Kinds);
+                        Assert.Contains(n.State, StructNode.States);
+                        Assert.All(n.Items, it => Assert.Contains(it.State, StructItem.States));
+                        Assert.Equal(n.Items.Count, n.Items.Select(it => it.Key).Distinct().Count());
+                        Assert.True(n.Tone.Length == 0 || DiagramElement.Tones.Contains(n.Tone), $"{where}: tone {n.Tone}");
+                        // Both layouts place every box, and every box fits its canvas.
+                        foreach (var tall in new[] { false, true })
+                        {
+                            var b = UnderTheHood.Services.StructLayout.NodeBox(n, tall);
+                            var (cw, ch) = tall ? (600.0, 820.0) : (1000.0, 620.0);
+                            Assert.True(b.W > 40 && b.X >= 0 && b.Right <= cw && b.Y >= UnderTheHood.Services.StructLayout.Top && b.Bottom <= ch - 6,
+                                $"{where}: '{n.Id}' at {b} outside the {(tall ? "tall" : "wide")} canvas");
+                        }
+                    }
+                    foreach (var e in f.Edges)
+                    {
+                        Assert.True(UnderTheHood.Services.StructLayout.Resolve(f, e.From, false) is not null, $"{where}: edge from '{e.From}'");
+                        Assert.True(UnderTheHood.Services.StructLayout.Resolve(f, e.To, false) is not null, $"{where}: edge to '{e.To}'");
+                    }
+                    break;
                 case "hashtable":
                     Assert.NotEmpty(f!.Buckets);
                     Assert.All(f.Buckets, b => Assert.InRange(b, -1, f.Entries.Count - 1));

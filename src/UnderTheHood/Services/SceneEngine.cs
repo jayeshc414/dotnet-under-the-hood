@@ -22,6 +22,9 @@ public static class SceneEngine
             $"{f.Buckets.Count} buckets; entries: {Join(f.Entries.Select((e, i) => e.State is "empty" ? null : e.State == "free" ? $"[{i}] free" : $"[{i}] \"{e.Key}\" = {e.Value}, next {e.Next}").OfType<string>())}.",
         "join" =>
             (f.Result is { } r ? $"{r.Title}: {r.Rows.Count} rows: {Join(r.Rows.Select(x => string.Join(" | ", x.Cells) + (x.State == "removed" ? " (removed by WHERE)" : "")))}. {r.Footer}" : "Two input tables."),
+        "structure" => Join(f.Nodes.Where(n => n.State != "dim").Select(n =>
+            n.Title + (n.Sub.Length > 0 ? $" ({n.Sub})" : "") + (n.Items.Count == 0 ? "" : ": " + string.Join(", ", n.Items.Where(i => i.State != "gone").Select(i => i.Value.Length > 0 ? $"{i.Text} {i.Value}" : i.Text))))) + "." +
+            (f.Edges.Count == 0 ? "" : " Arrows: " + string.Join("; ", f.Edges.Select(e => $"{e.From} to {e.To}{(e.Label.Length > 0 ? $" ({e.Label})" : "")}")) + "."),
         _ => "",
     };
 
@@ -83,6 +86,29 @@ public static class SceneEngine
         foreach (var o in before.Heap.Where(o => !types.ContainsKey(o.Id) && o.State == "garbage"))
         {
             yield return $"{o.Type} reclaimed";
+        }
+    }
+
+    /// <summary>What a structure step did: boxes that appeared or went, and items added, changed or removed.</summary>
+    public static IEnumerable<string> StructureChanges(SceneFrame before, SceneFrame after)
+    {
+        var old = before.Nodes.ToDictionary(n => n.Id);
+        static string Item(StructItem i) => i.Value.Length > 0 ? $"{i.Text}: {i.Value}" : i.Text;
+        foreach (var n in after.Nodes)
+        {
+            if (!old.TryGetValue(n.Id, out var o))
+            {
+                if (n.State != "dim") yield return n.Sub.Length > 0 && n.Kind == "box" ? $"{n.Title}: {n.Sub}" : n.Title;
+                continue;
+            }
+            if (o.Sub != n.Sub && n.Sub.Length > 0) yield return $"{n.Title}: {n.Sub}";
+            var items = o.Items.ToDictionary(i => i.Key);
+            foreach (var i in n.Items)
+            {
+                if (!items.TryGetValue(i.Key, out var oi)) { if (i.State != "gone") yield return $"{n.Title}: {Item(i)}"; }
+                else if (i.State == "gone" && oi.State != "gone") yield return $"{n.Title}: {i.Text} removed";
+                else if (oi.Value != i.Value || oi.Text != i.Text) yield return $"{n.Title}: {Item(i)} (updated)";
+            }
         }
     }
 }

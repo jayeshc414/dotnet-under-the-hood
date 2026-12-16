@@ -30,10 +30,14 @@ public static class StepPanel
     {
         if (lesson.Scene is { } scene)
         {
-            return scene.Type == "memory" && step > 1
-                ? SceneEngine.MemoryChanges(SceneEngine.FrameAt(lesson, step - 1), SceneEngine.FrameAt(lesson, step)).Distinct().Take(5).ToList()
-                : scene.Type == "memory" && step == 1 ? SceneEngine.MemoryChanges(new SceneFrame(), SceneEngine.FrameAt(lesson, 1)).Distinct().Take(5).ToList()
-                : [];
+            var prev = step > 1 ? SceneEngine.FrameAt(lesson, step - 1) : new SceneFrame();
+            var now = SceneEngine.FrameAt(lesson, step);
+            return scene.Type switch
+            {
+                "memory" => SceneEngine.MemoryChanges(prev, now).Distinct().Take(5).ToList(),
+                "structure" => SceneEngine.StructureChanges(prev, now).Distinct().Take(5).ToList(),
+                _ => [],
+            };
         }
         var before = DiagramEngine.FrameAt(lesson, step - 1);
         var after = DiagramEngine.FrameAt(lesson, step);
