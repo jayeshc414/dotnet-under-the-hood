@@ -1,0 +1,504 @@
+{
+  "id": "sagas-in-practice",
+  "title": "Sagas in practice",
+  "intro": "An order touches stock, payment and shipping, each owned by a different service with its own database. In a monolith, one transaction would cover it all; across services it can't. A **saga** replaces the big transaction with a series of local steps, each with a **compensating action** that undoes it if a later step fails. This lesson builds an orchestrated order saga as a **MassTransit state machine** on the in-memory transport, with a scheduler for timeouts, and measures the happy path, compensation, timeouts and correlation under load.",
+  "caseStudy": {
+    "title": "Stock that never came back",
+    "question": "An order service reserves stock, then charges the card. When the payment gateway declines a card, or simply never answers, the reserved units stay reserved forever. Over a few weeks, popular items show as sold out while shelves are full. How would you design this?",
+    "answer": "Each completed step needs a **compensation**, and someone has to own the decision to run it. In our saga, order B's declined payment moved the saga to **Cancelled** and sent **ReleaseStock**: stock went back to **999**. Order C's gateway never replied, so a scheduled **PaymentTimeout** fired after **510 ms** (configured 500 ms), released the stock and moved the saga to **TimedOut**.\n\nWithout a timeout, a silent dependency leaves the saga waiting forever. Under load, 200 interleaved orders ended **180 Completed** and **20 Cancelled** with stock at **819**: every compensation matched its reservation, because every message is correlated by OrderId."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "transactions"
+      },
+      {
+        "tone": "teal",
+        "label": "saga"
+      },
+      {
+        "tone": "amber",
+        "label": "failures"
+      },
+      {
+        "tone": "violet",
+        "label": "correlation"
+      },
+      {
+        "tone": "green",
+        "label": "handled"
+      },
+      {
+        "tone": "red",
+        "label": "problem"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Why not one transaction",
+        "tone": "blue"
+      },
+      {
+        "id": "d-2pc",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "2 resource managers: needs a coordinator",
+        "tone": "blue"
+      },
+      {
+        "id": "d-linux",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "Linux: PlatformNotSupportedException",
+        "tone": "red"
+      },
+      {
+        "id": "d-lock",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "2PC holds locks across services",
+        "tone": "amber"
+      },
+      {
+        "id": "d-saga",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "saga: local steps + compensations",
+        "tone": "green"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "The order saga",
+        "tone": "teal"
+      },
+      {
+        "id": "s-happy",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "A: Submitted, StockReserved, Paid",
+        "tone": "green"
+      },
+      {
+        "id": "s-machine",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "state machine: Reserving, Charging...",
+        "tone": "teal"
+      },
+      {
+        "id": "s-send",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "sends ReserveStock, then ChargePayment",
+        "tone": "teal"
+      },
+      {
+        "id": "s-store",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "state stored per order (CorrelationId)",
+        "tone": "teal"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Failures",
+        "tone": "amber"
+      },
+      {
+        "id": "c-declined",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "B: payment declined",
+        "tone": "red"
+      },
+      {
+        "id": "c-release",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "compensate: ReleaseStock, stock 999",
+        "tone": "green"
+      },
+      {
+        "id": "c-silent",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "C: gateway silent, no reply",
+        "tone": "red"
+      },
+      {
+        "id": "c-timeout",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "timeout 500 ms: TimedOut after 510 ms",
+        "tone": "green"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Correlation",
+        "tone": "violet"
+      },
+      {
+        "id": "r-load",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "200 interleaved: 180 done, 20 cancelled",
+        "tone": "violet"
+      },
+      {
+        "id": "r-stock",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "stock 819: every release matched",
+        "tone": "green"
+      },
+      {
+        "id": "r-dup",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "duplicate PaymentCompleted: ignored",
+        "tone": "green"
+      },
+      {
+        "id": "r-missing",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "unknown OrderId: discarded",
+        "tone": "violet"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Why not a distributed transaction?",
+      "kind": "setup",
+      "text": "A transaction spanning two databases needs **two-phase commit**: a coordinator asks every participant to prepare, then to commit, holding locks in all of them until the slowest answers. We enlisted two durable resource managers in one `TransactionScope`: on Linux, .NET threw **PlatformNotSupportedException: This platform does not support distributed transactions** (it works only on Windows, through MSDTC).\n\nEven where it works, 2PC couples services' availability and locks, and brokers like RabbitMQ and Kafka can't take part. Sagas trade atomicity for local transactions plus compensation.",
+      "show": [
+        "zd",
+        "d-2pc",
+        "d-linux",
+        "d-lock",
+        "d-saga"
+      ],
+      "focus": [
+        "d-linux",
+        "d-saga"
+      ],
+      "metrics": [
+        {
+          "label": "TransactionScope, 2 RMs",
+          "value": "PlatformNotSupported",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Alternative",
+          "value": "saga"
+        }
+      ]
+    },
+    {
+      "title": "An orchestrated saga as a state machine",
+      "kind": "insight",
+      "text": "`OrderSaga : MassTransitStateMachine<OrderState>` declares states (**Reserving, Charging, Completed, Cancelled, TimedOut**) and events. `Initially(When(Submitted)...)` creates a saga instance, **sends ReserveStock** and moves to Reserving; `During(Reserving, When(Reserved)...)` **sends ChargePayment** and moves to Charging.\n\nOrder A went **Submitted → StockReserved → Paid** and ended **Completed**. Each instance is a row (here in an in-memory repository; in production EF Core, Redis, MongoDB or Marten) keyed by its CorrelationId.",
+      "show": [
+        "zs",
+        "s-happy",
+        "s-machine",
+        "s-send",
+        "s-store"
+      ],
+      "focus": [
+        "s-happy",
+        "s-machine"
+      ],
+      "metrics": [
+        {
+          "label": "Order A",
+          "value": "Completed",
+          "tone": "ok"
+        },
+        {
+          "label": "Stock",
+          "value": "999"
+        }
+      ]
+    },
+    {
+      "title": "Compensating actions",
+      "kind": "insight",
+      "text": "A compensation is a new action that semantically undoes an earlier step; nothing is rolled back. Order B's card was declined: in `During(Charging, When(PayFailed)...)`, the saga sent **ReleaseStock** and moved to **Cancelled**, and stock went back to **999**.\n\nCompensations must be **idempotent** and should not fail for business reasons (releasing stock is always allowed). Some steps can't be undone (an email that was sent); order the steps so those come last, or compensate with a follow-up (a correction email).",
+      "show": [
+        "zc",
+        "c-declined",
+        "c-release"
+      ],
+      "focus": [
+        "c-declined",
+        "c-release"
+      ],
+      "metrics": [
+        {
+          "label": "Order B",
+          "value": "Cancelled"
+        },
+        {
+          "label": "Stock after release",
+          "value": "999",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What does a compensating action do in a saga?",
+        "options": [
+          "Rolls back the database transaction",
+          "Performs a new action that semantically undoes an earlier completed step",
+          "Retries the failed step",
+          "Locks the resources"
+        ],
+        "answer": 1,
+        "explanation": "ReleaseStock undid the reservation."
+      }
+    },
+    {
+      "title": "Timeouts",
+      "kind": "insight",
+      "text": "Some failures are silences: order C's payment gateway never replied. When it sent ChargePayment, the saga also **scheduled** a `PaymentTimeoutExpired` message 500 ms ahead (`Schedule(...)`, with `AddDelayedMessageScheduler`). It fired after **510 ms**, released the stock, and the saga ended **TimedOut**. A reply that arrives first calls `Unschedule`.\n\nEvery state that waits for another service needs a deadline. In production, the scheduler is the broker's delayed delivery, Quartz or Hangfire, so timeouts survive restarts.",
+      "show": [
+        "c-silent",
+        "c-timeout"
+      ],
+      "focus": [
+        "c-silent",
+        "c-timeout"
+      ],
+      "metrics": [
+        {
+          "label": "Configured",
+          "value": "500 ms"
+        },
+        {
+          "label": "Fired after",
+          "value": "510 ms",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why does a saga that waits for a reply need a scheduled timeout?",
+        "options": [
+          "For performance",
+          "A service may never reply, and without a deadline the saga waits forever",
+          "MassTransit requires it",
+          "To retry faster"
+        ],
+        "answer": 1,
+        "explanation": "Order C would have held its stock forever."
+      }
+    },
+    {
+      "title": "Correlating messages",
+      "kind": "insight",
+      "text": "Every event carries the **OrderId**, and `CorrelateById` maps it to the saga instance. With **200** orders published at once and their replies interleaved, all completed in **215 ms**: **180 Completed** and **20 Cancelled**, with stock at **819** (1,000 minus 180 kept reservations). Every compensation reached the right saga.\n\nThe repository serializes updates to one instance (optimistic or pessimistic concurrency in a database), so two events for the same order can't overwrite each other's state.",
+      "show": [
+        "zr",
+        "r-load",
+        "r-stock"
+      ],
+      "focus": [
+        "r-load",
+        "r-stock"
+      ],
+      "metrics": [
+        {
+          "label": "Orders",
+          "value": "200 in 215 ms"
+        },
+        {
+          "label": "Completed / Cancelled",
+          "value": "180 / 20"
+        },
+        {
+          "label": "Stock",
+          "value": "819",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Duplicates and unknown messages",
+      "kind": "insight",
+      "text": "Delivery is at-least-once, so the saga will see duplicates. A second **PaymentCompleted** for the completed order A wasn't valid in its state; `OnUnhandledEvent(x => x.Ignore())` ignored it (**1**), and the state stayed **Completed**. By default, MassTransit would throw `UnhandledEventException`.\n\nA PaymentCompleted for an OrderId with no saga was **discarded** by `OnMissingInstance(m => m.Discard())` instead of creating a saga or faulting. Decide deliberately, for every event, what happens when it's unexpected.",
+      "show": [
+        "r-dup",
+        "r-missing"
+      ],
+      "focus": [
+        "r-dup",
+        "r-missing"
+      ],
+      "metrics": [
+        {
+          "label": "Duplicate",
+          "value": "ignored",
+          "tone": "ok"
+        },
+        {
+          "label": "Unknown order",
+          "value": "discarded"
+        }
+      ]
+    },
+    {
+      "title": "Sagas, in one picture",
+      "kind": "recap",
+      "text": "Two-phase commit across services isn't available on Linux (**PlatformNotSupportedException**) and couples everything even where it is. A **saga** runs local steps and owns the process as a **state machine**: A **Completed**, B **Cancelled** with **ReleaseStock**, C **TimedOut** after **510 ms**.\n\nEvery message is correlated by **OrderId** (200 orders, stock exactly **819**), every waiting state has a **timeout**, compensations are idempotent, and duplicate or unknown events are handled on purpose.",
+      "focus": [
+        "d-linux",
+        "s-machine",
+        "c-release",
+        "c-timeout",
+        "r-stock"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "local steps, compensations, timeouts, correlation",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Distributed transactions with two-phase commit don't fit microservices: they hold locks across services, tie availability together, aren't supported by brokers, and on .NET only work on Windows. Instead I use a **saga**: a sequence of local transactions, each publishing an event or sending a command, with a **compensating action** for every step that may need undoing.\n\nFor core business processes I use an **orchestrated** saga, a state machine that owns the workflow (in MassTransit, `MassTransitStateMachine` with a persistent repository). It correlates every message by an ID, sends commands, records state transitions and, on failure, sends compensations such as releasing stock or refunding a payment. Every waiting state gets a **scheduled timeout**, because a silent dependency is the most common failure. Compensations and handlers are idempotent, the saga decides explicitly what to do with duplicate or unknown events, and I put irreversible steps last. The result is eventual consistency with a clear owner and a queryable state for every order.",
+    "codeCaption": "MassTransit 8 on the in-memory transport: a TransactionScope with two durable resource managers on Linux, an order saga state machine with stock reservation, payment, compensation, a scheduled timeout, 200 interleaved orders and duplicate or unknown events",
+    "code": "// Sagas with MassTransit 8 state machines on the in-memory transport: why not a distributed transaction,\n// an orchestrated order saga, compensation, timeouts with a scheduler, correlation and duplicate events.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.Transactions;\nusing Contracts;\nusing MassTransit;\nusing MassTransit.Saga;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Hosting;\nusing Microsoft.Extensions.Logging;\n\n// 1) A distributed transaction across two resource managers (say, the orders and payments databases)\ntry\n{\n    using var scope = new TransactionScope();\n    Transaction.Current!.EnlistDurable(Guid.NewGuid(), new Participant(\"orders-db\"), EnlistmentOptions.None);\n    Transaction.Current!.EnlistDurable(Guid.NewGuid(), new Participant(\"payments-db\"), EnlistmentOptions.None); // needs a coordinator (2PC)\n    scope.Complete();\n    Console.WriteLine(\"1) two resource managers in one TransactionScope: committed\");\n}\ncatch (Exception e) { Console.WriteLine($\"1) two resource managers in one TransactionScope on {System.Runtime.InteropServices.RuntimeInformation.OSDescription.Split(' ')[0]}: {e.GetType().Name}: {e.Message}\"); }\n\nvar builder = Host.CreateApplicationBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.Services.AddMassTransit(x =>\n{\n    x.SetKebabCaseEndpointNameFormatter();\n    x.AddDelayedMessageScheduler();\n    x.AddSagaStateMachine<OrderSaga, OrderState>().InMemoryRepository();\n    x.AddConsumer<InventoryHandler>(); x.AddConsumer<PaymentHandler>();\n    x.UsingInMemory((ctx, cfg) => { cfg.UseDelayedMessageScheduler(); cfg.ConfigureEndpoints(ctx); });\n});\nvar app = builder.Build();\nawait app.StartAsync();\nvar bus = app.Services.GetRequiredService<IBus>();\nvar repo = app.Services.GetRequiredService<ILoadSagaRepository<OrderState>>();\nasync Task<OrderState?> Get(Guid id) => await repo.Load(id);\nasync Task<string> WaitFinal(Guid id, int ms = 5000)\n{\n    var sw = Stopwatch.StartNew();\n    while (sw.ElapsedMilliseconds < ms) { var s = await Get(id); if (s is { CurrentState: \"Completed\" or \"Cancelled\" or \"TimedOut\" }) return s.CurrentState; await Task.Delay(5); }\n    return (await Get(id))?.CurrentState ?? \"none\";\n}\n\n// 2) Happy path\nvar a = NewId.NextGuid();\nawait bus.Publish(new OrderSubmitted(a, 40m, \"card-ok\"));\nConsole.WriteLine($\"2) order A: {await WaitFinal(a)}; transitions {string.Join(\" -> \", Log.For(a))}; stock left {Stock.Units}\");\n\n// 3) Compensation\nvar b = NewId.NextGuid();\nawait bus.Publish(new OrderSubmitted(b, 40m, \"card-declined\"));\nvar stB = await WaitFinal(b); await Task.Delay(100); // let the compensating ReleaseStock be consumed\nConsole.WriteLine($\"3) order B: {stB}; transitions {string.Join(\" -> \", Log.For(b))}; stock left {Stock.Units} (reservation released)\");\n\n// 4) Timeout\nvar c = NewId.NextGuid();\nvar sw4 = Stopwatch.StartNew();\nawait bus.Publish(new OrderSubmitted(c, 40m, \"gateway-silent\"));\nvar st = await WaitFinal(c);\nvar msC = sw4.ElapsedMilliseconds; await Task.Delay(100);\nConsole.WriteLine($\"4) order C, payment gateway never answers: {st} after {msC} ms; transitions {string.Join(\" -> \", Log.For(c))}; stock left {Stock.Units}\");\n\n// 5) Correlation under load\nvar ids = Enumerable.Range(0, 200).Select(_ => NewId.NextGuid()).ToList();\nvar sw5 = Stopwatch.StartNew();\nawait Task.WhenAll(ids.Select((id, i) => bus.Publish(new OrderSubmitted(id, 10m + i, i % 10 == 0 ? \"card-declined\" : \"card-ok\"))));\nvar finals = new List<string>();\nforeach (var id in ids) finals.Add(await WaitFinal(id, 10000));\nvar ms5 = sw5.ElapsedMilliseconds; await Task.Delay(200);\nConsole.WriteLine($\"5) 200 interleaved orders: {string.Join(\", \", finals.GroupBy(f => f).Select(g => $\"{g.Key} {g.Count()}\"))} in {ms5} ms; every message found its saga by OrderId; stock left {Stock.Units}\");\n\n// 6) Duplicates and late messages\nLog.Unhandled = 0;\nawait bus.Publish(new PaymentCompleted(a)); // a duplicate for a completed saga\nawait bus.Publish(new PaymentCompleted(NewId.NextGuid())); // no saga with this id\nawait Task.Delay(300);\nConsole.WriteLine($\"6) duplicate PaymentCompleted for completed order A: state still {(await Get(a))?.CurrentState}; OnUnhandledEvent ignored {Log.Unhandled}; PaymentCompleted for an unknown OrderId: discarded by OnMissingInstance, no saga created\");\nawait app.StopAsync();\n\nnamespace Contracts\n{\n    public class Participant(string name) : IEnlistmentNotification\n    {\n        public void Prepare(PreparingEnlistment e) => e.Prepared();\n        public void Commit(Enlistment e) => e.Done();\n        public void Rollback(Enlistment e) => e.Done();\n        public void InDoubt(Enlistment e) => e.Done();\n        public override string ToString() => name;\n    }\n    public record OrderSubmitted(Guid OrderId, decimal Total, string Card);\n    public record ReserveStock(Guid OrderId);\n    public record StockReserved(Guid OrderId);\n    public record ChargePayment(Guid OrderId, decimal Amount, string Card);\n    public record PaymentCompleted(Guid OrderId);\n    public record PaymentFailed(Guid OrderId, string Reason);\n    public record ReleaseStock(Guid OrderId);\n    public record PaymentTimeoutExpired(Guid OrderId);\n\n    public static class Stock { public static int Units = 1000; }\n    public static class Log\n    {\n        public static ConcurrentDictionary<Guid, ConcurrentQueue<string>> Steps = new();\n        public static int Unhandled;\n        public static void Add(Guid id, string s) => Steps.GetOrAdd(id, _ => new()).Enqueue(s);\n        public static IEnumerable<string> For(Guid id) => Steps.TryGetValue(id, out var q) ? q : [];\n    }\n\n    public class OrderState : SagaStateMachineInstance\n    {\n        public Guid CorrelationId { get; set; }\n        public string CurrentState { get; set; } = \"\";\n        public decimal Total { get; set; }\n        public string Card { get; set; } = \"\";\n        public Guid? PaymentTimeoutToken { get; set; }\n    }\n\n    public class OrderSaga : MassTransitStateMachine<OrderState>\n    {\n        public State Reserving { get; private set; } = null!;\n        public State Charging { get; private set; } = null!;\n        public State Completed { get; private set; } = null!;\n        public State Cancelled { get; private set; } = null!;\n        public State TimedOut { get; private set; } = null!;\n        public Event<OrderSubmitted> Submitted { get; private set; } = null!;\n        public Event<StockReserved> Reserved { get; private set; } = null!;\n        public Event<PaymentCompleted> Paid { get; private set; } = null!;\n        public Event<PaymentFailed> PayFailed { get; private set; } = null!;\n        public Schedule<OrderState, PaymentTimeoutExpired> PaymentTimeout { get; private set; } = null!;\n\n        public OrderSaga()\n        {\n            InstanceState(x => x.CurrentState);\n            Event(() => Submitted, e => e.CorrelateById(m => m.Message.OrderId));\n            Event(() => Reserved, e => e.CorrelateById(m => m.Message.OrderId));\n            Event(() => Paid, e => { e.CorrelateById(m => m.Message.OrderId); e.OnMissingInstance(m => m.Discard()); });\n            Event(() => PayFailed, e => e.CorrelateById(m => m.Message.OrderId));\n            Schedule(() => PaymentTimeout, x => x.PaymentTimeoutToken, s => { s.Delay = TimeSpan.FromMilliseconds(500); s.Received = r => r.CorrelateById(m => m.Message.OrderId); });\n\n            Initially(\n                When(Submitted)\n                    .Then(c => { c.Saga.Total = c.Message.Total; c.Saga.Card = c.Message.Card; Log.Add(c.Saga.CorrelationId, \"Submitted\"); })\n                    .Send(new Uri(\"queue:inventory-handler\"), c => new ReserveStock(c.Saga.CorrelationId))\n                    .TransitionTo(Reserving));\n            During(Reserving,\n                When(Reserved)\n                    .Then(c => Log.Add(c.Saga.CorrelationId, \"StockReserved\"))\n                    .Send(new Uri(\"queue:payment-handler\"), c => new ChargePayment(c.Saga.CorrelationId, c.Saga.Total, c.Saga.Card))\n                    .Schedule(PaymentTimeout, c => new PaymentTimeoutExpired(c.Saga.CorrelationId))\n                    .TransitionTo(Charging));\n            During(Charging,\n                When(Paid)\n                    .Unschedule(PaymentTimeout)\n                    .Then(c => Log.Add(c.Saga.CorrelationId, \"Paid\"))\n                    .TransitionTo(Completed),\n                When(PayFailed)\n                    .Unschedule(PaymentTimeout)\n                    .Then(c => Log.Add(c.Saga.CorrelationId, $\"PaymentFailed({c.Message.Reason}) -> ReleaseStock\"))\n                    .Send(new Uri(\"queue:inventory-handler\"), c => new ReleaseStock(c.Saga.CorrelationId)) // compensate\n                    .TransitionTo(Cancelled),\n                When(PaymentTimeout.Received)\n                    .Then(c => Log.Add(c.Saga.CorrelationId, \"PaymentTimeout -> ReleaseStock\"))\n                    .Send(new Uri(\"queue:inventory-handler\"), c => new ReleaseStock(c.Saga.CorrelationId))\n                    .TransitionTo(TimedOut));\n            OnUnhandledEvent(x => { Interlocked.Increment(ref Log.Unhandled); return x.Ignore(); });\n        }\n    }\n\n    public class InventoryHandler : IConsumer<ReserveStock>, IConsumer<ReleaseStock>\n    {\n        public async Task Consume(ConsumeContext<ReserveStock> c) { Interlocked.Decrement(ref Stock.Units); await c.Publish(new StockReserved(c.Message.OrderId)); }\n        public Task Consume(ConsumeContext<ReleaseStock> c) { Interlocked.Increment(ref Stock.Units); return Task.CompletedTask; }\n    }\n    public class PaymentHandler : IConsumer<ChargePayment>\n    {\n        public async Task Consume(ConsumeContext<ChargePayment> c)\n        {\n            switch (c.Message.Card)\n            {\n                case \"card-ok\": await c.Publish(new PaymentCompleted(c.Message.OrderId)); break;\n                case \"card-declined\": await c.Publish(new PaymentFailed(c.Message.OrderId, \"declined\")); break;\n                default: break; // the gateway never answers\n            }\n        }\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Reaching for distributed transactions across services.",
+      "Steps with no compensation.",
+      "No timeout on states that wait for a reply.",
+      "Compensations that can fail for business reasons.",
+      "Non-idempotent saga handlers under redelivery.",
+      "Messages without a correlation ID.",
+      "Letting unexpected events throw instead of deciding what they mean.",
+      "Irreversible steps (emails, shipments) early in the saga."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why are sagas used instead of distributed transactions in microservices?",
+      "options": [
+        "They're faster to write",
+        "2PC couples services' availability and locks, and many resources (brokers, Linux) don't support it",
+        "Sagas are atomic",
+        "Databases forbid 2PC"
+      ],
+      "answer": 1,
+      "explanation": "TransactionScope threw PlatformNotSupportedException on Linux."
+    },
+    {
+      "prompt": "In an orchestrated saga, who decides to run compensations?",
+      "options": [
+        "Each service on its own",
+        "The saga (state machine) that owns the process",
+        "The broker",
+        "The database"
+      ],
+      "answer": 1,
+      "explanation": "The saga sent ReleaseStock when payment failed."
+    },
+    {
+      "prompt": "How does a saga handle a service that never replies?",
+      "options": [
+        "It waits forever",
+        "A scheduled timeout message triggers compensation",
+        "It retries the command forever",
+        "The broker cancels it"
+      ],
+      "answer": 1,
+      "explanation": "PaymentTimeout fired after 510 ms."
+    },
+    {
+      "prompt": "How does each event find the right saga instance?",
+      "options": [
+        "By queue name",
+        "By a correlation ID such as the OrderId",
+        "By timestamp",
+        "By the consumer's IP"
+      ],
+      "answer": 1,
+      "explanation": "200 interleaved orders ended with stock exactly 819."
+    }
+  ]
+}
