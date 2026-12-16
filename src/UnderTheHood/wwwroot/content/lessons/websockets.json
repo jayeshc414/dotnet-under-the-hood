@@ -1,0 +1,506 @@
+{
+  "id": "websockets",
+  "title": "WebSockets in ASP.NET Core",
+  "intro": "HTTP is request and response: the server can't speak until the client asks. A **WebSocket** starts as an HTTP request, upgrades the TCP connection, and then both sides can send messages at any time until one closes it. ASP.NET Core supports it directly with `UseWebSockets` and `AcceptWebSocketAsync`. This lesson runs Kestrel on a real port and measures the handshake byte by byte, message latency, how large messages arrive, what happens when two writers share a socket, how closing and keep-alives work, and what each connection costs.",
+  "caseStudy": {
+    "title": "Garbled messages and ghost connections",
+    "question": "A live dashboard pushes updates over raw WebSockets. Under load, clients sometimes receive JSON that fails to parse, and the server's connection count keeps climbing even though users have closed their laptops. What's wrong?",
+    "answer": "Two writers shared one socket. A WebSocket allows **one send at a time**. When a chat message and a notification were sent concurrently in several frames, the client received **\"A1 B1 B2 A2 B3\"** and **\"A3\"**: two corrupted messages, with no exception on the server. Funnel all sends for a connection through one writer, such as a `Channel<T>` read by a single loop.\n\nThe ghost connections are clients that vanished without a close handshake. A sleeping laptop sends nothing, and TCP alone may not notice for a long time. With `KeepAliveInterval = 1 s` and .NET 9's `KeepAliveTimeout = 2 s`, the server dropped a client that stopped answering pings after **3.5 s**. SignalR (two lessons on) handles both for you."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "handshake"
+      },
+      {
+        "tone": "teal",
+        "label": "messages"
+      },
+      {
+        "tone": "violet",
+        "label": "lifecycle"
+      },
+      {
+        "tone": "amber",
+        "label": "watch out"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "breaks"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zh",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "The upgrade handshake",
+        "tone": "blue"
+      },
+      {
+        "id": "h-req",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "GET + Upgrade: websocket + 24-char key",
+        "tone": "blue"
+      },
+      {
+        "id": "h-101",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "101 Switching Protocols",
+        "tone": "green"
+      },
+      {
+        "id": "h-accept",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "Accept = base64(SHA-1(key + GUID))",
+        "tone": "blue"
+      },
+      {
+        "id": "h-plain",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "plain GET to the endpoint: 400",
+        "tone": "amber"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Messages and frames",
+        "tone": "teal"
+      },
+      {
+        "id": "r-rtt",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "round trip: HTTP 180 µs, WebSocket 118 µs",
+        "tone": "green"
+      },
+      {
+        "id": "r-frame",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "2-byte message: 8-byte client frame",
+        "tone": "teal"
+      },
+      {
+        "id": "r-big",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "100 KB message: 25 ReceiveAsync calls",
+        "tone": "amber"
+      },
+      {
+        "id": "r-race",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "2 writers: \"A1 B1 B2 A2 B3\" | \"A3\"",
+        "tone": "red"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Keep-alive and closing",
+        "tone": "violet"
+      },
+      {
+        "id": "c-close",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "CloseAsync: server sees NormalClosure",
+        "tone": "green"
+      },
+      {
+        "id": "c-abort",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "Abort: ConnectionClosedPrematurely",
+        "tone": "amber"
+      },
+      {
+        "id": "c-silent",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "client ignores pings: dropped after 3.5 s",
+        "tone": "green"
+      },
+      {
+        "id": "c-opts",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "KeepAliveInterval 1 s, KeepAliveTimeout 2 s",
+        "tone": "violet"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Scaling",
+        "tone": "amber"
+      },
+      {
+        "id": "s-mem",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "2,000 idle: about 27 KB per connection",
+        "tone": "amber"
+      },
+      {
+        "id": "s-sticky",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "a socket lives on one server",
+        "tone": "amber"
+      },
+      {
+        "id": "s-lb",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "load balancers: idle timeouts, upgrades",
+        "tone": "amber"
+      },
+      {
+        "id": "s-fanout",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "broadcast across servers needs a backplane",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "The HTTP upgrade handshake",
+      "kind": "setup",
+      "text": "We opened a raw TCP connection and wrote the request by hand: `GET /ws/echo` with `Upgrade: websocket`, `Connection: Upgrade`, `Sec-WebSocket-Version: 13` and a random **24-character** `Sec-WebSocket-Key`. Kestrel answered **101 Switching Protocols** with a `Sec-WebSocket-Accept` equal to **base64(SHA-1(key + a fixed GUID))**, which proves the server understood WebSockets. From then on, the connection carries WebSocket frames, not HTTP.\n\nIn ASP.NET Core: `app.UseWebSockets()`, then `context.WebSockets.IsWebSocketRequest` and `AcceptWebSocketAsync()`. A normal GET to the same endpoint got **400**.",
+      "show": [
+        "zh",
+        "h-req",
+        "h-101",
+        "h-accept",
+        "h-plain"
+      ],
+      "focus": [
+        "h-req",
+        "h-101",
+        "h-accept"
+      ],
+      "metrics": [
+        {
+          "label": "Status",
+          "value": "101"
+        },
+        {
+          "label": "Accept check",
+          "value": "matches",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Messages on an open socket",
+      "kind": "insight",
+      "text": "Once open, a message needs no headers, cookies or new request: a 2-byte message went in an **8-byte** frame (2 header bytes and a 4-byte mask, which client frames must carry). Over 2,000 round trips, a WebSocket message took **118 µs** against **180 µs** for an HTTP GET on a kept-alive connection, both on localhost.\n\nThe bigger gain is direction: the server can push whenever it has news, with no polling. The cost is a long-lived connection per client.",
+      "show": [
+        "zr",
+        "r-rtt",
+        "r-frame"
+      ],
+      "focus": [
+        "r-rtt",
+        "r-frame"
+      ],
+      "metrics": [
+        {
+          "label": "HTTP GET",
+          "value": "180 µs"
+        },
+        {
+          "label": "WebSocket",
+          "value": "118 µs",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "The receive loop and fragmented messages",
+      "kind": "insight",
+      "text": "`ReceiveAsync` fills your buffer and reports `EndOfMessage`; it doesn't return whole messages. A **100,004-byte** message arrived in **25** `ReceiveAsync` calls into a 4 KB buffer. A loop that treated each call as a message would have seen 25 broken messages.\n\nThe correct loop accumulates until `EndOfMessage`, checks `MessageType` (Text, Binary or Close), caps the total size to protect memory, and exits when it sees Close. That's the code in the sample's `/ws/echo` handler.",
+      "show": [
+        "r-big"
+      ],
+      "focus": [
+        "r-big"
+      ],
+      "metrics": [
+        {
+          "label": "Message",
+          "value": "100,004 bytes"
+        },
+        {
+          "label": "ReceiveAsync calls",
+          "value": "25",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "How do you know you have a whole WebSocket message?",
+        "options": [
+          "Each ReceiveAsync returns one message",
+          "Keep reading until the result's EndOfMessage is true",
+          "When the buffer is full",
+          "When the socket closes"
+        ],
+        "answer": 1,
+        "explanation": "One 100 KB message took 25 reads."
+      }
+    },
+    {
+      "title": "One writer per socket",
+      "kind": "insight",
+      "text": "WebSocket supports one send and one receive in parallel, not two sends. Two writers each sent a three-frame message at the same time. `SendAsync` **didn't throw**, but the frames interleaved, and the client received **\"A1 B1 B2 A2 B3\"** and **\"A3\"**: two corrupted messages.\n\nGive each connection a single writer: queue outgoing messages in a `Channel<T>` and have one loop send them. Hub frameworks such as SignalR do this internally.",
+      "show": [
+        "r-race"
+      ],
+      "focus": [
+        "r-race"
+      ],
+      "metrics": [
+        {
+          "label": "Exception",
+          "value": "none",
+          "tone": "warn"
+        },
+        {
+          "label": "Messages",
+          "value": "corrupted",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ]
+    },
+    {
+      "title": "Closing cleanly, and when clients vanish",
+      "kind": "insight",
+      "text": "A clean close is a handshake: the client sent Close (**NormalClosure**, \"user left the page\"), the server's receive loop saw `MessageType.Close`, replied with `CloseOutputAsync` (\"bye\"), and both sides ended **Closed**. When the client simply aborted, the server's `ReceiveAsync` threw **WebSocketException: ConnectionClosedPrematurely**, so the loop must catch it and clean up.\n\nThe worst case is silence: a client that is gone but sends nothing. With `KeepAliveInterval = 1 s` and `KeepAliveTimeout = 2 s` (new in .NET 9), the server pinged, got no pong, and aborted after **3.5 s**. Without a timeout, pings are only sent, never checked.",
+      "show": [
+        "zc",
+        "c-close",
+        "c-abort",
+        "c-silent",
+        "c-opts"
+      ],
+      "focus": [
+        "c-close",
+        "c-abort",
+        "c-silent"
+      ],
+      "metrics": [
+        {
+          "label": "Clean close",
+          "value": "NormalClosure",
+          "tone": "ok"
+        },
+        {
+          "label": "Abort",
+          "value": "exception"
+        },
+        {
+          "label": "Silent client",
+          "value": "dropped in 3.5 s",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What does WebSocketOptions.KeepAliveTimeout (.NET 9) add to KeepAliveInterval?",
+        "options": [
+          "Nothing",
+          "The server aborts the connection if a pong doesn't arrive in time",
+          "It sends pings faster",
+          "It closes idle but responsive clients"
+        ],
+        "answer": 1,
+        "explanation": "A client that ignored pings was dropped after 3.5 s."
+      }
+    },
+    {
+      "title": "Scaling WebSockets",
+      "kind": "insight",
+      "text": "Each connection holds memory and a socket for as long as the user stays. **2,000** idle connections added about **53 MB** of managed heap here, about **27 KB** each for both ends together, mostly buffers. Plan capacity in concurrent connections, not requests per second.\n\nA socket lives on **one server**, so load balancers must allow the upgrade and long idle times (often 60 s by default, which is why keep-alive pings matter), and a message for all users must reach every server: that needs a **backplane** such as Redis, or a service like Azure SignalR Service.",
+      "show": [
+        "zs",
+        "s-mem",
+        "s-sticky",
+        "s-lb",
+        "s-fanout"
+      ],
+      "focus": [
+        "s-mem",
+        "s-fanout"
+      ],
+      "metrics": [
+        {
+          "label": "Idle connections",
+          "value": "2,000"
+        },
+        {
+          "label": "Per connection",
+          "value": "about 27 KB"
+        }
+      ]
+    },
+    {
+      "title": "WebSockets, in one picture",
+      "kind": "recap",
+      "text": "A WebSocket is an HTTP request upgraded with **101 Switching Protocols** (`Sec-WebSocket-Accept` checks the key). Messages are cheap (**118 µs**, 8-byte frames) and the server can push.\n\nRead until `EndOfMessage` (one message took **25** reads), keep **one writer** per socket (concurrent writers corrupted two messages), handle Close and aborts, and set a **keep-alive timeout** (a silent client dropped in **3.5 s**). Each connection costs memory (about **27 KB**), and broadcasting across servers needs a backplane.",
+      "focus": [
+        "h-101",
+        "r-big",
+        "r-race",
+        "c-silent",
+        "s-fanout"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "read to EndOfMessage, one writer, keep-alive timeout",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A WebSocket starts as an HTTP GET with `Upgrade: websocket` and a `Sec-WebSocket-Key`; the server answers 101 Switching Protocols with `Sec-WebSocket-Accept`, and the TCP connection then carries full-duplex frames. In ASP.NET Core, I add `UseWebSockets`, check `IsWebSocketRequest`, call `AcceptWebSocketAsync`, and run a receive loop.\n\nThe details matter. `ReceiveAsync` returns chunks, so I read until `EndOfMessage` and cap the message size. A socket allows one outstanding send, so I funnel sends through a single writer such as a `Channel<T>`. I handle the close handshake and treat `WebSocketException` as a disconnect, and I set `KeepAliveInterval` plus, in .NET 9, `KeepAliveTimeout`, so dead clients are detected and load balancers don't cut idle connections. For scale, connections are long-lived and pinned to one server, so I plan for concurrent connections and memory, configure the load balancer for upgrades and idle timeouts, and use a backplane for broadcasts. In most apps, I'd use SignalR, which adds reconnection, groups, transport fallback and scale-out on top.",
+    "codeCaption": "ASP.NET Core with Kestrel on a real local port: a hand-written upgrade request and the Sec-WebSocket-Accept check, HTTP vs WebSocket round trips, a fragmented 100 KB message, two concurrent writers, close and abort, a client that ignores pings with KeepAliveTimeout, and 2,000 idle connections",
+    "code": "// WebSockets in ASP.NET Core on a real Kestrel port: the upgrade handshake, a receive loop that handles\n// fragmented messages, concurrent sends, keep-alive pings and timeouts, close handshakes and per-connection memory.\nusing System.Diagnostics;\nusing System.Net.Sockets;\nusing System.Net.WebSockets;\nusing System.Security.Cryptography;\nusing System.Text;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.Extensions.Logging;\n\nvar builder = WebApplication.CreateBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.WebHost.UseUrls(\"http://127.0.0.1:5071\");\nvar app = builder.Build();\napp.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(1), KeepAliveTimeout = TimeSpan.FromSeconds(2) });\nvar serverLog = new List<string>();\nint open = 0;\napp.Map(\"/ws/echo\", async ctx =>\n{\n    if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }\n    using var ws = await ctx.WebSockets.AcceptWebSocketAsync();\n    Interlocked.Increment(ref open);\n    var buffer = new byte[4096];\n    try\n    {\n        while (true)\n        {\n            // one message can arrive as several frames: keep reading until EndOfMessage\n            using var ms = new MemoryStream();\n            WebSocketReceiveResult r; int reads = 0;\n            do { r = await ws.ReceiveAsync(buffer, ctx.RequestAborted); reads++; ms.Write(buffer, 0, r.Count); } while (!r.EndOfMessage);\n            if (r.MessageType == WebSocketMessageType.Close)\n            {\n                lock (serverLog) serverLog.Add($\"close received: {ws.CloseStatus} \\\"{ws.CloseStatusDescription}\\\"\");\n                await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, \"bye\", default);\n                break;\n            }\n            var text = Encoding.UTF8.GetString(ms.ToArray());\n            if (text.StartsWith(\"big:\")) lock (serverLog) serverLog.Add($\"big message: {ms.Length:N0} bytes in {reads} ReceiveAsync calls\");\n            if (text == \"race\")\n            {\n                // two writers (say, a chat message and a notification) send multi-frame messages at the same time\n                async Task Writer(string name)\n                {\n                    for (int i = 1; i <= 3; i++) { await ws.SendAsync(Encoding.UTF8.GetBytes($\"{name}{i} \"), WebSocketMessageType.Text, i == 3, default); await Task.Delay(1); }\n                }\n                try { await Task.WhenAll(Writer(\"A\"), Writer(\"B\")); lock (serverLog) serverLog.Add(\"two concurrent writers: SendAsync did not throw\"); }\n                catch (Exception e) { lock (serverLog) serverLog.Add($\"two concurrent writers: {e.GetType().Name}: {e.Message}\"); }\n                continue;\n            }\n            await ws.SendAsync(Encoding.UTF8.GetBytes(text.Length > 50 ? $\"len {text.Length}\" : text), WebSocketMessageType.Text, true, ctx.RequestAborted);\n        }\n    }\n    catch (Exception e) when (e is WebSocketException or OperationCanceledException)\n    {\n        lock (serverLog) serverLog.Add($\"{e.GetType().Name}: {(e is WebSocketException we ? we.WebSocketErrorCode.ToString() : \"aborted\")}, state {ws.State}\");\n    }\n    finally { Interlocked.Decrement(ref open); }\n});\napp.MapGet(\"/ping\", () => \"pong\");\nawait app.StartAsync();\n\n// 1) The upgrade handshake, by hand\nusing (var tcp = new TcpClient())\n{\n    await tcp.ConnectAsync(\"127.0.0.1\", 5071);\n    var stream = tcp.GetStream();\n    var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));\n    var req = $\"GET /ws/echo HTTP/1.1\\r\\nHost: 127.0.0.1:5071\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: {key}\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n\";\n    await stream.WriteAsync(Encoding.ASCII.GetBytes(req));\n    var buf = new byte[1024]; int n = await stream.ReadAsync(buf);\n    var resp = Encoding.ASCII.GetString(buf, 0, n).Split(\"\\r\\n\").Where(l => l.Length > 0).ToArray();\n    var expected = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + \"258EAFA5-E914-47DA-95CA-C5AB0DC85B11\")));\n    Console.WriteLine($\"1) request: GET with Upgrade: websocket, Sec-WebSocket-Key ({key.Length} chars)\");\n    Console.WriteLine($\"1) response: {string.Join(\" | \", resp.Where(l => !l.StartsWith(\"Date\") && !l.StartsWith(\"Server\")))}\");\n    Console.WriteLine($\"1) Sec-WebSocket-Accept = base64(SHA-1(key + fixed GUID)): matches {resp.Any(l => l.EndsWith(expected))}\");\n}\nusing var http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5071\") };\nvar plain = await http.GetAsync(\"/ws/echo\");\nConsole.WriteLine($\"1) a normal GET to the endpoint: {(int)plain.StatusCode}\");\n\n// 2) Latency: HTTP request vs a message on an open socket\nvar ws1 = new ClientWebSocket();\nawait ws1.ConnectAsync(new Uri(\"ws://127.0.0.1:5071/ws/echo\"), default);\nvar rb = new byte[64 * 1024];\nasync Task<string> Echo(ClientWebSocket ws, string m) { await ws.SendAsync(Encoding.UTF8.GetBytes(m), WebSocketMessageType.Text, true, default); var r = await ws.ReceiveAsync(rb, default); return Encoding.UTF8.GetString(rb, 0, r.Count); }\nfor (int i = 0; i < 200; i++) { await http.GetStringAsync(\"/ping\"); await Echo(ws1, \"hi\"); }\nvar sw = Stopwatch.StartNew(); for (int i = 0; i < 2000; i++) await http.GetStringAsync(\"/ping\"); var httpUs = sw.Elapsed.TotalMicroseconds / 2000;\nsw.Restart(); for (int i = 0; i < 2000; i++) await Echo(ws1, \"hi\"); var wsUs = sw.Elapsed.TotalMicroseconds / 2000;\nConsole.WriteLine($\"2) round trip: HTTP GET (keep-alive) {httpUs:F0} µs, WebSocket message {wsUs:F0} µs; 2 bytes of payload in a {2 + 2 + 4}-byte client frame (header + mask key)\");\n\n// 3) Fragmentation: one 100 KB message\nvar big = \"big:\" + new string('x', 100_000);\nawait ws1.SendAsync(Encoding.UTF8.GetBytes(big), WebSocketMessageType.Text, true, default);\nvar reply = await ws1.ReceiveAsync(rb, default);\nawait Task.Delay(100);\nConsole.WriteLine($\"3) {serverLog.Last()}; reply \\\"{Encoding.UTF8.GetString(rb, 0, reply.Count)}\\\" (a loop that treats each ReceiveAsync as a message would see {(int)Math.Ceiling(100_004 / 4096.0)} messages)\");\n\n// 4) Concurrent sends on one socket\nawait ws1.SendAsync(Encoding.UTF8.GetBytes(\"race\"), WebSocketMessageType.Text, true, default);\nvar got = new List<string>();\ntry\n{\n    while (got.Count < 2)\n    {\n        using var ms = new MemoryStream(); WebSocketReceiveResult r;\n        do { r = await ws1.ReceiveAsync(rb, new CancellationTokenSource(2000).Token); ms.Write(rb, 0, r.Count); } while (!r.EndOfMessage);\n        got.Add(Encoding.UTF8.GetString(ms.ToArray()).Trim());\n    }\n}\ncatch (Exception e) { got.Add($\"{e.GetType().Name}: {e.Message}\"); }\nawait Task.Delay(100);\nConsole.WriteLine($\"4) server: {serverLog.Last()}; the client received: {string.Join(\" | \", got.Select(g => $\"\\\"{g}\\\"\"))}\");\nws1.Abort();\n\n// 5) Close handshake vs abrupt disconnect\nvar ws2 = new ClientWebSocket();\nawait ws2.ConnectAsync(new Uri(\"ws://127.0.0.1:5071/ws/echo\"), default);\nawait ws2.CloseAsync(WebSocketCloseStatus.NormalClosure, \"user left the page\", default);\nawait Task.Delay(200);\nConsole.WriteLine($\"5) client CloseAsync: server {serverLog.Last()}; client state {ws2.State}, server replied {ws2.CloseStatus} \\\"{ws2.CloseStatusDescription}\\\"\");\nvar ws3 = new ClientWebSocket();\nawait ws3.ConnectAsync(new Uri(\"ws://127.0.0.1:5071/ws/echo\"), default);\nws3.Abort();\nawait Task.Delay(300);\nConsole.WriteLine($\"5) client Abort (tab killed, network gone): server {serverLog.Last()}\");\n\n// 6) Keep-alive: a client that stops answering pings\nusing (var silent = new TcpClient())\n{\n    await silent.ConnectAsync(\"127.0.0.1\", 5071);\n    var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));\n    await silent.GetStream().WriteAsync(Encoding.ASCII.GetBytes($\"GET /ws/echo HTTP/1.1\\r\\nHost: x\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: {key}\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n\"));\n    var before = serverLog.Count;\n    sw.Restart();\n    while (serverLog.Count == before && sw.ElapsedMilliseconds < 10000) await Task.Delay(50);\n    Console.WriteLine($\"6) a client that never answers pings (KeepAliveInterval 1 s, KeepAliveTimeout 2 s): server gave up after {sw.Elapsed.TotalSeconds:F1} s: {serverLog.Last()}\");\n}\n\n// 7) Memory per idle connection\nGC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();\nvar mem0 = GC.GetTotalMemory(true);\nvar clients = new List<ClientWebSocket>();\nfor (int i = 0; i < 2000; i++) { var c = new ClientWebSocket(); await c.ConnectAsync(new Uri(\"ws://127.0.0.1:5071/ws/echo\"), default); clients.Add(c); }\nawait Task.Delay(500);\nGC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();\nvar mem1 = GC.GetTotalMemory(true);\nConsole.WriteLine($\"7) 2,000 idle connections open on the server: {open}; managed heap +{(mem1 - mem0) / 1024.0 / 1024:F1} MB, about {(mem1 - mem0) / 2000 / 1024.0:F1} KB per connection (client and server side together, 4 KB receive buffers)\");\nforeach (var c in clients) c.Abort();\nawait app.StopAsync();",
+    "codeStandalone": false,
+    "traps": [
+      "Treating each ReceiveAsync result as a whole message.",
+      "Several threads sending on one socket.",
+      "No maximum message size.",
+      "Ignoring the Close message type, so the loop spins.",
+      "Not catching WebSocketException on disconnect.",
+      "KeepAliveInterval without a timeout, so dead clients linger.",
+      "Load balancer idle timeouts closing quiet connections.",
+      "Broadcasting from one server when users are connected to several."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What status code completes a WebSocket handshake?",
+      "options": [
+        "200",
+        "101 Switching Protocols",
+        "204",
+        "426"
+      ],
+      "answer": 1,
+      "explanation": "Kestrel answered 101 with Sec-WebSocket-Accept."
+    },
+    {
+      "prompt": "Two tasks send multi-frame messages on one WebSocket at the same time. What can happen?",
+      "options": [
+        "One throws immediately",
+        "Frames interleave and messages arrive corrupted",
+        "Messages are queued safely",
+        "The socket closes"
+      ],
+      "answer": 1,
+      "explanation": "The client received \"A1 B1 B2 A2 B3\" and \"A3\"."
+    },
+    {
+      "prompt": "How does a server detect a client that disappeared without closing?",
+      "options": [
+        "It can't",
+        "Keep-alive pings with a timeout for the pong",
+        "HTTP 408",
+        "By reading the Close frame"
+      ],
+      "answer": 1,
+      "explanation": "The silent client was dropped after 3.5 s."
+    },
+    {
+      "prompt": "Why does broadcasting over WebSockets get harder with several servers?",
+      "options": [
+        "WebSockets are single-threaded",
+        "Each connection lives on one server, so messages must reach every server through a backplane",
+        "Browsers limit sockets",
+        "TLS"
+      ],
+      "answer": 1,
+      "explanation": "A socket is pinned to the server that accepted it."
+    }
+  ]
+}
