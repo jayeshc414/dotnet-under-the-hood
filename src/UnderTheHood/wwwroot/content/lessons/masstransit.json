@@ -1,0 +1,512 @@
+{
+  "id": "masstransit",
+  "title": "MassTransit",
+  "intro": "Hand-written RabbitMQ code keeps rebuilding the same plumbing: topology, serialization, retries, error queues, outboxes and tests. **MassTransit** packages all of that behind one API that also runs on Azure Service Bus, Amazon SQS, Kafka (as a rider) and an in-memory transport. This lesson runs **MassTransit 8.5** on the local RabbitMQ broker with an EF Core outbox on SQLite and measures what it builds and how its reliability features behave. Note the licensing: MassTransit 8 is open source (Apache 2.0), while version 9 is a commercial product.",
+  "caseStudy": {
+    "title": "The order confirmation for an order that never existed",
+    "question": "An API endpoint saves an order with EF Core and publishes OrderSubmitted. Customers occasionally receive confirmation emails for orders that aren't in the database; the logs show the save failed. In another service, a consumer publishes OrderAccepted before calling a stock service that sometimes times out. Downstream, accepted orders appear that were then rejected. What's the common cause?",
+    "answer": "Both are **dual writes**: the message goes to the broker even though the work it describes failed. We reproduced both. An API call that published straight to the bus and then failed to save left **0** order rows but **1** delivered OrderSubmitted. A consumer that published OrderAccepted and then threw produced **1** ghost event.\n\nThe fix is an **outbox**. In consumers, `UseInMemoryOutbox` holds published messages until the consume succeeds: **0** ghosts. For API calls, the **EF Core transactional outbox** (`AddEntityFrameworkOutbox` with `UseBusOutbox`) writes the message into an OutboxMessage table in the same transaction as the order. A failed save delivered **0**; a successful one delivered **1**, **228 ms** later."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "topology"
+      },
+      {
+        "tone": "violet",
+        "label": "retries"
+      },
+      {
+        "tone": "amber",
+        "label": "outbox"
+      },
+      {
+        "tone": "teal",
+        "label": "speed and tests"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "fails"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Topology and routing",
+        "tone": "blue"
+      },
+      {
+        "id": "t-exch",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "exchange per type: Contracts:OrderSubmitted",
+        "tone": "blue"
+      },
+      {
+        "id": "t-queue",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "queue per consumer: billing, email",
+        "tone": "blue"
+      },
+      {
+        "id": "t-pub",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "Publish: billing and email both get it",
+        "tone": "green"
+      },
+      {
+        "id": "t-send",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "Send to queue:billing: billing only",
+        "tone": "green"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Retries and faults",
+        "tone": "violet"
+      },
+      {
+        "id": "r-retry",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Interval(3, 100 ms): 4 attempts",
+        "tone": "violet"
+      },
+      {
+        "id": "r-error",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "then charge-card_error holds 1",
+        "tone": "amber"
+      },
+      {
+        "id": "r-fault",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "Fault<ChargeCard> published after 728 ms",
+        "tone": "green"
+      },
+      {
+        "id": "r-ns",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "type with no namespace: ArgumentException",
+        "tone": "red"
+      },
+      {
+        "id": "zo",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Outboxes",
+        "tone": "amber"
+      },
+      {
+        "id": "o-ghost",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "consumer publishes, then throws: 1 ghost",
+        "tone": "red"
+      },
+      {
+        "id": "o-mem",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "UseInMemoryOutbox: 0 ghosts",
+        "tone": "green"
+      },
+      {
+        "id": "o-dual",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "API, no outbox, save fails: 1 ghost",
+        "tone": "red"
+      },
+      {
+        "id": "o-ef",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "EF outbox: 0 if save fails, 1 if it works",
+        "tone": "green"
+      },
+      {
+        "id": "zh",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Speed and tests",
+        "tone": "teal"
+      },
+      {
+        "id": "h-rate",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "5,000 published, awaited: 709 msg/s",
+        "tone": "teal"
+      },
+      {
+        "id": "h-delay",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "outbox delivery after 228 ms",
+        "tone": "teal"
+      },
+      {
+        "id": "h-harness",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "test harness, no broker: 109 ms",
+        "tone": "green"
+      },
+      {
+        "id": "h-license",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "v8: Apache 2.0; v9: commercial licence",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "The topology MassTransit builds",
+      "kind": "setup",
+      "text": "`AddMassTransit` with `UsingRabbitMq` and `ConfigureEndpoints` created a **fanout exchange per message type**, named after the full type (`Contracts:OrderSubmitted`), and a **queue per consumer**, named in kebab case (`billing`, `email`). Each queue has its own exchange, bound to the message-type exchange.\n\nBecause names come from the type, a message type must have a namespace: without one, publishing threw **ArgumentException: Messages types must have a valid namespace**. Keep message contracts in a shared contracts namespace or package.",
+      "show": [
+        "zt",
+        "t-exch",
+        "t-queue",
+        "zr",
+        "r-ns"
+      ],
+      "focus": [
+        "t-exch",
+        "t-queue",
+        "r-ns"
+      ],
+      "metrics": [
+        {
+          "label": "Exchange",
+          "value": "Contracts:OrderSubmitted"
+        },
+        {
+          "label": "Queues",
+          "value": "1 per consumer"
+        }
+      ]
+    },
+    {
+      "title": "Publish vs Send",
+      "kind": "insight",
+      "text": "**Publish** sends an event to the message-type exchange, so every subscribed consumer gets a copy: OrderSubmitted reached **billing and email**. The publisher doesn't know who listens.\n\n**Send** delivers a command to one specific endpoint: `GetSendEndpoint(new Uri(\"queue:billing\"))` reached **billing only**. Publish events (something happened) and send commands (do this), and name them that way: `OrderSubmitted` vs `ChargeCard`.",
+      "show": [
+        "t-pub",
+        "t-send"
+      ],
+      "focus": [
+        "t-pub",
+        "t-send"
+      ],
+      "metrics": [
+        {
+          "label": "Publish",
+          "value": "billing + email"
+        },
+        {
+          "label": "Send",
+          "value": "billing only"
+        }
+      ],
+      "question": {
+        "prompt": "When should you use Send rather than Publish in MassTransit?",
+        "options": [
+          "For events many services care about",
+          "For a command addressed to one specific endpoint",
+          "Always",
+          "Only in tests"
+        ],
+        "answer": 1,
+        "explanation": "Send to queue:billing reached billing only."
+      }
+    },
+    {
+      "title": "Retries, error queues and faults",
+      "kind": "insight",
+      "text": "A consumer with `UseMessageRetry(r => r.Interval(3, TimeSpan.FromMilliseconds(100)))` that always fails ran **4** times (1 + 3 retries). Then MassTransit moved the message to **charge-card_error**, which held **1**, with the exception details in its headers, and published **Fault<ChargeCard>**: a consumer received \"card declined for 5000\" after **728 ms**.\n\nImmediate retries handle transient glitches. For longer outages, add delayed redelivery (`UseDelayedRedelivery`, which needs the delayed-exchange plugin or a scheduler on RabbitMQ). Move messages back from `_error` queues once the cause is fixed.",
+      "show": [
+        "r-retry",
+        "r-error",
+        "r-fault"
+      ],
+      "focus": [
+        "r-retry",
+        "r-error",
+        "r-fault"
+      ],
+      "metrics": [
+        {
+          "label": "Attempts",
+          "value": "4"
+        },
+        {
+          "label": "Error queue",
+          "value": "1 message",
+          "tone": "warn"
+        },
+        {
+          "label": "Fault<T>",
+          "value": "728 ms",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "The in-memory outbox in consumers",
+      "kind": "insight",
+      "text": "Our consumer published OrderAccepted, then the stock service \"timed out\" and it threw. Without an outbox, OrderAccepted was **already delivered**: **1** ghost event for a consume that failed (and with retries, one per attempt).\n\nWith `UseInMemoryOutbox`, published and sent messages are held in memory and released only when the consumer completes: **0** ghosts. It's cheap and worth enabling on every endpoint. For duplicates across redeliveries, the EF Core outbox also adds an **inbox** that records consumed message IDs.",
+      "show": [
+        "zo",
+        "o-ghost",
+        "o-mem"
+      ],
+      "focus": [
+        "o-ghost",
+        "o-mem"
+      ],
+      "metrics": [
+        {
+          "label": "No outbox",
+          "value": "1 ghost",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "In-memory outbox",
+          "value": "0",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "The transactional outbox for API calls",
+      "kind": "insight",
+      "text": "An API endpoint that saves an order and publishes straight to the bus has a **dual write**: when the save failed, there were **0** order rows but **1** delivered OrderSubmitted. Publishing after the save has the opposite problem: a crash between the two loses the event.\n\nWith `AddEntityFrameworkOutbox<ShopDb>(o => o.UseBusOutbox())`, the scoped `IPublishEndpoint` writes to an **OutboxMessage** table in the same `SaveChanges`. A failed save delivered **0**; a successful one delivered **1**, **228 ms** later, when the background delivery service read the table.",
+      "show": [
+        "o-dual",
+        "o-ef",
+        "zh",
+        "h-delay"
+      ],
+      "focus": [
+        "o-dual",
+        "o-ef",
+        "h-delay"
+      ],
+      "metrics": [
+        {
+          "label": "No outbox, save fails",
+          "value": "1 ghost",
+          "tone": "risk"
+        },
+        {
+          "label": "EF outbox",
+          "value": "0 / 1",
+          "tone": "ok"
+        },
+        {
+          "label": "Delivery delay",
+          "value": "228 ms"
+        }
+      ],
+      "question": {
+        "prompt": "What does the EF Core transactional outbox guarantee?",
+        "options": [
+          "Exactly-once delivery",
+          "A message is sent if and only if the database transaction commits",
+          "Faster publishing",
+          "Ordering across services"
+        ],
+        "answer": 1,
+        "explanation": "A failed save delivered 0; a successful one delivered 1."
+      }
+    },
+    {
+      "title": "Throughput and testing",
+      "kind": "insight",
+      "text": "Publishing 5,000 events one `await` at a time, each consumed by two consumers, took about 7 seconds: **709 msg/s** end to end. MassTransit uses publisher confirms by default, so each awaited publish waits for the broker. Publish concurrently (or batch) when you need more.\n\nThe **test harness** (`AddMassTransitTestHarness`) swaps the transport for an in-memory one: the test published OrderSubmitted and asserted it was consumed and that OrderAccepted was published, with no broker, in **109 ms**. That makes consumer tests unit tests.",
+      "show": [
+        "h-rate",
+        "h-harness",
+        "h-license"
+      ],
+      "focus": [
+        "h-rate",
+        "h-harness"
+      ],
+      "metrics": [
+        {
+          "label": "Awaited publishes",
+          "value": "709 msg/s"
+        },
+        {
+          "label": "Harness test",
+          "value": "109 ms",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "MassTransit, in one picture",
+      "kind": "recap",
+      "text": "MassTransit builds the topology (an **exchange per message type**, a **queue per consumer**), separates **Publish** (events to all subscribers) from **Send** (commands to one endpoint), retries (**4** attempts) before moving a message to an **_error** queue and publishing **Fault<T>**.\n\nThe **in-memory outbox** stopped ghost events from failed consumers, and the **EF Core outbox** tied publishing to the database transaction (**0** when the save failed, **1** when it worked). The **test harness** runs consumers without a broker. Check the licence: v8 is open source, v9 is commercial.",
+      "focus": [
+        "t-pub",
+        "r-error",
+        "o-mem",
+        "o-ef",
+        "h-harness"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "events published, commands sent, always an outbox",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "MassTransit is a messaging framework that sits over RabbitMQ, Azure Service Bus, Amazon SQS and others with one API. I define message contracts as records in a shared namespace, write consumers implementing `IConsumer<T>`, and let `ConfigureEndpoints` create the topology: on RabbitMQ, an exchange per message type and a queue per consumer. I **Publish** events, which every subscriber receives, and **Send** commands to a specific endpoint.\n\nFor reliability, I configure message retry for transient errors and delayed redelivery for longer outages; after that, messages go to an `_error` queue and a `Fault<T>` is published. I use the **outbox**: the in-memory outbox in consumers so messages aren't published when a consume fails, and the EF Core **transactional outbox** (with the inbox for deduplication) in APIs, so the database write and the message are atomic. I test consumers with the in-memory **test harness**. I'd also mention that MassTransit 8 is open source while v9 requires a commercial licence, so it's a cost decision for new projects.",
+    "codeCaption": "MassTransit 8.5 over a local RabbitMQ broker with an EF Core outbox on SQLite: the topology it creates, publish vs send, retries, the _error queue and Fault<T>, consumers with and without the in-memory outbox, an API call with and without the transactional outbox, and the in-memory test harness",
+    "code": "// MassTransit 8 over RabbitMQ: the topology it creates, publish vs send, retries and the _error queue,\n// Fault<T> events, the in-memory outbox in consumers, the EF Core transactional outbox, and the test harness.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing Contracts;\nusing MassTransit;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Hosting;\nusing Microsoft.Extensions.Logging;\n\nvar builder = Host.CreateApplicationBuilder();\nbuilder.Logging.ClearProviders();\nFile.Delete(\"shop.db\");\nbuilder.Services.AddDbContext<ShopDb>(o => o.UseSqlite(\"Data Source=shop.db\"));\nbuilder.Services.AddMassTransit(x =>\n{\n    x.SetKebabCaseEndpointNameFormatter();\n    x.AddConsumer<EmailConsumer>();\n    x.AddConsumer<BillingConsumer>();\n    x.AddConsumer<ChargeCardConsumer>(c => c.UseMessageRetry(r => r.Interval(3, TimeSpan.FromMilliseconds(100))));\n    x.AddConsumer<ChargeFaultConsumer>();\n    x.AddConsumer<AcceptedConsumer>();\n    x.AddEntityFrameworkOutbox<ShopDb>(o => { o.UseSqlite(); o.UseBusOutbox(); o.QueryDelay = TimeSpan.FromMilliseconds(100); });\n    x.UsingRabbitMq((ctx, cfg) =>\n    {\n        cfg.Host(\"localhost\", \"/\", h => { h.Username(\"guest\"); h.Password(\"guest\"); });\n        cfg.ReceiveEndpoint(\"accept-order-no-outbox\", e => e.Consumer(() => new AcceptOrderConsumer(\"no-outbox\")));\n        cfg.ReceiveEndpoint(\"accept-order-outbox\", e => { e.UseInMemoryOutbox(ctx); e.Consumer(() => new AcceptOrderConsumer(\"outbox\")); });\n        cfg.ConfigureEndpoints(ctx);\n    });\n});\nvar app = builder.Build();\nusing (var scope = app.Services.CreateScope()) scope.ServiceProvider.GetRequiredService<ShopDb>().Database.EnsureCreated();\nawait app.StartAsync();\nvar bus = app.Services.GetRequiredService<IBus>();\nawait Task.Delay(1500);\n\n// 1) Topology\nstring Ctl(string args) { var p = Process.Start(new ProcessStartInfo(\"rabbitmqctl\", \"-n rabbit@localhost -q \" + args) { RedirectStandardOutput = true })!; var s = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return s; }\nvar bindings = Ctl(\"list_bindings source_name destination_name destination_kind\").Split('\\n').Where(l => l.Contains(\"OrderSubmitted\") || (l.Contains(\"\\tqueue\") && l.StartsWith(\"billing\") || l.StartsWith(\"email\"))).Select(l => l.Replace('\\t', ' ').Trim()).Where(l => l.Length > 0);\nConsole.WriteLine(\"1) bindings: \" + string.Join(\" | \", bindings));\nConsole.WriteLine(\"1) queues: \" + string.Join(\", \", Ctl(\"list_queues name\").Split('\\n').Select(s => s.Trim()).Where(s => s.Length > 0 && s != \"name\").Order()));\n\n// 2) Publish vs send\nvar oid = NewId.NextGuid();\nawait bus.Publish(new OrderSubmitted(oid, 50m));\nawait Task.Delay(500);\nConsole.WriteLine($\"2) Publish OrderSubmitted: received by {string.Join(\", \", Log.Seen.Where(s => s.EndsWith(oid.ToString())).Select(s => s.Split(':')[0]).Order())}\");\nLog.Seen.Clear();\nvar ep = await bus.GetSendEndpoint(new Uri(\"queue:billing\"));\nawait ep.Send(new OrderSubmitted(oid, 60m));\nawait Task.Delay(500);\nConsole.WriteLine($\"2) Send to queue:billing: received by {string.Join(\", \", Log.Seen.Where(s => s.EndsWith(oid.ToString())).Select(s => s.Split(':')[0]))}\");\nLog.Seen.Clear();\n\nvar sw = Stopwatch.StartNew();\nfor (int i = 0; i < 5000; i++) await bus.Publish(new OrderSubmitted(NewId.NextGuid(), 100 + i));\nwhile (Log.Billing < 5002 && sw.ElapsedMilliseconds < 60000) await Task.Delay(20);\nConsole.WriteLine($\"2) 5,000 published, each consumed by billing and email: {sw.ElapsedMilliseconds:N0} ms ({5000 / sw.Elapsed.TotalSeconds:N0} msg/s end to end)\");\nLog.Seen.Clear();\n\n// 3) Retries, the _error queue and Fault<T>\nvar bad = NewId.NextGuid();\nsw.Restart();\nawait bus.Publish(new ChargeCard(bad, 5000m));\nwhile (Log.Faults == 0 && sw.ElapsedMilliseconds < 10000) await Task.Delay(20);\nawait Task.Delay(300);\nConsole.WriteLine($\"3) ChargeCard that always fails, retry Interval(3, 100 ms): {Log.ChargeAttempts} attempts, Fault<ChargeCard> after {sw.ElapsedMilliseconds} ms: \\\"{Log.FaultMessage}\\\"\");\nvar err = Ctl(\"list_queues name messages\").Split('\\n').First(l => l.StartsWith(\"charge-card_error\")).Replace('\\t', ' ');\nConsole.WriteLine($\"3) error queue: {err}\");\n\n// 4) In-memory outbox in a consumer\nawait bus.Publish(new OrderSubmitted(NewId.NextGuid(), 13m)); // the consumers publish OrderAccepted, then throw\nawait Task.Delay(1500);\nConsole.WriteLine($\"4) consumer publishes OrderAccepted then throws: OrderAccepted delivered without an outbox: {Log.Accepted.Count(a => a == \"no-outbox\")} (a ghost event for a failed consume); with UseInMemoryOutbox: {Log.Accepted.Count(a => a == \"outbox\")}\");\n\n// 5) Transactional outbox in an API call (EF Core + bus outbox)\nasync Task PlaceOrder(bool useOutbox, bool dbFails)\n{\n    using var scope = app.Services.CreateScope();\n    var db = scope.ServiceProvider.GetRequiredService<ShopDb>();\n    var id = NewId.NextGuid();\n    db.Orders.Add(new Order { Id = id, Total = 99 });\n    if (useOutbox) await scope.ServiceProvider.GetRequiredService<IPublishEndpoint>().Publish(new OrderSubmitted(id, 99)); // written to the outbox table\n    else await bus.Publish(new OrderSubmitted(id, 99)); // straight to RabbitMQ\n    if (dbFails) return; // e.g. a constraint violation: SaveChanges never commits\n    await db.SaveChangesAsync();\n}\nint before = Log.Billing;\nawait PlaceOrder(useOutbox: false, dbFails: true);\nawait Task.Delay(800);\nConsole.WriteLine($\"5) no outbox, DB save fails: order rows {Count()}, OrderSubmitted delivered {Log.Billing - before} (an event for an order that doesn't exist)\");\nbefore = Log.Billing;\nawait PlaceOrder(useOutbox: true, dbFails: true);\nawait Task.Delay(800);\nConsole.WriteLine($\"5) EF outbox, DB save fails: order rows {Count()}, OrderSubmitted delivered {Log.Billing - before}\");\nbefore = Log.Billing;\nsw.Restart();\nawait PlaceOrder(useOutbox: true, dbFails: false);\nwhile (Log.Billing == before && sw.ElapsedMilliseconds < 10000) await Task.Delay(10);\nConsole.WriteLine($\"5) EF outbox, DB save succeeds: order rows {Count()}, OrderSubmitted delivered {Log.Billing - before} after {sw.ElapsedMilliseconds} ms (the delivery service reads the OutboxMessage table)\");\nint Count() { using var s = app.Services.CreateScope(); return s.ServiceProvider.GetRequiredService<ShopDb>().Orders.Count(); }\nawait app.StopAsync();\n\n// 6) Test harness: no broker\nvar swh = Stopwatch.StartNew();\nawait using var provider = new ServiceCollection()\n    .AddMassTransitTestHarness(x => x.AddConsumer<AcceptOrderHarnessConsumer>())\n    .BuildServiceProvider(true);\nvar harness = provider.GetRequiredService<MassTransit.Testing.ITestHarness>();\nawait harness.Start();\nawait harness.Bus.Publish(new OrderSubmitted(NewId.NextGuid(), 10m));\nvar consumed = await harness.GetConsumerHarness<AcceptOrderHarnessConsumer>().Consumed.Any<OrderSubmitted>();\nvar published = await harness.Published.Any<OrderAccepted>();\nConsole.WriteLine($\"6) test harness (in-memory transport): consumed {consumed}, OrderAccepted published {published}, test took {swh.ElapsedMilliseconds} ms\");\n\nnamespace Contracts // MassTransit names exchanges after the full type name and refuses types with no namespace\n{\n    public record OrderSubmitted(Guid OrderId, decimal Total);\n    public record OrderAccepted(Guid OrderId);\n    public record ChargeCard(Guid OrderId, decimal Amount);\n}\n\npublic static class Log\n{\n    public static ConcurrentBag<string> Seen = new();\n    public static ConcurrentBag<string> Accepted = new();\n    public static int Billing, ChargeAttempts, Faults;\n    public static string? FaultMessage;\n}\npublic class EmailConsumer : IConsumer<OrderSubmitted>\n{\n    public Task Consume(ConsumeContext<OrderSubmitted> c) { Log.Seen.Add($\"email:{c.Message.OrderId}\"); return Task.CompletedTask; }\n}\npublic class BillingConsumer : IConsumer<OrderSubmitted>\n{\n    public Task Consume(ConsumeContext<OrderSubmitted> c) { Interlocked.Increment(ref Log.Billing); Log.Seen.Add($\"billing:{c.Message.OrderId}\"); return Task.CompletedTask; }\n}\npublic class AcceptOrderConsumer(string mode) : IConsumer<OrderSubmitted>\n{\n    public async Task Consume(ConsumeContext<OrderSubmitted> c)\n    {\n        if (c.Message.Total != 13m) return;\n        await c.Publish(new OrderAccepted(c.Message.OrderId), x => x.Headers.Set(\"mode\", mode));\n        throw new InvalidOperationException(\"stock service timed out\");\n    }\n}\npublic class AcceptOrderHarnessConsumer : IConsumer<OrderSubmitted>\n{\n    public Task Consume(ConsumeContext<OrderSubmitted> c) => c.Publish(new OrderAccepted(c.Message.OrderId));\n}\npublic class AcceptedConsumer : IConsumer<OrderAccepted>\n{\n    public Task Consume(ConsumeContext<OrderAccepted> c) { Log.Accepted.Add(c.Headers.Get<string>(\"mode\") ?? \"?\"); return Task.CompletedTask; }\n}\npublic class ChargeCardConsumer : IConsumer<ChargeCard>\n{\n    public Task Consume(ConsumeContext<ChargeCard> c)\n    {\n        Interlocked.Increment(ref Log.ChargeAttempts);\n        throw new InvalidOperationException($\"card declined for {c.Message.Amount}\");\n    }\n}\npublic class ChargeFaultConsumer : IConsumer<Fault<ChargeCard>>\n{\n    public Task Consume(ConsumeContext<Fault<ChargeCard>> c) { Log.FaultMessage = c.Message.Exceptions[0].Message; Interlocked.Increment(ref Log.Faults); return Task.CompletedTask; }\n}\n\npublic class Order { public Guid Id { get; set; } public decimal Total { get; set; } }\npublic class ShopDb(DbContextOptions<ShopDb> o) : DbContext(o)\n{\n    public DbSet<Order> Orders => Set<Order>();\n    protected override void OnModelCreating(ModelBuilder b)\n    {\n        b.AddInboxStateEntity();\n        b.AddOutboxMessageEntity();\n        b.AddOutboxStateEntity();\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Message types without a namespace: MassTransit throws.",
+      "Publishing commands or sending events: the wrong delivery semantics.",
+      "Publishing from a consumer that can still fail, without an outbox.",
+      "Publishing in an API before or after SaveChanges instead of through the transactional outbox.",
+      "Only immediate retries for an outage that lasts minutes.",
+      "Never draining _error queues.",
+      "Awaiting each publish in a hot loop.",
+      "Upgrading to v9 without checking its commercial licence."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does MassTransit create on RabbitMQ for a consumer of OrderSubmitted?",
+      "options": [
+        "Only a queue",
+        "A message-type exchange, an endpoint exchange and a queue, bound together",
+        "A Kafka topic",
+        "Nothing until the first message"
+      ],
+      "answer": 1,
+      "explanation": "Contracts:OrderSubmitted was bound to billing, which fed the billing queue."
+    },
+    {
+      "prompt": "A consumer still fails after all its retries. What happens?",
+      "options": [
+        "The message is lost",
+        "It moves to the _error queue and a Fault<T> is published",
+        "It loops forever",
+        "The bus stops"
+      ],
+      "answer": 1,
+      "explanation": "charge-card_error held 1, and Fault<ChargeCard> arrived."
+    },
+    {
+      "prompt": "Which problem does the transactional outbox solve?",
+      "options": [
+        "Slow serialization",
+        "The dual write between the database and the broker",
+        "Consumer ordering",
+        "Queue naming"
+      ],
+      "answer": 1,
+      "explanation": "No ghost event when the save failed."
+    },
+    {
+      "prompt": "How do you test a consumer without a broker?",
+      "options": [
+        "Mock RabbitMQ.Client",
+        "AddMassTransitTestHarness with the in-memory transport",
+        "Docker only",
+        "You can't"
+      ],
+      "answer": 1,
+      "explanation": "The harness test took 109 ms."
+    }
+  ]
+}
