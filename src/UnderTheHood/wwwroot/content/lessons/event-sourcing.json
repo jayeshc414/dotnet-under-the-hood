@@ -1,0 +1,524 @@
+{
+  "id": "event-sourcing",
+  "title": "Event sourcing",
+  "intro": "Most systems store the current state and overwrite it on every change, so the history is lost unless someone adds an audit table. **Event sourcing** turns that around: the facts that happened (AccountOpened, Deposited, Withdrawn) are stored in an append-only log, and current state is computed by replaying them. This lesson builds a minimal event store on SQLite, about 150 lines with no library, to measure replay, optimistic concurrency, time travel, snapshots, projections and upcasting, and to show when event sourcing isn't worth it.",
+  "caseStudy": {
+    "title": "\"How did this balance get here?\"",
+    "question": "A bank's account table stores only the current balance. A customer disputes a balance of 20; support can't say what happened, and when product later asks how many large withdrawals there have been since launch, there's no data. Would event sourcing help, and what would it cost?",
+    "answer": "With event sourcing, the balance is derived from the events: `account-1` holds **AccountOpened, Deposited 100, Deposited 50, Withdrawn 30, Withdrawn 100**, so support can replay it, or view it **as of version 3** (balance **150**). The new question is answered from history: **6,482** withdrawals of 15 or more, computed in **311 ms** over **150,005** events.\n\nThe costs are real. State must be rebuilt (snapshots cut **185 ms** to **4.7 ms** for a 50,000-event stream). Read models become eventually consistent projections. Old event shapes must be upcast forever. Deleting personal data in an append-only log needs a strategy such as crypto-shredding. Use it where history is the business (ledgers, orders, audits), not for simple CRUD."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "streams"
+      },
+      {
+        "tone": "teal",
+        "label": "snapshots"
+      },
+      {
+        "tone": "violet",
+        "label": "projections"
+      },
+      {
+        "tone": "amber",
+        "label": "costs"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "watch out"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Events as the source of truth",
+        "tone": "blue"
+      },
+      {
+        "id": "s-stream",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "stream: Opened, +100, +50, -30",
+        "tone": "blue"
+      },
+      {
+        "id": "s-replay",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "replay -> Ana, balance 120",
+        "tone": "green"
+      },
+      {
+        "id": "s-conc",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "2 writers at v4: second rejected",
+        "tone": "green"
+      },
+      {
+        "id": "s-time",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "as of version 3: balance 150",
+        "tone": "blue"
+      },
+      {
+        "id": "zn",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Long streams and snapshots",
+        "tone": "teal"
+      },
+      {
+        "id": "n-replay",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "replay 50,000 events: 185 ms",
+        "tone": "red"
+      },
+      {
+        "id": "n-snap",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "snapshot + 20 events: 4.7 ms",
+        "tone": "green"
+      },
+      {
+        "id": "n-same",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "same balance: 50,000",
+        "tone": "teal"
+      },
+      {
+        "id": "n-design",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "better: short streams per aggregate",
+        "tone": "teal"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Projections",
+        "tone": "violet"
+      },
+      {
+        "id": "p-all",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "150,005 events, 1,002 streams",
+        "tone": "violet"
+      },
+      {
+        "id": "p-bal",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "balance read model rebuilt: 310 ms",
+        "tone": "green"
+      },
+      {
+        "id": "p-new",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "new question from history: 6,482 rows",
+        "tone": "green"
+      },
+      {
+        "id": "p-lag",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "projections are eventually consistent",
+        "tone": "amber"
+      },
+      {
+        "id": "zw",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Costs and choices",
+        "tone": "amber"
+      },
+      {
+        "id": "w-upcast",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "v1 event in cents, upcast: 123.45",
+        "tone": "green"
+      },
+      {
+        "id": "w-size",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "10.3 MB, nothing updated or deleted",
+        "tone": "amber"
+      },
+      {
+        "id": "w-stores",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "Marten, KurrentDB, Cosmos DB, SQL",
+        "tone": "amber"
+      },
+      {
+        "id": "w-not",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "CRUD-shaped data: don't event source",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Events as the source of truth",
+      "kind": "setup",
+      "text": "Each aggregate has a **stream** of events with consecutive versions. `account-1` holds **AccountOpened(Ana), Deposited 100, Deposited 50, Withdrawn 30**; the events table has a `UNIQUE(stream, version)` constraint and is never updated.\n\nTo get current state, `Load` replays the events through a pure `Apply(event)` function: **Ana, balance 120**. Commands check rules against that state and return new events (`Withdraw` returns `Withdrawn` or throws), which are appended.",
+      "show": [
+        "zs",
+        "s-stream",
+        "s-replay"
+      ],
+      "focus": [
+        "s-stream",
+        "s-replay"
+      ],
+      "metrics": [
+        {
+          "label": "Events",
+          "value": "4"
+        },
+        {
+          "label": "Replayed state",
+          "value": "balance 120",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Optimistic concurrency on the stream",
+      "kind": "insight",
+      "text": "Two requests loaded the account at **version 4** (balance 120) and both tried to withdraw 100. The first appended version 5. The second also tried to write version 5 and was rejected: **version 5 of account-1 already exists**. Without that check, both would succeed and the balance would go to -80.\n\nThe retry reloaded **version 5**, balance **20**, and the rule now refused: **insufficient funds for 100**. Appending with an expected version is how every event store prevents lost updates.",
+      "show": [
+        "s-conc"
+      ],
+      "focus": [
+        "s-conc"
+      ],
+      "metrics": [
+        {
+          "label": "Second writer",
+          "value": "rejected",
+          "tone": "ok"
+        },
+        {
+          "label": "After retry",
+          "value": "insufficient funds"
+        }
+      ],
+      "question": {
+        "prompt": "How does an event store stop two concurrent commands from both appending based on the same state?",
+        "options": [
+          "Locks on the whole table",
+          "Each append states the expected stream version; a conflicting version is rejected",
+          "Last write wins",
+          "Projections fix it later"
+        ],
+        "answer": 1,
+        "explanation": "The second append of version 5 was rejected."
+      }
+    },
+    {
+      "title": "Time travel and audit",
+      "kind": "insight",
+      "text": "Because nothing is overwritten, any past state can be rebuilt by replaying up to a version or a date: `account-1` **as of version 3** had balance **150**; now it's **20**. The stream itself is the audit log, with every change and its order.\n\nThat makes debugging and dispute handling straightforward, and it's why ledgers, order histories and compliance-heavy domains suit event sourcing.",
+      "show": [
+        "s-time"
+      ],
+      "focus": [
+        "s-time"
+      ],
+      "metrics": [
+        {
+          "label": "As of v3",
+          "value": "150"
+        },
+        {
+          "label": "Now",
+          "value": "20"
+        }
+      ]
+    },
+    {
+      "title": "Long streams and snapshots",
+      "kind": "insight",
+      "text": "Replay cost grows with the stream. Rebuilding a **50,000-event** account took **185 ms** on every load. A **snapshot** stores the state at a version; loading the snapshot at v49,980 plus the **20** newer events took **4.7 ms** and gave the same balance, **50,000**.\n\nSnapshots are a cache: you can delete and rebuild them, and they must be versioned with the state's shape. Better still is modelling short-lived streams (one per order, or an account closed each period with an opening balance), so most streams never need them.",
+      "show": [
+        "zn",
+        "n-replay",
+        "n-snap",
+        "n-same",
+        "n-design"
+      ],
+      "focus": [
+        "n-replay",
+        "n-snap"
+      ],
+      "metrics": [
+        {
+          "label": "Full replay",
+          "value": "185 ms",
+          "tone": "warn"
+        },
+        {
+          "label": "Snapshot + 20",
+          "value": "4.7 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Projections",
+      "kind": "insight",
+      "text": "Queries don't replay streams; they read **projections**: read models built by processing the event log in order. Over **150,005** events in **1,002** streams, a balance projection was rebuilt from scratch in **310 ms**.\n\nThe log also answers questions nobody planned for. \"Withdrawals of 15 or more, ever\" came from history: **6,482**, totalling **110,023**, in **311 ms**. In production, projections run continuously (with a checkpoint of the last position), lag slightly behind writes and can be rebuilt whenever their shape changes.",
+      "show": [
+        "zp",
+        "p-all",
+        "p-bal",
+        "p-new",
+        "p-lag"
+      ],
+      "focus": [
+        "p-bal",
+        "p-new"
+      ],
+      "metrics": [
+        {
+          "label": "Events",
+          "value": "150,005"
+        },
+        {
+          "label": "Rebuild",
+          "value": "310 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "New question",
+          "value": "6,482 rows"
+        }
+      ],
+      "question": {
+        "prompt": "In an event-sourced system, how do you serve a list of all account balances?",
+        "options": [
+          "Replay every stream per request",
+          "A projection: a read model updated from the event log",
+          "Query the events table with GROUP BY each time",
+          "Snapshots only"
+        ],
+        "answer": 1,
+        "explanation": "The balance projection was rebuilt in 310 ms and then kept up to date."
+      }
+    },
+    {
+      "title": "Upcasting, storage and choosing a store",
+      "kind": "insight",
+      "text": "Events are stored forever, so old shapes stay too. A stream written years ago held `DepositedV1 { AmountInCents: 12345 }`; an **upcaster** in the deserializer turned it into today's `Deposited(123.45)` while reading, and the account replayed to **balance 123.45**. Never rewrite stored events in place.\n\nThe log only grows: **10.3 MB** for 150,007 events, none updated or deleted. In .NET, common stores are **Marten** (PostgreSQL), **KurrentDB** (formerly EventStoreDB), Azure Cosmos DB with its change feed, or a table in SQL Server or PostgreSQL as here.",
+      "show": [
+        "zw",
+        "w-upcast",
+        "w-size",
+        "w-stores"
+      ],
+      "focus": [
+        "w-upcast",
+        "w-stores"
+      ],
+      "metrics": [
+        {
+          "label": "Upcast v1",
+          "value": "123.45",
+          "tone": "ok"
+        },
+        {
+          "label": "Store size",
+          "value": "10.3 MB"
+        }
+      ]
+    },
+    {
+      "title": "When not to use it",
+      "kind": "insight",
+      "text": "Event sourcing adds projections, eventual consistency, upcasters, snapshots and an append-only store that resists deletion (personal data needs **crypto-shredding**: encrypt per person and throw away the key). For data that is naturally **CRUD**, such as settings, reference data or a product catalogue, it costs far more than it returns.\n\nUse it per bounded context, where the history is the business: ledgers, orders, bookings, workflows and audits. It pairs naturally with CQRS and integration events, but neither requires it.",
+      "show": [
+        "w-not"
+      ],
+      "focus": [
+        "w-not",
+        "p-lag",
+        "w-size"
+      ],
+      "metrics": [
+        {
+          "label": "Good fit",
+          "value": "ledgers, orders, audits"
+        },
+        {
+          "label": "Poor fit",
+          "value": "CRUD data",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Event sourcing, in one picture",
+      "kind": "recap",
+      "text": "Store **events**, not state: replay gave **balance 120**, the expected version rejected a concurrent withdrawal, and the account **as of version 3** had **150**. **Snapshots** cut a 50,000-event load from **185 ms** to **4.7 ms**. **Projections** rebuilt every balance from **150,005** events in **310 ms** and answered a question nobody had planned for.\n\nOld events are **upcast** when read, the log only grows (**10.3 MB**), and the pattern belongs where history matters, not in CRUD.",
+      "focus": [
+        "s-replay",
+        "s-conc",
+        "n-snap",
+        "p-new",
+        "w-upcast"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "events in, projections out, only where history matters",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "In event sourcing, the source of truth is an append-only stream of domain events per aggregate, not a row of current state. To handle a command, I load the aggregate by replaying its events, check the business rules, and append new events with the **expected version**, so concurrent writers get a conflict instead of a lost update. Because nothing is overwritten, I get a full audit trail, time travel to any version, and the ability to answer new questions from history.\n\nReads come from **projections**: read models built from the event stream, eventually consistent and rebuildable at any time. Long streams use **snapshots** as a cache, but I prefer short-lived streams. Event schemas evolve by adding fields, and older versions are **upcast** when read, never rewritten. In .NET I'd use **Marten** on PostgreSQL or **KurrentDB** (formerly EventStoreDB). The costs are complexity, eventual consistency, ever-growing storage and deleting personal data (crypto-shredding), so I apply it only in bounded contexts where history is the business, such as ledgers and orders, not to CRUD data.",
+    "codeCaption": "A minimal event store on SQLite with Microsoft.Data.Sqlite and System.Text.Json: appending and replaying an account stream, optimistic concurrency, state as of a version, a 50,000-event stream with and without a snapshot, projections over 150,000 events, and upcasting a v1 event",
+    "code": "// Event sourcing with a minimal event store on SQLite: append and replay, optimistic concurrency,\n// time travel, snapshots, projections rebuilt from history, and upcasting an old event version.\nusing System.Diagnostics;\nusing System.Text.Json;\nusing Microsoft.Data.Sqlite;\n\nFile.Delete(\"events.db\");\nvar store = new EventStore(\"Data Source=events.db\");\n\n// 1) Append events, rebuild state by replaying them\nvar acc = \"account-1\";\nawait store.Append(acc, 0, new AccountOpened(\"Ana\"), new Deposited(100m), new Deposited(50m), new Withdrawn(30m));\nvar (state, version) = await Account.Load(store, acc);\nConsole.WriteLine($\"1) stream {acc}: {version} events -> {state}\");\nforeach (var e in await store.Read(acc)) Console.WriteLine($\"1)   v{e.Version} {e.Type} {e.Json}\");\n\n// 2) Business rules use the replayed state; optimistic concurrency on the stream version\nvar (s1, v1) = await Account.Load(store, acc);\nvar (s2, v2) = await Account.Load(store, acc); // two requests load the same version\nawait store.Append(acc, v1, s1.Withdraw(100m));\ntry { await store.Append(acc, v2, s2.Withdraw(100m)); }\ncatch (ConcurrencyException ex) { Console.WriteLine($\"2) two withdrawals of 100 from balance 120, both at version {v2}: second rejected ({ex.Message})\"); }\nvar (s3, v3) = await Account.Load(store, acc);\ntry { s3.Withdraw(100m); } catch (InvalidOperationException ex) { Console.WriteLine($\"2) the retry reloads version {v3}, balance {s3.Balance}: {ex.Message}\"); }\n\n// 3) Time travel\nvar (past, _) = await Account.Load(store, acc, upTo: 3);\nConsole.WriteLine($\"3) the same stream as of version 3: {past}; now: {s3}\");\n\n// 4) Replay cost and snapshots\nvar big = \"account-big\";\nvar batch = new List<object> { new AccountOpened(\"Ben\") };\nfor (int i = 0; i < 49_999; i++) batch.Add(i % 3 == 2 ? new Withdrawn(1m) : new Deposited(2m));\nawait store.Append(big, 0, batch.ToArray());\nvar sw = Stopwatch.StartNew();\nvar (bigState, bigVersion) = await Account.Load(store, big);\nConsole.WriteLine($\"4) replaying {bigVersion:N0} events: {sw.ElapsedMilliseconds} ms -> balance {bigState.Balance:N0}\");\nawait store.SaveSnapshot(big, bigVersion - 20, (await Account.Load(store, big, upTo: bigVersion - 20)).state);\nsw.Restart();\nvar (snapState, snapVersion) = await Account.LoadWithSnapshot(store, big);\nConsole.WriteLine($\"4) snapshot at v{bigVersion - 20:N0} + 20 newer events: {sw.Elapsed.TotalMilliseconds:F1} ms -> balance {snapState.Balance:N0} (same: {snapState.Balance == bigState.Balance})\");\n\n// 5) Projections: read models built from the event log, rebuildable at any time\nvar rnd = new Random(1);\nfor (int a = 0; a < 1000; a++)\n{\n    var evs = new List<object> { new AccountOpened($\"user{a}\") };\n    for (int i = 0; i < 99; i++) evs.Add(rnd.Next(4) == 0 ? new Withdrawn(rnd.Next(1, 20)) : new Deposited(rnd.Next(1, 50)));\n    await store.Append($\"account-{a + 100}\", 0, evs.ToArray());\n}\nsw.Restart();\nvar balances = new Dictionary<string, decimal>();\nlong count = 0;\nawait foreach (var e in store.ReadAll())\n{\n    count++;\n    balances[e.Stream] = balances.GetValueOrDefault(e.Stream) + e.Event switch { Deposited d => d.Amount, Withdrawn w => -w.Amount, _ => 0 };\n}\nConsole.WriteLine($\"5) balance projection over all {count:N0} events in {balances.Count:N0} streams: {sw.ElapsedMilliseconds} ms\");\nsw.Restart();\nlong bigWithdrawals = 0; decimal withdrawnTotal = 0;\nawait foreach (var e in store.ReadAll()) if (e.Event is Withdrawn { Amount: >= 15 } w) { bigWithdrawals++; withdrawnTotal += w.Amount; }\nConsole.WriteLine($\"5) a new question asked later (withdrawals of 15 or more, ever): {bigWithdrawals:N0} totalling {withdrawnTotal:N0}, answered from history in {sw.ElapsedMilliseconds} ms\");\n\n// 6) Upcasting: events stored years ago in an older shape\nawait using (var conn = new SqliteConnection(\"Data Source=events.db\"))\n{\n    await conn.OpenAsync();\n    var cmd = conn.CreateCommand();\n    cmd.CommandText = \"INSERT INTO events(stream, version, type, json) VALUES ('account-old', 1, 'AccountOpened', '{\\\"Owner\\\":\\\"Cleo\\\"}'), ('account-old', 2, 'DepositedV1', '{\\\"AmountInCents\\\":12345}')\";\n    await cmd.ExecuteNonQueryAsync();\n}\nvar (old, _) = await Account.Load(store, \"account-old\");\nConsole.WriteLine($\"6) stream with a v1 event (amount in cents): upcast while reading -> {old}\");\nConsole.WriteLine($\"6) store size: {new FileInfo(\"events.db\").Length / 1024 / 1024.0:F1} MB for {count + 2:N0} events; nothing was ever updated or deleted\");\n\n// events\npublic record AccountOpened(string Owner);\npublic record Deposited(decimal Amount);\npublic record Withdrawn(decimal Amount);\npublic record DepositedV1(long AmountInCents); // the old shape\n\npublic record Account(string Owner, decimal Balance)\n{\n    public static Account Empty => new(\"\", 0);\n    public Account Apply(object e) => e switch\n    {\n        AccountOpened o => this with { Owner = o.Owner },\n        Deposited d => this with { Balance = Balance + d.Amount },\n        Withdrawn w => this with { Balance = Balance - w.Amount },\n        _ => this\n    };\n    public Withdrawn Withdraw(decimal amount) => amount <= Balance ? new Withdrawn(amount) : throw new InvalidOperationException($\"insufficient funds for {amount}\");\n    public override string ToString() => $\"{Owner}, balance {Balance}\";\n\n    public static async Task<(Account state, long version)> Load(EventStore s, string stream, long upTo = long.MaxValue)\n    {\n        var state = Empty; long v = 0;\n        foreach (var e in await s.Read(stream, 0, upTo)) { state = state.Apply(e.Event); v = e.Version; }\n        return (state, v);\n    }\n    public static async Task<(Account state, long version)> LoadWithSnapshot(EventStore s, string stream)\n    {\n        var (state, v) = await s.LoadSnapshot(stream) ?? (Empty, 0L);\n        foreach (var e in await s.Read(stream, v)) { state = state.Apply(e.Event); v = e.Version; }\n        return (state, v);\n    }\n}\n\npublic class ConcurrencyException(string m) : Exception(m);\npublic record Stored(string Stream, long Version, string Type, string Json, object Event);\n\npublic class EventStore\n{\n    readonly string _cs;\n    public EventStore(string cs)\n    {\n        _cs = cs;\n        using var c = new SqliteConnection(cs); c.Open();\n        var cmd = c.CreateCommand();\n        cmd.CommandText = \"\"\"\n            CREATE TABLE IF NOT EXISTS events(position INTEGER PRIMARY KEY AUTOINCREMENT, stream TEXT NOT NULL, version INTEGER NOT NULL, type TEXT NOT NULL, json TEXT NOT NULL, UNIQUE(stream, version));\n            CREATE TABLE IF NOT EXISTS snapshots(stream TEXT PRIMARY KEY, version INTEGER NOT NULL, json TEXT NOT NULL);\n            \"\"\";\n        cmd.ExecuteNonQuery();\n    }\n    public async Task Append(string stream, long expectedVersion, params object[] events)\n    {\n        await using var c = new SqliteConnection(_cs); await c.OpenAsync();\n        await using var tx = c.BeginTransaction();\n        var v = expectedVersion;\n        foreach (var e in events)\n        {\n            var cmd = c.CreateCommand(); cmd.Transaction = tx;\n            cmd.CommandText = \"INSERT INTO events(stream, version, type, json) VALUES ($s, $v, $t, $j)\";\n            cmd.Parameters.AddWithValue(\"$s\", stream); cmd.Parameters.AddWithValue(\"$v\", ++v);\n            cmd.Parameters.AddWithValue(\"$t\", e.GetType().Name); cmd.Parameters.AddWithValue(\"$j\", JsonSerializer.Serialize(e, e.GetType()));\n            try { await cmd.ExecuteNonQueryAsync(); }\n            catch (SqliteException ex) when (ex.SqliteErrorCode == 19) { throw new ConcurrencyException($\"version {v} of {stream} already exists\"); }\n        }\n        await tx.CommitAsync();\n    }\n    static object Deserialize(string type, string json) => type switch\n    {\n        nameof(AccountOpened) => JsonSerializer.Deserialize<AccountOpened>(json)!,\n        nameof(Deposited) => JsonSerializer.Deserialize<Deposited>(json)!,\n        nameof(Withdrawn) => JsonSerializer.Deserialize<Withdrawn>(json)!,\n        nameof(DepositedV1) => new Deposited(JsonSerializer.Deserialize<DepositedV1>(json)!.AmountInCents / 100m), // upcaster\n        _ => throw new NotSupportedException(type)\n    };\n    public async Task<List<Stored>> Read(string stream, long after = 0, long upTo = long.MaxValue)\n    {\n        await using var c = new SqliteConnection(_cs); await c.OpenAsync();\n        var cmd = c.CreateCommand();\n        cmd.CommandText = \"SELECT version, type, json FROM events WHERE stream = $s AND version > $a AND version <= $u ORDER BY version\";\n        cmd.Parameters.AddWithValue(\"$s\", stream); cmd.Parameters.AddWithValue(\"$a\", after); cmd.Parameters.AddWithValue(\"$u\", upTo);\n        var list = new List<Stored>();\n        await using var r = await cmd.ExecuteReaderAsync();\n        while (await r.ReadAsync()) list.Add(new Stored(stream, r.GetInt64(0), r.GetString(1), r.GetString(2), Deserialize(r.GetString(1), r.GetString(2))));\n        return list;\n    }\n    public async IAsyncEnumerable<Stored> ReadAll()\n    {\n        await using var c = new SqliteConnection(_cs); await c.OpenAsync();\n        var cmd = c.CreateCommand();\n        cmd.CommandText = \"SELECT stream, version, type, json FROM events ORDER BY position\";\n        await using var r = await cmd.ExecuteReaderAsync();\n        while (await r.ReadAsync()) yield return new Stored(r.GetString(0), r.GetInt64(1), r.GetString(2), r.GetString(3), Deserialize(r.GetString(2), r.GetString(3)));\n    }\n    public async Task SaveSnapshot(string stream, long version, Account state)\n    {\n        await using var c = new SqliteConnection(_cs); await c.OpenAsync();\n        var cmd = c.CreateCommand();\n        cmd.CommandText = \"INSERT OR REPLACE INTO snapshots VALUES ($s, $v, $j)\";\n        cmd.Parameters.AddWithValue(\"$s\", stream); cmd.Parameters.AddWithValue(\"$v\", version); cmd.Parameters.AddWithValue(\"$j\", JsonSerializer.Serialize(state));\n        await cmd.ExecuteNonQueryAsync();\n    }\n    public async Task<(Account, long)?> LoadSnapshot(string stream)\n    {\n        await using var c = new SqliteConnection(_cs); await c.OpenAsync();\n        var cmd = c.CreateCommand();\n        cmd.CommandText = \"SELECT version, json FROM snapshots WHERE stream = $s\";\n        cmd.Parameters.AddWithValue(\"$s\", stream);\n        await using var r = await cmd.ExecuteReaderAsync();\n        return await r.ReadAsync() ? (JsonSerializer.Deserialize<Account>(r.GetString(1))!, r.GetInt64(0)) : null;\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Appending without an expected version: lost updates.",
+      "Querying by replaying streams instead of using projections.",
+      "Huge, never-ending streams instead of short-lived ones.",
+      "Changing or deleting stored events instead of upcasting.",
+      "Putting personal data in events with no crypto-shredding plan.",
+      "Event sourcing CRUD data that has no meaningful history.",
+      "Publishing internal domain events directly as integration events."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "How is current state obtained in an event-sourced aggregate?",
+      "options": [
+        "Read from a state table",
+        "By replaying its events, optionally from a snapshot",
+        "From the projection only",
+        "From the broker"
+      ],
+      "answer": 1,
+      "explanation": "Replay gave balance 120."
+    },
+    {
+      "prompt": "What is a snapshot in event sourcing?",
+      "options": [
+        "A backup of the database",
+        "Cached state at a version, so loading replays only newer events",
+        "A projection",
+        "A deleted stream"
+      ],
+      "answer": 1,
+      "explanation": "4.7 ms instead of 185 ms."
+    },
+    {
+      "prompt": "How do you handle an event whose shape changed years ago?",
+      "options": [
+        "Rewrite all stored events",
+        "Upcast the old version to the new shape while reading",
+        "Delete the stream",
+        "Ignore old events"
+      ],
+      "answer": 1,
+      "explanation": "DepositedV1 in cents became Deposited(123.45)."
+    },
+    {
+      "prompt": "Which domain fits event sourcing least?",
+      "options": [
+        "A bank ledger",
+        "Order history",
+        "A simple settings page",
+        "An audit trail"
+      ],
+      "answer": 2,
+      "explanation": "CRUD data gains little from its history."
+    }
+  ]
+}
