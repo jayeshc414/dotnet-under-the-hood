@@ -1,0 +1,519 @@
+{
+  "id": "rabbitmq-dotnet",
+  "title": "RabbitMQ from .NET",
+  "intro": "Knowing exchanges and queues is half the job; the other half is the client code, where most production incidents start. This lesson uses **RabbitMQ.Client 7**, whose API is fully async, against a local broker. It measures the cost of connections, what publisher confirms cost and how to keep them fast, what a consumer crash does with and without acknowledgements, how prefetch spreads work, how to retry with a delay and dead-letter what keeps failing, and why consumers must be idempotent.",
+  "caseStudy": {
+    "title": "The worker that ate 90 jobs",
+    "question": "An image-processing worker consumes with `autoAck: true` because it's simpler. It crashes now and then, and every time, dozens of jobs are never processed, although the queue shows nothing pending. Meanwhile, a new fast worker added next to an old slow one barely speeds things up. What's going on?",
+    "answer": "With **autoAck**, the broker considers a message handled as soon as it sends it, and with no prefetch limit it sends everything at once. Our worker processed 10 jobs, crashed, and **90 were lost**: the queue was empty. With **manual acks** and a prefetch of 20, the same crash put **90 back** in the queue.\n\nThe speed problem is prefetch too. With no limit, the broker split the 200 messages **100/100**, and the slow worker took **4,065 ms**. With `BasicQosAsync(0, 1, false)`, the fast worker took **181** and the slow one **19**, all done in **765 ms**. Ack after the work is done and set a prefetch."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "publishing"
+      },
+      {
+        "tone": "teal",
+        "label": "consuming"
+      },
+      {
+        "tone": "violet",
+        "label": "retries"
+      },
+      {
+        "tone": "amber",
+        "label": "watch out"
+      },
+      {
+        "tone": "green",
+        "label": "safe"
+      },
+      {
+        "tone": "red",
+        "label": "harmful"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Publishing",
+        "tone": "blue"
+      },
+      {
+        "id": "p-conn",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "connection per message: 4.73 ms vs 0.005",
+        "tone": "red"
+      },
+      {
+        "id": "p-none",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "no confirms: 162,528/s, unknown fate",
+        "tone": "amber"
+      },
+      {
+        "id": "p-each",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "confirm each, awaited: 1,547/s",
+        "tone": "amber"
+      },
+      {
+        "id": "p-batch",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "100 confirms in flight: 22,811/s",
+        "tone": "green"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Consuming",
+        "tone": "teal"
+      },
+      {
+        "id": "c-auto",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "autoAck, crash after 10: 90 lost",
+        "tone": "red"
+      },
+      {
+        "id": "c-manual",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "manual ack, crash after 10: 90 back",
+        "tone": "green"
+      },
+      {
+        "id": "c-unl",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "prefetch unlimited: 100/100, 4,065 ms",
+        "tone": "amber"
+      },
+      {
+        "id": "c-one",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "prefetch 1: fast 181, slow 19, 765 ms",
+        "tone": "green"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Retries and dead letters",
+        "tone": "violet"
+      },
+      {
+        "id": "r-loop",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "nack + requeue: 5,862 deliveries in 1 s",
+        "tone": "red"
+      },
+      {
+        "id": "r-retry",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "retry queue, TTL 200 ms: #1, #2, #3",
+        "tone": "violet"
+      },
+      {
+        "id": "r-dlq",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "then DLX: DLQ, x-death reason rejected",
+        "tone": "green"
+      },
+      {
+        "id": "r-missing",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "missing exchange: 404 closes the channel",
+        "tone": "amber"
+      },
+      {
+        "id": "zi",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Idempotent consumers",
+        "tone": "amber"
+      },
+      {
+        "id": "i-dupes",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "3 payments, 5 deliveries",
+        "tone": "amber"
+      },
+      {
+        "id": "i-naive",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "naive consumer: charged 5 times (50)",
+        "tone": "red"
+      },
+      {
+        "id": "i-ids",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "processed message IDs: 3 times (30)",
+        "tone": "green"
+      },
+      {
+        "id": "i-tx",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "store the ID in the same transaction",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Connections are expensive, channels are cheap",
+      "kind": "setup",
+      "text": "A **connection** is a TCP connection with an AMQP handshake; a **channel** is a lightweight session multiplexed over it. Opening a connection and channel for each message took **4.73 ms**; publishing on one long-lived connection took **0.005 ms**.\n\nCreate one connection per process (or one for publishing and one for consuming), register it as a singleton, and open channels from it. In RabbitMQ.Client 7, everything is async: `CreateConnectionAsync`, `CreateChannelAsync`, `BasicPublishAsync`.",
+      "show": [
+        "zp",
+        "p-conn"
+      ],
+      "focus": [
+        "p-conn"
+      ],
+      "metrics": [
+        {
+          "label": "Per message",
+          "value": "4.73 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "Shared",
+          "value": "0.005 ms",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Publisher confirms",
+      "kind": "insight",
+      "text": "Without confirms, `BasicPublishAsync` returns once the bytes are written: **162,528 msg/s**, but you don't know whether the broker kept them. With confirms enabled (`publisherConfirmationsEnabled` and tracking), the task completes when the broker has the message, persisted if it's persistent.\n\nAwaiting each publish dropped to **1,547 msg/s**, one round trip each. Keeping **100** publishes in flight and then awaiting them gave **22,811 msg/s** with the same guarantee. A publish to a missing exchange closed the channel with **404 NOT_FOUND**.",
+      "show": [
+        "p-none",
+        "p-each",
+        "p-batch"
+      ],
+      "focus": [
+        "p-each",
+        "p-batch"
+      ],
+      "metrics": [
+        {
+          "label": "No confirms",
+          "value": "162,528/s"
+        },
+        {
+          "label": "Awaited each",
+          "value": "1,547/s",
+          "tone": "warn"
+        },
+        {
+          "label": "100 in flight",
+          "value": "22,811/s",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "How do you keep publisher confirms fast?",
+        "options": [
+          "Turn them off",
+          "Keep many publishes in flight and await them together",
+          "Open a connection per message",
+          "Use autoAck"
+        ],
+        "answer": 1,
+        "explanation": "100 in flight gave 22,811/s vs 1,547/s awaited one by one."
+      }
+    },
+    {
+      "title": "Acks decide what survives a crash",
+      "kind": "insight",
+      "text": "A consumer either uses **autoAck** (the broker forgets the message when it sends it) or **manual acks** (`BasicAckAsync` after the work is done). Our worker processed 10 of 100 jobs and then died.\n\nWith autoAck, the broker had already pushed all 100: the queue showed **0** and **90 were lost**. With manual acks and a prefetch of 20, the 10 acked jobs were gone and the **90** others were back in the queue, to be delivered again with `Redelivered = true`.",
+      "show": [
+        "zc",
+        "c-auto",
+        "c-manual"
+      ],
+      "focus": [
+        "c-auto",
+        "c-manual"
+      ],
+      "metrics": [
+        {
+          "label": "autoAck",
+          "value": "90 lost",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "Manual ack",
+          "value": "0 lost",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Prefetch spreads the work",
+      "kind": "insight",
+      "text": "`BasicQosAsync(0, prefetch, false)` limits how many unacknowledged messages a consumer holds. With no limit, the broker split 200 messages **100/100** between a 2 ms and a 40 ms worker, and the slow one took **4,065 ms**.\n\nWith prefetch **1**, the fast worker took **181** and the job finished in **765 ms**; with **10**, **1,046 ms**. A low prefetch balances load; a higher one (tens to hundreds) improves throughput when processing is fast. Unlimited is almost never right.",
+      "show": [
+        "c-unl",
+        "c-one"
+      ],
+      "focus": [
+        "c-unl",
+        "c-one"
+      ],
+      "metrics": [
+        {
+          "label": "Unlimited",
+          "value": "4,065 ms",
+          "tone": "warn"
+        },
+        {
+          "label": "Prefetch 1",
+          "value": "765 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "Prefetch 10",
+          "value": "1,046 ms"
+        }
+      ]
+    },
+    {
+      "title": "Retries without a hot loop",
+      "kind": "insight",
+      "text": "Rejecting a failing message with `requeue: true` puts it straight back at the head of the queue: one poison message was delivered **5,862** times in a second, burning CPU and logs.\n\nA delay comes from a **retry queue** with a message TTL whose dead-letter exchange points back at the work queue. Here, attempts came at **6 ms, 211 ms and 415 ms**. After the third failure, `BasicNackAsync(requeue: false)` sent it to the **dead-letter exchange**, and the DLQ received it with an `x-death` header (reason **rejected**, queue **payments**).",
+      "show": [
+        "zr",
+        "r-loop",
+        "r-retry",
+        "r-dlq",
+        "r-missing"
+      ],
+      "focus": [
+        "r-loop",
+        "r-retry",
+        "r-dlq"
+      ],
+      "metrics": [
+        {
+          "label": "Requeue loop",
+          "value": "5,862/s",
+          "tone": "risk"
+        },
+        {
+          "label": "Retries",
+          "value": "3, 200 ms apart"
+        },
+        {
+          "label": "Then",
+          "value": "dead-lettered",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What happens when a consumer nacks a message with requeue: false on a queue that has a dead-letter exchange?",
+        "options": [
+          "It is deleted",
+          "It is published to the dead-letter exchange with an x-death header",
+          "It is redelivered immediately",
+          "The channel closes"
+        ],
+        "answer": 1,
+        "explanation": "The DLQ got it with reason rejected."
+      }
+    },
+    {
+      "title": "Idempotent consumers",
+      "kind": "insight",
+      "text": "RabbitMQ delivers **at least once**: a redelivery after a crash, or a publisher retrying after a lost confirm, both produce duplicates. Three payments arrived as **5** deliveries. A naive consumer charged **5 times (50)**.\n\nRecording each processed `MessageId` and skipping repeats charged **3 times (30)**. In production, store the ID with a unique constraint in the **same database transaction** as the work (the inbox pattern), so a crash between them can't double-apply or lose it.",
+      "show": [
+        "zi",
+        "i-dupes",
+        "i-naive",
+        "i-ids",
+        "i-tx"
+      ],
+      "focus": [
+        "i-naive",
+        "i-ids"
+      ],
+      "metrics": [
+        {
+          "label": "Naive",
+          "value": "50 charged",
+          "tone": "risk"
+        },
+        {
+          "label": "Idempotent",
+          "value": "30 charged",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "RabbitMQ from .NET, in one picture",
+      "kind": "recap",
+      "text": "Share one **connection** (**0.005 ms** vs **4.73 ms** per message). Use **publisher confirms** with many in flight (**22,811/s**). Consume with **manual acks** after the work (0 lost vs **90**) and a **prefetch** (**765 ms** vs **4,065 ms**).\n\nNever requeue a poison message in a loop (**5,862/s**): retry through a TTL queue and **dead-letter** it in the end. Expect duplicates and make consumers **idempotent** (30, not 50).",
+      "focus": [
+        "p-batch",
+        "c-manual",
+        "c-one",
+        "r-dlq",
+        "i-ids"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "confirm, ack after work, prefetch, DLX, dedupe",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "With RabbitMQ.Client I keep one long-lived connection per process, because connections are expensive and channels are cheap, and I open channels from it. On the publishing side, I enable **publisher confirms** and keep many publishes in flight rather than awaiting each one, publish persistent messages to durable queues, and handle returns for unroutable messages.\n\nOn the consuming side, I use **manual acknowledgements** after the work is committed, so a crash redelivers instead of losing messages, and I set a **prefetch** so work is spread and memory is bounded. For failures I don't requeue in a hot loop: I retry with a delay (a TTL retry queue, or a delayed redelivery) and after a few attempts reject the message to a **dead-letter exchange**, where it can be inspected and replayed. Because delivery is at-least-once, consumers are **idempotent**: I record processed message IDs in the same transaction as the work, or make the operation naturally idempotent. In larger systems I'd use MassTransit or a similar library, which implements these patterns.",
+    "codeCaption": "Against a local RabbitMQ broker with RabbitMQ.Client 7: connection reuse, publishing with and without confirms, autoAck vs manual ack across a consumer crash, prefetch with a fast and a slow consumer, a requeue loop vs a TTL retry queue and dead-letter exchange, and an idempotent consumer",
+    "code": "// RabbitMQ from .NET with RabbitMQ.Client 7: connection reuse, publisher confirms, consumer acks\n// and crashes, prefetch, retries with a delay queue and a dead-letter exchange, and idempotent consumers.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.Text;\nusing RabbitMQ.Client;\nusing RabbitMQ.Client.Events;\n\nvar factory = new ConnectionFactory { HostName = \"localhost\" };\nbyte[] Body(string s) => Encoding.UTF8.GetBytes(s);\n\n// 1) A connection per message vs one long-lived connection\nvar sw = Stopwatch.StartNew();\nfor (int i = 0; i < 200; i++)\n{\n    await using var c = await factory.CreateConnectionAsync();\n    await using var cch = await c.CreateChannelAsync();\n    await cch.BasicPublishAsync(\"\", \"nowhere\", Body(\"x\"));\n}\nvar perMsg = sw.Elapsed.TotalMilliseconds / 200;\nawait using var conn = await factory.CreateConnectionAsync(\"shop-api\");\nawait using var ch = await conn.CreateChannelAsync();\nsw.Restart();\nfor (int i = 0; i < 200; i++) await ch.BasicPublishAsync(\"\", \"nowhere\", Body(\"x\"));\nConsole.WriteLine($\"1) connection + channel per message: {perMsg:F2} ms each; one shared connection: {sw.Elapsed.TotalMilliseconds / 200:F3} ms each\");\n\n// 2) Publisher confirms\nasync Task Reset(IChannel c, string q, IDictionary<string, object?>? args = null)\n{\n    await c.QueueDeleteAsync(q);\n    await c.QueueDeclareAsync(q, durable: true, exclusive: false, autoDelete: false, arguments: args);\n}\nawait Reset(ch, \"orders\");\nvar props = new BasicProperties { Persistent = true };\nsw.Restart();\nfor (int i = 0; i < 10000; i++) await ch.BasicPublishAsync(\"\", \"orders\", false, props, Body($\"o{i}\"));\nConsole.WriteLine($\"2) no confirms: {10000 / sw.Elapsed.TotalSeconds:N0} msg/s (no idea whether the broker has them)\");\nawait using var cc = await conn.CreateChannelAsync(new CreateChannelOptions(publisherConfirmationsEnabled: true, publisherConfirmationTrackingEnabled: true));\nsw.Restart();\nfor (int i = 0; i < 2000; i++) await cc.BasicPublishAsync(\"\", \"orders\", false, props, Body($\"o{i}\"));\nConsole.WriteLine($\"2) confirms, awaiting each publish: {2000 / sw.Elapsed.TotalSeconds:N0} msg/s\");\nsw.Restart();\nfor (int b = 0; b < 100; b++)\n{\n    var batch = new List<ValueTask>();\n    for (int i = 0; i < 100; i++) batch.Add(cc.BasicPublishAsync(\"\", \"orders\", false, props, Body($\"o{i}\")));\n    foreach (var t in batch) await t;\n}\nConsole.WriteLine($\"2) confirms, 100 in flight per batch: {10000 / sw.Elapsed.TotalSeconds:N0} msg/s\");\ntry { await cc.BasicPublishAsync(\"\", \"orders\", true, props, Body(\"x\")); await cc.BasicPublishAsync(\"no-such-exchange\", \"k\", true, props, Body(\"x\")); }\ncatch (RabbitMQ.Client.Exceptions.AlreadyClosedException e) { Console.WriteLine($\"2) publish to a missing exchange: channel closed by the broker, {e.ShutdownReason?.ReplyCode} {e.ShutdownReason?.ReplyText}\"); }\n\n// 3) autoAck vs manual ack when the consumer crashes\nasync Task<(int processed, uint left)> CrashTest(bool autoAck)\n{\n    await using var pch = await conn.CreateChannelAsync();\n    await Reset(pch, \"work\");\n    for (int i = 0; i < 100; i++) await pch.BasicPublishAsync(\"\", \"work\", false, props, Body($\"job{i}\"));\n    var worker = await factory.CreateConnectionAsync(\"worker\"); // the worker process has its own connection\n    var cch = await worker.CreateChannelAsync();\n    int processed = 0;\n    var consumer = new AsyncEventingBasicConsumer(cch);\n    consumer.ReceivedAsync += async (_, ea) =>\n    {\n        if (processed == 10) return; // stuck on job 10: never finishes, never acks\n        processed++;\n        if (!autoAck) await cch.BasicAckAsync(ea.DeliveryTag, false);\n    };\n    if (!autoAck) await cch.BasicQosAsync(0, 20, false);\n    await cch.BasicConsumeAsync(\"work\", autoAck, consumer);\n    await Task.Delay(500);\n    await worker.AbortAsync(); // the process dies\n    await Task.Delay(300);\n    return (processed, (await pch.QueueDeclarePassiveAsync(\"work\")).MessageCount);\n}\nvar (pa, la) = await CrashTest(autoAck: true);\nConsole.WriteLine($\"3) autoAck: processed {pa}, crashed; left in queue {la}; lost {100 - pa - la}\");\nvar (pm, lm) = await CrashTest(autoAck: false);\nConsole.WriteLine($\"3) manual ack (prefetch 20): processed {pm}, crashed; back in queue {lm}; lost {100 - pm - lm}\");\n\n// 4) Prefetch: a fast and a slow consumer\nasync Task Prefetch(ushort prefetch)\n{\n    await Reset(ch, \"images\");\n    var counts = new ConcurrentDictionary<string, int>();\n    int done = 0; var all = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);\n    var chans = new List<IChannel>();\n    sw.Restart();\n    foreach (var (name, ms) in new[] { (\"fast\", 2), (\"slow\", 40) })\n    {\n        var cch = await conn.CreateChannelAsync();\n        chans.Add(cch);\n        await cch.BasicQosAsync(0, prefetch, false);\n        var consumer = new AsyncEventingBasicConsumer(cch);\n        consumer.ReceivedAsync += async (_, ea) =>\n        {\n            await Task.Delay(ms);\n            counts.AddOrUpdate(name, 1, (_, v) => v + 1);\n            await cch.BasicAckAsync(ea.DeliveryTag, false);\n            if (Interlocked.Increment(ref done) == 200) all.TrySetResult();\n        };\n        await cch.BasicConsumeAsync(\"images\", false, consumer);\n    }\n    for (int i = 0; i < 200; i++) await ch.BasicPublishAsync(\"\", \"images\", false, props, Body($\"img{i}\"));\n    await Task.WhenAny(all.Task, Task.Delay(15000)); if (!all.Task.IsCompleted) Console.WriteLine($\"stuck at {done}, counts {string.Join(\",\", counts)}, queue {(await ch.QueueDeclarePassiveAsync(\"images\")).MessageCount}\");\n    Console.WriteLine($\"4) prefetch {(prefetch == 0 ? \"unlimited\" : prefetch.ToString())}: fast {counts[\"fast\"]}, slow {counts[\"slow\"]}, all 200 done in {sw.ElapsedMilliseconds:N0} ms\");\n    foreach (var c in chans) await c.CloseAsync();\n}\nawait Prefetch(0);\nawait Prefetch(1);\nawait Prefetch(10);\n\n// 5) Retries: requeue loop vs delay queue + dead-letter exchange\nawait Reset(ch, \"loop\");\nawait ch.BasicPublishAsync(\"\", \"loop\", false, props, Body(\"bad json\"));\nint redeliveries = 0;\nvar lch = await conn.CreateChannelAsync();\nvar lc = new AsyncEventingBasicConsumer(lch);\nlc.ReceivedAsync += async (_, ea) => { redeliveries++; await lch.BasicNackAsync(ea.DeliveryTag, false, requeue: true); };\nawait lch.BasicConsumeAsync(\"loop\", false, lc);\nawait Task.Delay(1000);\nawait lch.CloseAsync();\nConsole.WriteLine($\"5) nack with requeue on a classic queue: {redeliveries:N0} deliveries of one poison message in 1 s\");\n\nawait ch.ExchangeDeclareAsync(\"dlx\", ExchangeType.Direct, durable: true);\nawait Reset(ch, \"payments.dlq\");\nawait ch.QueueBindAsync(\"payments.dlq\", \"dlx\", \"payments\");\nawait ch.ExchangeDeclareAsync(\"retry\", ExchangeType.Direct, durable: true);\nawait Reset(ch, \"payments.retry\", new Dictionary<string, object?> { [\"x-message-ttl\"] = 200, [\"x-dead-letter-exchange\"] = \"\", [\"x-dead-letter-routing-key\"] = \"payments\" });\nawait ch.QueueBindAsync(\"payments.retry\", \"retry\", \"payments\");\nawait Reset(ch, \"payments\", new Dictionary<string, object?> { [\"x-dead-letter-exchange\"] = \"dlx\", [\"x-dead-letter-routing-key\"] = \"payments\" });\nvar attempts = new List<string>();\nvar start = Stopwatch.StartNew();\nvar pch2 = await conn.CreateChannelAsync();\nvar pc = new AsyncEventingBasicConsumer(pch2);\npc.ReceivedAsync += async (_, ea) =>\n{\n    int attempt = (ea.BasicProperties.Headers?.TryGetValue(\"x-attempt\", out var a) == true ? Convert.ToInt32(a) : 0) + 1;\n    attempts.Add($\"#{attempt} at {start.ElapsedMilliseconds} ms\");\n    // the payment gateway is down: always fails\n    if (attempt < 3)\n        await pch2.BasicPublishAsync(\"retry\", \"payments\", false, new BasicProperties { Persistent = true, Headers = new Dictionary<string, object?> { [\"x-attempt\"] = attempt } }, ea.Body);\n    else\n    {\n        await pch2.BasicNackAsync(ea.DeliveryTag, false, requeue: false); // to the dead-letter exchange\n        return;\n    }\n    await pch2.BasicAckAsync(ea.DeliveryTag, false);\n};\nawait pch2.BasicConsumeAsync(\"payments\", false, pc);\nawait ch.BasicPublishAsync(\"\", \"payments\", false, props, Body(\"charge 42\"));\nawait Task.Delay(1000);\nvar dead = await ch.BasicGetAsync(\"payments.dlq\", true);\nvar death = (dead!.BasicProperties.Headers![\"x-death\"] as List<object>)![0] as IDictionary<string, object>;\nConsole.WriteLine($\"5) retry queue (TTL 200 ms) then DLX: {string.Join(\", \", attempts)}; DLQ got \\\"{Encoding.UTF8.GetString(dead.Body.Span)}\\\", x-death reason {Encoding.UTF8.GetString((byte[])death![\"reason\"])}, queue {Encoding.UTF8.GetString((byte[])death[\"queue\"])}\");\n\n// 6) Idempotent consumer\nasync Task<(int charges, decimal balance)> Charge(bool dedupe)\n{\n    await Reset(ch, \"charges\");\n    var processedIds = new HashSet<string>();\n    decimal balance = 0; int charges = 0;\n    foreach (var id in new[] { \"pay-1\", \"pay-2\", \"pay-1\", \"pay-3\", \"pay-2\" }) // publisher retried after lost confirms\n        await ch.BasicPublishAsync(\"\", \"charges\", false, new BasicProperties { Persistent = true, MessageId = id }, Body(\"10\"));\n    var cch = await conn.CreateChannelAsync();\n    var c = new AsyncEventingBasicConsumer(cch);\n    var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); int seen = 0;\n    c.ReceivedAsync += async (_, ea) =>\n    {\n        var id = ea.BasicProperties.MessageId!;\n        if (!dedupe || processedIds.Add(id)) { balance += 10; charges++; } // in production: a unique key in the same DB transaction\n        await cch.BasicAckAsync(ea.DeliveryTag, false);\n        if (++seen == 5) done.SetResult();\n    };\n    await cch.BasicConsumeAsync(\"charges\", false, c);\n    await done.Task; await cch.CloseAsync();\n    return (charges, balance);\n}\nvar (n1, b1) = await Charge(false);\nvar (n2, b2) = await Charge(true);\nConsole.WriteLine($\"6) 3 payments, 5 deliveries (2 duplicates): naive consumer charged {n1} times ({b1}); with processed-message IDs {n2} times ({b2})\");",
+    "codeStandalone": false,
+    "traps": [
+      "Opening a connection per message or per request.",
+      "autoAck: a crash loses every message the consumer had been sent.",
+      "No prefetch: one consumer hoards the queue while others sit idle.",
+      "Nack with requeue on a poison message: an endless hot loop.",
+      "Awaiting each confirm one by one and blaming RabbitMQ for slowness.",
+      "Non-idempotent consumers under at-least-once delivery.",
+      "Acking before the work is committed.",
+      "Completing a TaskCompletionSource inside a consumer callback without RunContinuationsAsynchronously, then closing channels from the continuation: it deadlocks."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "A consumer using autoAck crashes after processing 10 of the 100 messages it was sent. What happens to the other 90?",
+      "options": [
+        "They are redelivered",
+        "They are lost",
+        "They go to the DLQ",
+        "They stay unacked"
+      ],
+      "answer": 1,
+      "explanation": "The queue was empty and 90 were lost."
+    },
+    {
+      "prompt": "What does prefetch (basic.qos) control?",
+      "options": [
+        "Message size",
+        "How many unacknowledged messages a consumer can hold",
+        "Retry count",
+        "Publish rate"
+      ],
+      "answer": 1,
+      "explanation": "Prefetch 1 let the fast worker take 181 of 200."
+    },
+    {
+      "prompt": "How do you retry a failed message after a delay with plain RabbitMQ?",
+      "options": [
+        "Nack with requeue",
+        "A retry queue with a TTL that dead-letters back to the work queue",
+        "Thread.Sleep in the consumer",
+        "Publish confirms"
+      ],
+      "answer": 1,
+      "explanation": "Attempts came 200 ms apart."
+    },
+    {
+      "prompt": "Why must RabbitMQ consumers be idempotent?",
+      "options": [
+        "For speed",
+        "Delivery is at-least-once, so duplicates happen",
+        "The broker requires it",
+        "To use quorum queues"
+      ],
+      "answer": 1,
+      "explanation": "5 deliveries of 3 payments."
+    }
+  ]
+}
