@@ -1,0 +1,520 @@
+{
+  "id": "notification-delivery",
+  "title": "Designing notification delivery",
+  "intro": "Sending one push is an API call. A notification **system** has to decide which channels to use, reach every device a user has, survive crashes and provider outages, avoid duplicates, clean up dead tokens and respect the user's preferences and sleep. This lesson builds a small delivery pipeline with EF Core and SQLite, with in-process fakes standing in for the push and email providers, and measures what each design choice changes.",
+  "caseStudy": {
+    "title": "\"Your order shipped\", twice, at 3 a.m.",
+    "question": "Users complain: some never hear that their order shipped, others get the same notification twice, and promotions arrive in the middle of the night. The code updates the order, then calls the push API inline. What would you change?",
+    "answer": "Inline sending is a **dual write**. When the process crashed after committing, the order was Shipped and **0** notifications went out; when it sent first and the save failed, the user was told about an order that was still **Pending**. Writing an **outbox** row in the same transaction fixed both: after a restart the dispatcher found **1** pending row and sent it.\n\nDuplicates come from retries after a lost response: the device received **2** copies, and a shared notification **tag** (collapse ID) made it display **1**. Night-time promos need **quiet hours** in the user's time zone: at 23:00 in Kolkata the promo was deferred to **07:00 local**, while the order update still went out at once."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "outbox"
+      },
+      {
+        "tone": "teal",
+        "label": "fan-out"
+      },
+      {
+        "tone": "violet",
+        "label": "tokens"
+      },
+      {
+        "tone": "amber",
+        "label": "preferences"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "breaks"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zo",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Reliable sending",
+        "tone": "blue"
+      },
+      {
+        "id": "o-crash",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "commit, crash before send: 0 sent",
+        "tone": "red"
+      },
+      {
+        "id": "o-first",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "send, then save fails: told it shipped",
+        "tone": "red"
+      },
+      {
+        "id": "o-outbox",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "order + outbox row in one transaction",
+        "tone": "green"
+      },
+      {
+        "id": "o-restart",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "after restart: dispatcher sends it",
+        "tone": "green"
+      },
+      {
+        "id": "zf",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Fan-out and retries",
+        "tone": "teal"
+      },
+      {
+        "id": "f-rows",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "1 event -> 4 deliveries: 3 push, 1 email",
+        "tone": "teal"
+      },
+      {
+        "id": "f-indep",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "tablet 503: others Sent, tablet Retrying",
+        "tone": "green"
+      },
+      {
+        "id": "f-backoff",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "backoff 1.9 s, 4.6 s: Sent on attempt 3",
+        "tone": "green"
+      },
+      {
+        "id": "f-dead",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "always 503: Dead after 5 attempts",
+        "tone": "amber"
+      },
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Duplicates and stale tokens",
+        "tone": "violet"
+      },
+      {
+        "id": "t-dup",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "timeout after accept: 2 copies received",
+        "tone": "red"
+      },
+      {
+        "id": "t-tag",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "same tag: device displays 1",
+        "tone": "green"
+      },
+      {
+        "id": "t-stale",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "campaign 1: 72 unregistered, deleted",
+        "tone": "violet"
+      },
+      {
+        "id": "t-clean",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "campaign 2: 928 requests, 0 wasted",
+        "tone": "green"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Respecting the user",
+        "tone": "amber"
+      },
+      {
+        "id": "p-quiet",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "23:00 local: promo deferred to 07:00",
+        "tone": "amber"
+      },
+      {
+        "id": "p-optout",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "opted out of promo push: email only",
+        "tone": "amber"
+      },
+      {
+        "id": "p-cap",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "cap 3 promos a day: 3 sent, 2 suppressed",
+        "tone": "green"
+      },
+      {
+        "id": "p-digest",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "40 chat messages -> 1 push",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Choosing channels",
+      "kind": "setup",
+      "text": "**In-app** notifications (a feed or badge, often over SignalR) cost nothing and are seen next time the user opens the app. **Push** reaches a closed app but is easy to ignore or disable. **Email** is slower, durable and good for receipts. **SMS** is expensive and reserved for urgent or security messages.\n\nModel a notification as an event (\"order 3 shipped\"), and decide channels from its **kind** and the user's preferences: transactional messages may use every channel, marketing ones only what the user opted into.",
+      "show": [
+        "zo",
+        "zp",
+        "p-optout"
+      ],
+      "focus": [
+        "p-optout"
+      ],
+      "metrics": [
+        {
+          "label": "Push",
+          "value": "reaches closed apps"
+        },
+        {
+          "label": "Email",
+          "value": "durable"
+        },
+        {
+          "label": "In-app",
+          "value": "free"
+        }
+      ]
+    },
+    {
+      "title": "The dual-write problem and the outbox",
+      "kind": "insight",
+      "text": "Updating the order and calling the push API are two systems with no shared transaction. **Commit, then crash** before sending: the order was Shipped and **0** notifications went out. **Send, then the save fails** (a trigger simulated \"disk full\"): the order stayed **Pending**, but the user was told it shipped.\n\nThe **outbox** pattern writes the notification as a row in the **same** `SaveChanges` as the order. After a crash, **1** row was pending; a background dispatcher picked it up after restart and sent it. Delivery becomes at-least-once, so the rest of the pipeline must tolerate repeats.",
+      "show": [
+        "o-crash",
+        "o-first",
+        "o-outbox",
+        "o-restart"
+      ],
+      "focus": [
+        "o-crash",
+        "o-first",
+        "o-outbox"
+      ],
+      "metrics": [
+        {
+          "label": "Inline send",
+          "value": "lost or premature",
+          "tone": "risk"
+        },
+        {
+          "label": "Outbox",
+          "value": "sent after restart",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why write notifications to an outbox table instead of calling the push API after SaveChanges?",
+        "options": [
+          "It's faster",
+          "The outbox row commits atomically with the business change, so a crash can't lose or invent a notification",
+          "Push APIs require it",
+          "To avoid JSON"
+        ],
+        "answer": 1,
+        "explanation": "Inline sending lost one notification and sent a false one."
+      }
+    },
+    {
+      "title": "Fan-out to channels and devices",
+      "kind": "insight",
+      "text": "The dispatcher expands each outbox event into **delivery rows**, one per channel and target: ana's OrderShipped became **4** deliveries (phone, tablet, web push and email), saved in the same transaction that marks the outbox row processed.\n\nEach delivery has its own status and attempts, so one failing device doesn't hold up the others: when the tablet returned **503**, phone and web were **Sent** and the tablet was **Retrying**. Per-delivery rows also give you an audit trail of what each user actually received.",
+      "show": [
+        "zf",
+        "f-rows",
+        "f-indep"
+      ],
+      "focus": [
+        "f-rows",
+        "f-indep"
+      ],
+      "metrics": [
+        {
+          "label": "1 event",
+          "value": "4 deliveries"
+        },
+        {
+          "label": "Tablet 503",
+          "value": "others unaffected",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Retries, backoff and dead letters",
+      "kind": "insight",
+      "text": "Transient errors (503, timeouts) get retried with **exponential backoff and jitter**: 2 s, 4 s, 8 s… each varied by ±20% so thousands of failed sends don't retry in lockstep. The tablet was retried after **1.9 s**, then **4.6 s**, and was **Sent** on attempt **3**.\n\nRetries need a limit. A device that always answered 503 was marked **Dead after 5 attempts** with its last error kept for investigation. Permanent errors such as `UNREGISTERED` or an invalid token are never retried.",
+      "show": [
+        "f-backoff",
+        "f-dead"
+      ],
+      "focus": [
+        "f-backoff",
+        "f-dead"
+      ],
+      "metrics": [
+        {
+          "label": "Retries",
+          "value": "1.9 s, 4.6 s"
+        },
+        {
+          "label": "Then",
+          "value": "Sent, attempt 3",
+          "tone": "ok"
+        },
+        {
+          "label": "Always failing",
+          "value": "Dead after 5",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Duplicates and stale tokens",
+      "kind": "insight",
+      "text": "At-least-once means duplicates. When FCM accepted a message but the response was lost, the retry delivered a second copy: the web device received **2**. Push providers don't de-duplicate for you; give each notification a stable **tag** or collapse ID (the notification ID here), and the device replaced the first with the second and displayed **1**.\n\nTokens die. The first campaign to 1,000 devices got **72 UNREGISTERED** responses, and the dispatcher deleted those tokens. The second campaign made **928** requests with **0** wasted. Also refresh tokens when the app starts and prune ones unseen for weeks.",
+      "show": [
+        "zt",
+        "t-dup",
+        "t-tag",
+        "t-stale",
+        "t-clean"
+      ],
+      "focus": [
+        "t-dup",
+        "t-tag",
+        "t-stale"
+      ],
+      "metrics": [
+        {
+          "label": "Received",
+          "value": "2",
+          "tone": "risk"
+        },
+        {
+          "label": "Displayed with tag",
+          "value": "1",
+          "tone": "ok"
+        },
+        {
+          "label": "Stale tokens deleted",
+          "value": "72"
+        }
+      ],
+      "question": {
+        "prompt": "A retry after a lost response delivers a push twice. What prevents the user from seeing two?",
+        "options": [
+          "Disabling retries",
+          "A stable tag / collapse ID per notification, so the device replaces the first",
+          "Sending by email",
+          "A longer timeout"
+        ],
+        "answer": 1,
+        "explanation": "The device received 2 and displayed 1."
+      }
+    },
+    {
+      "title": "Preferences, quiet hours and rate limits",
+      "kind": "insight",
+      "text": "Ana opted out of marketing push, so the promo went to **email only**. Ben is in Kolkata: at 17:30 UTC it was **23:00** for him, inside quiet hours (22:00–07:00 local), so the promo was **Deferred** to **01:30 UTC = 07:00 local**, while his OrderShipped went out immediately. Store the user's time zone, not an offset.\n\nCap marketing per user: with a limit of **3 per 24 h**, five promos to cara meant **3 sent, 2 suppressed**. **Coalesce** bursts: 40 chat messages in 20 s became **1** push, \"40 new messages\". And respect the provider's limits: 1,000 sends through a 1,000/s `TokenBucketRateLimiter` took **901 ms**.",
+      "show": [
+        "p-quiet",
+        "p-cap",
+        "p-digest"
+      ],
+      "focus": [
+        "p-quiet",
+        "p-cap",
+        "p-digest"
+      ],
+      "metrics": [
+        {
+          "label": "Quiet hours",
+          "value": "deferred to 07:00",
+          "tone": "ok"
+        },
+        {
+          "label": "Cap 3 a day",
+          "value": "2 suppressed"
+        },
+        {
+          "label": "40 messages",
+          "value": "1 push",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Notification delivery, in one picture",
+      "kind": "recap",
+      "text": "Write notifications to an **outbox** in the business transaction (inline sending lost one and invented one). Fan out to **delivery rows** per channel and device, retry transient errors with **backoff and jitter** up to a limit (Sent on attempt **3**, Dead after **5**), and tag notifications so at-least-once delivery doesn't show **2**.\n\nDelete **unregistered** tokens (72 of 1,000). Respect opt-outs, **quiet hours** in the user's time zone (deferred to **07:00**), per-user **caps** (2 suppressed), **coalescing** (40 → 1) and the provider's rate limits.",
+      "focus": [
+        "o-outbox",
+        "f-backoff",
+        "t-tag",
+        "t-stale",
+        "p-quiet"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "outbox, per-delivery retries, tags, preferences",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I treat a notification as an event written to an outbox table in the same transaction as the business change, so a crash can neither lose it nor send one for a change that rolled back. A background dispatcher reads the outbox and fans each event out into delivery rows, one per channel and device, based on the notification's kind and the user's preferences: in-app for everything, push for what they've allowed, email for receipts and SMS only for urgent cases.\n\nEach delivery is attempted independently with exponential backoff and jitter, a maximum number of attempts and a dead-letter state. Permanent errors like unregistered tokens aren't retried; those tokens are deleted. Because delivery is at least once, every notification carries a stable ID used as the collapse key or tag. Before sending I check opt-outs, quiet hours in the user's own time zone (deferring marketing, never transactional messages), per-user frequency caps, and I coalesce bursts into digests. Sends go through a rate limiter that matches the provider's quotas, and the delivery rows give me metrics and an audit trail.",
+    "codeCaption": "EF Core 9 with SQLite on .NET: dual writes vs an outbox, fan-out into delivery rows, retries with backoff, jitter and dead letters, duplicate delivery after a lost response, stale-token cleanup over two campaigns, opt-outs, quiet hours with TimeZoneInfo, a per-user daily cap, coalescing and a TokenBucketRateLimiter. The push and email providers are in-process fakes",
+    "code": "// Designing notification delivery: an outbox, fan-out to channels and devices,\n// retries with backoff, stale-token cleanup, preferences, quiet hours and rate limits.\n// EF Core + SQLite on .NET; the push and email providers are in-process fakes.\nusing System.Diagnostics;\nusing System.Text.Json;\nusing System.Threading.RateLimiting;\nusing Microsoft.EntityFrameworkCore;\n\nFile.Delete(\"nd.db\");\nusing (var db = new Db()) { db.Database.EnsureCreated(); Seed(db); }\nvar push = new FakePush();\nvar clock = new Clock { Now = new DateTimeOffset(2026, 12, 16, 9, 0, 0, TimeSpan.Zero) };\n\n// 1) Dual write vs outbox\nusing (var db = new Db())\n{\n    var order = db.Orders.Single(o => o.Id == 1);\n    order.Status = \"Shipped\"; db.SaveChanges();\n    // process crashes here, before calling the push provider\n}\nConsole.WriteLine($\"1) dual write, crash after commit: order {Status(1)}, notifications sent {push.Sent.Count}\");\nusing (var db = new Db())\n{\n    try\n    {\n        push.Send(\"tok-ana-phone\", \"Order 2 shipped\", \"n-2\");    // send first...\n        var order = db.Orders.Single(o => o.Id == 2);\n        order.Status = \"Shipped\";                                 // ...then the save fails\n        db.Database.ExecuteSqlRaw(\"CREATE TRIGGER fail BEFORE UPDATE ON Orders BEGIN SELECT RAISE(ABORT, 'disk full'); END\");\n        db.SaveChanges();\n    }\n    catch (DbUpdateException e) { Console.WriteLine($\"1) send first, then save fails ({(e.InnerException!.Message.Contains(\"disk full\") ? \"disk full\" : \"error\")}): order {Status(2)}, but the user was told it shipped ({push.Sent.Count} sent)\"); }\n    db.Database.ExecuteSqlRaw(\"DROP TRIGGER fail\");\n}\npush.Sent.Clear();\nvar shipped3 = Outbox.For(\"OrderShipped\", new { UserId = 1, OrderId = 3, Kind = \"transactional\" }, clock.Now);\nusing (var db = new Db())\n{\n    var order = db.Orders.Single(o => o.Id == 3);\n    order.Status = \"Shipped\";\n    db.Outbox.Add(shipped3);\n    db.SaveChanges();                                             // one transaction: both or neither\n    // crash here: nothing sent yet\n}\nusing (var db = new Db()) Console.WriteLine($\"1) outbox, crash after commit: order {Status(3)}, pending outbox rows {db.Outbox.Count(o => o.ProcessedAt == null)}\");\nvar dispatcher = new Dispatcher(push, clock);\ndispatcher.Run();                                                 // after restart\nusing (var db = new Db()) Console.WriteLine($\"1) after restart the dispatcher sent {push.Sent.Count}: {string.Join(\", \", push.Sent.Select(s => s.Target))}; outbox pending {db.Outbox.Count(o => o.ProcessedAt == null)}\");\n\n// 2) Fan-out: one event, one delivery row per channel and device\nusing (var db = new Db())\n{\n    var rows = db.Deliveries.Where(d => d.NotificationId == shipped3.Id.ToString()).ToList();\n    Console.WriteLine($\"2) one OrderShipped event -> {rows.Count} deliveries: {string.Join(\", \", rows.Select(r => $\"{r.Channel}:{r.Target}={r.Status}\"))}\");\n}\npush.FailNext[\"tok-ana-tablet\"] = 2;                               // the tablet's sends fail twice with 503\nvar shipped4 = Outbox.For(\"OrderShipped\", new { UserId = 1, OrderId = 4, Kind = \"transactional\" }, clock.Now);\nusing (var db = new Db()) { db.Outbox.Add(shipped4); db.SaveChanges(); }\ndispatcher.Run();\nusing (var db = new Db())\n{\n    var rows = db.Deliveries.Where(d => d.NotificationId == shipped4.Id.ToString() && d.Channel == \"push\").ToList();\n    Console.WriteLine($\"2) tablet returns 503: {string.Join(\", \", rows.Select(r => $\"{r.Target}={r.Status}\"))} (the others aren't held back)\");\n\n    // 3) Retries with exponential backoff and jitter\n    var tablet = rows.Single(r => r.Target == \"tok-ana-tablet\");\n    var schedule = new List<string>();\n    while (tablet.Status == \"Retrying\")\n    {\n        schedule.Add($\"{(tablet.NextAttemptAt - clock.Now)!.Value.TotalSeconds:0.0}s\");\n        clock.Now = tablet.NextAttemptAt!.Value;\n        dispatcher.RetryDue();\n        db.Entry(tablet).Reload();\n    }\n    Console.WriteLine($\"3) tablet retried after {string.Join(\", then \", schedule)}: {tablet.Status} on attempt {tablet.Attempts}\");\n}\npush.FailNext[\"tok-ana-phone\"] = 99;\nusing (var db = new Db()) { db.Outbox.Add(Outbox.For(\"OrderShipped\", new { UserId = 1, OrderId = 5, Kind = \"transactional\" }, clock.Now)); db.SaveChanges(); }\ndispatcher.Run();\nfor (var i = 0; i < 6; i++) { clock.Now = clock.Now.AddMinutes(10); dispatcher.RetryDue(); }\nusing (var db = new Db())\n{\n    var dead = db.Deliveries.Where(d => d.Status == \"Dead\").ToList();\n    Console.WriteLine($\"3) phone always 503: {string.Join(\", \", dead.Select(d => $\"{d.Target} {d.Status} after {d.Attempts} attempts, last error {d.LastError}\"))}\");\n}\npush.FailNext.Clear();\npush.TimeoutAfterAccept[\"tok-ana-web\"] = 1;                       // accepted, but the response is lost\npush.Received.Clear();\nusing (var db = new Db()) { db.Outbox.Add(Outbox.For(\"OrderShipped\", new { UserId = 1, OrderId = 6, Kind = \"transactional\" }, clock.Now)); db.SaveChanges(); }\ndispatcher.Run(); clock.Now = clock.Now.AddMinutes(1); dispatcher.RetryDue();\nvar web = push.Received.Where(r => r.Target == \"tok-ana-web\").ToList();\nConsole.WriteLine($\"3) timeout after FCM accepted: web device received {web.Count} copies; it displays {web.Select(r => r.Tag).Distinct().Count()} (same notification tag {web[0].Tag[..8]}…)\");\n\n// 4) Stale tokens\nusing (var db = new Db())\n{\n    for (var u = 0; u < 1000; u++)\n    {\n        var user = new User { Name = $\"user{u}\", TimeZone = \"UTC\", MarketingPush = true };\n        db.Users.Add(user); db.SaveChanges();\n        db.Devices.Add(new Device { UserId = user.Id, Token = u % 14 == 0 ? $\"stale-{u}\" : $\"tok-{u}\", LastSeen = clock.Now });\n    }\n    db.SaveChanges();\n}\nforeach (var run in new[] { \"first\", \"second\" })\n{\n    push.Sent.Clear(); var before = push.Requests;\n    using (var db = new Db()) { db.Outbox.Add(Outbox.For(\"Campaign\", new { Audience = \"user*\", Kind = \"transactional\" }, clock.Now)); db.SaveChanges(); }\n    dispatcher.Run();\n    using var db2 = new Db();\n    Console.WriteLine($\"4) {run} campaign: {push.Requests - before} push requests, {push.Sent.Count} delivered, {dispatcher.Unregistered} unregistered tokens deleted; devices left {db2.Devices.Count(d => db2.Users.Any(u => u.Id == d.UserId && u.Name.StartsWith(\"user\")))}\");\n    dispatcher.Unregistered = 0;\n}\n\n// 5) Preferences and quiet hours\nclock.Now = new DateTimeOffset(2026, 12, 16, 17, 30, 0, TimeSpan.Zero);  // 23:00 in Kolkata\npush.Sent.Clear(); dispatcher.Emails.Clear();\nusing (var db = new Db())\n{\n    db.Outbox.Add(Outbox.For(\"Promo\", new { UserId = 2, Kind = \"marketing\" }, clock.Now));\n    db.Outbox.Add(Outbox.For(\"OrderShipped\", new { UserId = 2, OrderId = 7, Kind = \"transactional\" }, clock.Now));\n    db.Outbox.Add(Outbox.For(\"Promo\", new { UserId = 1, Kind = \"marketing\" }, clock.Now));\n    db.SaveChanges();\n}\ndispatcher.Run();\nusing (var db = new Db())\n{\n    var deferred = db.Deliveries.Single(d => d.Status == \"Deferred\");\n    var kolkata = TimeZoneInfo.FindSystemTimeZoneById(\"Asia/Kolkata\");\n    Console.WriteLine($\"5) 17:30 UTC = {TimeZoneInfo.ConvertTime(clock.Now, kolkata):HH:mm} for ben (quiet 22:00-07:00): promo Deferred until {deferred.NextAttemptAt:HH:mm} UTC = {TimeZoneInfo.ConvertTime(deferred.NextAttemptAt!.Value, kolkata):HH:mm} local; OrderShipped sent now: {push.Sent.Count(s => s.Target.StartsWith(\"tok-ben\"))}\");\n    Console.WriteLine($\"5) ana opted out of marketing push: promo push {push.Sent.Count(s => s.Target.StartsWith(\"tok-ana\"))}, email {dispatcher.Emails.Count(e => e.StartsWith(\"ana\"))}\");\n}\n\n// 6) Rate limits and coalescing\nclock.Now = new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero);\npush.Sent.Clear();\nfor (var i = 0; i < 5; i++)\n{\n    using (var db = new Db()) { db.Outbox.Add(Outbox.For(\"Promo\", new { UserId = 3, Kind = \"marketing\" }, clock.Now)); db.SaveChanges(); }\n    dispatcher.Run(); clock.Now = clock.Now.AddHours(2);\n}\nusing (var db = new Db())\n    Console.WriteLine($\"6) 5 promos for cara in 10 hours, cap 3 per 24 h: sent {push.Sent.Count}, suppressed {db.Deliveries.Count(d => d.Status == \"Suppressed\")}\");\npush.Sent.Clear();\nvar chat = new Coalescer(TimeSpan.FromSeconds(30));\nvar t0 = clock.Now;\nfor (var i = 0; i < 40; i++) chat.Add(\"cara\", t0.AddSeconds(i * 0.5));\nforeach (var (user, text) in chat.Flush(t0.AddSeconds(60))) push.Send(\"tok-cara-phone\", text, \"chat\");\nConsole.WriteLine($\"6) 40 chat messages in 20 s, coalesced per 30 s window: {push.Sent.Count} push: \\\"{push.Sent[0].Text}\\\"\");\nvar limiter = new TokenBucketRateLimiter(new() { TokenLimit = 100, TokensPerPeriod = 100, ReplenishmentPeriod = TimeSpan.FromMilliseconds(100), QueueLimit = 2000, AutoReplenishment = true });\nvar sw = Stopwatch.StartNew();\nawait Task.WhenAll(Enumerable.Range(0, 1000).Select(async i => { using var lease = await limiter.AcquireAsync(); }));\nConsole.WriteLine($\"6) 1,000 sends through a 1,000/s token bucket: {sw.ElapsedMilliseconds} ms\");\n\nstatic string Status(int id) { using var db = new Db(); return db.Orders.Single(o => o.Id == id).Status; }\n\nstatic void Seed(Db db)\n{\n    db.Users.AddRange(\n        new User { Id = 1, Name = \"ana\", TimeZone = \"Europe/Lisbon\", MarketingPush = false, Email = \"ana@example.com\" },\n        new User { Id = 2, Name = \"ben\", TimeZone = \"Asia/Kolkata\", MarketingPush = true },\n        new User { Id = 3, Name = \"cara\", TimeZone = \"UTC\", MarketingPush = true });\n    db.Devices.AddRange(\n        new Device { UserId = 1, Token = \"tok-ana-phone\" }, new Device { UserId = 1, Token = \"tok-ana-tablet\" },\n        new Device { UserId = 1, Token = \"tok-ana-web\" }, new Device { UserId = 2, Token = \"tok-ben-phone\" },\n        new Device { UserId = 3, Token = \"tok-cara-phone\" });\n    for (var i = 1; i <= 7; i++) db.Orders.Add(new Order { Id = i, Status = \"Pending\" });\n    db.SaveChanges();\n}\n\nclass Dispatcher(FakePush push, Clock clock)\n{\n    public int Unregistered;\n    public List<string> Emails = new();\n    static readonly TimeSpan[] Backoff = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(16)];\n    const int MaxAttempts = 5, MarketingPerDay = 3;\n    readonly Random rng = new(7);\n\n    // Claim outbox rows and expand each into deliveries (fan-out), then attempt them.\n    public void Run()\n    {\n        using var db = new Db();\n        foreach (var msg in db.Outbox.Where(o => o.ProcessedAt == null).OrderBy(o => o.CreatedAt).ToList())\n        {\n            var p = JsonDocument.Parse(msg.Payload).RootElement;\n            var kind = p.GetProperty(\"Kind\").GetString()!;\n            var users = p.TryGetProperty(\"Audience\", out _)\n                ? db.Users.Where(u => u.Name.StartsWith(\"user\")).ToList()\n                : db.Users.Where(u => u.Id == p.GetProperty(\"UserId\").GetInt32()).ToList();\n            foreach (var user in users)\n            {\n                if (kind == \"marketing\" && !user.MarketingPush)\n                {\n                    if (user.Email != null) db.Deliveries.Add(new Delivery { NotificationId = msg.Id.ToString(), Channel = \"email\", Target = user.Email, Kind = kind, UserId = user.Id });\n                    continue;\n                }\n                foreach (var d in db.Devices.Where(d => d.UserId == user.Id).ToList())\n                    db.Deliveries.Add(new Delivery { NotificationId = msg.Id.ToString(), Channel = \"push\", Target = d.Token, Kind = kind, UserId = user.Id });\n                if (user.Email != null && kind == \"transactional\")\n                    db.Deliveries.Add(new Delivery { NotificationId = msg.Id.ToString(), Channel = \"email\", Target = user.Email, Kind = kind, UserId = user.Id });\n            }\n            msg.ProcessedAt = clock.Now;\n            db.SaveChanges();                                 // deliveries + processed flag together\n        }\n        foreach (var d in db.Deliveries.Where(d => d.Status == \"Pending\").ToList()) Attempt(db, d);\n        db.SaveChanges();\n    }\n\n    public void RetryDue()\n    {\n        using var db = new Db();\n        foreach (var d in db.Deliveries.Where(d => (d.Status == \"Retrying\" || d.Status == \"Deferred\")).ToList())\n            if (d.NextAttemptAt <= clock.Now) Attempt(db, d);\n        db.SaveChanges();\n    }\n\n    void Attempt(Db db, Delivery d)\n    {\n        var user = db.Users.Find(d.UserId)!;\n        if (d.Kind == \"marketing\")\n        {\n            var tz = TimeZoneInfo.FindSystemTimeZoneById(user.TimeZone);\n            var local = TimeZoneInfo.ConvertTime(clock.Now, tz);\n            if (local.Hour >= 22 || local.Hour < 7)               // quiet hours: defer to 07:00 local\n            {\n                var wake = local.Date.AddDays(local.Hour >= 22 ? 1 : 0).AddHours(7);\n                d.Status = \"Deferred\"; d.NextAttemptAt = new DateTimeOffset(wake, tz.GetUtcOffset(wake)).ToUniversalTime();\n                return;\n            }\n            var since = clock.Now.AddHours(-24);\n            var sentToday = db.Deliveries.Count(x => x.UserId == user.Id && x.Kind == \"marketing\" && x.Status == \"Sent\" && x.SentAt > since);\n            if (sentToday >= MarketingPerDay) { d.Status = \"Suppressed\"; return; }\n        }\n        d.Attempts++;\n        if (d.Channel == \"email\") { Emails.Add($\"{user.Name}: {d.NotificationId}\"); d.Status = \"Sent\"; d.SentAt = clock.Now; return; }\n        var r = push.Send(d.Target, \"notification\", d.NotificationId);\n        switch (r)\n        {\n            case \"ok\": d.Status = \"Sent\"; d.SentAt = clock.Now; break;\n            case \"unregistered\":\n                d.Status = \"Failed\"; d.LastError = \"UNREGISTERED\";\n                db.Devices.RemoveRange(db.Devices.Where(x => x.Token == d.Target)); Unregistered++; break;\n            default:                                              // 503 or timeout: transient\n                d.LastError = r;\n                if (d.Attempts >= MaxAttempts) { d.Status = \"Dead\"; break; }\n                var delay = Backoff[d.Attempts - 1] * (0.8 + rng.NextDouble() * 0.4);   // ±20% jitter\n                d.Status = \"Retrying\"; d.NextAttemptAt = clock.Now + delay; break;\n        }\n    }\n}\n\nclass Coalescer(TimeSpan window)\n{\n    readonly Dictionary<string, List<DateTimeOffset>> pending = new();\n    public void Add(string user, DateTimeOffset at) { if (!pending.TryGetValue(user, out var l)) pending[user] = l = new(); l.Add(at); }\n    public IEnumerable<(string, string)> Flush(DateTimeOffset now)\n    {\n        foreach (var (user, times) in pending)\n            if (now - times[0] >= window) yield return (user, $\"{times.Count} new messages\");\n        pending.Clear();\n    }\n}\n\nclass FakePush\n{\n    public List<(string Target, string Text)> Sent = new();\n    public List<(string Target, string Tag)> Received = new();\n    public Dictionary<string, int> FailNext = new(), TimeoutAfterAccept = new();\n    public int Requests;\n    public string Send(string token, string text, string tag)\n    {\n        Requests++;\n        if (token.StartsWith(\"stale\")) return \"unregistered\";\n        if (FailNext.TryGetValue(token, out var n) && n > 0) { FailNext[token] = n - 1; return \"503 UNAVAILABLE\"; }\n        Sent.Add((token, text)); Received.Add((token, tag));\n        if (TimeoutAfterAccept.TryGetValue(token, out var t) && t > 0) { TimeoutAfterAccept[token] = t - 1; return \"timeout\"; }\n        return \"ok\";\n    }\n}\n\nclass Clock { public DateTimeOffset Now; }\n\nclass Db : DbContext\n{\n    public DbSet<User> Users => Set<User>();\n    public DbSet<Device> Devices => Set<Device>();\n    public DbSet<Order> Orders => Set<Order>();\n    public DbSet<Outbox> Outbox => Set<Outbox>();\n    public DbSet<Delivery> Deliveries => Set<Delivery>();\n    protected override void OnConfiguring(DbContextOptionsBuilder o) => o.UseSqlite(\"Data Source=nd.db\");\n    protected override void OnModelCreating(ModelBuilder b)\n    {\n        foreach (var e in b.Model.GetEntityTypes())\n            foreach (var p in e.GetProperties().Where(p => p.ClrType == typeof(DateTimeOffset) || p.ClrType == typeof(DateTimeOffset?)))\n                p.SetValueConverter(typeof(Microsoft.EntityFrameworkCore.Storage.ValueConversion.DateTimeOffsetToBinaryConverter));\n        b.Entity<Device>().HasIndex(d => d.Token).IsUnique();\n    }\n}\nclass User { public int Id { get; set; } public string Name { get; set; } = \"\"; public string TimeZone { get; set; } = \"UTC\"; public bool MarketingPush { get; set; } public string? Email { get; set; } }\nclass Device { public int Id { get; set; } public int UserId { get; set; } public string Token { get; set; } = \"\"; public DateTimeOffset LastSeen { get; set; } }\nclass Order { public int Id { get; set; } public string Status { get; set; } = \"\"; }\nclass Outbox\n{\n    public Guid Id { get; set; } public string Type { get; set; } = \"\"; public string Payload { get; set; } = \"\";\n    public DateTimeOffset CreatedAt { get; set; } public DateTimeOffset? ProcessedAt { get; set; }\n    public static Outbox For(string type, object payload, DateTimeOffset now) => new() { Id = Guid.NewGuid(), Type = type, Payload = JsonSerializer.Serialize(payload), CreatedAt = now };\n}\nclass Delivery\n{\n    public int Id { get; set; } public string NotificationId { get; set; } = \"\"; public string Channel { get; set; } = \"\"; public string Target { get; set; } = \"\";\n    public string Kind { get; set; } = \"\"; public int UserId { get; set; } public string Status { get; set; } = \"Pending\"; public int Attempts { get; set; }\n    public DateTimeOffset? NextAttemptAt { get; set; } public DateTimeOffset? SentAt { get; set; } public string? LastError { get; set; }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Calling the push API inline after SaveChanges: a crash loses the notification.",
+      "Sending before saving, so users hear about changes that rolled back.",
+      "Retrying every device as one unit, so one bad token blocks the rest.",
+      "Retrying without jitter or a limit.",
+      "Retrying permanent errors like UNREGISTERED instead of deleting the token.",
+      "No stable tag or collapse ID, so retries show duplicates.",
+      "Quiet hours computed in server time, or applied to security and order messages.",
+      "No per-user caps or coalescing, so users disable notifications entirely."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does the outbox pattern guarantee?",
+      "options": [
+        "Exactly-once delivery",
+        "The notification is recorded if and only if the business change commits",
+        "Faster sends",
+        "No retries"
+      ],
+      "answer": 1,
+      "explanation": "Delivery is still at least once, so duplicates are handled downstream."
+    },
+    {
+      "prompt": "Why add jitter to retry delays?",
+      "options": [
+        "To make tests random",
+        "So many failed sends don't all retry at the same moment",
+        "Providers require it",
+        "To reduce payload size"
+      ],
+      "answer": 1,
+      "explanation": "Synchronised retries can overload a recovering provider."
+    },
+    {
+      "prompt": "A marketing push for a user in Kolkata is due at 23:00 their time. What should happen?",
+      "options": [
+        "Send now",
+        "Defer it to the end of quiet hours in their time zone",
+        "Drop it",
+        "Send by SMS"
+      ],
+      "answer": 1,
+      "explanation": "It was deferred to 07:00 local; transactional messages still went out."
+    },
+    {
+      "prompt": "40 chat messages arrive in 20 seconds. What's a good push strategy?",
+      "options": [
+        "40 pushes",
+        "Coalesce them into one digest push",
+        "No push at all",
+        "One push per second"
+      ],
+      "answer": 1,
+      "explanation": "One push: \"40 new messages\"."
+    }
+  ]
+}
