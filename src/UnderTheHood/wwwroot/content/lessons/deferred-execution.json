@@ -3,81 +3,680 @@
   "title": "LINQ and deferred execution",
   "intro": "`var q = orders.Where(...).Select(...);` does almost nothing. LINQ builds a **pipeline of iterators** that runs only when something pulls on it, one item at a time, and again every time you enumerate.",
   "diagram": {
-    "width": 800,
-    "height": 440,
-    "elements": [
-      { "id": "src", "kind": "box", "x": 30, "y": 60, "w": 150, "h": 64, "label": "orders", "sub": "List<Order>", "tone": "slate" },
-      { "id": "where", "kind": "box", "x": 230, "y": 60, "w": 160, "h": 64, "label": "WhereIterator", "sub": "o => o.Total > 100", "tone": "blue" },
-      { "id": "select", "kind": "box", "x": 440, "y": 60, "w": 160, "h": 64, "label": "SelectIterator", "sub": "o => o.Id", "tone": "violet" },
-      { "id": "q", "kind": "chip", "x": 640, "y": 76, "w": 130, "h": 32, "label": "var q", "tone": "slate" },
-      { "id": "a-w-s", "kind": "arrow", "from": "where", "to": "src", "label": "wraps", "dashed": true, "tone": "blue" },
-      { "id": "a-s-w", "kind": "arrow", "from": "select", "to": "where", "label": "wraps", "dashed": true, "tone": "violet" },
-      { "id": "a-q", "kind": "arrow", "from": "q", "to": "select", "dashed": true, "tone": "slate" },
-      { "id": "nothing", "kind": "chip", "x": 230, "y": 150, "w": 370, "h": 30, "label": "no item has been read yet", "tone": "amber" },
-
-      { "id": "foreach", "kind": "box", "x": 610, "y": 200, "w": 160, "h": 60, "label": "foreach (var id in q)", "sub": "MoveNext()", "tone": "teal" },
-      { "id": "a-pull1", "kind": "arrow", "from": "foreach", "to": "select", "label": "pull", "tone": "teal", "curve": 30 },
-      { "id": "a-pull2", "kind": "arrow", "from": "select", "to": "where", "tone": "teal", "curve": 30 },
-      { "id": "a-pull3", "kind": "arrow", "from": "where", "to": "src", "tone": "teal", "curve": 30 },
-
-      { "id": "trace", "kind": "zone", "x": 30, "y": 280, "w": 560, "h": 140, "label": "Console trace", "tone": "slate" },
-      { "id": "t1", "kind": "text", "x": 300, "y": 330, "label": "where #1 (40) ✗   where #2 (250) ✓   select #2   → yield 2", "tone": "slate" },
-      { "id": "t2", "kind": "text", "x": 300, "y": 365, "label": "where #3 (120) ✓   select #3   → yield 3", "tone": "slate" },
-      { "id": "t3", "kind": "text", "x": 300, "y": 400, "label": "second foreach: the whole pipeline runs again", "tone": "red" },
-
-      { "id": "tolist", "kind": "box", "x": 610, "y": 300, "w": 160, "h": 60, "label": "q.ToList()", "sub": "runs once, stores results", "tone": "green" }
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "kind": "box",
+        "tone": "teal",
+        "label": "frame / value in place"
+      },
+      {
+        "kind": "box",
+        "tone": "amber",
+        "label": "iterator or collection on the heap"
+      },
+      {
+        "kind": "arrow",
+        "tone": "teal",
+        "label": "reference (source, lambda)"
+      },
+      {
+        "kind": "dashed",
+        "tone": "slate",
+        "label": "garbage"
+      }
     ]
+  },
+  "scene": {
+    "type": "memory"
   },
   "steps": [
     {
       "title": "Building a query runs nothing",
       "text": "`orders.Where(o => o.Total > 100)` returns a small **iterator object** that remembers the source and the predicate. `.Select(o => o.Id)` wraps that in another. `q` is just the outermost wrapper.\n\nNo order has been read and no lambda has run. This is **deferred execution**.",
-      "show": ["src", "where", "select", "q", "a-w-s", "a-s-w", "a-q", "nothing"],
-      "focus": ["where", "select", "nothing"]
+      "scene": {
+        "code": "var q = orders.Where(o => o.Total > 100).Select(o => o.Id);",
+        "stack": [
+          {
+            "id": "m",
+            "name": "Main()",
+            "slots": [
+              {
+                "name": "orders",
+                "ref": "L"
+              },
+              {
+                "name": "q",
+                "ref": "S"
+              }
+            ],
+            "state": "hot"
+          }
+        ],
+        "heap": [
+          {
+            "id": "L",
+            "type": "List<Order>",
+            "fields": [
+              {
+                "name": "[0]",
+                "value": "#1 · 40"
+              },
+              {
+                "name": "[1]",
+                "value": "#2 · 250"
+              },
+              {
+                "name": "[2]",
+                "value": "#3 · 120"
+              }
+            ]
+          },
+          {
+            "id": "W",
+            "type": "Where iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "L"
+              },
+              {
+                "name": "predicate",
+                "value": "Total > 100"
+              },
+              {
+                "name": "state",
+                "value": "not started"
+              }
+            ],
+            "state": "new"
+          },
+          {
+            "id": "S",
+            "type": "Select iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "W"
+              },
+              {
+                "name": "selector",
+                "value": "o => o.Id"
+              },
+              {
+                "name": "state",
+                "value": "not started"
+              }
+            ],
+            "state": "new"
+          }
+        ],
+        "heapLabel": "no order read, no lambda run"
+      }
     },
     {
       "title": "Enumeration pulls from the end",
       "text": "`foreach` calls `GetEnumerator()` and then `MoveNext()` on the **Select** iterator. To produce an item it asks **Where** for one, which asks the **list** for one.\n\nWork is driven from the consumer backwards: a *pull* model.",
-      "show": ["foreach", "a-pull1", "a-pull2", "a-pull3"],
-      "hide": ["nothing"],
-      "focus": ["foreach"],
-      "flow": ["a-pull1", "a-pull2", "a-pull3"]
+      "scene": {
+        "code": "foreach (var id in q)   // MoveNext() pulls from the end",
+        "stack": [
+          {
+            "id": "m",
+            "name": "Main()",
+            "slots": [
+              {
+                "name": "orders",
+                "ref": "L"
+              },
+              {
+                "name": "q",
+                "ref": "S"
+              },
+              {
+                "name": "id",
+                "value": "–"
+              }
+            ]
+          },
+          {
+            "id": "sm",
+            "name": "Select.MoveNext()",
+            "slots": [
+              {
+                "name": "asks",
+                "value": "Where"
+              }
+            ],
+            "state": "new"
+          },
+          {
+            "id": "wm",
+            "name": "Where.MoveNext()",
+            "slots": [
+              {
+                "name": "asks",
+                "value": "the list"
+              }
+            ],
+            "state": "new"
+          },
+          {
+            "id": "lm",
+            "name": "List enumerator.MoveNext()",
+            "slots": [
+              {
+                "name": "index",
+                "value": "0"
+              }
+            ],
+            "state": "new"
+          }
+        ],
+        "heap": [
+          {
+            "id": "L",
+            "type": "List<Order>",
+            "fields": [
+              {
+                "name": "[0]",
+                "value": "#1 · 40"
+              },
+              {
+                "name": "[1]",
+                "value": "#2 · 250"
+              },
+              {
+                "name": "[2]",
+                "value": "#3 · 120"
+              }
+            ],
+            "state": "hot"
+          },
+          {
+            "id": "W",
+            "type": "Where iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "L"
+              },
+              {
+                "name": "predicate",
+                "value": "Total > 100"
+              },
+              {
+                "name": "state",
+                "value": "running"
+              }
+            ]
+          },
+          {
+            "id": "S",
+            "type": "Select iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "W"
+              },
+              {
+                "name": "selector",
+                "value": "o => o.Id"
+              },
+              {
+                "name": "state",
+                "value": "running"
+              }
+            ]
+          }
+        ],
+        "stackLabel": "pull: consumer → source"
+      }
     },
     {
       "title": "One item at a time",
       "text": "Where reads order #1 (total 40), rejects it and reads #2 (250), which passes. Select projects it and `foreach` gets `2`. Only then does the next `MoveNext` continue from where Where left off.\n\nThese operators **stream**: each item goes through the whole pipeline before the next is read, and nothing is buffered.",
-      "show": ["trace", "t1", "t2"],
-      "focus": ["t1", "t2"],
-      "flow": ["a-pull1", "a-pull2", "a-pull3"],
       "question": {
         "prompt": "`var q = list.Where(x => { Console.Write(\"W\"); return true; }).Select(x => { Console.Write(\"S\"); return x; });` with 2 items, then `foreach (var _ in q) { }`. What is printed?",
-        "options": ["`WWSS`", "`WSWS`", "Nothing", "`SSWW`"],
+        "options": [
+          "`WWSS`",
+          "`WSWS`",
+          "Nothing",
+          "`SSWW`"
+        ],
         "answer": 1,
         "explanation": "Streaming operators pass each item through the whole chain before reading the next."
+      },
+      "scene": {
+        "code": "// #1 (40) fails the predicate, #2 (250) passes → Select yields 2",
+        "stack": [
+          {
+            "id": "m",
+            "name": "Main()",
+            "slots": [
+              {
+                "name": "orders",
+                "ref": "L"
+              },
+              {
+                "name": "q",
+                "ref": "S"
+              },
+              {
+                "name": "id",
+                "value": "2",
+                "tone": "teal"
+              }
+            ]
+          },
+          {
+            "id": "sm",
+            "name": "Select.MoveNext()",
+            "slots": [
+              {
+                "name": "current",
+                "value": "2"
+              }
+            ],
+            "state": "hot"
+          },
+          {
+            "id": "wm",
+            "name": "Where.MoveNext()",
+            "slots": [
+              {
+                "name": "checked",
+                "value": "#1 ✗ #2 ✓"
+              }
+            ]
+          },
+          {
+            "id": "lm",
+            "name": "List enumerator.MoveNext()",
+            "slots": [
+              {
+                "name": "index",
+                "value": "1"
+              }
+            ],
+            "state": "popped"
+          }
+        ],
+        "heap": [
+          {
+            "id": "L",
+            "type": "List<Order>",
+            "fields": [
+              {
+                "name": "[0]",
+                "value": "#1 · 40",
+                "tone": "red"
+              },
+              {
+                "name": "[1]",
+                "value": "#2 · 250",
+                "tone": "green"
+              },
+              {
+                "name": "[2]",
+                "value": "#3 · 120"
+              }
+            ]
+          },
+          {
+            "id": "W",
+            "type": "Where iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "L"
+              },
+              {
+                "name": "predicate",
+                "value": "Total > 100"
+              },
+              {
+                "name": "state",
+                "value": "at #2"
+              }
+            ]
+          },
+          {
+            "id": "S",
+            "type": "Select iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "W"
+              },
+              {
+                "name": "selector",
+                "value": "o => o.Id"
+              },
+              {
+                "name": "state",
+                "value": "yielded 2"
+              }
+            ]
+          }
+        ],
+        "heapLabel": "one item through the whole pipeline"
       }
     },
     {
       "title": "Enumerate twice, run twice",
       "text": "`q` is a recipe, not a result. A second `foreach`, a `Count()` followed by a `foreach`, or passing `q` to two methods runs **the entire pipeline again**: every lambda, every database call, every file read.\n\nAnalyzers warn about this as \"possible multiple enumeration\".",
-      "show": ["t3"],
-      "focus": ["t3"]
+      "scene": {
+        "code": "foreach (var id in q) …   // a second loop runs the whole pipeline again",
+        "stack": [
+          {
+            "id": "m",
+            "name": "Main()",
+            "slots": [
+              {
+                "name": "orders",
+                "ref": "L"
+              },
+              {
+                "name": "q",
+                "ref": "S"
+              },
+              {
+                "name": "first pass",
+                "value": "2, 3"
+              },
+              {
+                "name": "second pass",
+                "value": "2, 3 (re-run)",
+                "tone": "amber"
+              }
+            ],
+            "state": "hot"
+          }
+        ],
+        "heap": [
+          {
+            "id": "L",
+            "type": "List<Order>",
+            "fields": [
+              {
+                "name": "[0]",
+                "value": "#1 · 40"
+              },
+              {
+                "name": "[1]",
+                "value": "#2 · 250"
+              },
+              {
+                "name": "[2]",
+                "value": "#3 · 120"
+              }
+            ],
+            "state": "hot"
+          },
+          {
+            "id": "W",
+            "type": "Where iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "L"
+              },
+              {
+                "name": "predicate",
+                "value": "Total > 100"
+              },
+              {
+                "name": "state",
+                "value": "re-run (6 calls)"
+              }
+            ]
+          },
+          {
+            "id": "S",
+            "type": "Select iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "W"
+              },
+              {
+                "name": "selector",
+                "value": "o => o.Id"
+              },
+              {
+                "name": "state",
+                "value": "re-run"
+              }
+            ]
+          }
+        ],
+        "heapLabel": "q is a recipe, not a result"
+      }
     },
     {
       "title": "Materialize when you need a snapshot",
       "text": "`ToList()`, `ToArray()`, `ToDictionary()` run the pipeline **once** and store the results. Aggregates such as `Count()`, `Sum()`, `First()` and `Any()` also execute immediately and return a value.\n\nMaterialize when you'll enumerate more than once, when the source may change, or before leaving a scope that owns the source (a closed file or disposed `DbContext`).",
-      "show": ["tolist"],
-      "focus": ["tolist"],
       "question": {
         "prompt": "Which of these executes the query immediately?",
-        "options": ["`Where`", "`Select`", "`OrderBy`", "`Count`"],
+        "options": [
+          "`Where`",
+          "`Select`",
+          "`OrderBy`",
+          "`Count`"
+        ],
         "answer": 3,
         "explanation": "`Count` must produce a number now. The others return deferred iterators (OrderBy defers too, but buffers everything once enumeration starts)."
+      },
+      "scene": {
+        "code": "List<int> ids = q.ToList();   // runs once, stores the results",
+        "stack": [
+          {
+            "id": "m",
+            "name": "Main()",
+            "slots": [
+              {
+                "name": "orders",
+                "ref": "L"
+              },
+              {
+                "name": "q",
+                "ref": "S"
+              },
+              {
+                "name": "ids",
+                "ref": "R",
+                "tone": "teal"
+              }
+            ],
+            "state": "hot"
+          }
+        ],
+        "heap": [
+          {
+            "id": "L",
+            "type": "List<Order>",
+            "fields": [
+              {
+                "name": "[0]",
+                "value": "#1 · 40"
+              },
+              {
+                "name": "[1]",
+                "value": "#2 · 250"
+              },
+              {
+                "name": "[2]",
+                "value": "#3 · 120"
+              }
+            ]
+          },
+          {
+            "id": "W",
+            "type": "Where iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "L"
+              },
+              {
+                "name": "predicate",
+                "value": "Total > 100"
+              },
+              {
+                "name": "state",
+                "value": "finished"
+              }
+            ]
+          },
+          {
+            "id": "S",
+            "type": "Select iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "W"
+              },
+              {
+                "name": "selector",
+                "value": "o => o.Id"
+              },
+              {
+                "name": "state",
+                "value": "finished"
+              }
+            ]
+          },
+          {
+            "id": "R",
+            "type": "List<int>",
+            "fields": [
+              {
+                "name": "[0]",
+                "value": "2",
+                "tone": "teal"
+              },
+              {
+                "name": "[1]",
+                "value": "3",
+                "tone": "teal"
+              }
+            ],
+            "state": "new"
+          }
+        ],
+        "heapLabel": "a snapshot: enumerate it as often as you like"
       }
     },
     {
       "title": "Not every operator streams",
       "text": "`OrderBy`, `GroupBy`, `Reverse` and `Distinct`-style set operations must see **all** input before yielding the first item (or must remember everything seen). They're still deferred, but once enumeration starts they **buffer** the source in memory.\n\nAnd because execution is deferred, captured variables are read **when the query runs**, not when it's written: change a captured `minTotal` after building `q` and the query sees the new value.",
-      "focus": ["where", "select"]
+      "scene": {
+        "code": "var sorted = orders.Where(o => o.Total > minTotal).OrderBy(o => o.Total);  minTotal = 200;",
+        "stack": [
+          {
+            "id": "m",
+            "name": "Main()",
+            "slots": [
+              {
+                "name": "orders",
+                "ref": "L"
+              },
+              {
+                "name": "sorted",
+                "ref": "O"
+              },
+              {
+                "name": "minTotal",
+                "value": "field",
+                "ref": "C",
+                "tone": "amber"
+              }
+            ],
+            "state": "hot"
+          }
+        ],
+        "heap": [
+          {
+            "id": "L",
+            "type": "List<Order>",
+            "fields": [
+              {
+                "name": "[0]",
+                "value": "#1 · 40"
+              },
+              {
+                "name": "[1]",
+                "value": "#2 · 250"
+              },
+              {
+                "name": "[2]",
+                "value": "#3 · 120"
+              }
+            ]
+          },
+          {
+            "id": "W",
+            "type": "Where iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "L"
+              },
+              {
+                "name": "predicate",
+                "value": "captures",
+                "ref": "C"
+              },
+              {
+                "name": "state",
+                "value": "read by OrderBy"
+              }
+            ]
+          },
+          {
+            "id": "O",
+            "type": "OrderBy iterator",
+            "fields": [
+              {
+                "name": "source",
+                "ref": "W"
+              },
+              {
+                "name": "buffer",
+                "ref": "B"
+              }
+            ],
+            "state": "new"
+          },
+          {
+            "id": "C",
+            "type": "closure",
+            "fields": [
+              {
+                "name": "minTotal",
+                "value": "200",
+                "tone": "amber"
+              }
+            ],
+            "state": "new"
+          },
+          {
+            "id": "B",
+            "type": "Order[] (buffered)",
+            "fields": [
+              {
+                "name": "[0]",
+                "value": "#2 · 250",
+                "tone": "green"
+              }
+            ],
+            "state": "new"
+          }
+        ],
+        "heapLabel": "OrderBy buffers · minTotal read when run"
+      }
     }
   ],
   "wrapUp": {
@@ -96,25 +695,45 @@
   "quiz": [
     {
       "prompt": "When does the predicate in `list.Where(x => x > 5)` run?",
-      "options": ["When `Where` is called", "When the result is enumerated", "When the list is garbage collected", "At compile time"],
+      "options": [
+        "When `Where` is called",
+        "When the result is enumerated",
+        "When the list is garbage collected",
+        "At compile time"
+      ],
       "answer": 1,
       "explanation": "`Where` returns an iterator; the predicate runs during enumeration."
     },
     {
       "prompt": "Which operator must read all of its input before yielding the first element?",
-      "options": ["`Select`", "`Where`", "`OrderBy`", "`Take`"],
+      "options": [
+        "`Select`",
+        "`Where`",
+        "`OrderBy`",
+        "`Take`"
+      ],
       "answer": 2,
       "explanation": "Sorting needs every element before it knows which comes first."
     },
     {
       "prompt": "A query reads a file. You call `query.Count()` and then `foreach (var x in query)`. How many times is the file read?",
-      "options": ["Once", "Twice", "Never", "Once per element"],
+      "options": [
+        "Once",
+        "Twice",
+        "Never",
+        "Once per element"
+      ],
       "answer": 1,
       "explanation": "Each enumeration re-runs the whole pipeline from the source."
     },
     {
       "prompt": "What does the compiler turn a method with `yield return` into?",
-      "options": ["A thread", "A state machine class implementing `IEnumerable<T>`/`IEnumerator<T>`", "A `List<T>` builder", "An expression tree"],
+      "options": [
+        "A thread",
+        "A state machine class implementing `IEnumerable<T>`/`IEnumerator<T>`",
+        "A `List<T>` builder",
+        "An expression tree"
+      ],
       "answer": 1,
       "explanation": "Iterator methods compile to a state machine that resumes at each `MoveNext`."
     }
