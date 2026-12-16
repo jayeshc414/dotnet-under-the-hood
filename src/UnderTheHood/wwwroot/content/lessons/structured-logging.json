@@ -1,0 +1,496 @@
+{
+  "id": "structured-logging",
+  "title": "Structured logging and Serilog",
+  "intro": "Structured logging records events as data, a message template plus named properties, rather than as lines of text, so logs can be queried like a database. Serilog is the most widely used structured logging library for .NET and plugs into `ILogger`. This lesson runs Serilog 4 in an ASP.NET Core 9 app on a real local port, writes compact JSON (CLEF) to a file, reads the events back and queries them by property, as Seq or Elastic would.",
+  "caseStudy": {
+    "title": "\"Find every failed payment over 250 euros\"",
+    "question": "Support asks for every payment over 250 EUR in the last hour and the full trail of one customer's failing request. The logs are plain text built with string interpolation, and each service logs differently. Why is this hard, and how does structured logging fix it?",
+    "answer": "Interpolated messages are just text: 1,000 log calls produced **1,000 distinct templates** and **no Amount property**, so `Amount > 250` matched **0** events and the only option was fragile text parsing. With a message template, the same calls produced **1** template with `Amount` and `OrderId` as properties, and the query found **164**.\n\nFor the request trail, a middleware pushed an **X-Correlation-ID** into Serilog's `LogContext`: both the app's event and the request summary carried `c0ffee42`, and `StatusCode >= 500` found the failing `/orders/13`. Ship the events to Seq, Elasticsearch or Loki and these become one-line queries."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "templates"
+      },
+      {
+        "tone": "teal",
+        "label": "setup"
+      },
+      {
+        "tone": "violet",
+        "label": "context"
+      },
+      {
+        "tone": "amber",
+        "label": "destructuring"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "bad"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zt",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Templates vs interpolation",
+        "tone": "blue"
+      },
+      {
+        "id": "t-tpl",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "template: 1 template, Amount + OrderId",
+        "tone": "green"
+      },
+      {
+        "id": "t-interp",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "interpolated: 1,000 templates, no props",
+        "tone": "red"
+      },
+      {
+        "id": "t-query",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "Amount > 250: 164 vs 0",
+        "tone": "blue"
+      },
+      {
+        "id": "t-clef",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "CLEF: @t, @mt, Amount, OrderId",
+        "tone": "blue"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Serilog setup",
+        "tone": "teal"
+      },
+      {
+        "id": "s-sinks",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "sinks: console for people, CLEF file",
+        "tone": "teal"
+      },
+      {
+        "id": "s-bridge",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "AddSerilog: ILogger<T> writes to it",
+        "tone": "teal"
+      },
+      {
+        "id": "s-request",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "request logging: 1 summary per request",
+        "tone": "green"
+      },
+      {
+        "id": "s-flush",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "buffered: 962 of 1,000 before flush",
+        "tone": "red"
+      },
+      {
+        "id": "ze",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Enrichers and correlation",
+        "tone": "violet"
+      },
+      {
+        "id": "e-service",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "Enrich.WithProperty Service=orders-api",
+        "tone": "violet"
+      },
+      {
+        "id": "e-corr",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "X-Correlation-ID c0ffee42: 2 events",
+        "tone": "green"
+      },
+      {
+        "id": "e-500",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "StatusCode >= 500: /orders/13",
+        "tone": "green"
+      },
+      {
+        "id": "e-tools",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "Seq, Elastic, Loki: query properties",
+        "tone": "violet"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Destructuring and secrets",
+        "tone": "amber"
+      },
+      {
+        "id": "p-plain",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "{Order}: Lines = OrderLine[]",
+        "tone": "amber"
+      },
+      {
+        "id": "p-at",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "{@Order}: full structure",
+        "tone": "green"
+      },
+      {
+        "id": "p-leak",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "no policy: password and token logged",
+        "tone": "red"
+      },
+      {
+        "id": "p-mask",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "ByTransforming: Password \"***\"",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Message templates vs string interpolation",
+      "kind": "setup",
+      "text": "`Log.Information(\"Charged {Amount} EUR for order {OrderId}\", amount, id)` keeps the **template** and captures `Amount` and `OrderId` as properties. `Log.Information($\"Charged {amount} EUR for order {id}\")` formats the text first and passes a finished string.\n\nOver 1,000 calls each, the template version produced **1** distinct template with properties **Amount, OrderId**; the interpolated version produced **1,000** distinct templates and **no** such properties. Grouping by template (\"how often does this happen?\") and filtering by value only work with templates.",
+      "show": [
+        "zt",
+        "t-tpl",
+        "t-interp"
+      ],
+      "focus": [
+        "t-tpl",
+        "t-interp"
+      ],
+      "metrics": [
+        {
+          "label": "Template",
+          "value": "1 template"
+        },
+        {
+          "label": "Interpolation",
+          "value": "1,000 templates",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Events as data",
+      "kind": "insight",
+      "text": "The file sink wrote **CLEF** (compact log event format), one JSON object per line: `{\"@t\":\"…\",\"@mt\":\"Charged {Amount} EUR for order {OrderId}\",\"Amount\":91,\"OrderId\":0,\"SourceContext\":\"Shop.Checkout\",\"Service\":\"orders-api\"}`.\n\nReading the events back and filtering with **Serilog.Expressions**, `Amount > 250` matched **164** of the template events and **0** of the interpolated ones. That's exactly what log servers do at scale: Seq uses the same expression style, Elasticsearch and Loki index the JSON fields.",
+      "show": [
+        "t-query",
+        "t-clef"
+      ],
+      "focus": [
+        "t-query",
+        "t-clef"
+      ],
+      "metrics": [
+        {
+          "label": "Amount > 250, templates",
+          "value": "164",
+          "tone": "ok"
+        },
+        {
+          "label": "Interpolated",
+          "value": "0",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Why can't you filter interpolated log messages by amount?",
+        "options": [
+          "They're too long",
+          "The value was formatted into the text, so there's no Amount property to query",
+          "Serilog doesn't support interpolation",
+          "They're not saved"
+        ],
+        "answer": 1,
+        "explanation": "0 matches vs 164 with templates."
+      }
+    },
+    {
+      "title": "Setting up Serilog and its sinks",
+      "kind": "insight",
+      "text": "A `LoggerConfiguration` sets minimum levels (with `MinimumLevel.Override(\"Microsoft.AspNetCore\", Warning)`), enrichers and **sinks**: here a console sink with a human-readable template and a file sink writing CLEF. Real systems add sinks for Seq, Elasticsearch, OpenTelemetry or Application Insights.\n\n`builder.Services.AddSerilog()` routes `ILogger<T>` through Serilog, so libraries and your code share one pipeline. `UseSerilogRequestLogging()` replaces ASP.NET Core's several lines per request with **one** summary event carrying RequestMethod, RequestPath, StatusCode and Elapsed.",
+      "show": [
+        "zs",
+        "s-sinks",
+        "s-bridge",
+        "s-request"
+      ],
+      "focus": [
+        "s-sinks",
+        "s-bridge",
+        "s-request"
+      ],
+      "metrics": [
+        {
+          "label": "Per request",
+          "value": "1 summary event",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Enrichers and correlation IDs",
+      "kind": "insight",
+      "text": "**Enrichers** add properties to every event: `WithProperty(\"Service\", \"orders-api\")` and `FromLogContext()`, which picks up anything pushed with `LogContext.PushProperty`. A small middleware accepted the caller's **X-Correlation-ID** (or created one), returned it in the response and pushed it for the request.\n\nThe request with `c0ffee42` produced **2** events carrying it: \"Loaded order 42 for ana\" and \"HTTP GET /orders/42 responded 200 in 47.3 ms\". Querying `StatusCode >= 500` found the one failing request, **/orders/13**. With OpenTelemetry, the W3C TraceId plays the same role across services.",
+      "show": [
+        "ze",
+        "e-service",
+        "e-corr",
+        "e-500",
+        "e-tools"
+      ],
+      "focus": [
+        "e-corr",
+        "e-500"
+      ],
+      "metrics": [
+        {
+          "label": "Events with c0ffee42",
+          "value": "2"
+        },
+        {
+          "label": "StatusCode >= 500",
+          "value": "1 request"
+        }
+      ]
+    },
+    {
+      "title": "Destructuring objects",
+      "kind": "insight",
+      "text": "By default an object property is captured with `ToString()`: `{Order}` became **\"Order { Id = 42, Customer = ana, Lines = OrderLine[] }\"**, a string that hides the lines. The **@** operator destructures it: `{@Order}` captured **Order { Id: 42, Customer: \"ana\", Lines: [OrderLine { Sku: \"BOOK\", Quantity: 2 }, …] }** as structured data.\n\nDestructure deliberately: large graphs bloat every event, and whatever you destructure is stored, including fields you didn't mean to log. Prefer logging the few properties you need.",
+      "show": [
+        "zp",
+        "p-plain",
+        "p-at"
+      ],
+      "focus": [
+        "p-plain",
+        "p-at"
+      ],
+      "metrics": [
+        {
+          "label": "{Order}",
+          "value": "ToString()"
+        },
+        {
+          "label": "{@Order}",
+          "value": "structure"
+        }
+      ]
+    },
+    {
+      "title": "What not to log, and flushing",
+      "kind": "insight",
+      "text": "A logger with no policy happily wrote a destructured `LoginRequest` with its **password** and an **Authorization** header with its bearer token: both were found in the file. A `Destructure.ByTransforming<LoginRequest>` policy logged `{ User: \"ana@example.com\", Password: \"***\" }` instead. The email is still personal data: log user IDs, not emails, names, card numbers or tokens, and treat logs as sensitive.\n\nSinks buffer. With `buffered: true`, only **962 of 1,000** events were on disk until the logger was disposed. Call `Log.CloseAndFlush()` on shutdown (the hosting integration does it for you), or the last events before a crash are lost.",
+      "show": [
+        "p-leak",
+        "p-mask",
+        "s-flush"
+      ],
+      "focus": [
+        "p-leak",
+        "p-mask",
+        "s-flush"
+      ],
+      "metrics": [
+        {
+          "label": "No policy",
+          "value": "password + token logged",
+          "tone": "risk"
+        },
+        {
+          "label": "Before flush",
+          "value": "962 of 1,000",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "Your service crashes right after writing 1,000 events through a buffered sink. What might happen?",
+        "options": [
+          "Nothing, all events are saved",
+          "Events still in the buffer are lost unless the logger was flushed",
+          "The sink retries",
+          "Events go to the console"
+        ],
+        "answer": 1,
+        "explanation": "Only 962 were on disk before flushing."
+      }
+    },
+    {
+      "title": "Structured logging, in one picture",
+      "kind": "recap",
+      "text": "Log with **templates**, never interpolation (1 template vs **1,000**), so properties can be queried (`Amount > 250`: **164** vs 0). Serilog writes events to **sinks** such as CLEF files and Seq, and `AddSerilog` routes `ILogger<T>` through it with **one** summary per request.\n\n**Enrich** every event with the service and a **correlation ID** (2 events for c0ffee42), **destructure** with `@` deliberately, keep **secrets and personal data** out with policies, and **flush** on shutdown (962 of 1,000 otherwise).",
+      "focus": [
+        "t-tpl",
+        "t-query",
+        "e-corr",
+        "p-mask",
+        "s-flush"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "templates, enrich, correlate, mask, flush",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Structured logging records each event as a message template plus named properties instead of a formatted string, so logs can be filtered and aggregated by value: all payments over 250, all events for one correlation ID, the count of each template. The key rule is to use templates with placeholders, never string interpolation, which flattens values into text and creates a new template per call.\n\nWith Serilog I configure minimum levels with overrides for noisy namespaces, enrichers such as the service name, environment and FromLogContext, and sinks: the console for development and a store like Seq, Elasticsearch or an OpenTelemetry exporter in production. AddSerilog routes ILogger<T> through it and UseSerilogRequestLogging gives one summary event per request. I add a correlation or trace ID to every event, use the @ operator only where I want structure, and keep passwords, tokens and personal data out with destructuring policies or by not logging them. I also make sure loggers are flushed on shutdown, since sinks buffer.",
+    "codeCaption": "Serilog 4 in ASP.NET Core 9 on a real local Kestrel port, writing compact JSON to a file and reading it back: templates vs interpolation over 1,000 calls, property queries with Serilog.Expressions, request logging and a correlation ID middleware, {Order} vs {@Order}, a password and token with and without a destructuring policy, and a buffered sink before and after flushing",
+    "code": "// Structured logging with Serilog 4 in ASP.NET Core 9 on a real local Kestrel port:\n// templates vs interpolation, sinks and compact JSON, enrichers and correlation IDs,\n// request logging, querying events by property, destructuring and keeping secrets out.\nusing Serilog;\nusing Serilog.Context;\nusing Serilog.Events;\nusing Serilog.Expressions;\nusing Serilog.Formatting.Compact;\nusing Serilog.Formatting.Compact.Reader;\n\nforeach (var f in Directory.GetFiles(\".\", \"logs-*.clef\")) File.Delete(f);\nvar clef = \"logs-app.clef\";\n\n// The application logger: console for people, compact JSON (CLEF) file for machines.\nLog.Logger = new LoggerConfiguration()\n    .MinimumLevel.Information()\n    .MinimumLevel.Override(\"Microsoft.AspNetCore\", LogEventLevel.Warning)\n    .Enrich.FromLogContext()\n    .Enrich.WithProperty(\"Service\", \"orders-api\")\n    .Destructure.ByTransforming<LoginRequest>(r => new { r.User, Password = \"***\" })\n    .WriteTo.Console(outputTemplate: \"[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}\")\n    .WriteTo.File(new CompactJsonFormatter(), clef, buffered: false)\n    .CreateLogger();\n\nvar builder = WebApplication.CreateBuilder();\nbuilder.WebHost.UseUrls(\"http://127.0.0.1:5102\");\nbuilder.Services.AddSerilog();                 // ILogger<T> now writes through Serilog\nvar app = builder.Build();\napp.Use(async (ctx, next) =>                   // correlation ID: accept or create, push into every event, return it\n{\n    var id = ctx.Request.Headers[\"X-Correlation-ID\"].FirstOrDefault() ?? Guid.NewGuid().ToString(\"N\")[..12];\n    ctx.Response.Headers[\"X-Correlation-ID\"] = id;\n    using (LogContext.PushProperty(\"CorrelationId\", id)) await next();\n});\napp.UseSerilogRequestLogging();                // one summary event per request\napp.MapGet(\"/orders/{id:int}\", (int id, ILogger<Program> log) =>\n{\n    log.LogInformation(\"Loaded order {OrderId} for {Customer}\", id, id % 2 == 0 ? \"ana\" : \"ben\");\n    return id == 13 ? Results.StatusCode(500) : Results.Ok(new { id });\n});\nawait app.StartAsync();\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5102\") };\nvar log = Log.ForContext(\"SourceContext\", \"Shop.Checkout\");\n\n// 1) Message templates vs string interpolation\nvar rnd = new Random(3);\nfor (var i = 0; i < 1000; i++)\n{\n    var amount = rnd.Next(5, 300);\n    log.Information(\"Charged {Amount} EUR for order {OrderId}\", amount, i);\n    log.Information($\"Charged {amount} EUR for order {i}\");\n}\nawait Task.Delay(200);\nvar events = ReadAll();\nvar withTemplate = events.Where(e => e.MessageTemplate.Text.Contains(\"{Amount}\")).ToList();\nvar interpolated = events.Where(e => e.MessageTemplate.Text.StartsWith(\"Charged \") && !e.MessageTemplate.Text.Contains('{')).ToList();\nConsole.WriteLine($\"1) templates: {withTemplate.Count} events, {withTemplate.Select(e => e.MessageTemplate.Text).Distinct().Count()} distinct template, properties {string.Join(\", \", withTemplate[0].Properties.Keys)}\");\nConsole.WriteLine($\"1) interpolation: {interpolated.Count} events, {interpolated.Select(e => e.MessageTemplate.Text).Distinct().Count()} distinct templates, properties {string.Join(\", \", interpolated[0].Properties.Keys)}\");\nConsole.WriteLine($\"1) a CLEF line: {File.ReadLines(clef).First(l => l.Contains(\"{Amount}\"))}\");\n\n// 2) Querying by property with Serilog.Expressions (what Seq or Elastic do at scale)\nint Count(string expr) { var f = SerilogExpression.Compile(expr); return ReadAll().Count(e => ExpressionResult.IsTrue(f(e))); }\nvar gt250 = SerilogExpression.Compile(\"Amount > 250\");\nConsole.WriteLine($\"2) Amount > 250: {withTemplate.Count(e => ExpressionResult.IsTrue(gt250(e)))} of the template events; {interpolated.Count(e => ExpressionResult.IsTrue(gt250(e)))} of the interpolated ones (they have no Amount property, only text)\");\n\n// 3) Request logging and correlation IDs\nvar req = new HttpRequestMessage(HttpMethod.Get, \"/orders/42\"); req.Headers.Add(\"X-Correlation-ID\", \"c0ffee42\");\nvar resp = await http.SendAsync(req);\nfor (var i = 10; i < 15; i++) await http.GetAsync($\"/orders/{i}\");\nawait Task.Delay(200);\nvar byCorr = ReadAll().Where(e => e.Properties.TryGetValue(\"CorrelationId\", out var v) && v.ToString() == \"\\\"c0ffee42\\\"\").ToList();\nConsole.WriteLine($\"3) request with X-Correlation-ID c0ffee42 (returned: {resp.Headers.GetValues(\"X-Correlation-ID\").First()}): {byCorr.Count} events carry it: {string.Join(\" | \", byCorr.Select(e => e.RenderMessage()))}\");\nvar summary = byCorr.Single(e => e.MessageTemplate.Text.StartsWith(\"HTTP\"));\nConsole.WriteLine($\"3) request summary properties: {string.Join(\", \", summary.Properties.Keys.Order())}\");\nConsole.WriteLine($\"3) query StatusCode >= 500: {Count(\"StatusCode >= 500\")} request(s), {string.Join(\", \", ReadAll().Where(e => ExpressionResult.IsTrue(SerilogExpression.Compile(\"StatusCode >= 500\")(e))).Select(e => e.Properties[\"RequestPath\"].ToString()))}\");\n\n// 4) Destructuring: {Order} vs {@Order}\nvar order = new Order(42, \"ana\", [new(\"BOOK\", 2), new(\"PEN\", 1)]);\nlog.Information(\"Placed {Order}\", order);\nlog.Information(\"Placed {@Order}\", order);\nawait Task.Delay(100);\nvar placed = ReadAll().Where(e => e.MessageTemplate.Text.StartsWith(\"Placed\")).Select(e => e.Properties[\"Order\"].ToString()).ToList();\nConsole.WriteLine($\"4) {{Order}}  -> {placed[0]}\");\nConsole.WriteLine($\"4) {{@Order}} -> {placed[1]}\");\n\n// 5) Keeping secrets and personal data out\nvar login = new LoginRequest(\"ana@example.com\", \"hunter2-S3cret\");\nlog.Information(\"Login attempt {@Login}\", login);\nvar careless = new LoggerConfiguration().WriteTo.File(new CompactJsonFormatter(), \"logs-careless.clef\", buffered: false).CreateLogger();\ncareless.Information(\"Login attempt {@Login}\", login);\ncareless.Information(\"Calling payments with header {Authorization}\", \"Bearer eyJhbGciOiJSUzI1NiJ9.secret\");\ncareless.Dispose();\nawait Task.Delay(100);\nConsole.WriteLine($\"5) without a policy: password in the file {File.ReadAllText(\"logs-careless.clef\").Contains(\"hunter2\")}, bearer token in the file {File.ReadAllText(\"logs-careless.clef\").Contains(\"eyJhbGci\")}\");\nConsole.WriteLine($\"5) with Destructure.ByTransforming<LoginRequest>: password in the file {File.ReadAllText(clef).Contains(\"hunter2\")}; logged as {ReadAll().Last(e => e.MessageTemplate.Text.StartsWith(\"Login\")).Properties[\"Login\"]}\");\n\n// 6) Buffered sinks and flushing\nvar bufPath = \"logs-buffered.clef\";\nvar buffered = new LoggerConfiguration().WriteTo.File(new CompactJsonFormatter(), bufPath, buffered: true).CreateLogger();\nfor (var i = 0; i < 1000; i++) buffered.Information(\"Event {N}\", i);\nvar before = File.Exists(bufPath) ? File.ReadAllLines(bufPath).Length : 0;\nbuffered.Dispose();   // what Log.CloseAndFlush() does for the static logger\nConsole.WriteLine($\"6) buffered file sink, 1,000 events: {before} on disk before flushing, {File.ReadAllLines(bufPath).Length} after Dispose/CloseAndFlush\");\n\nawait app.StopAsync();\nawait Log.CloseAndFlushAsync();\n\nList<LogEvent> ReadAll()\n{\n    using var fs = new FileStream(clef, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);\n    using var sr = new StreamReader(fs);\n    var reader = new LogEventReader(sr); var list = new List<LogEvent>();\n    while (reader.TryRead(out var e)) list.Add(e);\n    return list;\n}\n\nrecord OrderLine(string Sku, int Quantity);\nrecord Order(int Id, string Customer, OrderLine[] Lines);\nrecord LoginRequest(string User, string Password);",
+    "codeStandalone": false,
+    "traps": [
+      "String interpolation in log calls.",
+      "Changing a template's wording casually, breaking dashboards and alerts.",
+      "Destructuring whole entities with @ and logging their secrets.",
+      "Logging passwords, tokens, card numbers or personal data.",
+      "No correlation or trace ID, so one request's events can't be found.",
+      "Leaving framework request logs at Information alongside request logging.",
+      "Not flushing loggers on shutdown, losing the last events."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why use message templates instead of string interpolation in logs?",
+      "options": [
+        "They're shorter",
+        "Values are captured as named properties, and the template groups identical events",
+        "Interpolation doesn't compile",
+        "Templates are encrypted"
+      ],
+      "answer": 1,
+      "explanation": "1 template with Amount vs 1,000 different strings."
+    },
+    {
+      "prompt": "What does {@Order} do in a Serilog template?",
+      "options": [
+        "Escapes the value",
+        "Destructures the object into structured properties",
+        "Hides it",
+        "Formats it as JSON text"
+      ],
+      "answer": 1,
+      "explanation": "{Order} used ToString() instead."
+    },
+    {
+      "prompt": "How do you attach a correlation ID to every event in a request?",
+      "options": [
+        "Add it to each message by hand",
+        "Push it into LogContext in a middleware, with Enrich.FromLogContext",
+        "Use a global variable",
+        "Log it once at the start"
+      ],
+      "answer": 1,
+      "explanation": "Both events for the request carried c0ffee42."
+    },
+    {
+      "prompt": "What's the right way to stop a password being logged with a destructured request?",
+      "options": [
+        "Hope nobody looks",
+        "A destructuring policy or not logging the object; mask or omit the field",
+        "Lower the log level",
+        "Use interpolation"
+      ],
+      "answer": 1,
+      "explanation": "ByTransforming logged Password \"***\"."
+    }
+  ]
+}
