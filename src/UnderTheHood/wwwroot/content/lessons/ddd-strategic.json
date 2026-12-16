@@ -1,0 +1,506 @@
+{
+  "id": "ddd-strategic",
+  "title": "Domain-driven design: bounded contexts",
+  "intro": "Strategic DDD is about where models end. The same word means different things in different parts of a business, and forcing one model on everyone creates a tangle that nobody can change. This lesson models Sales, Support and Shipping as separate bounded contexts in C#, puts an anti-corruption layer in front of a legacy ERP running as a real local HTTP endpoint, versions an integration event between contexts, and measures what a badly drawn service boundary costs.",
+  "caseStudy": {
+    "title": "The 7,525 euro parcel",
+    "question": "A shipping module reads orders straight from the company's old ERP. One day a 1.5 kg parcel to Lisbon is quoted at over 7,500 euros, and orders in a new ERP status never ship. Nobody changed the shipping code. What's the design problem, and the fix?",
+    "answer": "Shipping was a **conformist**: it used the ERP's model directly, so the ERP's units and codes leaked everywhere. `WGT_G` is grams, but the code read **1500** as kilograms, and country code `\"P\"` wasn't a country Shipping knew, so the quote came out at **7,525.00 EUR** instead of **7.00 EUR**. When the ERP added status **9**, the cast to Shipping's enum produced the meaningless value `9`, and the ready-to-ship check was **False**.\n\nAn **anti-corruption layer** translates the ERP's model into Shipping's own language in **one place**: `Weight.FromGrams`, `\"P\"` → `PT`, status codes to `ShipmentStatus`, with unknown codes mapped to `Unknown` and counted."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "contexts"
+      },
+      {
+        "tone": "teal",
+        "label": "ACL"
+      },
+      {
+        "tone": "violet",
+        "label": "contracts"
+      },
+      {
+        "tone": "amber",
+        "label": "upstream / map"
+      },
+      {
+        "tone": "green",
+        "label": "safe"
+      },
+      {
+        "tone": "red",
+        "label": "breaks"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Language and contexts",
+        "tone": "blue"
+      },
+      {
+        "id": "l-sales",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Sales.Customer: credit, loyalty, billing",
+        "tone": "blue"
+      },
+      {
+        "id": "l-support",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "Support.Customer: SLA, open tickets",
+        "tone": "blue"
+      },
+      {
+        "id": "l-ship",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "Shipping: no customer, a Consignee",
+        "tone": "blue"
+      },
+      {
+        "id": "l-one",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "one shared Customer model: everyone's fields",
+        "tone": "red"
+      },
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Anti-corruption layer",
+        "tone": "teal"
+      },
+      {
+        "id": "a-raw",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "ERP: WGT_G 1500, CTRY P, STAT 3",
+        "tone": "amber"
+      },
+      {
+        "id": "a-conf",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "conformist: 1,500 kg, 7,525.00 EUR",
+        "tone": "red"
+      },
+      {
+        "id": "a-acl",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "ACL: 1.5 kg, PT, ReadyToShip: 7.00 EUR",
+        "tone": "green"
+      },
+      {
+        "id": "a-new",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "new code 9: cast gives \"9\" vs Unknown",
+        "tone": "amber"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Published language",
+        "tone": "violet"
+      },
+      {
+        "id": "p-own",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "Shipping reads 3 fields of OrderPlaced",
+        "tone": "violet"
+      },
+      {
+        "id": "p-add",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "Sales adds a field: no effect",
+        "tone": "green"
+      },
+      {
+        "id": "p-rename",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "Sales renames postcode: silently empty",
+        "tone": "red"
+      },
+      {
+        "id": "p-test",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "contract test: FAILED, missing postcode",
+        "tone": "green"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Contexts and services",
+        "tone": "amber"
+      },
+      {
+        "id": "s-map",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "context map: upstream, downstream, ACL",
+        "tone": "amber"
+      },
+      {
+        "id": "s-chatty",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "Pricing split out: 40 calls, 23.2 ms",
+        "tone": "red"
+      },
+      {
+        "id": "s-inproc",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "inside Sales: 185 µs",
+        "tone": "green"
+      },
+      {
+        "id": "s-down",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "Pricing down: checkout fails",
+        "tone": "red"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Ubiquitous language and bounded contexts",
+      "kind": "setup",
+      "text": "A **ubiquitous language** is the vocabulary developers and domain experts share, used in conversations and in the code. It's only consistent **within** a boundary: in Sales a customer has a credit limit, loyalty tier and billing email; in Support a customer has an SLA and open tickets; in Shipping there's no customer at all, just a **Consignee** at an address.\n\nA **bounded context** is the boundary in which one model and its language apply. Each context gets its own types (here, its own namespace), its own persistence and usually one team.",
+      "show": [
+        "zl",
+        "l-sales",
+        "l-support",
+        "l-ship"
+      ],
+      "focus": [
+        "l-sales",
+        "l-support",
+        "l-ship"
+      ],
+      "metrics": [
+        {
+          "label": "Sales.Customer",
+          "value": "5 properties"
+        },
+        {
+          "label": "Support.Customer",
+          "value": "5, mostly different"
+        },
+        {
+          "label": "Shipping",
+          "value": "Consignee"
+        }
+      ]
+    },
+    {
+      "title": "Why not one shared model",
+      "kind": "insight",
+      "text": "Merging these into one `Customer` gives a class with everyone's fields, where every change needs every team's agreement and nobody knows which fields matter to whom. The words also start to lie: \"customer\" in a shipping label really means the consignee, who may not be the buyer.\n\nDifferent models of the same real-world thing are fine. They share an **identity** (a customer ID) and exchange the facts each needs; they don't share classes.",
+      "show": [
+        "l-one"
+      ],
+      "focus": [
+        "l-one"
+      ],
+      "metrics": [
+        {
+          "label": "Shared model",
+          "value": "everyone's fields",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Sales and Support both talk about a \"customer\" with different attributes. What does strategic DDD suggest?",
+        "options": [
+          "One shared Customer class",
+          "Separate models in separate bounded contexts, linked by the customer's ID",
+          "A base class with inheritance",
+          "Store everything as JSON"
+        ],
+        "answer": 1,
+        "explanation": "Each context models what it needs."
+      }
+    },
+    {
+      "title": "Conformist vs anti-corruption layer",
+      "kind": "insight",
+      "text": "The legacy ERP, served from a local Kestrel endpoint, returns `ORD_NO 00001234`, `WGT_G 1500`, `CTRY P`, `STAT 3`. A **conformist** context adopts the upstream model as is. Shipping read `WGT_G` as kilograms and didn't recognise `P`: **7,525.00 EUR** for a 1.5 kg parcel.\n\nAn **anti-corruption layer** (`ErpOrderTranslator`) is the only code that knows the ERP's names, units and codes. It turned the response into a `Shipment` with **1.5 kg**, country **PT**, status **ReadyToShip** and consignee \"Ana Lima\": **7.00 EUR**.",
+      "show": [
+        "za",
+        "a-raw",
+        "a-conf",
+        "a-acl"
+      ],
+      "focus": [
+        "a-conf",
+        "a-acl"
+      ],
+      "metrics": [
+        {
+          "label": "Conformist",
+          "value": "7,525.00 EUR",
+          "tone": "risk"
+        },
+        {
+          "label": "Through the ACL",
+          "value": "7.00 EUR",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "When the upstream changes",
+      "kind": "insight",
+      "text": "The ERP added status **9** (partially picked). The conformist code cast it to `ShipmentStatus` and got the value `9`: `Enum.IsDefined` was **False** and the ready-to-ship check silently failed. Every place that interpreted ERP codes needs finding and fixing.\n\nThe ACL mapped it to **Unknown** and counted **1** unknown code, which can be logged and alerted on. There's **one class** to update. That's the point of an ACL: changes upstream stop at the boundary.",
+      "show": [
+        "a-new"
+      ],
+      "focus": [
+        "a-new"
+      ],
+      "metrics": [
+        {
+          "label": "Conformist",
+          "value": "\"9\", not defined",
+          "tone": "risk"
+        },
+        {
+          "label": "ACL",
+          "value": "Unknown, counted",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What's the main benefit of an anti-corruption layer?",
+        "options": [
+          "Faster HTTP calls",
+          "Upstream models and changes are translated in one place, so they don't leak into your domain",
+          "It caches responses",
+          "It replaces the legacy system"
+        ],
+        "answer": 1,
+        "explanation": "Status 9 was handled in one class."
+      }
+    },
+    {
+      "title": "A published language between contexts",
+      "kind": "insight",
+      "text": "Contexts integrate through a **published language**: documented contracts such as integration events. Shipping deserialised `OrderPlaced` into its own `OrderPlacedV1` with only the **3** fields it uses. When Sales **added** a field, nothing changed.\n\nWhen Sales **renamed** `postcode` to `postalCode`, deserialisation still succeeded, with an **empty postcode**: no exception, wrong data. A **consumer contract test**, owned by Shipping and run in Sales' build, caught it: **FAILED, missing postcode**. Additive changes are safe; renames and removals need a new version.",
+      "show": [
+        "zp",
+        "p-own",
+        "p-add",
+        "p-rename",
+        "p-test"
+      ],
+      "focus": [
+        "p-add",
+        "p-rename",
+        "p-test"
+      ],
+      "metrics": [
+        {
+          "label": "Added field",
+          "value": "no effect",
+          "tone": "ok"
+        },
+        {
+          "label": "Renamed field",
+          "value": "silently empty",
+          "tone": "risk"
+        },
+        {
+          "label": "Contract test",
+          "value": "caught it",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Context maps and service boundaries",
+      "kind": "insight",
+      "text": "A **context map** records how contexts relate: **upstream/downstream** (the ERP upstream of Shipping), **conformist**, **anti-corruption layer**, **customer/supplier**, **shared kernel** (a small shared library, changed only by agreement), **open host service** and **published language**.\n\nBounded contexts are the best candidates for service boundaries, and splitting **inside** one hurts. With pricing as its own service, a 40-line basket made **40 HTTP calls** taking **23.2 ms** even on localhost, against **185 µs** inside Sales, and when Pricing was down, checkout **failed**. Start with contexts as modules in one deployable, and split along context lines when there's a reason.",
+      "show": [
+        "zs",
+        "s-map",
+        "s-chatty",
+        "s-inproc",
+        "s-down"
+      ],
+      "focus": [
+        "s-chatty",
+        "s-inproc",
+        "s-down"
+      ],
+      "metrics": [
+        {
+          "label": "Split inside a context",
+          "value": "40 calls, 23.2 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "In-process",
+          "value": "185 µs",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Bounded contexts, in one picture",
+      "kind": "recap",
+      "text": "A **ubiquitous language** holds inside a **bounded context**: Sales, Support and Shipping each model \"customer\" differently, linked by ID rather than a shared class. Put an **anti-corruption layer** in front of upstream models you don't control (**7,525 EUR** vs **7.00 EUR**; status 9 handled in one class).\n\nIntegrate through a **published language** guarded by contract tests (a rename silently emptied `postcode`). Draw a **context map**, and align services with contexts: splitting inside one cost **40 calls** per basket and a new way to fail.",
+      "focus": [
+        "l-ship",
+        "a-acl",
+        "p-test",
+        "s-chatty"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "one model per context, translate at the edges",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A bounded context is the boundary inside which one model and its ubiquitous language are consistent. The same term can mean different things elsewhere: a customer in Sales has credit and loyalty, in Support an SLA, and Shipping only cares about a consignee and an address. So instead of one shared model, each context owns its model and data, and they relate through IDs and integration contracts.\n\nI draw a context map to show the relationships: upstream and downstream, customer/supplier, shared kernel, conformist, and an anti-corruption layer where an upstream model, like a legacy ERP, would otherwise leak codes and units into our domain. Contexts integrate through a published language, usually versioned integration events with consumer contract tests, where additive changes are safe and renames need a new version. Bounded contexts are the natural boundaries for teams and services; I usually start with them as modules in one deployable and only split along those lines, because splitting inside a context creates chatty calls and new failure modes.",
+    "codeCaption": "ASP.NET Core on a real local Kestrel port as a legacy ERP and a pricing service: three contexts' models of a customer, a conformist reading the ERP's fields vs an anti-corruption layer, a new upstream status code, an integration event with an added and a renamed field and a consumer contract test, and 40 remote pricing calls vs in-process",
+    "code": "// Strategic DDD on .NET: bounded contexts with their own models, an anti-corruption layer\n// over a legacy system (a real local HTTP endpoint), a published language between contexts,\n// and what a bad service boundary costs in network calls.\nusing System.Diagnostics;\nusing Microsoft.AspNetCore.Builder;\nusing Microsoft.AspNetCore.Hosting;\nusing Microsoft.AspNetCore.Http;\nusing Microsoft.Extensions.Logging;\nusing System.Net.Http.Json;\nusing System.Text.Json;\nusing System.Text.Json.Serialization;\n\n// The legacy ERP: an upstream system we can't change, with its own codes and units.\nvar erpStatus = \"3\";\nvar erp = WebApplication.CreateBuilder();\nerp.WebHost.UseUrls(\"http://127.0.0.1:5081\"); erp.Logging.ClearProviders();\nvar erpApp = erp.Build();\nerpApp.MapGet(\"/erp/orders/{no}\", (string no) => Results.Json(new Dictionary<string, string>\n{\n    [\"ORD_NO\"] = no.PadLeft(8, '0'), [\"CUST_NO\"] = \"000042\", [\"STAT\"] = erpStatus, [\"WGT_G\"] = \"1500\",\n    [\"CTRY\"] = \"P\", [\"ZIP\"] = \"1100-148\", [\"NAME1\"] = \"LIMA\", [\"NAME2\"] = \"ANA\",\n}));\n// A pricing \"microservice\" split out along the wrong boundary.\nerpApp.MapGet(\"/pricing/{sku}\", (string sku) => Results.Json(new { sku, price = 10m }));\nawait erpApp.StartAsync();\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5081\") };\n\n// 1) One word, different models per context\nConsole.WriteLine($\"1) Sales.Customer: {Props(typeof(Sales.Customer))}\");\nConsole.WriteLine($\"1) Shipping.Consignee: {Props(typeof(Shipping.Consignee))}\");\nConsole.WriteLine($\"1) Support.Customer: {Props(typeof(Support.Customer))}\");\n\n// 2) Conformist: shipping code reads the ERP's fields directly\nvar raw = await http.GetFromJsonAsync<Dictionary<string, string>>(\"/erp/orders/1234\");\nConsole.WriteLine($\"2) ERP says: {JsonSerializer.Serialize(raw)}\");\nvar naiveKg = decimal.Parse(raw![\"WGT_G\"]);                       // someone assumed kilograms\nConsole.WriteLine($\"2) conformist: weight read as {naiveKg} kg -> shipping cost {Shipping.Rates.Cost(naiveKg, raw[\"CTRY\"])} (country \\\"{raw[\"CTRY\"]}\\\" unknown, charged at the international rate)\");\n\n// 3) Anti-corruption layer: translate once, at the boundary\nvar acl = new Shipping.ErpOrderTranslator(http);\nvar shipment = await acl.GetShipmentAsync(1234);\nConsole.WriteLine($\"3) through the ACL: {shipment}\");\nConsole.WriteLine($\"3) shipping cost {Shipping.Rates.Cost(shipment.Weight.Kilograms, shipment.Destination.Country)}\");\n\n// 4) Upstream changes a code\nerpStatus = \"9\";                                                  // the ERP adds \"partially picked\"\nvar raw2 = await http.GetFromJsonAsync<Dictionary<string, string>>(\"/erp/orders/1235\");\nvar conformist = (Shipping.ShipmentStatus)int.Parse(raw2![\"STAT\"]);\nConsole.WriteLine($\"4) ERP adds status 9: conformist cast gives \\\"{conformist}\\\" (Enum.IsDefined = {Enum.IsDefined(conformist)}); ready-to-ship check: {conformist == Shipping.ShipmentStatus.ReadyToShip}\");\nvar s2 = await acl.GetShipmentAsync(1235);\nConsole.WriteLine($\"4) the ACL maps it to {s2.Status} and counted {acl.UnknownCodes} unknown code(s); one class to update\");\n\n// 5) Published language between contexts: Sales publishes an integration event\nvar v1 = \"\"\"{\"orderId\":\"o-1\",\"customerId\":\"c-42\",\"postcode\":\"1100-148\",\"country\":\"PT\",\"lines\":3,\"loyaltyTier\":\"gold\"}\"\"\";\nvar mine = JsonSerializer.Deserialize<Shipping.OrderPlacedV1>(v1, Web())!;\nConsole.WriteLine($\"5) Shipping reads only what it needs from OrderPlaced: {mine}\");\nvar v1PlusField = v1.Replace(\"}\", \"\"\",\"campaign\":\"xmas\"}\"\"\");\nConsole.WriteLine($\"5) Sales adds a field: {JsonSerializer.Deserialize<Shipping.OrderPlacedV1>(v1PlusField, Web())}\");\nvar renamed = v1.Replace(\"postcode\", \"postalCode\");\nConsole.WriteLine($\"5) Sales renames postcode to postalCode: {JsonSerializer.Deserialize<Shipping.OrderPlacedV1>(renamed, Web())}\");\nConsole.WriteLine($\"5) consumer contract test on the renamed event: {ContractTest(renamed)}\");\n\n// 6) Boundaries and network calls\nawait http.GetFromJsonAsync<JsonElement>(\"/pricing/warm-up\");\nvar priceList = Enumerable.Range(0, 40).ToDictionary(i => $\"sku-{i}\", _ => 10m);\nvar sw = Stopwatch.StartNew();\ndecimal total = 0;\nfor (var i = 0; i < 40; i++) total += (await http.GetFromJsonAsync<JsonElement>($\"/pricing/sku-{i}\")).GetProperty(\"price\").GetDecimal();\nvar remote = sw.Elapsed.TotalMilliseconds; sw.Restart();\ndecimal local = 0;\nfor (var round = 0; round < 2; round++) { if (round == 1) sw.Restart(); local = 0; for (var i = 0; i < 40; i++) local += priceList[$\"sku-{i}\"]; }\nConsole.WriteLine($\"6) basket of 40 lines priced by a separate Pricing service: 40 HTTP calls, {remote:0.0} ms on localhost; inside the Sales context: {sw.Elapsed.TotalMicroseconds:0.0} µs\");\nvar fail = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5089\"), Timeout = TimeSpan.FromSeconds(2) };\ntry { await fail.GetAsync(\"/pricing/sku-1\"); } catch (HttpRequestException e) { Console.WriteLine($\"6) Pricing down: checkout fails with {e.HttpRequestError}\"); }\n\nawait erpApp.StopAsync();\n\nstatic string Props(Type t) => string.Join(\", \", t.GetProperties().Select(p => p.Name));\nstatic JsonSerializerOptions Web() => new(JsonSerializerDefaults.Web);\nstatic string ContractTest(string json)\n{\n    var e = JsonSerializer.Deserialize<Shipping.OrderPlacedV1>(json, Web());\n    var missing = new List<string>();\n    if (string.IsNullOrEmpty(e?.OrderId)) missing.Add(\"orderId\");\n    if (string.IsNullOrEmpty(e?.Postcode)) missing.Add(\"postcode\");\n    if (string.IsNullOrEmpty(e?.Country)) missing.Add(\"country\");\n    return missing.Count == 0 ? \"passed\" : $\"FAILED, missing {string.Join(\", \", missing)}\";\n}\n\nnamespace Sales\n{\n    // In Sales, a customer is someone who buys: pricing, credit and loyalty matter.\n    public record Customer(string CustomerId, string Name, decimal CreditLimit, string LoyaltyTier, string BillingEmail);\n}\nnamespace Support\n{\n    // In Support, a customer is someone with tickets and a service level.\n    public record Customer(string CustomerId, string Name, string Sla, int OpenTickets, string PreferredChannel);\n}\nnamespace Shipping\n{\n    // In Shipping there is no \"customer\" at all: there's a consignee at an address.\n    public record Consignee(string Name, Address Address, string Phone);\n    public record Address(string Postcode, string Country);\n    public readonly record struct Weight(decimal Kilograms)\n    {\n        public static Weight FromGrams(decimal g) => new(g / 1000m);\n        public override string ToString() => $\"{Kilograms} kg\";\n    }\n    public enum ShipmentStatus { Unknown = 0, Received = 1, Picking = 2, ReadyToShip = 3, Shipped = 4 }\n    public record Shipment(string OrderNumber, Consignee Consignee, Weight Weight, ShipmentStatus Status)\n    {\n        public Address Destination => Consignee.Address;\n    }\n    public record OrderPlacedV1(string OrderId, string Postcode, string Country);   // only the fields Shipping uses\n\n    public static class Rates\n    {\n        public static string Cost(decimal kg, string country) =>\n            $\"{(country == \"PT\" ? 4m : 25m) + kg * (country == \"PT\" ? 2m : 5m):0.00} EUR\";\n    }\n\n    // The anti-corruption layer: the only code that knows the ERP's codes, units and names.\n    public sealed class ErpOrderTranslator(HttpClient http)\n    {\n        public int UnknownCodes;\n        static readonly Dictionary<string, string> Countries = new() { [\"P\"] = \"PT\", [\"E\"] = \"ES\", [\"F\"] = \"FR\" };\n        public async Task<Shipment> GetShipmentAsync(int orderNo)\n        {\n            var r = (await http.GetFromJsonAsync<Dictionary<string, string>>($\"/erp/orders/{orderNo}\"))!;\n            var status = r[\"STAT\"] switch\n            {\n                \"1\" => ShipmentStatus.Received, \"2\" => ShipmentStatus.Picking,\n                \"3\" => ShipmentStatus.ReadyToShip, \"4\" => ShipmentStatus.Shipped,\n                _ => Unknown(),\n            };\n            var name = $\"{Title(r[\"NAME2\"])} {Title(r[\"NAME1\"])}\";\n            return new Shipment(r[\"ORD_NO\"].TrimStart('0'), new Consignee(name, new Address(r[\"ZIP\"], Countries[r[\"CTRY\"]]), \"\"),\n                Weight.FromGrams(decimal.Parse(r[\"WGT_G\"])), status);\n        }\n        ShipmentStatus Unknown() { UnknownCodes++; return ShipmentStatus.Unknown; }\n        static string Title(string s) => s[..1] + s[1..].ToLowerInvariant();\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "One shared Customer class used by every part of the system.",
+      "Using an upstream or legacy model directly, so its codes and units spread through your code.",
+      "Casting external codes straight to your enums.",
+      "Treating a field rename in an integration event as a minor change.",
+      "Integration events without consumer contract tests.",
+      "Splitting services inside a bounded context, creating chatty calls.",
+      "A shared kernel that grows until it's a shared model."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What is a bounded context?",
+      "options": [
+        "A microservice",
+        "The boundary within which one model and its ubiquitous language apply consistently",
+        "A database schema",
+        "A DI scope"
+      ],
+      "answer": 1,
+      "explanation": "It often maps to a service or module, but it's a model boundary first."
+    },
+    {
+      "prompt": "Where does an anti-corruption layer live?",
+      "options": [
+        "In the upstream system",
+        "At the downstream context's boundary, translating the upstream model",
+        "In the database",
+        "In the UI"
+      ],
+      "answer": 1,
+      "explanation": "ErpOrderTranslator in Shipping."
+    },
+    {
+      "prompt": "Sales renames a field in an integration event that Shipping consumes. What happened in the run?",
+      "options": [
+        "Deserialisation threw",
+        "The field silently came through empty",
+        "Nothing changed",
+        "Shipping crashed"
+      ],
+      "answer": 1,
+      "explanation": "A consumer contract test caught it."
+    },
+    {
+      "prompt": "Why can splitting a service inside a bounded context hurt?",
+      "options": [
+        "It can't",
+        "Operations that belong together become chatty network calls with new failure modes",
+        "It uses more disk",
+        "It breaks the language"
+      ],
+      "answer": 1,
+      "explanation": "40 calls per basket, and checkout failed when Pricing was down."
+    }
+  ]
+}
