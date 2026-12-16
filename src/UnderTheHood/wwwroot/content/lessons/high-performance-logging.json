@@ -1,0 +1,498 @@
+{
+  "id": "high-performance-logging",
+  "title": "High-performance logging",
+  "intro": "Logging sits on hot paths, so its cost adds up: a call that's filtered out can still allocate, an enabled call renders text, and a sink that can't keep up either slows your requests or drops entries. This lesson measures logging calls on .NET 9 over a million iterations each, with time and allocated bytes per call, compares the `LoggerMessage` source generator, guards and interpolation, and pushes the console logger against a slow stdout.",
+  "caseStudy": {
+    "title": "Debug logging that's \"turned off\" still costs",
+    "question": "A profiler shows a hot request path spending noticeable time and allocations in `LogDebug` calls, even though production runs at Information. Separately, during a traffic spike, request latency jumps whenever logs are busy. What's happening?",
+    "answer": "A filtered-out `LogDebug(\"Order {OrderId} total {Total}\", id, total)` still builds a `params object[]` and boxes its arguments: **184 ns and 96 bytes** per call, doing nothing. With an expensive argument such as `order.ToJson()`, it cost **992 ns**. The source-generated `[LoggerMessage]` method checks the level first and takes typed parameters: **14 ns, 0 bytes**. An `IsEnabled` guard did the same for the JSON case (**13 ns**).\n\nThe latency spike is the console logger's queue. With stdout taking about 20 µs per line, 20,000 calls in the default **Wait** mode blocked the caller for **627 ms**; **DropWrite** returned in **15 ms** but kept only **2,747** lines. Log less, sample hot messages, and send logs to a sink that can keep up."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "disabled calls"
+      },
+      {
+        "tone": "teal",
+        "label": "guards"
+      },
+      {
+        "tone": "violet",
+        "label": "enabled calls"
+      },
+      {
+        "tone": "amber",
+        "label": "volume"
+      },
+      {
+        "tone": "green",
+        "label": "cheap"
+      },
+      {
+        "tone": "red",
+        "label": "costly"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Filtered-out calls",
+        "tone": "blue"
+      },
+      {
+        "id": "d-tpl",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "LogDebug(template): 184 ns, 96 B",
+        "tone": "red"
+      },
+      {
+        "id": "d-interp",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "LogDebug($\"...\"): 334 ns, 100 B",
+        "tone": "red"
+      },
+      {
+        "id": "d-gen",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "[LoggerMessage]: 14 ns, 0 B",
+        "tone": "green"
+      },
+      {
+        "id": "d-why",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "params object[] boxes every argument",
+        "tone": "blue"
+      },
+      {
+        "id": "zg",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Guards and expensive arguments",
+        "tone": "teal"
+      },
+      {
+        "id": "g-exp",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "ToJson() argument, disabled: 992 ns",
+        "tone": "red"
+      },
+      {
+        "id": "g-guard",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "IsEnabled(Debug) guard: 13 ns, 0 B",
+        "tone": "green"
+      },
+      {
+        "id": "g-when",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "guard only costly arguments",
+        "tone": "teal"
+      },
+      {
+        "id": "g-gen",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "generator adds the IsEnabled check",
+        "tone": "teal"
+      },
+      {
+        "id": "ze",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Enabled calls",
+        "tone": "violet"
+      },
+      {
+        "id": "e-tpl",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "LogInformation(template): 298 ns, 160 B",
+        "tone": "violet"
+      },
+      {
+        "id": "e-gen",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "generated: 292 ns, 83 B",
+        "tone": "violet"
+      },
+      {
+        "id": "e-define",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "LoggerMessage.Define: 172 ns, 64 B",
+        "tone": "violet"
+      },
+      {
+        "id": "e-render",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "rendering and sinks dominate",
+        "tone": "amber"
+      },
+      {
+        "id": "zq",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Throughput and volume",
+        "tone": "amber"
+      },
+      {
+        "id": "q-wait",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "slow stdout, Wait: caller blocked 627 ms",
+        "tone": "red"
+      },
+      {
+        "id": "q-drop",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "DropWrite: 15 ms, 2,747 of 20,000 kept",
+        "tone": "amber"
+      },
+      {
+        "id": "q-sample",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "1 in 1,000 with a count: 100 entries",
+        "tone": "green"
+      },
+      {
+        "id": "q-levels",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "right level per message, not Debug in prod",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "The cost of a log call that does nothing",
+      "kind": "setup",
+      "text": "Each row runs a call a million times after warm-up, measuring nanoseconds and allocated bytes per call. The minimum level is Information, so these Debug calls write nothing.\n\nThe extension method `LogDebug(\"Order {OrderId} total {Total}\", id, total)` took **184 ns** and allocated **96 B**: its signature is `params object?[] args`, so the array is allocated and the `int` and `decimal` are **boxed** before the logger checks the level. An interpolated `LogDebug($\"Order {id} total {total}\")` built the whole string first: **334 ns, 100 B**.",
+      "show": [
+        "zd",
+        "d-tpl",
+        "d-interp",
+        "d-why"
+      ],
+      "focus": [
+        "d-tpl",
+        "d-interp"
+      ],
+      "metrics": [
+        {
+          "label": "Template, disabled",
+          "value": "184 ns, 96 B",
+          "tone": "risk"
+        },
+        {
+          "label": "Interpolated, disabled",
+          "value": "334 ns, 100 B",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "The LoggerMessage source generator",
+      "kind": "insight",
+      "text": "Declare a `static partial` method with `[LoggerMessage(EventId = 1002, Level = LogLevel.Debug, Message = \"Order {OrderId} total {Total}\")]` and typed parameters. The generator writes the body: it checks `IsEnabled` **first**, and only then packs the values into a struct, without boxing or an array.\n\nThe disabled call took **14 ns** and allocated **0 B**, about 13 times faster than the extension method. It also parses the template once at compile time, gives each message a stable EventId, and the analyzer warns about mismatched placeholders. It's the recommended way to log in libraries and hot paths.",
+      "show": [
+        "d-gen"
+      ],
+      "focus": [
+        "d-gen"
+      ],
+      "metrics": [
+        {
+          "label": "Generated, disabled",
+          "value": "14 ns, 0 B",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why does a filtered-out logger.LogDebug(template, id, total) still allocate?",
+        "options": [
+          "It writes to a buffer",
+          "Its params object[] array is created and value-type arguments are boxed before the level is checked",
+          "Templates are compiled each time",
+          "It doesn't allocate"
+        ],
+        "answer": 1,
+        "explanation": "96 B per call vs 0 B for the source-generated method."
+      }
+    },
+    {
+      "title": "IsEnabled guards and expensive arguments",
+      "kind": "insight",
+      "text": "Arguments are evaluated before the call, whatever the level. `LogDebug(\"Order {Json}\", order.ToJson())` serialised the order every time: **992 ns, 136 B** per call, all thrown away.\n\nWrapping it in `if (log.IsEnabled(LogLevel.Debug))` cut that to **13 ns, 0 B**. Guard calls whose arguments are expensive to compute; for ordinary values, the source generator already does the check for you, so guards everywhere just add noise.",
+      "show": [
+        "zg",
+        "g-exp",
+        "g-guard",
+        "g-when",
+        "g-gen"
+      ],
+      "focus": [
+        "g-exp",
+        "g-guard"
+      ],
+      "metrics": [
+        {
+          "label": "Expensive arg, unguarded",
+          "value": "992 ns",
+          "tone": "risk"
+        },
+        {
+          "label": "Guarded",
+          "value": "13 ns, 0 B",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Enabled calls: rendering dominates",
+      "kind": "insight",
+      "text": "When the level is enabled, the message is rendered and handed to providers. With a provider that renders the text but writes nowhere, the extension method took **298 ns, 160 B**, the generated method **292 ns, 83 B**, and `LoggerMessage.Define` (the older API the generator replaced) **172 ns, 64 B**.\n\nThe differences are smaller here because formatting the string is most of the work, and real sinks (console, files, network) cost far more than any of these. The big wins for enabled logs come from logging **less**: fewer messages, at the right level, with fewer and smaller properties.",
+      "show": [
+        "ze",
+        "e-tpl",
+        "e-gen",
+        "e-define",
+        "e-render"
+      ],
+      "focus": [
+        "e-tpl",
+        "e-gen",
+        "e-define"
+      ],
+      "metrics": [
+        {
+          "label": "Extension method",
+          "value": "298 ns, 160 B"
+        },
+        {
+          "label": "Generated",
+          "value": "292 ns, 83 B"
+        },
+        {
+          "label": "Define",
+          "value": "172 ns, 64 B"
+        }
+      ]
+    },
+    {
+      "title": "When the sink can't keep up",
+      "kind": "insight",
+      "text": "The console logger formats on the calling thread and queues the text for a background writer, with a bounded queue (`MaxQueueLength`, 2,500 here). With stdout slowed to about 20 µs per line, as a busy container log pipe can be, 20,000 calls in the default **Wait** mode blocked the **caller** for **627 ms**: logging became request latency.\n\nWith **DropWrite** the caller returned in **15 ms**, but only **2,747** of 20,000 lines were written; the rest were silently dropped. Neither is free: in production prefer structured sinks built for volume (OpenTelemetry exporters, agents reading files) and keep console logging modest.",
+      "show": [
+        "zq",
+        "q-wait",
+        "q-drop"
+      ],
+      "focus": [
+        "q-wait",
+        "q-drop"
+      ],
+      "metrics": [
+        {
+          "label": "Wait mode",
+          "value": "caller blocked 627 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "DropWrite",
+          "value": "2,747 of 20,000 kept",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "The console logger's queue is full in the default mode. What happens to the code that logs?",
+        "options": [
+          "Messages are dropped",
+          "The logging call waits for space, adding latency to the caller",
+          "An exception is thrown",
+          "The queue grows without limit"
+        ],
+        "answer": 1,
+        "explanation": "The caller was blocked for 627 ms."
+      }
+    },
+    {
+      "title": "Controlling log volume",
+      "kind": "insight",
+      "text": "The cheapest log entry is the one you don't write. A hot \"cache miss\" message fired **100,000** times; logging **1 in 1,000** with a count of the skipped occurrences produced **100** entries that still say how often it happened. Metrics are often a better fit for counts than logs.\n\nChoose levels deliberately: Information for business events, Warning for unexpected but handled problems, Error for failures, Debug and Trace only while diagnosing. Newer telemetry libraries add built-in sampling and buffering, and OpenTelemetry can sample by trace.",
+      "show": [
+        "q-sample",
+        "q-levels"
+      ],
+      "focus": [
+        "q-sample"
+      ],
+      "metrics": [
+        {
+          "label": "Occurrences",
+          "value": "100,000"
+        },
+        {
+          "label": "Entries",
+          "value": "100",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "High-performance logging, in one picture",
+      "kind": "recap",
+      "text": "Filtered-out calls aren't free: the extension methods allocated **96 B** and took **184 ns** doing nothing, interpolation **334 ns**. The **`[LoggerMessage]` source generator** took **14 ns, 0 B**; guard only **expensive arguments** with `IsEnabled` (992 ns → 13 ns).\n\nEnabled calls are dominated by rendering and sinks, so log **less**. Watch the sink: a slow console blocked callers for **627 ms** or dropped most lines. **Sample** repetitive messages (100,000 → 100) and use metrics for counts.",
+      "focus": [
+        "d-gen",
+        "g-guard",
+        "q-wait",
+        "q-sample"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "source-generate, guard costly args, log less, fast sinks",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "The ILogger extension methods take params object[] arguments, so even when a level is filtered out, each call allocates an array and boxes value types, and any expensive argument is still evaluated. For hot paths and libraries I use the LoggerMessage source generator: a static partial method with [LoggerMessage] and typed parameters, which checks IsEnabled first and avoids boxing, so a disabled call costs a few nanoseconds and allocates nothing. It also gives every message an EventId and validates the template at compile time. I use IsEnabled guards only around arguments that are expensive to compute, and I never use string interpolation in log calls.\n\nFor enabled logs, most of the cost is rendering and the sinks, so I control volume: the right levels, Microsoft.AspNetCore at Warning, sampling or rate limiting for repetitive messages, and metrics instead of logs for counts. I also know that the console logger has a bounded queue that blocks callers by default when stdout is slow, so in production I log to sinks built for volume, such as OpenTelemetry exporters or file-tailing agents.",
+    "codeCaption": "A .NET 9 console app timing a million calls per case, with allocated bytes per call: disabled template, interpolated and source-generated calls, an expensive argument with and without an IsEnabled guard, enabled extension-method, generated and LoggerMessage.Define calls, the console logger against a slow stdout in Wait and DropWrite modes, and 1-in-1,000 sampling",
+    "code": "// High-performance logging on .NET 9: the cost of log calls (time and allocations) when enabled and\n// when filtered out, the LoggerMessage source generator, IsEnabled guards, interpolation,\n// the console logger's queue under a slow stdout, and cutting volume with sampling.\nusing System.Diagnostics;\nusing Microsoft.Extensions.Logging.Console;\n\nconst int N = 1_000_000;\nvar factory = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Information).AddProvider(new RenderingProvider()));\nvar log = factory.CreateLogger(\"Shop.Orders\");\nvar order = new Order(42, \"ana\", 19.99m);\n\n(double ns, double bytes) Measure(Action body)\n{\n    for (var i = 0; i < 20_000; i++) body();                 // warm up and let tiered JIT settle\n    GC.Collect();\n    var before = GC.GetAllocatedBytesForCurrentThread();\n    var sw = Stopwatch.StartNew();\n    for (var i = 0; i < N; i++) body();\n    sw.Stop();\n    return (sw.Elapsed.TotalNanoseconds / N, (GC.GetAllocatedBytesForCurrentThread() - before) / (double)N);\n}\nvoid Row(string label, (double ns, double bytes) r) => Console.WriteLine($\"{label,-62} {r.ns,7:0.0} ns {r.bytes,6:0} B\");\n\n// 1) Filtered out (Debug when the minimum is Information)\nRow(\"1) disabled: log.LogDebug(template, int, decimal)\", Measure(() => log.LogDebug(\"Order {OrderId} total {Total}\", order.Id, order.Total)));\nRow(\"1) disabled: log.LogDebug($\\\"interpolated\\\")\", Measure(() => log.LogDebug($\"Order {order.Id} total {order.Total}\")));\nRow(\"1) disabled: source-generated Log.OrderDebug(log, int, decimal)\", Measure(() => Log.OrderDebug(log, order.Id, order.Total)));\nRow(\"1) disabled: LogDebug with an expensive argument\", Measure(() => log.LogDebug(\"Order {Json}\", order.ToJson())));\nRow(\"1) disabled: same, guarded by IsEnabled(LogLevel.Debug)\", Measure(() => { if (log.IsEnabled(LogLevel.Debug)) log.LogDebug(\"Order {Json}\", order.ToJson()); }));\n\n// 2) Enabled (Information), message rendered by the provider\nRow(\"2) enabled: log.LogInformation(template, int, decimal)\", Measure(() => log.LogInformation(\"Order {OrderId} total {Total}\", order.Id, order.Total)));\nRow(\"2) enabled: source-generated Log.OrderPlaced(log, int, decimal)\", Measure(() => Log.OrderPlaced(log, order.Id, order.Total)));\nRow(\"2) enabled: LoggerMessage.Define (pre-generator API)\", Measure(() => Log.Defined(log, order.Id, order.Total, null)));\n\n// 3) The console logger's queue when stdout is slow (about 20 µs per line, like a busy container log pipe)\nvar realOut = Console.Out;\nforeach (var mode in new[] { ConsoleLoggerQueueFullMode.Wait, ConsoleLoggerQueueFullMode.DropWrite })\n{\n    var slow = new SlowWriter(TimeSpan.FromMicroseconds(20));\n    Console.SetOut(slow);\n    var cf = LoggerFactory.Create(b => b.AddConsole(o => { o.QueueFullMode = mode; o.MaxQueueLength = 2500; }).AddSimpleConsole(o => o.SingleLine = true));\n    var cl = cf.CreateLogger(\"Shop.Orders\");\n    var sw = Stopwatch.StartNew();\n    for (var i = 0; i < 20_000; i++) cl.LogInformation(\"Order {OrderId} placed\", i);\n    var callerMs = sw.ElapsedMilliseconds;\n    cf.Dispose();                                             // drains the queue\n    Console.SetOut(realOut);\n    Console.WriteLine($\"3) 20,000 console log calls, QueueFullMode.{mode}: caller blocked {callerMs} ms; lines written {slow.Lines:N0}\");\n}\n\n// 4) Volume: sampling a hot, repetitive message\nvar counting = new RenderingProvider();\nvar lf = LoggerFactory.Create(b => b.AddProvider(counting));\nvar hot = lf.CreateLogger(\"Shop.Cache\");\nvar sampler = new EveryNth(1000);\nfor (var i = 0; i < 100_000; i++)\n    if (sampler.ShouldLog(out var skipped)) hot.LogInformation(\"Cache miss for {Key} ({Skipped} similar since last entry)\", $\"k{i}\", skipped);\nConsole.WriteLine($\"4) 100,000 cache misses, logged 1 in 1,000 with a count: {counting.Rendered:N0} entries\");\n\nrecord Order(int Id, string Customer, decimal Total)\n{\n    public string ToJson() => System.Text.Json.JsonSerializer.Serialize(this);\n}\n\nstatic partial class Log\n{\n    [LoggerMessage(EventId = 1001, Level = LogLevel.Information, Message = \"Order {OrderId} total {Total}\")]\n    public static partial void OrderPlaced(ILogger logger, int orderId, decimal total);\n\n    [LoggerMessage(EventId = 1002, Level = LogLevel.Debug, Message = \"Order {OrderId} total {Total}\")]\n    public static partial void OrderDebug(ILogger logger, int orderId, decimal total);\n\n    public static readonly Action<ILogger, int, decimal, Exception?> Defined =\n        LoggerMessage.Define<int, decimal>(LogLevel.Information, new EventId(1003, \"Defined\"), \"Order {OrderId} total {Total}\");\n}\n\nsealed class EveryNth(int n)\n{\n    long count, last;\n    public bool ShouldLog(out long skipped)\n    {\n        var c = Interlocked.Increment(ref count);\n        skipped = c - last - 1;\n        if (c % n != 1) return false;\n        last = c; return true;\n    }\n}\n\n// A provider that renders the message like a real sink would, but writes nowhere.\nsealed class RenderingProvider : ILoggerProvider\n{\n    public long Rendered;\n    public ILogger CreateLogger(string category) => new L(this);\n    public void Dispose() { }\n    sealed class L(RenderingProvider p) : ILogger\n    {\n        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;\n        public bool IsEnabled(LogLevel level) => true;\n        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? ex, Func<TState, Exception?, string> formatter)\n        {\n            var text = formatter(state, ex);\n            if (text.Length > 0) p.Rendered++;\n        }\n    }\n}\n\nsealed class SlowWriter(TimeSpan perLine) : TextWriter\n{\n    public int Lines;\n    public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;\n    public override void Write(char value) { }\n    public override void Write(string? value)\n    {\n        if (value is null) return;\n        var newLines = value.Count(c => c == '\\n');\n        if (newLines == 0) return;\n        Lines += newLines;\n        var until = Stopwatch.GetTimestamp() + (long)(perLine.TotalSeconds * Stopwatch.Frequency * newLines);\n        while (Stopwatch.GetTimestamp() < until) { }\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Assuming filtered-out log calls are free.",
+      "String interpolation in log calls.",
+      "Expensive arguments, like serialisation, evaluated for disabled levels.",
+      "Wrapping every log call in IsEnabled instead of using the source generator.",
+      "Logging every occurrence of a hot, repetitive event.",
+      "Heavy console logging in production, blocking requests when stdout is slow.",
+      "Switching to a dropping mode without realising logs are being lost."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What did a disabled source-generated [LoggerMessage] call cost in the run?",
+      "options": [
+        "184 ns, 96 B",
+        "About 14 ns and 0 bytes",
+        "1 µs",
+        "Nothing at all, not even a call"
+      ],
+      "answer": 1,
+      "explanation": "It checks IsEnabled before packing arguments."
+    },
+    {
+      "prompt": "When is an explicit IsEnabled guard worth it?",
+      "options": [
+        "Around every log call",
+        "When an argument is expensive to compute, such as serialising an object",
+        "Never",
+        "Only for errors"
+      ],
+      "answer": 1,
+      "explanation": "992 ns unguarded vs 13 ns guarded."
+    },
+    {
+      "prompt": "The console logger's queue is full in Wait mode. What's the effect?",
+      "options": [
+        "Logs are dropped",
+        "The calling thread blocks, adding latency",
+        "The app crashes",
+        "Logs go to a file"
+      ],
+      "answer": 1,
+      "explanation": "627 ms of blocking for 20,000 calls."
+    },
+    {
+      "prompt": "A message fires 100,000 times a minute. What's a good approach?",
+      "options": [
+        "Log every occurrence at Information",
+        "Sample it with a count, or record a metric",
+        "Log it at Error",
+        "Ignore it entirely"
+      ],
+      "answer": 1,
+      "explanation": "1 in 1,000 with a count gave 100 entries."
+    }
+  ]
+}
