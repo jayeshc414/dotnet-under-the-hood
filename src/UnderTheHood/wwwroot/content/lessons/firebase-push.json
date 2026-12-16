@@ -1,0 +1,507 @@
+{
+  "id": "firebase-push",
+  "title": "Push notifications with Firebase",
+  "intro": "Firebase Cloud Messaging (FCM) delivers push notifications to Android, iOS (through APNs) and web browsers, and a .NET backend talks to it with the Firebase Admin SDK. No Firebase project is reachable from this lesson's sandbox, so after one real call to fcm.googleapis.com (which answers 401 without credentials), the SDK's requests are captured by in-process stand-ins that return FCM's documented responses. You'll see exactly what the SDK sends, how it authenticates, how it fans out to many devices, and which errors it handles for you.",
+  "caseStudy": {
+    "title": "Pushes slow down every month",
+    "question": "An app sends order updates with FCM. A year in, the nightly promotion takes longer every month, the logs fill with `Unregistered` errors, and a burst of sends sometimes fails with `QuotaExceeded`. What's going wrong?",
+    "answer": "Registration tokens go stale when users uninstall the app, reinstall it or clear data. In the run, 48 of 1,200 tokens came back **404 UNREGISTERED**. The app kept them, so every send wasted requests on dead devices. The fix is to **delete a token** as soon as FCM says `Unregistered` (or `InvalidArgument` for a malformed one).\n\nThe SDK retried **503** for us (succeeded on attempt **3**), but **429 QUOTA_EXCEEDED** was thrown after **1** attempt: backing off and spreading out large sends is the caller's job. For audiences like \"all users in Portugal\", a **topic** send is **1** request instead of thousands."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "auth"
+      },
+      {
+        "tone": "teal",
+        "label": "messages"
+      },
+      {
+        "tone": "violet",
+        "label": "fan-out"
+      },
+      {
+        "tone": "amber",
+        "label": "watch"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "fails"
+      }
+    ],
+    "elements": [
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Sending with the Admin SDK",
+        "tone": "blue"
+      },
+      {
+        "id": "a-401",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "real FCM, no credential: 401",
+        "tone": "red"
+      },
+      {
+        "id": "a-sa",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "service account signs an RS256 JWT",
+        "tone": "blue"
+      },
+      {
+        "id": "a-token",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "OAuth token: 1 request for 22 sends",
+        "tone": "green"
+      },
+      {
+        "id": "a-post",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "POST v1/projects/demo-shop/messages:send",
+        "tone": "blue"
+      },
+      {
+        "id": "zm",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Message types",
+        "tone": "teal"
+      },
+      {
+        "id": "m-notif",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "notification: OS shows it, even app closed",
+        "tone": "teal"
+      },
+      {
+        "id": "m-data",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "data-only: your app code handles it",
+        "tone": "teal"
+      },
+      {
+        "id": "m-prio",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "android priority high, apns-priority 10",
+        "tone": "amber"
+      },
+      {
+        "id": "m-size",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "payload limit: 4 KB",
+        "tone": "red"
+      },
+      {
+        "id": "zf",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Fan-out",
+        "tone": "violet"
+      },
+      {
+        "id": "f-limit",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "1,200 tokens in one call: ArgumentException",
+        "tone": "red"
+      },
+      {
+        "id": "f-chunk",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "chunks of 500: 1,200 HTTP requests",
+        "tone": "green"
+      },
+      {
+        "id": "f-topic",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "topic deals-pt: 1 request",
+        "tone": "green"
+      },
+      {
+        "id": "f-result",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "1,152 delivered, 48 UNREGISTERED",
+        "tone": "violet"
+      },
+      {
+        "id": "ze",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Errors",
+        "tone": "amber"
+      },
+      {
+        "id": "e-stale",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "stale token: 404 Unregistered, delete it",
+        "tone": "red"
+      },
+      {
+        "id": "e-503",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "503 twice: SDK retried, 3 attempts",
+        "tone": "green"
+      },
+      {
+        "id": "e-429",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "429 QUOTA_EXCEEDED: not retried",
+        "tone": "red"
+      },
+      {
+        "id": "e-own",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "your code backs off on quota errors",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "How FCM delivery works",
+      "kind": "setup",
+      "text": "Each app install registers with FCM and gets a **registration token**, which the app sends to your backend. On Android, FCM delivers through Google Play services; on iOS it hands the message to **APNs** (you upload an APNs key to Firebase); on the web it uses the browser's Push API and a service worker.\n\nYour server never talks to devices: it calls the FCM **HTTP v1 API**. A real POST to `fcm.googleapis.com/v1/projects/demo-shop/messages:send` with no credentials got **401 UNAUTHENTICATED**. The legacy server-key API was shut down in 2024; v1 needs OAuth 2.0.",
+      "show": [
+        "za",
+        "a-401",
+        "a-post"
+      ],
+      "focus": [
+        "a-401",
+        "a-post"
+      ],
+      "metrics": [
+        {
+          "label": "No credential",
+          "value": "401",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Service accounts and access tokens",
+      "kind": "insight",
+      "text": "`FirebaseApp.Create` takes a **service account** credential (a JSON key file, or Application Default Credentials on Google Cloud). The SDK signs a JWT with the account's private key (**RS256**, `iss=push-sender@demo-shop.iam.gserviceaccount.com`), exchanges it at the token endpoint for an OAuth access token, and sends `Authorization: Bearer ya29…` to FCM.\n\nThe token lasts an hour and is cached: **22 sends** made **1** token request. Create one `FirebaseApp` and one `FirebaseMessaging` per process, and keep the key file out of source control (better: use workload identity with no key file at all).",
+      "show": [
+        "a-sa",
+        "a-token"
+      ],
+      "focus": [
+        "a-sa",
+        "a-token"
+      ],
+      "metrics": [
+        {
+          "label": "Sends",
+          "value": "22"
+        },
+        {
+          "label": "Token requests",
+          "value": "1",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "How does the Firebase Admin SDK authenticate to the FCM HTTP v1 API?",
+        "options": [
+          "With a static server key",
+          "With an OAuth access token obtained by signing a JWT with the service account's key",
+          "With the device token",
+          "With an API key in the URL"
+        ],
+        "answer": 1,
+        "explanation": "The legacy server key is gone; v1 uses short-lived OAuth tokens."
+      }
+    },
+    {
+      "title": "Notification vs data messages",
+      "kind": "insight",
+      "text": "A **notification** message (`Notification = { Title, Body }`) is displayed by the operating system when the app is in the background or closed. A **data-only** message (just `Data`) is delivered to your app's code, which decides what to do: refresh a list, sync, or show its own notification. Data values are always strings.\n\nPlatform blocks tune delivery: the SDK sent `\"android\":{\"priority\":\"high\"}` and `\"apns\":{\"headers\":{\"apns-priority\":\"10\"}}` for the order update, and `normal` priority for the sync. Use high priority only for messages the user sees, or the OS may throttle you. Payloads are limited to **4 KB**: send an ID and let the app fetch details.",
+      "show": [
+        "zm",
+        "m-notif",
+        "m-data",
+        "m-prio",
+        "m-size"
+      ],
+      "focus": [
+        "m-notif",
+        "m-data"
+      ],
+      "metrics": [
+        {
+          "label": "Notification",
+          "value": "shown by the OS"
+        },
+        {
+          "label": "Data",
+          "value": "handled by your app"
+        },
+        {
+          "label": "Max payload",
+          "value": "4 KB",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Sending to many devices",
+      "kind": "insight",
+      "text": "`SendEachForMulticastAsync` sends one message to a list of tokens, up to **500** per call: 1,200 tokens threw **ArgumentException: Total number of Tokens and FIDs must not exceed 500**. Split into chunks of 500.\n\nIt isn't one request: FCM's v1 API is one message per call, so the SDK made **1,200 HTTP requests** (concurrently, 122 ms against the local stand-in). The response has a result per token, in order. For large audiences that share an interest, subscribe devices to a **topic** and send once: `Topic = \"deals-pt\"` was **1** request, and FCM does the fan-out.",
+      "show": [
+        "zf",
+        "f-limit",
+        "f-chunk",
+        "f-topic"
+      ],
+      "focus": [
+        "f-limit",
+        "f-chunk",
+        "f-topic"
+      ],
+      "metrics": [
+        {
+          "label": "Per multicast call",
+          "value": "≤ 500 tokens",
+          "tone": "warn"
+        },
+        {
+          "label": "1,200 tokens",
+          "value": "1,200 requests"
+        },
+        {
+          "label": "Topic send",
+          "value": "1 request",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "You need to notify 50,000 devices subscribed to a sale. What's the most efficient approach?",
+        "options": [
+          "One SendEachForMulticastAsync with all tokens",
+          "Send to a topic the devices subscribed to",
+          "Loop SendAsync per token",
+          "Email instead"
+        ],
+        "answer": 1,
+        "explanation": "A topic send is one request; FCM fans out."
+      }
+    },
+    {
+      "title": "Handling unregistered tokens",
+      "kind": "insight",
+      "text": "Tokens die. In the multicast, **1,152** were delivered and **48** failed with `MessagingErrorCode.Unregistered`. A single send to a stale token threw `FirebaseMessagingException` with **HTTP 404**, ErrorCode `NotFound`, MessagingErrorCode `Unregistered`.\n\nDelete those tokens from your database immediately. Also refresh tokens from the app on startup (they can change), store when each was last seen, and prune ones unused for weeks. `SenderIdMismatch` and `InvalidArgument` also mean the token will never work.",
+      "show": [
+        "f-result",
+        "ze",
+        "e-stale"
+      ],
+      "focus": [
+        "f-result",
+        "e-stale"
+      ],
+      "metrics": [
+        {
+          "label": "Delivered",
+          "value": "1,152",
+          "tone": "ok"
+        },
+        {
+          "label": "Unregistered",
+          "value": "48",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Retries and quota",
+      "kind": "insight",
+      "text": "The SDK has built-in retries for server errors: FCM returned **503** twice, and `SendAsync` succeeded on the **3rd** attempt after about **3 s** of exponential backoff.\n\n**429 QUOTA_EXCEEDED** was not retried: it threw after **1** attempt. Treat it as a signal to slow down: honour `Retry-After`, back off, and spread big campaigns over time. Retried sends can deliver twice if the first actually succeeded, so include an ID the app can de-duplicate on.",
+      "show": [
+        "e-503",
+        "e-429",
+        "e-own"
+      ],
+      "focus": [
+        "e-503",
+        "e-429"
+      ],
+      "metrics": [
+        {
+          "label": "503",
+          "value": "retried, 3 attempts",
+          "tone": "ok"
+        },
+        {
+          "label": "429",
+          "value": "thrown",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Firebase push, in one picture",
+      "kind": "recap",
+      "text": "Devices register and give you **tokens**; your server calls the FCM **v1 API** with OAuth tokens from a **service account** (cached: 22 sends, **1** token request). **Notification** messages are shown by the OS, **data** messages go to your code, and payloads stay under **4 KB**.\n\nMulticast is **≤500** tokens per call and one HTTP request per token; **topics** fan out in **1** request. Delete **Unregistered** tokens (48 of 1,200), let the SDK retry **503**, and back off yourself on **429**.",
+      "focus": [
+        "a-token",
+        "m-notif",
+        "f-chunk",
+        "e-stale",
+        "e-429"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "service account, chunks of 500, delete stale tokens",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Each app install registers with Firebase Cloud Messaging and gets a registration token, which it sends to my backend along with the user ID. FCM delivers to Android through Play services, to iOS through APNs and to browsers through the Push API, so my server only calls the FCM HTTP v1 API. In .NET I use the Firebase Admin SDK with a service account: it signs a JWT, exchanges it for an hour-long OAuth token and caches it. I create one FirebaseApp per process.\n\nI choose between notification messages, which the OS displays, and data messages, which the app handles, keep payloads well under the 4 KB limit by sending IDs, and set priority per platform. For many devices I chunk SendEachForMulticastAsync into batches of 500, or use topics for broad audiences. I inspect every per-token result and delete tokens that come back Unregistered or invalid. The SDK retries 503s, but on quota errors I back off myself, and because retries can duplicate, messages carry an ID the app de-duplicates on.",
+    "codeCaption": "FirebaseAdmin 3.7 on .NET 10: one real unauthenticated call to fcm.googleapis.com, then a generated service account whose token endpoint is a local Kestrel server and an HttpMessageHandler returning FCM's documented responses: notification and data bodies, token caching, multicast limits and chunking, unregistered tokens, 503 retries, 429 and a topic send",
+    "code": "// Firebase Cloud Messaging from .NET with the Firebase Admin SDK 3: one real unauthenticated call to the\n// FCM HTTP v1 API, then the SDK's real requests captured against an in-process stand-in for Google's token\n// and FCM endpoints (no Firebase project is reachable from here), with FCM's documented error responses.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.IdentityModel.Tokens.Jwt;\nusing System.Net;\nusing System.Security.Cryptography;\nusing System.Text;\nusing System.Text.Json;\nusing FirebaseAdmin;\nusing FirebaseAdmin.Messaging;\nusing Google.Apis.Auth.OAuth2;\nusing Google.Apis.Http;\n\n// 1) The real FCM endpoint without credentials\nusing (var real = new HttpClient())\n{\n    var r = await real.PostAsync(\"https://fcm.googleapis.com/v1/projects/demo-shop/messages:send\", new StringContent(\"{}\", Encoding.UTF8, \"application/json\"));\n    var err = JsonDocument.Parse(await r.Content.ReadAsStringAsync()).RootElement.GetProperty(\"error\");\n    Console.WriteLine($\"1) real fcm.googleapis.com, no token: {(int)r.StatusCode} {err.GetProperty(\"status\")}: \\\"{err.GetProperty(\"message\").GetString()![..60]}…\\\"\");\n}\n\n// A local stand-in for oauth2.googleapis.com/token\nvar tokenRequests = new ConcurrentQueue<string>();\nvar b = WebApplication.CreateBuilder(); b.Logging.ClearProviders(); b.WebHost.UseUrls(\"http://127.0.0.1:5076\");\nvar tokenApp = b.Build();\ntokenApp.MapPost(\"/token\", async (HttpRequest req) =>\n{\n    var form = await req.ReadFormAsync();\n    var jwt = new JwtSecurityTokenHandler().ReadJwtToken(form[\"assertion\"]);\n    tokenRequests.Enqueue($\"grant_type={form[\"grant_type\"]}; assertion iss={jwt.Issuer}, scope={jwt.Claims.First(c => c.Type == \"scope\").Value}, alg={jwt.Header.Alg}\");\n    return Results.Json(new { access_token = \"ya29.demo-access-token\", token_type = \"Bearer\", expires_in = 3599 });\n});\nawait tokenApp.StartAsync();\n\n// A service account key, as downloaded from the Firebase console (generated here)\nusing var rsa = RSA.Create(2048);\nvar serviceAccount = JsonSerializer.Serialize(new Dictionary<string, string>\n{\n    [\"type\"] = \"service_account\", [\"project_id\"] = \"demo-shop\", [\"private_key_id\"] = \"k1\",\n    [\"private_key\"] = rsa.ExportPkcs8PrivateKeyPem(), [\"client_email\"] = \"push-sender@demo-shop.iam.gserviceaccount.com\",\n    [\"client_id\"] = \"1\", [\"token_uri\"] = \"http://127.0.0.1:5076/token\"\n});\nvar fake = new FakeFcm();\nvar app = FirebaseApp.Create(new AppOptions\n{\n    Credential = CredentialFactory.FromJson<ServiceAccountCredential>(serviceAccount).ToGoogleCredential(),\n    ProjectId = \"demo-shop\",\n    HttpClientFactory = new FakeFcmFactory(fake),\n});\nvar fcm = FirebaseMessaging.GetMessaging(app);\n\n// 2) A notification message to one device\nvar id = await fcm.SendAsync(new Message\n{\n    Token = \"valid-device-1\",\n    Notification = new Notification { Title = \"Order shipped\", Body = \"Your order 42 is on its way\" },\n    Data = new Dictionary<string, string> { [\"orderId\"] = \"42\", [\"screen\"] = \"order-details\" },\n    Android = new AndroidConfig { Priority = Priority.High, Notification = new AndroidNotification { ChannelId = \"orders\" } },\n    Apns = new ApnsConfig { Headers = new Dictionary<string, string> { [\"apns-priority\"] = \"10\" } },\n});\nvar first = fake.Requests.First();\nConsole.WriteLine($\"2) SDK request: POST {first.Url} with Authorization: {first.Auth}\");\nConsole.WriteLine($\"2) body: {first.Body}\");\nConsole.WriteLine($\"2) returned message id: {id}\");\nConsole.WriteLine($\"2) token endpoint called: {tokenRequests.Count} time(s): {tokenRequests.First()}\");\n\n// 3) Notification vs data-only messages\nawait fcm.SendAsync(new Message { Token = \"valid-device-1\", Data = new Dictionary<string, string> { [\"type\"] = \"sync\", [\"since\"] = \"2026-12-16T03:00:00Z\" }, Android = new AndroidConfig { Priority = Priority.Normal } });\nConsole.WriteLine($\"3) data-only body: {fake.Requests.Last().Body}\");\n\n// 4) Access tokens are cached\nfor (int i = 0; i < 20; i++) await fcm.SendAsync(new Message { Token = $\"valid-device-{i}\", Notification = new Notification { Title = \"Sale\", Body = \"20% off\" } });\nConsole.WriteLine($\"4) 22 sends so far: {fake.Requests.Count} FCM requests, {tokenRequests.Count} token request (the SDK reuses the 1-hour access token)\");\n\n// 5) Multicast: one HTTP request per token, at most 500 tokens per call\nvar tokens = Enumerable.Range(0, 1200).Select(i => i % 25 == 0 ? $\"stale-{i}\" : $\"valid-{i}\").ToList();\ntry { await fcm.SendEachForMulticastAsync(new MulticastMessage { Tokens = tokens, Notification = new Notification { Title = \"x\" } }); }\ncatch (ArgumentException e) { Console.WriteLine($\"5) 1,200 tokens in one call: {e.GetType().Name}: {e.Message}\"); }\nvar before = fake.Requests.Count; var stale = new List<string>(); int ok = 0;\nvar sw = Stopwatch.StartNew();\nforeach (var chunk in tokens.Chunk(500))\n{\n    var resp = await fcm.SendEachForMulticastAsync(new MulticastMessage { Tokens = chunk, Notification = new Notification { Title = \"Flash sale\", Body = \"Today only\" } });\n    ok += resp.SuccessCount;\n    for (int i = 0; i < resp.Responses.Count; i++)\n        if (resp.Responses[i].Exception?.MessagingErrorCode is MessagingErrorCode.Unregistered or MessagingErrorCode.InvalidArgument) stale.Add(chunk[i]);\n}\nConsole.WriteLine($\"5) 1,200 tokens in 3 calls of up to 500: {fake.Requests.Count - before} HTTP requests in {sw.ElapsedMilliseconds} ms; {ok} delivered, {stale.Count} UNREGISTERED (delete them: {string.Join(\", \", stale.Take(3))}...)\");\n\n// 6) Errors for one device, and retries\ntry { await fcm.SendAsync(new Message { Token = \"stale-device\", Notification = new Notification { Title = \"x\" } }); }\ncatch (FirebaseMessagingException e) { Console.WriteLine($\"6) stale token: FirebaseMessagingException, ErrorCode {e.ErrorCode}, MessagingErrorCode {e.MessagingErrorCode}, HTTP {(int)e.HttpResponse!.StatusCode}\"); }\nfake.UnavailableFor = 2;\nvar beforeRetry = fake.Requests.Count; sw.Restart();\nawait fcm.SendAsync(new Message { Token = \"valid-retry\", Notification = new Notification { Title = \"x\" } });\nConsole.WriteLine($\"6) FCM returns 503 twice, then 200: SendAsync succeeded after {fake.Requests.Count - beforeRetry} attempts in {sw.ElapsedMilliseconds} ms (the SDK retries 503 with backoff)\");\nfake.QuotaFor = 1; beforeRetry = fake.Requests.Count; sw.Restart();\ntry { await fcm.SendAsync(new Message { Token = \"valid-quota\", Notification = new Notification { Title = \"x\" } }); Console.WriteLine($\"6) 429 with Retry-After: 1, then 200: {fake.Requests.Count - beforeRetry} attempts in {sw.ElapsedMilliseconds} ms\"); }\ncatch (FirebaseMessagingException e) { Console.WriteLine($\"6) 429: {e.MessagingErrorCode} after {fake.Requests.Count - beforeRetry} attempts\"); }\n\n// 7) Topics: one request, FCM fans out\nbefore = fake.Requests.Count;\nawait fcm.SendAsync(new Message { Topic = \"deals-pt\", Notification = new Notification { Title = \"Deals in Portugal\" } });\nConsole.WriteLine($\"7) send to topic deals-pt: {fake.Requests.Count - before} request, body {fake.Requests.Last().Body}\");\nawait tokenApp.StopAsync();\n\npublic record Captured(string Url, string Auth, string Body);\npublic class FakeFcm : HttpMessageHandler\n{\n    public ConcurrentQueue<Captured> Requests = new();\n    public int UnavailableFor, QuotaFor;\n    static HttpResponseMessage Error(HttpStatusCode code, string status, string message, string fcmCode) => new(code)\n    {\n        Content = new StringContent($$$\"\"\"{\"error\":{\"code\":{{{(int)code}}},\"message\":\"{{{message}}}\",\"status\":\"{{{status}}}\",\"details\":[{\"@type\":\"type.googleapis.com/google.firebase.fcm.v1.FcmError\",\"errorCode\":\"{{{fcmCode}}}\"}]}}\"\"\", Encoding.UTF8, \"application/json\")\n    };\n    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)\n    {\n        var body = await req.Content!.ReadAsStringAsync(ct);\n        Requests.Enqueue(new(req.RequestUri!.ToString(), req.Headers.Authorization?.ToString() ?? \"(none)\", body));\n        if (UnavailableFor > 0) { UnavailableFor--; return Error(HttpStatusCode.ServiceUnavailable, \"UNAVAILABLE\", \"The service is currently unavailable.\", \"UNAVAILABLE\"); }\n        if (QuotaFor > 0) { QuotaFor--; var r = Error(HttpStatusCode.TooManyRequests, \"RESOURCE_EXHAUSTED\", \"Quota exceeded.\", \"QUOTA_EXCEEDED\"); r.Headers.RetryAfter = new(TimeSpan.FromSeconds(1)); return r; }\n        var token = JsonDocument.Parse(body).RootElement.GetProperty(\"message\").TryGetProperty(\"token\", out var t) ? t.GetString() : null;\n        if (token?.StartsWith(\"stale\") == true) return Error(HttpStatusCode.NotFound, \"NOT_FOUND\", \"Requested entity was not found.\", \"UNREGISTERED\");\n        return new(HttpStatusCode.OK) { Content = new StringContent($$\"\"\"{\"name\":\"projects/demo-shop/messages/0:{{Random.Shared.NextInt64(1_000_000_000)}}\"}\"\"\", Encoding.UTF8, \"application/json\") };\n    }\n}\npublic class FakeFcmFactory(FakeFcm handler) : HttpClientFactory\n{\n    protected override HttpMessageHandler CreateHandler(CreateHttpClientArgs args) => handler;\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Using the legacy server-key API, which was shut down; v1 needs OAuth.",
+      "Committing the service account key file to source control.",
+      "Passing more than 500 tokens to one multicast call.",
+      "Assuming multicast is one HTTP request: it's one per token.",
+      "Keeping Unregistered tokens, so every send wastes requests.",
+      "Expecting the SDK to retry quota errors.",
+      "Putting whole objects in the payload and hitting the 4 KB limit.",
+      "Sending everything at high priority, so the OS throttles the app."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does a 404 with MessagingErrorCode Unregistered mean?",
+      "options": [
+        "FCM is down",
+        "The token is no longer valid; delete it",
+        "The project ID is wrong",
+        "Retry later"
+      ],
+      "answer": 1,
+      "explanation": "The app was uninstalled or the token rotated."
+    },
+    {
+      "prompt": "Which message type is displayed by the OS when the app is closed?",
+      "options": [
+        "Data-only",
+        "Notification",
+        "Topic",
+        "Silent"
+      ],
+      "answer": 1,
+      "explanation": "Data-only messages go to the app's code."
+    },
+    {
+      "prompt": "How many tokens can one SendEachForMulticastAsync call take?",
+      "options": [
+        "100",
+        "500",
+        "1,000",
+        "Unlimited"
+      ],
+      "answer": 1,
+      "explanation": "1,200 threw an ArgumentException."
+    },
+    {
+      "prompt": "FCM returns 429 QUOTA_EXCEEDED. What did the Admin SDK do?",
+      "options": [
+        "Retried forever",
+        "Threw after one attempt; the caller must back off",
+        "Dropped silently",
+        "Switched to topics"
+      ],
+      "answer": 1,
+      "explanation": "Only 503 was retried automatically."
+    }
+  ]
+}
