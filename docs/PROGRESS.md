@@ -313,6 +313,20 @@ All six lessons are written in the same format, so modules 1–22 are complete (
 
 Also: 24 glossary terms for module 22 (365 in total), existing repository, clean architecture, microservice, anemic model, domain event and endpoint filter terms linked to the new lessons, and a test that module 22 is complete.
 
+## Module 23 complete: Logging and observability
+
+All seven lessons are written in the same format, so modules 1–23 are complete (130 of 156 lessons). The samples run on real local Kestrel ports: ASP.NET Core 9 with the built-in logging providers and Serilog 9, ASP.NET Core 10 with OpenTelemetry 1.22 and EF Core, health checks against a real Redis, and the Azure Monitor OpenTelemetry distro 1.6 exporting to a local stand-in for the Application Insights ingestion endpoint (no Azure subscription was used).
+
+- **ILogger basics:** providers, 50 lines for 10 requests at Information (40 from the framework), an appsettings change applied after 577 ms (10 lines), scopes, the JSON console formatter, LogError(ex) vs ex.Message, and 0 ToString() calls for filtered entries.
+- **Structured logging:** 1 template vs 1,000 interpolated messages, querying Amount > 250 (164 vs 0 matches), CLEF output, a correlation ID, {Order} vs {@Order}, a password and token leaked and then masked, and a buffered sink with 962 of 1,000 lines written before the flush.
+- **High-performance logging:** disabled LogDebug 184 ns and 96 B vs generated 14 ns and 0 B, an expensive argument (992 ns vs 13 ns guarded), LoggerMessage.Define, console Wait vs DropWrite (627 ms blocked vs 2,747 of 20,000 lines kept), and log sampling (100,000 to 100).
+- **OpenTelemetry tracing:** 5 spans per request, traceparent and baggage, the trace ID in logs, a background job split into 2 traces and joined into 1, error status, StartActivity without a listener (null, 51 ns), OTLP batching (1,000 spans in 2 POSTs), and parent-based sampling.
+- **Metrics:** a MeterListener, a /metrics endpoint with 106 series, RED metrics, default vs advised histogram buckets, a user ID tag adding 1,000 series, an UpDownCounter, and Counter.Add at 67 ns.
+- **Health checks:** liveness vs readiness with Redis paused (200 vs 503 after 1,662 ms), a slow payments API as Degraded (200), 200 probes running 200 Redis checks vs a cached background check (8 ms), and details only on a management port (404 vs 200).
+- **Application Insights:** one request as a Request, 2 dependencies and a log sharing one operation_Id, a failure recorded as 2 exceptions by log-and-rethrow, framework logs (2,286 KB vs 427 KB filtered), ratio sampling (63 kept, estimate 252 with sum(itemCount)) and the default 5 traces/s sampler (10 of 200 kept).
+
+Also: 29 glossary terms for module 23 (394 in total), the active health check term linked to the new lesson, and a test that module 23 is complete.
+
 ## Next
 
-- Module 23 (Logging and observability), when asked.
+- Module 24 (Docker and Kubernetes), when asked.
