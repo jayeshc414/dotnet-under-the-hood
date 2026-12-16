@@ -1,0 +1,529 @@
+{
+  "id": "kafka-basics",
+  "title": "Kafka basics",
+  "intro": "Kafka looks like a message queue but works like a **log**. A topic is split into **partitions**, each an append-only sequence of records with numbered **offsets**. Consumers don't remove anything; they track how far they have read, and records stay until retention deletes them. This lesson runs a single Kafka 4.1 broker (KRaft mode, no ZooKeeper) with Confluent.Kafka 2 and measures where keys land, what ordering you get, how consumer groups share partitions, what offsets do across a crash, and what retention and compaction keep.",
+  "caseStudy": {
+    "title": "Order events processed out of order",
+    "question": "An order service publishes OrderCreated, OrderPaid and OrderShipped to a 3-partition topic with no key, so load spreads evenly. Downstream, some orders are shipped before they're paid, and adding consumers doesn't fix it. Why?",
+    "answer": "Kafka only guarantees order **within a partition**. Without a key, records are spread over partitions (here 30 unkeyed records landed p0=4, p1=12, p2=14), so one order's events end up in different partitions and are consumed in any order. We read 30 keyed records back with one consumer: **0 of 30** were in the global send order, but every key's events were in order.\n\nUse the **order ID as the key**: the default partitioner hashes the key, so all events of an order go to the same partition and stay in order. Watch for skew, though: our 5 keys hashed to partitions **18 / 6 / 6**, and one hot key can overload one partition and its consumer."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "partitions"
+      },
+      {
+        "tone": "teal",
+        "label": "groups"
+      },
+      {
+        "tone": "violet",
+        "label": "offsets"
+      },
+      {
+        "tone": "amber",
+        "label": "watch out"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "slow"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Partitions and keys",
+        "tone": "blue"
+      },
+      {
+        "id": "p-key",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "same key, same partition, every time",
+        "tone": "blue"
+      },
+      {
+        "id": "p-skew",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "5 keys, 3 partitions: 18 / 6 / 6",
+        "tone": "amber"
+      },
+      {
+        "id": "p-order",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "per-key order kept; global: 0 of 30",
+        "tone": "green"
+      },
+      {
+        "id": "p-null",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "no key: p0=4, p1=12, p2=14",
+        "tone": "blue"
+      },
+      {
+        "id": "zg",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Consumer groups",
+        "tone": "teal"
+      },
+      {
+        "id": "g-one",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "1 member: partitions 0, 1, 2",
+        "tone": "teal"
+      },
+      {
+        "id": "g-two",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "2nd joins: [1,2] + [0] in 1,092 ms",
+        "tone": "teal"
+      },
+      {
+        "id": "g-idle",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "4 members, 3 partitions: one idle",
+        "tone": "amber"
+      },
+      {
+        "id": "g-coop",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "cooperative-sticky: only moved ones revoked",
+        "tone": "green"
+      },
+      {
+        "id": "zo",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Offsets",
+        "tone": "violet"
+      },
+      {
+        "id": "o-commit",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "read 6, committed 4, crashed",
+        "tone": "violet"
+      },
+      {
+        "id": "o-session",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "restart waited 10.0 s: session timeout",
+        "tone": "amber"
+      },
+      {
+        "id": "o-dup",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "resumed at 4: pay 4 and 5 read twice",
+        "tone": "amber"
+      },
+      {
+        "id": "o-latest",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "new group, latest: 0 of 10 old messages",
+        "tone": "violet"
+      },
+      {
+        "id": "zr",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Throughput and retention",
+        "tone": "amber"
+      },
+      {
+        "id": "r-await",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "await each ProduceAsync: 164 msg/s",
+        "tone": "red"
+      },
+      {
+        "id": "r-batch",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "Produce + handler: 346,781 msg/s",
+        "tone": "green"
+      },
+      {
+        "id": "r-compact",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "compaction: 151 records to latest per key",
+        "tone": "green"
+      },
+      {
+        "id": "r-retain",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "retention 2 s: deleted after 245 s",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Topics, partitions and keys",
+      "kind": "setup",
+      "text": "We created an `orders` topic with **3 partitions** and produced 30 records for 5 customers, using the customer as the key. The default partitioner hashes the key (murmur2), so each customer always went to the **same partition**: customer-3 to partition 2, customer-5 to partition 1, the other three to partition 0.\n\nEach partition numbers its own records from offset 0. The hash doesn't balance a handful of keys: partitions got **18, 6 and 6** records. With many keys it evens out, but a single hot key can't be split.",
+      "show": [
+        "zp",
+        "p-key",
+        "p-skew"
+      ],
+      "focus": [
+        "p-key",
+        "p-skew"
+      ],
+      "metrics": [
+        {
+          "label": "Partitions",
+          "value": "3"
+        },
+        {
+          "label": "Records per partition",
+          "value": "18 / 6 / 6",
+          "tone": "warn"
+        }
+      ]
+    },
+    {
+      "title": "Ordering is per partition",
+      "kind": "insight",
+      "text": "One consumer reading all three partitions got the records in a different order from how they were sent: the first five were all **customer-3**, and **0 of 30** positions matched the global send order. But for each key, the events came back **in order**.\n\nRecords with **no key** are spread with the sticky partitioner, which fills a batch for one partition before moving on: 30 unkeyed records landed p0=4, p1=12, p2=14. Use a key whenever order matters for an entity.",
+      "show": [
+        "p-order",
+        "p-null"
+      ],
+      "focus": [
+        "p-order",
+        "p-null"
+      ],
+      "metrics": [
+        {
+          "label": "Global order",
+          "value": "0 of 30",
+          "tone": "warn"
+        },
+        {
+          "label": "Per-key order",
+          "value": "kept",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What ordering does Kafka guarantee?",
+        "options": [
+          "Across the whole topic",
+          "Within a partition, so per key with the default partitioner",
+          "None",
+          "Per consumer group"
+        ],
+        "answer": 1,
+        "explanation": "Per-key order was kept while the global order was not."
+      }
+    },
+    {
+      "title": "Consumer groups share partitions",
+      "kind": "insight",
+      "text": "Consumers with the same `GroupId` split a topic's partitions: each partition goes to **one** member. Alone, billing-1 owned **[0, 1, 2]**. When billing-2 joined, a **rebalance** gave it partition 0 in 1,092 ms. With **4 members and 3 partitions**, one member got **nothing**: the partition count caps a group's parallelism.\n\nWith the **cooperative-sticky** strategy, only moved partitions are revoked (billing-1 lost just 0, then 1), so the others keep consuming during a rebalance. Each separate group gets its own full copy of the stream.",
+      "show": [
+        "zg",
+        "g-one",
+        "g-two",
+        "g-idle",
+        "g-coop"
+      ],
+      "focus": [
+        "g-two",
+        "g-idle",
+        "g-coop"
+      ],
+      "metrics": [
+        {
+          "label": "Rebalance",
+          "value": "1,092 ms"
+        },
+        {
+          "label": "Member 4",
+          "value": "idle",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "A topic has 3 partitions. How many consumers in one group can read it in parallel?",
+        "options": [
+          "Unlimited",
+          "3",
+          "1",
+          "6"
+        ],
+        "answer": 1,
+        "explanation": "The fourth member got no partition."
+      }
+    },
+    {
+      "title": "Offsets and commits",
+      "kind": "insight",
+      "text": "A consumer group stores the **next offset to read** for each partition. Our consumer read 6 payments, committed after the 4th (offset **4**), and crashed without leaving the group. The restarted consumer got nothing for **10.0 s** until the dead member's session expired (`session.timeout.ms`, 45 s by default). It then resumed at offset **4**, so **pay 4 and 5 were read twice**: at-least-once.\n\nCommit after processing (with auto-commit, offsets can be committed before the work is done). A new group starts according to `auto.offset.reset`: with **latest**, it read **0** of the 10 existing messages.",
+      "show": [
+        "zo",
+        "o-commit",
+        "o-session",
+        "o-dup",
+        "o-latest"
+      ],
+      "focus": [
+        "o-session",
+        "o-dup"
+      ],
+      "metrics": [
+        {
+          "label": "Waited for session",
+          "value": "10.0 s",
+          "tone": "warn"
+        },
+        {
+          "label": "Read twice",
+          "value": "2",
+          "tone": "warn"
+        },
+        {
+          "label": "latest, new group",
+          "value": "0 of 10"
+        }
+      ]
+    },
+    {
+      "title": "Producing fast",
+      "kind": "insight",
+      "text": "With `acks=all` and idempotence on (the safe defaults), awaiting each `ProduceAsync` managed only **164 msg/s**: every call waits for the batch to linger (5 ms by default) and for the broker's acknowledgement.\n\n`Produce` with a delivery handler, then `Flush`, lets the client batch and compress many records per request: **346,781 msg/s**, with all 200,000 delivered and 0 failed. Check the delivery report for errors; don't fire and forget.",
+      "show": [
+        "r-await",
+        "r-batch",
+        "zr"
+      ],
+      "focus": [
+        "r-await",
+        "r-batch"
+      ],
+      "metrics": [
+        {
+          "label": "Await each",
+          "value": "164/s",
+          "tone": "risk"
+        },
+        {
+          "label": "Batched",
+          "value": "346,781/s",
+          "tone": "ok",
+          "icon": "gauge"
+        }
+      ]
+    },
+    {
+      "title": "Retention and compaction",
+      "kind": "insight",
+      "text": "Kafka deletes by **retention**, not by consumption. With `retention.ms=2000`, the old segment was deleted after **245 s** (the broker checks every 5 minutes by default), whether or not anyone had read it. The default retention is 7 days.\n\nA **compacted** topic (`cleanup.policy=compact`) keeps the latest record per key: 150 price updates for 3 SKUs plus a tombstone came down to **4 records**: the latest price of sku-1 and sku-2, the sku-3 tombstone (removed after `delete.retention.ms`) and the record in the active segment, which is never compacted. That makes a topic a durable table of current state.",
+      "show": [
+        "r-compact",
+        "r-retain"
+      ],
+      "focus": [
+        "r-compact",
+        "r-retain"
+      ],
+      "metrics": [
+        {
+          "label": "Compacted",
+          "value": "151 → 4",
+          "tone": "ok"
+        },
+        {
+          "label": "Retention",
+          "value": "time-based"
+        }
+      ]
+    },
+    {
+      "title": "Kafka vs RabbitMQ vs Service Bus",
+      "kind": "insight",
+      "text": "**Kafka** is a partitioned, replayable log: very high throughput, ordering per key, many independent consumer groups, and retention for replay or event streaming. Parallelism is capped by partitions, and there's no per-message routing, delay or dead-lettering built in.\n\n**RabbitMQ** is a broker with smart routing, per-message acks, priorities and dead-letter exchanges; messages are gone once consumed. **Azure Service Bus** is a managed broker with queues, topics, sessions for ordering and dead-letter queues. Pick Kafka for streams and replay, a broker for task queues and commands.",
+      "focus": [
+        "p-order",
+        "g-idle",
+        "r-batch",
+        "r-compact"
+      ],
+      "metrics": [
+        {
+          "label": "Kafka",
+          "value": "log, replay, partitions"
+        },
+        {
+          "label": "RabbitMQ / Service Bus",
+          "value": "queues, routing, DLQ"
+        }
+      ]
+    },
+    {
+      "title": "Kafka basics, in one picture",
+      "kind": "recap",
+      "text": "Records go to **partitions** by key hash, and order is kept **per partition**: **0 of 30** in global order, every key in order. A **consumer group** gives each partition to one member, so partitions cap parallelism (one of 4 members idle). Groups commit **offsets**; a crash means re-reading from the last commit (**2** duplicates) after a **session timeout**.\n\nBatch with `Produce` and a delivery handler (**346,781/s** vs **164/s**). Records live until **retention** deletes them, or, in a **compacted** topic, until a newer record has the same key.",
+      "focus": [
+        "p-key",
+        "p-order",
+        "g-idle",
+        "o-dup",
+        "r-batch"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "key for order, partitions for scale, commit after work",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Kafka is a distributed, partitioned **commit log**. A topic has partitions; each is an ordered, append-only sequence of records with offsets, replicated across brokers (Kafka 4 runs without ZooKeeper, using KRaft). The producer picks the partition by hashing the record key, so all records with the same key land in the same partition, and ordering is guaranteed only **within a partition**. I use the entity ID as the key when order matters and watch for hot keys.\n\nConsumers in a **group** split partitions, one partition per consumer, so the partition count caps parallelism, and adding or losing members triggers a rebalance (cooperative-sticky keeps that cheap). The group commits **offsets**; consumption is at-least-once if I commit after processing, so handlers are idempotent. Records aren't deleted when read: they're kept for the retention period, so new groups can replay history, and **compacted** topics keep the latest value per key. Compared with RabbitMQ or Service Bus, Kafka suits high-throughput event streams and replay, while a broker suits task queues with routing, per-message retries and dead-lettering.",
+    "codeCaption": "Against a single local Kafka 4.1 broker (KRaft) with Confluent.Kafka 2: keys and partitions, per-key ordering, unkeyed records, a consumer group with cooperative-sticky rebalancing, commits across a crash and the session timeout, auto.offset.reset, producer throughput, compaction and retention",
+    "code": "// Kafka basics with Confluent.Kafka 2 against a single Kafka 4.1 broker (KRaft): partitions and keys,\n// ordering, consumer groups and rebalancing, offsets and commits, producer throughput, retention and compaction.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing Confluent.Kafka;\nusing Confluent.Kafka.Admin;\n\nconst string Bootstrap = \"localhost:9092\";\nvar run = DateTime.UtcNow.Ticks % 100000; // fresh consumer-group names on every run\nusing var admin = new AdminClientBuilder(new AdminClientConfig { BootstrapServers = Bootstrap }).Build();\nasync Task Topic(string name, int partitions, Dictionary<string, string>? cfg = null)\n{\n    try { await admin.DeleteTopicsAsync([name]); await Task.Delay(1500); } catch (DeleteTopicsException) { }\n    await admin.CreateTopicsAsync([new TopicSpecification { Name = name, NumPartitions = partitions, ReplicationFactor = 1, Configs = cfg }]);\n    await Task.Delay(500);\n}\nvar producer = new ProducerBuilder<string?, string>(new ProducerConfig { BootstrapServers = Bootstrap, Acks = Acks.All, EnableIdempotence = true }).Build();\nIConsumer<string?, string> Consumer(string group, string id = \"c\", AutoOffsetReset reset = AutoOffsetReset.Earliest, bool autoCommit = true) =>\n    new ConsumerBuilder<string?, string>(new ConsumerConfig { BootstrapServers = Bootstrap, GroupId = group, ClientId = id, AutoOffsetReset = reset, EnableAutoCommit = autoCommit, PartitionAssignmentStrategy = PartitionAssignmentStrategy.CooperativeSticky, SessionTimeoutMs = 10000 }).Build();\nList<ConsumeResult<string?, string>> ReadAll(IConsumer<string?, string> c, int expected, int timeoutMs = 15000)\n{\n    var list = new List<ConsumeResult<string?, string>>();\n    var sw = Stopwatch.StartNew();\n    while (list.Count < expected && sw.ElapsedMilliseconds < timeoutMs) { var r = c.Consume(200); if (r is not null) list.Add(r); }\n    return list;\n}\n\n// 1) Partitions and keys\nawait Topic(\"orders\", 3);\nvar events = new List<(string key, int seq)>();\nfor (int i = 0; i < 30; i++) events.Add(($\"customer-{i % 5 + 1}\", i / 5 + 1));\nvar placed = new List<DeliveryResult<string?, string>>();\nforeach (var (k, s) in events) placed.Add(await producer.ProduceAsync(\"orders\", new Message<string?, string> { Key = k, Value = $\"{k} event {s}\" }));\nforeach (var g in placed.GroupBy(p => p.Key).OrderBy(g => g.Key))\n    Console.WriteLine($\"1) {g.Key}: partition {string.Join(\",\", g.Select(p => p.Partition.Value).Distinct())}, offsets {g.First().Offset.Value}..{g.Last().Offset.Value}\");\nforeach (var g in placed.GroupBy(p => p.Partition.Value).OrderBy(g => g.Key))\n    Console.WriteLine($\"1) partition {g.Key}: {g.Count()} messages, offsets 0..{g.Max(p => p.Offset.Value)}\");\n\n// 2) Ordering\nusing (var c = Consumer($\"order-check-{run}\"))\n{\n    c.Subscribe(\"orders\");\n    var got = ReadAll(c, 30);\n    bool perKeyOrdered = got.GroupBy(r => r.Message.Key).All(g => g.Select(r => r.Message.Value).SequenceEqual(g.Select(r => r.Message.Value).OrderBy(v => int.Parse(v.Split(' ')[^1]))));\n    int sameAsProduced = got.Select((r, i) => r.Message.Value == $\"{events[i].key} event {events[i].seq}\" ? 1 : 0).Sum();\n    Console.WriteLine($\"2) one consumer read {got.Count}: first five [{string.Join(\", \", got.Take(5).Select(r => r.Message.Value.Replace(\" event \", \"#\")))}]\");\n    Console.WriteLine($\"2) per-key order kept: {perKeyOrdered}; positions matching the global send order: {sameAsProduced} of 30\");\n    c.Close();\n}\nvar nullKeyed = new List<int>();\nfor (int i = 0; i < 30; i++) nullKeyed.Add((await producer.ProduceAsync(\"orders\", new Message<string?, string> { Key = null, Value = $\"anon {i}\" })).Partition.Value);\nConsole.WriteLine($\"2) 30 messages with no key: partitions used {string.Join(\", \", nullKeyed.GroupBy(p => p).OrderBy(g => g.Key).Select(g => $\"p{g.Key}={g.Count()}\"))}\");\n\n// 3) Consumer groups and rebalancing\nvar owned = new ConcurrentDictionary<string, string>();\nvar rebalanceLog = new ConcurrentQueue<string>();\nIConsumer<string?, string> Member(string id)\n{\n    var c = new ConsumerBuilder<string?, string>(new ConsumerConfig { BootstrapServers = Bootstrap, GroupId = $\"billing-{run}\", ClientId = id, AutoOffsetReset = AutoOffsetReset.Earliest, PartitionAssignmentStrategy = PartitionAssignmentStrategy.CooperativeSticky, SessionTimeoutMs = 6000, HeartbeatIntervalMs = 1000 })\n        .SetPartitionsAssignedHandler((cc, parts) => rebalanceLog.Enqueue($\"{id} +[{string.Join(\",\", parts.Select(p => p.Partition.Value))}]\"))\n        .SetPartitionsRevokedHandler((cc, parts) => rebalanceLog.Enqueue($\"{id} -[{string.Join(\",\", parts.Select(p => p.Partition.Value))}]\"))\n        .Build();\n    c.Subscribe(\"orders\");\n    return c;\n}\nvar members = new List<IConsumer<string?, string>>();\nvar cts = new CancellationTokenSource();\nvar loops = new List<Task>();\nvoid Start(string id)\n{\n    var m = Member(id); members.Add(m);\n    loops.Add(Task.Run(() => { while (!cts.IsCancellationRequested) { try { m.Consume(100); } catch (ObjectDisposedException) { break; } } }));\n}\nstring Assignments() => string.Join(\"; \", members.Select(m => { try { return $\"{m.Name.Split('#')[0]}:[{string.Join(\",\", m.Assignment.Select(p => p.Partition.Value).Order())}]\"; } catch { return \"closed\"; } }));\nStart(\"billing-1\"); await Task.Delay(5000);\nConsole.WriteLine($\"3) 1 member: {Assignments()}\");\nvar swr = Stopwatch.StartNew();\nStart(\"billing-2\"); while (members[1].Assignment.Count == 0 && swr.ElapsedMilliseconds < 20000) await Task.Delay(50);\nConsole.WriteLine($\"3) billing-2 joins: {Assignments()} (rebalanced in {swr.ElapsedMilliseconds:N0} ms)\");\nStart(\"billing-3\"); Start(\"billing-4\"); await Task.Delay(6000);\nConsole.WriteLine($\"3) 4 members, 3 partitions: {Assignments()}\");\nConsole.WriteLine($\"3) rebalance callbacks (cooperative-sticky: only moved partitions are revoked): {string.Join(\" \", rebalanceLog.Where(e => !e.EndsWith(\"[]\")))}\");\ncts.Cancel(); await Task.WhenAll(loops);\nforeach (var m in members) { m.Close(); m.Dispose(); }\n\n// 4) Offsets and commits\nawait Topic(\"payments\", 1);\nfor (int i = 0; i < 10; i++) await producer.ProduceAsync(\"payments\", new Message<string?, string> { Key = \"p\", Value = $\"pay {i}\" });\nusing (var c = Consumer($\"ledger-{run}\", autoCommit: false))\n{\n    c.Subscribe(\"payments\");\n    var first = ReadAll(c, 6, 30000);\n    if (first.Count < 6) { Console.WriteLine($\"only {first.Count}\"); return; }\n    c.Commit(first[3]); // processed 0..3, crashed while processing 4 and 5\n    Console.WriteLine($\"4) read {first.Count}, committed offset {first[3].Offset.Value + 1} (next to read), then the process crashes without leaving the group\");\n    // no Close(): the group coordinator only notices when the session times out (10 s here, 45 s by default)\n}\nusing (var c = Consumer($\"ledger-{run}\", autoCommit: false))\n{\n    c.Subscribe(\"payments\");\n    var swc = Stopwatch.StartNew();\n    var again = ReadAll(c, 6, 60000);\n    Console.WriteLine($\"4) the restarted consumer got its first message after {swc.Elapsed.TotalSeconds:F1} s (waiting for the dead member's session to expire)\");\n    Console.WriteLine($\"4) it resumes at offset {again[0].Offset.Value}: [{string.Join(\", \", again.Select(r => r.Message.Value))}] (pay 4 and 5 read twice: at-least-once)\");\n    var wm = c.QueryWatermarkOffsets(new TopicPartition(\"payments\", 0), TimeSpan.FromSeconds(5));\n    Console.WriteLine($\"4) partition 0 watermarks: low {wm.Low.Value}, high {wm.High.Value}; consumer lag after reading = {wm.High.Value - (again[^1].Offset.Value + 1)}\");\n    c.Close();\n}\nusing (var c = Consumer($\"new-latest-{run}\", reset: AutoOffsetReset.Latest))\n{\n    c.Subscribe(\"payments\");\n    var none = ReadAll(c, 1, 4000);\n    Console.WriteLine($\"4) a new group with auto.offset.reset=latest reads {none.Count} of the 10 existing messages; with earliest it reads all\");\n    c.Close();\n}\n\n// 5) Producer throughput\nawait Topic(\"clicks\", 6);\nvar payload = new string('x', 200);\nvar swp = Stopwatch.StartNew();\nfor (int i = 0; i < 2000; i++) await producer.ProduceAsync(\"clicks\", new Message<string?, string> { Key = $\"u{i % 100}\", Value = payload });\nConsole.WriteLine($\"5) awaiting each ProduceAsync: {2000 / swp.Elapsed.TotalSeconds:N0} msg/s\");\nint delivered = 0, failed = 0;\nswp.Restart();\nfor (int i = 0; i < 200000; i++)\n    producer.Produce(\"clicks\", new Message<string?, string> { Key = $\"u{i % 100}\", Value = payload }, r => { if (r.Error.IsError) Interlocked.Increment(ref failed); else Interlocked.Increment(ref delivered); });\nproducer.Flush(TimeSpan.FromSeconds(60));\nConsole.WriteLine($\"5) Produce with a delivery handler, batched (acks=all, idempotent): {200000 / swp.Elapsed.TotalSeconds:N0} msg/s, delivered {delivered:N0}, failed {failed}\");\n\n// 6) Retention and compaction\nawait Topic(\"prices\", 1, new() { [\"cleanup.policy\"] = \"compact\", [\"segment.ms\"] = \"500\", [\"min.cleanable.dirty.ratio\"] = \"0.01\", [\"delete.retention.ms\"] = \"500\" });\nfor (int round = 1; round <= 50; round++)\n    foreach (var sku in new[] { \"sku-1\", \"sku-2\", \"sku-3\" })\n        await producer.ProduceAsync(\"prices\", new Message<string?, string> { Key = sku, Value = $\"{sku} price v{round}\" });\nawait producer.ProduceAsync(\"prices\", new Message<string?, string> { Key = \"sku-3\", Value = null! }); // tombstone\nawait Task.Delay(1000);\nawait producer.ProduceAsync(\"prices\", new Message<string?, string> { Key = \"roll\", Value = \"x\" }); // roll the segment\nConsole.WriteLine(\"6) compacted topic: 150 price updates for 3 SKUs + a tombstone for sku-3; waiting for the log cleaner...\");\nList<ConsumeResult<string?, string>> left = [];\nfor (int t = 0; t < 12; t++)\n{\n    await Task.Delay(5000);\n    using var c = Consumer($\"compact-check-{run}-{t}\");\n    c.Assign(new TopicPartitionOffset(\"prices\", 0, Offset.Beginning));\n    left = ReadAll(c, 200, 3000);\n    if (left.Count <= 5) break;\n}\nConsole.WriteLine($\"6) after compaction: {left.Count} records left: [{string.Join(\", \", left.Select(r => $\"{r.Message.Key}={r.Message.Value ?? \"null\"}@{r.Offset.Value}\"))}]\");\nawait Topic(\"logs\", 1, new() { [\"retention.ms\"] = \"2000\", [\"segment.ms\"] = \"500\" });\nfor (int i = 0; i < 100; i++) await producer.ProduceAsync(\"logs\", new Message<string?, string> { Value = $\"log {i}\" });\nawait Task.Delay(1000);\nawait producer.ProduceAsync(\"logs\", new Message<string?, string> { Value = \"roll\" });\nusing var wmc = new ConsumerBuilder<Ignore, Ignore>(new ConsumerConfig { BootstrapServers = Bootstrap, GroupId = \"wm\" }).Build();\nlong low = 0; var swl = Stopwatch.StartNew();\nwhile (low == 0 && swl.Elapsed < TimeSpan.FromMinutes(7)) { await Task.Delay(5000); low = wmc.QueryWatermarkOffsets(new TopicPartition(\"logs\", 0), TimeSpan.FromSeconds(5)).Low.Value; }\nConsole.WriteLine($\"6) retention.ms=2000: low watermark moved to {low} after {swl.Elapsed.TotalSeconds:N0} s (the broker checks every log.retention.check.interval.ms, 5 minutes by default); those messages were deleted whether or not anyone read them\");",
+    "codeStandalone": false,
+    "traps": [
+      "Expecting order across partitions.",
+      "Publishing related events without a key.",
+      "More consumers than partitions: the extras sit idle.",
+      "Auto-commit committing before the work is done.",
+      "Awaiting each ProduceAsync in a loop.",
+      "Ignoring delivery reports.",
+      "A hot key overloading one partition.",
+      "Treating Kafka as a task queue that needs per-message retries and delays."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why do all events of one order arrive in order when the order ID is the key?",
+      "options": [
+        "Kafka orders the whole topic",
+        "The same key always hashes to the same partition, and a partition is ordered",
+        "Consumers sort them",
+        "Idempotence"
+      ],
+      "answer": 1,
+      "explanation": "Each key stayed in order while the global order didn't."
+    },
+    {
+      "prompt": "A group has 4 consumers for a 3-partition topic. What happens?",
+      "options": [
+        "Partitions are split in four",
+        "One consumer gets no partition",
+        "It fails",
+        "Each reads everything"
+      ],
+      "answer": 1,
+      "explanation": "billing-4 got nothing."
+    },
+    {
+      "prompt": "A consumer crashes after committing offset 4 and having read up to offset 5. Where does it resume?",
+      "options": [
+        "At offset 6",
+        "At offset 4, so 4 and 5 are read again",
+        "At the beginning",
+        "At the end"
+      ],
+      "answer": 1,
+      "explanation": "At-least-once: pay 4 and 5 were read twice."
+    },
+    {
+      "prompt": "What does a compacted topic keep?",
+      "options": [
+        "Nothing after reading",
+        "At least the latest record for each key",
+        "Only the first record",
+        "Records for 7 days"
+      ],
+      "answer": 1,
+      "explanation": "151 records came down to the latest per key."
+    }
+  ]
+}
