@@ -300,6 +300,19 @@ All six lessons are written in the same format, so modules 1–21 are complete (
 
 Also: 23 glossary terms for module 21 (341 in total), existing outbox, retry, access-token and JWT terms linked to the new lessons, and a test that module 21 is complete.
 
+## Module 22 complete: Architecture in depth
+
+All six lessons are written in the same format, so modules 1–22 are complete (123 of 156 lessons). The samples run on .NET with EF Core and SQLite, and the HTTP ones on real local Kestrel ports: a legacy ERP and pricing service for bounded contexts, a minimal API with 20,000 orders for vertical slices, a two-module app for the modular monolith, Grpc.AspNetCore with JSON transcoding, and YARP 2.3 in front of three backend services.
+
+- **DDD building blocks:** entity vs value-object equality, a Money value object, an anemic model (Total 999, lines summing to -60) vs an Order aggregate enforcing its invariants, complex-property columns, loading without the lines, two users with and without a concurrency token (1,400 EUR against a 1,000 EUR limit), domain events on a failed save, and a 5,000-order aggregate (179 ms vs 0.9 ms).
+- **Bounded contexts:** three models of a customer, a conformist reading a legacy ERP (7,525.00 EUR for a 1.5 kg parcel) vs an anti-corruption layer (7.00 EUR), a new upstream status code, an integration event with an added and a renamed field caught by a consumer contract test, and 40 remote pricing calls vs in-process.
+- **Vertical slices:** slices discovered through IEndpoint, a generic repository loading 20,000 orders (326 ms) vs a slice's projection (8 ms), a shared validation filter, a slice tested over HTTP, and a copied shipping rule drifting apart (0.00 vs 4.99 EUR).
+- **Modular monoliths:** an architecture test catching a boundary violation, separate data per module, a public API, in-process events with a failing handler and an outbox relay, and the same interface over HTTP (237 µs vs 1,557 µs per call).
+- **gRPC:** protobuf vs JSON sizes (182 vs 583 bytes), unary vs REST (677 µs vs 424 µs sequentially on localhost), 2,000 multiplexed calls, three kinds of streaming, deadlines propagating to the server, status codes and trailers, an HTTP/1.1 client refused, field renumbering, and a transcoded GET.
+- **API gateways and YARP:** routes, clusters and transforms, forwarded headers, RoundRobin (50/50), a dead instance with and without active health checks (0 vs 50 of 100 failed), 401/403 at the edge with 0 backend requests, a per-client rate limit, a BFF endpoint, and the gateway hop (+531 µs).
+
+Also: 24 glossary terms for module 22 (365 in total), existing repository, clean architecture, microservice, anemic model, domain event and endpoint filter terms linked to the new lessons, and a test that module 22 is complete.
+
 ## Next
 
-- Module 22 (Architecture in depth), when asked.
+- Module 23 (Logging and observability), when asked.
