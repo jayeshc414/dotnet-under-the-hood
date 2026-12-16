@@ -1,0 +1,495 @@
+{
+  "id": "modular-monolith",
+  "title": "Modular monoliths",
+  "intro": "A modular monolith is one deployable application split into modules with boundaries as strict as services': each module owns its data, exposes a small public API and talks to others through it or through events. This lesson builds Orders and Inventory modules in one ASP.NET Core 9 app with EF Core and SQLite, on a real local port, enforces the boundary with a test, makes in-process events reliable, and then moves Inventory behind HTTP to measure what extraction costs.",
+  "caseStudy": {
+    "title": "Microservices on day one",
+    "question": "A new product team plans eight microservices before its first release. Another team has a five-year-old monolith where any class can query any table and every change breaks something elsewhere. What would you recommend to each?",
+    "answer": "Both need **modules with real boundaries** in one deployable. Each module owns its data (here, Orders and Inventory had separate databases, and a cross-module join threw `InvalidOperationException`), exposes a public API (`IInventoryApi`) and publishes events. An **architecture test** found the **1** class that reached into Inventory's DbContext.\n\nCalls stay cheap and failures stay rare: an in-process call took **237 µs** (including the SQLite query) against **1,557 µs** over HTTP on localhost, and the in-process module can't be unreachable on its own. Because Orders only depends on the interface, a module can be extracted later with **no change** to Orders' code, when scaling, deployment or team needs justify it."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "modules"
+      },
+      {
+        "tone": "teal",
+        "label": "data"
+      },
+      {
+        "tone": "violet",
+        "label": "communication"
+      },
+      {
+        "tone": "amber",
+        "label": "extraction"
+      },
+      {
+        "tone": "green",
+        "label": "protected"
+      },
+      {
+        "tone": "red",
+        "label": "costs or breaks"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Module boundaries",
+        "tone": "blue"
+      },
+      {
+        "id": "b-mods",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Orders and Inventory: one deployable",
+        "tone": "blue"
+      },
+      {
+        "id": "b-reg",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "each module registers its own services",
+        "tone": "blue"
+      },
+      {
+        "id": "b-test",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "architecture test: 1 violation found",
+        "tone": "green"
+      },
+      {
+        "id": "b-leak",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "StockReport uses InventoryDb directly",
+        "tone": "red"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Data per module",
+        "tone": "teal"
+      },
+      {
+        "id": "d-orders",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Orders, Outbox in orders.db",
+        "tone": "teal"
+      },
+      {
+        "id": "d-inv",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "Stock, Handled in inventory.db",
+        "tone": "teal"
+      },
+      {
+        "id": "d-join",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "cross-module join: InvalidOperationException",
+        "tone": "green"
+      },
+      {
+        "id": "d-schema",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "SQL Server: one schema per module",
+        "tone": "teal"
+      },
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "API and events",
+        "tone": "violet"
+      },
+      {
+        "id": "a-api",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "IInventoryApi: 201, or 409 only 100",
+        "tone": "green"
+      },
+      {
+        "id": "a-later",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "stock right after: 100, then 98",
+        "tone": "amber"
+      },
+      {
+        "id": "a-fail",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "handler throws: 1 outbox row pending",
+        "tone": "red"
+      },
+      {
+        "id": "a-relay",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "relay retries: stock 93, 0 pending",
+        "tone": "green"
+      },
+      {
+        "id": "zx",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Extracting a module",
+        "tone": "amber"
+      },
+      {
+        "id": "x-same",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "HttpInventoryApi: same interface",
+        "tone": "amber"
+      },
+      {
+        "id": "x-cost",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "237 µs in-process vs 1,557 µs HTTP",
+        "tone": "red"
+      },
+      {
+        "id": "x-down",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "service unreachable: ConnectionError",
+        "tone": "red"
+      },
+      {
+        "id": "x-broker",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "channel becomes a message broker",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Modules with clear boundaries",
+      "kind": "setup",
+      "text": "Orders and Inventory live in one ASP.NET Core app but behave like separate components. Each has a `Module` class that registers its own services, DbContext and endpoints; `Program.cs` just calls `Register` and `Map` for each.\n\nInside a module, types are `internal` where possible (`InventoryApi` is internal). In a real solution each module is its own project, so the compiler enforces visibility, and `InternalsVisibleTo` is used only for its tests.",
+      "show": [
+        "zb",
+        "b-mods",
+        "b-reg"
+      ],
+      "focus": [
+        "b-mods",
+        "b-reg"
+      ],
+      "metrics": [
+        {
+          "label": "Deployables",
+          "value": "1"
+        },
+        {
+          "label": "Modules",
+          "value": "2"
+        }
+      ]
+    },
+    {
+      "title": "Enforcing boundaries with a test",
+      "kind": "insight",
+      "text": "Boundaries erode one shortcut at a time. Someone wrote a `StockReport` in Orders that takes Inventory's `InventoryDb` and sums the stock table directly. It compiles, and now Inventory can't change its schema without breaking Orders.\n\nAn **architecture test** scanned Orders' types and allowed only `Shop.Inventory.Contracts`: **1 violation: StockReport uses Shop.Inventory.InventoryDb**. Run such tests in CI (NetArchTest or ArchUnitNET do this with a fluent API) so the build fails when a boundary is crossed.",
+      "show": [
+        "b-test",
+        "b-leak"
+      ],
+      "focus": [
+        "b-test",
+        "b-leak"
+      ],
+      "metrics": [
+        {
+          "label": "Violations",
+          "value": "1",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "How do you stop modules in one codebase reaching into each other's internals over time?",
+        "options": [
+          "Code review alone",
+          "Separate projects with internal types, plus architecture tests in CI that fail on forbidden dependencies",
+          "Separate Git repositories",
+          "Comments"
+        ],
+        "answer": 1,
+        "explanation": "The test found the StockReport shortcut."
+      }
+    },
+    {
+      "title": "Separate data per module",
+      "kind": "insight",
+      "text": "Each module owns its tables and its DbContext: Orders has `Orders` and `Outbox` in orders.db, Inventory has `Stock` and `Handled` in inventory.db. On SQL Server or PostgreSQL, the usual approach is one database with a **schema per module** (`HasDefaultSchema(\"orders\")`) and no foreign keys between modules.\n\nOne module can't join another's tables. Combining the two contexts in one LINQ query threw `InvalidOperationException: Cannot use multiple context instances within a single query execution`. That's the point: data crosses boundaries only through APIs or events, so a module can later move to its own database.",
+      "show": [
+        "zd",
+        "d-orders",
+        "d-inv",
+        "d-join",
+        "d-schema"
+      ],
+      "focus": [
+        "d-orders",
+        "d-inv",
+        "d-join"
+      ],
+      "metrics": [
+        {
+          "label": "Cross-module join",
+          "value": "throws",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Public APIs and in-process events",
+      "kind": "insight",
+      "text": "Orders checks stock through `IInventoryApi`, Inventory's public contract: 2 books gave **201**, 500 gave **409 \"only 100 available\"**. Synchronous calls suit queries that must be answered now.\n\nFor reactions, Orders publishes `OrderPlaced` on an in-process channel, and an Inventory background handler reserves stock. That's **eventually consistent**: right after the order, available stock was still **100**; moments later, **98**. The caller doesn't wait for, or depend on, the handler.",
+      "show": [
+        "za",
+        "a-api",
+        "a-later"
+      ],
+      "focus": [
+        "a-api",
+        "a-later"
+      ],
+      "metrics": [
+        {
+          "label": "API call",
+          "value": "201 / 409"
+        },
+        {
+          "label": "Stock",
+          "value": "100, then 98"
+        }
+      ]
+    },
+    {
+      "title": "Making in-process events reliable",
+      "kind": "insight",
+      "text": "An in-memory channel loses events if the handler fails or the process restarts. When the Inventory handler threw once, the order was still **201** but stock stayed at **98**.\n\nOrders also writes each event to its **outbox** table in the same transaction as the order. The failed event left **1** row pending; an outbox relay re-published it, the handler (idempotent through a `Handled` table) reserved the stock, and the result was stock **93**, **0** pending. Libraries such as MassTransit or Wolverine provide this, in-memory or over a broker.",
+      "show": [
+        "a-fail",
+        "a-relay"
+      ],
+      "focus": [
+        "a-fail",
+        "a-relay"
+      ],
+      "metrics": [
+        {
+          "label": "Handler failed",
+          "value": "1 pending",
+          "tone": "risk"
+        },
+        {
+          "label": "After the relay",
+          "value": "93, 0 pending",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Extracting a module into a service",
+      "kind": "insight",
+      "text": "Because Orders depends only on `IInventoryApi` and `OrderPlaced`, extraction means a new implementation: `HttpInventoryApi` calls Inventory's endpoint, and Orders' code is **unchanged**. The in-process channel becomes a broker such as RabbitMQ, and the module's database moves with it.\n\nThe costs become real. 1,000 calls took **237 µs** each in-process versus **1,557 µs** over HTTP, even on localhost. And the module can now be **down** on its own: the call failed with `ConnectionError`, so timeouts, retries and fallbacks are needed. Extract when a module needs independent scaling, deployment or ownership, not by default.",
+      "show": [
+        "zx",
+        "x-same",
+        "x-cost",
+        "x-down",
+        "x-broker"
+      ],
+      "focus": [
+        "x-same",
+        "x-cost",
+        "x-down"
+      ],
+      "metrics": [
+        {
+          "label": "In-process",
+          "value": "237 µs",
+          "tone": "ok"
+        },
+        {
+          "label": "HTTP",
+          "value": "1,557 µs"
+        },
+        {
+          "label": "Inventory down",
+          "value": "ConnectionError",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "What makes extracting a module into a service cheap later?",
+        "options": [
+          "Sharing the database",
+          "Other modules depending only on its public interface and events, not its internals or tables",
+          "Using HTTP everywhere from the start",
+          "Putting it in its own Git repository"
+        ],
+        "answer": 1,
+        "explanation": "Orders' code didn't change when HttpInventoryApi replaced the in-process implementation."
+      }
+    },
+    {
+      "title": "Modular monoliths, in one picture",
+      "kind": "recap",
+      "text": "One deployable, several modules, each registering its own services and owning its **data** (a cross-module join threw). Modules talk through a **public API** and **events**, made reliable with an **outbox** (1 pending, then 0 after the relay), and an **architecture test** keeps them honest (**1** violation caught).\n\nExtraction is then a swap of implementation, not a rewrite, but it brings network costs (**237 µs** vs **1,557 µs**) and partial failure. Start modular; split when there's a reason.",
+      "focus": [
+        "b-test",
+        "d-join",
+        "a-relay",
+        "x-same"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "own data, public API, events, tested boundaries",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A modular monolith is a single deployable split into modules aligned with bounded contexts, each with strict boundaries. A module owns its data, ideally its own schema with no cross-module foreign keys or joins, keeps its implementation internal, and exposes a small public contract: an interface for queries and integration events for things that happened. In .NET I usually make each module a project with a registration extension, and enforce the rules with architecture tests in CI.\n\nModules communicate in-process, which is fast and can't partially fail, but I still treat events as at-least-once: an outbox in the publisher's transaction and idempotent handlers. This gives most of the organisational benefits of microservices with far less operational cost: one deployment, simple debugging and no network between modules. When a module needs independent scaling, deployment or ownership, I extract it by replacing the in-process contract with an HTTP or gRPC client and the in-memory bus with a broker; callers don't change, but I then need resilience for timeouts and outages.",
+    "codeCaption": "ASP.NET Core 9 with EF Core and SQLite on a real local Kestrel port: Orders and Inventory modules with their own registration and databases, an architecture test, a cross-module join, a public API, in-process events with a failing handler and an outbox relay, and the same interface implemented over HTTP",
+    "code": "// A modular monolith in ASP.NET Core 9: Orders and Inventory modules with their own data,\n// a public API between them, an architecture test, in-process events with an outbox,\n// and extracting Inventory into a separate service behind the same interface.\nusing System.Diagnostics;\nusing System.Net.Http.Json;\nusing System.Reflection;\nusing System.Threading.Channels;\nusing Microsoft.EntityFrameworkCore;\nusing Shop.Inventory.Contracts;\nusing Shop.Orders;\n\nforeach (var f in new[] { \"orders.db\", \"inventory.db\" }) File.Delete(f);\nvar builder = WebApplication.CreateBuilder();\nbuilder.WebHost.UseUrls(\"http://127.0.0.1:5083\"); builder.Logging.ClearProviders();\nbuilder.Services.AddSingleton(Channel.CreateUnbounded<OrderPlaced>());\nShop.Inventory.Module.Register(builder.Services);   // each module registers its own services and data\nShop.Orders.Module.Register(builder.Services);\nvar app = builder.Build();\nShop.Inventory.Module.Map(app); Shop.Orders.Module.Map(app);\nusing (var s = app.Services.CreateScope())\n{\n    s.ServiceProvider.GetRequiredService<OrdersDb>().Database.EnsureCreated();\n    var inv = s.ServiceProvider.GetRequiredService<Shop.Inventory.InventoryDb>(); inv.Database.EnsureCreated();\n    inv.Stock.Add(new() { Sku = \"BOOK\", OnHand = 100 }); inv.SaveChanges();\n}\nawait app.StartAsync();\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5083\") };\n\n// 1) Module boundaries, checked by a test\nvar violations = ArchitectureTest.Run(typeof(Shop.Orders.Module).Assembly);\nConsole.WriteLine($\"1) architecture test, Orders may only use Inventory.Contracts: {(violations.Count == 0 ? \"passed\" : $\"{violations.Count} violation(s): {string.Join(\"; \", violations)}\")}\");\n\n// 2) Separate data per module\nusing (var s = app.Services.CreateScope())\n{\n    var odb = s.ServiceProvider.GetRequiredService<OrdersDb>(); var idb = s.ServiceProvider.GetRequiredService<Shop.Inventory.InventoryDb>();\n    Console.WriteLine($\"2) Orders tables: {string.Join(\", \", odb.Model.GetEntityTypes().Select(e => e.GetTableName()))} in {Path.GetFileName(odb.Database.GetDbConnection().DataSource)}; Inventory tables: {string.Join(\", \", idb.Model.GetEntityTypes().Select(e => e.GetTableName()))} in {Path.GetFileName(idb.Database.GetDbConnection().DataSource)}\");\n    try { _ = odb.Orders.Join(idb.Stock, o => o.Sku, st => st.Sku, (o, st) => new { o.Id, st.OnHand }).ToList(); }\n    catch (InvalidOperationException e) { Console.WriteLine($\"2) a join across the two modules' contexts: InvalidOperationException \\\"{e.Message[..Math.Min(e.Message.Length, 110)]}…\\\"\"); }\n}\n\n// 3) Calling another module through its public API\nvar r1 = await http.PostAsJsonAsync(\"/orders\", new PlaceOrder(\"BOOK\", 2));\nConsole.WriteLine($\"3) POST /orders: {(int)r1.StatusCode}; Orders asked IInventoryApi.GetAvailable first\");\nvar r2 = await http.PostAsJsonAsync(\"/orders\", new PlaceOrder(\"BOOK\", 500));\nConsole.WriteLine($\"3) 500 books: {(int)r2.StatusCode} {await r2.Content.ReadAsStringAsync()}\");\n\n// 4) In-process events: eventually consistent, made reliable with an outbox\nConsole.WriteLine($\"4) stock right after the order: {await Available()}; after the event handler ran: {await WaitFor(98)}\");\nShop.Inventory.Module.FailNext = 1;                           // the Inventory handler throws once\nvar r3 = await http.PostAsJsonAsync(\"/orders\", new PlaceOrder(\"BOOK\", 5));\nawait Task.Delay(300);\nConsole.WriteLine($\"4) Inventory handler throws: order {(int)r3.StatusCode}, stock {await Available()}, outbox rows pending {Pending()}\");\nOutboxRelay.RunOnce(app.Services);                            // the relay retries pending rows\nConsole.WriteLine($\"4) after the outbox relay retried: stock {await WaitFor(93)}, outbox pending {Pending()}\");\n\n// 5) Cost of an in-process call vs the same module behind HTTP\nvar inProc = app.Services.CreateScope().ServiceProvider.GetRequiredService<IInventoryApi>();\nvar remote = new HttpInventoryApi(http);\nawait inProc.GetAvailableAsync(\"BOOK\"); await remote.GetAvailableAsync(\"BOOK\");\nvar sw = Stopwatch.StartNew();\nfor (var i = 0; i < 1000; i++) await inProc.GetAvailableAsync(\"BOOK\");\nvar tIn = sw.Elapsed.TotalMicroseconds / 1000; sw.Restart();\nfor (var i = 0; i < 1000; i++) await remote.GetAvailableAsync(\"BOOK\");\nvar tOut = sw.Elapsed.TotalMicroseconds / 1000;\nConsole.WriteLine($\"5) IInventoryApi.GetAvailableAsync x1000: in-process {tIn:0} µs per call; extracted, over HTTP on localhost {tOut:0} µs per call; Orders code unchanged\");\nvar down = new HttpInventoryApi(new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5099\") });\ntry { await down.GetAvailableAsync(\"BOOK\"); } catch (HttpRequestException e) { Console.WriteLine($\"5) extracted Inventory unreachable: {e.HttpRequestError}; in-process it could not be down on its own\"); }\nawait app.StopAsync();\n\nasync Task<int> Available() => await inProc_().GetAvailableAsync(\"BOOK\");\nIInventoryApi inProc_() => app.Services.CreateScope().ServiceProvider.GetRequiredService<IInventoryApi>();\nasync Task<int> WaitFor(int expected) { for (var i = 0; i < 50 && await Available() != expected; i++) await Task.Delay(20); return await Available(); }\nint Pending() { using var s = app.Services.CreateScope(); return s.ServiceProvider.GetRequiredService<OrdersDb>().Outbox.Count(o => o.ProcessedAt == null); }\n\n// ================= Inventory module =================\nnamespace Shop.Inventory.Contracts\n{\n    public interface IInventoryApi { Task<int> GetAvailableAsync(string sku); }   // the module's public API\n    public record OrderPlaced(Guid OutboxId, string Sku, int Quantity);               // its public event\n}\nnamespace Shop.Inventory\n{\n    using Shop.Inventory.Contracts;\n    public class StockItem { public int Id { get; set; } public string Sku { get; set; } = \"\"; public int OnHand { get; set; } public int Reserved { get; set; } }\n    public class Handled { public Guid Id { get; set; } }\n    public sealed class InventoryDb(DbContextOptions<InventoryDb> o) : DbContext(o)\n    {\n        public DbSet<StockItem> Stock => Set<StockItem>();\n        public DbSet<Handled> Handled => Set<Handled>();\n    }\n    internal sealed class InventoryApi(InventoryDb db) : IInventoryApi\n    {\n        public async Task<int> GetAvailableAsync(string sku) => await db.Stock.AsNoTracking().Where(s => s.Sku == sku).Select(s => s.OnHand - s.Reserved).SingleAsync();\n    }\n    public static class Module\n    {\n        public static int FailNext;\n        public static void Register(IServiceCollection s)\n        {\n            s.AddDbContext<InventoryDb>(o => o.UseSqlite(\"Data Source=inventory.db\"));\n            s.AddScoped<IInventoryApi, InventoryApi>();\n            s.AddHostedService<OrderPlacedHandler>();\n        }\n        public static void Map(WebApplication app) =>\n            app.MapGet(\"/inventory/{sku}\", (string sku, IInventoryApi api) => api.GetAvailableAsync(sku));\n    }\n    internal sealed class OrderPlacedHandler(Channel<OrderPlaced> events, IServiceProvider sp) : BackgroundService\n    {\n        protected override async Task ExecuteAsync(CancellationToken ct)\n        {\n            await foreach (var e in events.Reader.ReadAllAsync(ct))\n            {\n                try\n                {\n                    await Task.Delay(30, ct);   // the handler runs later, on its own\n                    if (Module.FailNext > 0) { Module.FailNext--; throw new InvalidOperationException(\"inventory handler failed\"); }\n                    using var scope = sp.CreateScope(); var db = scope.ServiceProvider.GetRequiredService<InventoryDb>();\n                    if (await db.Handled.AnyAsync(h => h.Id == e.OutboxId, ct)) continue;         // idempotent\n                    (await db.Stock.SingleAsync(s => s.Sku == e.Sku, ct)).Reserved += e.Quantity;\n                    db.Handled.Add(new Handled { Id = e.OutboxId });\n                    await db.SaveChangesAsync(ct);\n                    using var os = sp.CreateScope(); var odb = os.ServiceProvider.GetRequiredService<Shop.Orders.OrdersDb>();\n                    var row = await odb.Outbox.FindAsync([e.OutboxId], ct); if (row != null) { row.ProcessedAt = DateTime.UtcNow; await odb.SaveChangesAsync(ct); }\n                }\n                catch (InvalidOperationException) { }  // left pending in the Orders outbox\n            }\n        }\n    }\n}\n\n// ================= Orders module =================\nnamespace Shop.Orders\n{\n    using Shop.Inventory.Contracts;\n    public record PlaceOrder(string Sku, int Quantity);\n    public class Order { public int Id { get; set; } public string Sku { get; set; } = \"\"; public int Quantity { get; set; } }\n    public class OutboxRow { public Guid Id { get; set; } public string Sku { get; set; } = \"\"; public int Quantity { get; set; } public DateTime? ProcessedAt { get; set; } }\n    public sealed class OrdersDb(DbContextOptions<OrdersDb> o) : DbContext(o)\n    {\n        public DbSet<Order> Orders => Set<Order>();\n        public DbSet<OutboxRow> Outbox => Set<OutboxRow>();\n    }\n    public static class Module\n    {\n        public static void Register(IServiceCollection s) => s.AddDbContext<OrdersDb>(o => o.UseSqlite(\"Data Source=orders.db\"));\n        public static void Map(WebApplication app) =>\n            app.MapPost(\"/orders\", async (PlaceOrder cmd, OrdersDb db, IInventoryApi inventory, Channel<OrderPlaced> events) =>\n            {\n                var available = await inventory.GetAvailableAsync(cmd.Sku);            // through the public API only\n                if (available < cmd.Quantity) return Results.Conflict($\"only {available} available\");\n                var order = new Order { Sku = cmd.Sku, Quantity = cmd.Quantity };\n                var row = new OutboxRow { Id = Guid.NewGuid(), Sku = cmd.Sku, Quantity = cmd.Quantity };\n                db.Orders.Add(order); db.Outbox.Add(row);\n                await db.SaveChangesAsync();                                           // order + event, one transaction\n                await events.Writer.WriteAsync(new OrderPlaced(row.Id, row.Sku, row.Quantity));\n                return Results.Created($\"/orders/{order.Id}\", null);\n            });\n    }\n    public static class OutboxRelay\n    {\n        public static void RunOnce(IServiceProvider sp)\n        {\n            using var s = sp.CreateScope(); var db = s.ServiceProvider.GetRequiredService<OrdersDb>();\n            var ch = sp.GetRequiredService<Channel<OrderPlaced>>();\n            foreach (var r in db.Outbox.Where(o => o.ProcessedAt == null).ToList()) ch.Writer.TryWrite(new OrderPlaced(r.Id, r.Sku, r.Quantity));\n        }\n    }\n    // A report someone wrote by reaching into Inventory's internals: the test should catch it.\n    public sealed class StockReport(Shop.Inventory.InventoryDb inventoryDb)\n    {\n        public int Total() => inventoryDb.Stock.Sum(s => s.OnHand);\n    }\n    public sealed class HttpInventoryApi(HttpClient http) : IInventoryApi\n    {\n        public async Task<int> GetAvailableAsync(string sku) => await http.GetFromJsonAsync<int>($\"/inventory/{sku}\");\n    }\n}\n\npublic static class ArchitectureTest\n{\n    public static List<string> Run(Assembly asm)\n    {\n        var bad = new List<string>();\n        foreach (var t in asm.GetTypes().Where(t => t.Namespace == \"Shop.Orders\"))\n        {\n            var used = t.GetConstructors().SelectMany(c => c.GetParameters()).Select(p => p.ParameterType)\n                .Concat(t.GetProperties().Select(p => p.PropertyType))\n                .Concat(t.GetFields(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).Select(f => f.FieldType));\n            foreach (var u in used.Distinct())\n                if (u.Namespace?.StartsWith(\"Shop.Inventory\") == true && u.Namespace != \"Shop.Inventory.Contracts\")\n                    bad.Add($\"{t.Name} uses {u.FullName}\");\n        }\n        return bad;\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Modules that query each other's tables or DbContexts.",
+      "Cross-module foreign keys and joins that make extraction impossible.",
+      "Public types everywhere, so any class can use any other module's internals.",
+      "No architecture tests: boundaries erode one shortcut at a time.",
+      "In-memory events without an outbox, lost when a handler fails.",
+      "Starting with many microservices before the boundaries are known.",
+      "Extracting a module without adding timeouts, retries and fallbacks."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What is a modular monolith?",
+      "options": [
+        "A monolith with folders",
+        "One deployable split into modules with strict boundaries, owning their data and talking through public contracts",
+        "A microservice per module",
+        "A shared database"
+      ],
+      "answer": 1,
+      "explanation": "Boundaries like services, deployment like a monolith."
+    },
+    {
+      "prompt": "How should module data be separated on SQL Server?",
+      "options": [
+        "One shared schema",
+        "A schema per module, with no cross-module foreign keys or joins",
+        "Separate servers always",
+        "It doesn't matter"
+      ],
+      "answer": 1,
+      "explanation": "Then a module can move to its own database later."
+    },
+    {
+      "prompt": "An in-process event handler throws. What kept the event from being lost?",
+      "options": [
+        "The channel",
+        "An outbox row saved with the order, re-published by a relay",
+        "Retrying the HTTP request",
+        "Nothing"
+      ],
+      "answer": 1,
+      "explanation": "1 pending row, then 0 after the relay."
+    },
+    {
+      "prompt": "Inventory was extracted behind HTTP. What changed in Orders' code?",
+      "options": [
+        "Everything",
+        "Nothing: it depends on IInventoryApi, now implemented by an HTTP client",
+        "Its database",
+        "Its endpoints"
+      ],
+      "answer": 1,
+      "explanation": "But each call cost 1,557 µs instead of 237 µs, and the service can be down."
+    }
+  ]
+}
