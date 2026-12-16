@@ -35,7 +35,7 @@
   "steps": [
     {
       "title": "Building a query runs nothing",
-      "text": "`orders.Where(o => o.Total > 100)` returns a small **iterator object** that remembers the source and the predicate. `.Select(o => o.Id)` wraps that in another. `q` is just the outermost wrapper.\n\nNo order has been read and no lambda has run. This is **deferred execution**.",
+      "text": "`orders.Where(o => o.Total > 100)` returns a small **iterator object** (`ListWhereIterator`) that remembers the source and the predicate. Calling `.Select(o => o.Id)` on it doesn't add a second layer: .NET recognizes `Where` followed by `Select` and returns **one merged iterator**, `ListWhereSelectIterator`, holding the list, the predicate and the selector. `q` is that object (checked on .NET 9.0.23).\n\nNo order has been read and no lambda has run. This is **deferred execution**.",
       "scene": {
         "code": "var q = orders.Where(o => o.Total > 100).Select(o => o.Id);",
         "stack": [
@@ -49,7 +49,7 @@
               },
               {
                 "name": "q",
-                "ref": "S"
+                "ref": "Q"
               }
             ],
             "state": "hot"
@@ -76,33 +76,33 @@
           },
           {
             "id": "W",
-            "type": "Where iterator",
+            "type": "ListWhereIterator",
             "fields": [
               {
-                "name": "source",
+                "name": "_source",
                 "ref": "L"
               },
               {
-                "name": "predicate",
+                "name": "_predicate",
+                "value": "Total > 100"
+              }
+            ],
+            "state": "garbage"
+          },
+          {
+            "id": "Q",
+            "type": "ListWhereSelectIterator",
+            "fields": [
+              {
+                "name": "_source",
+                "ref": "L"
+              },
+              {
+                "name": "_predicate",
                 "value": "Total > 100"
               },
               {
-                "name": "state",
-                "value": "not started"
-              }
-            ],
-            "state": "new"
-          },
-          {
-            "id": "S",
-            "type": "Select iterator",
-            "fields": [
-              {
-                "name": "source",
-                "ref": "W"
-              },
-              {
-                "name": "selector",
+                "name": "_selector",
                 "value": "o => o.Id"
               },
               {
@@ -113,14 +113,14 @@
             "state": "new"
           }
         ],
-        "heapLabel": "no order read, no lambda run"
+        "heapLabel": "Where + Select merged · nothing run yet"
       }
     },
     {
-      "title": "Enumeration pulls from the end",
-      "text": "`foreach` calls `GetEnumerator()` and then `MoveNext()` on the **Select** iterator. To produce an item it asks **Where** for one, which asks the **list** for one.\n\nWork is driven from the consumer backwards: a *pull* model.",
+      "title": "Enumeration pulls from the source",
+      "text": "`foreach` calls `GetEnumerator()` and then `MoveNext()` on `q`. To produce an item, the merged iterator pulls the next order from the **list's enumerator**, tests it and projects it.\n\nOperators that can't be merged, such as `Select` followed by `Where`, or `Where` followed by `OrderBy`, keep one iterator each, and each `MoveNext` asks the one before it. Either way, work is driven from the consumer backwards: a *pull* model.",
       "scene": {
-        "code": "foreach (var id in q)   // MoveNext() pulls from the end",
+        "code": "foreach (var id in q)   // MoveNext() pulls from the source",
         "stack": [
           {
             "id": "m",
@@ -132,7 +132,7 @@
               },
               {
                 "name": "q",
-                "ref": "S"
+                "ref": "Q"
               },
               {
                 "name": "id",
@@ -141,19 +141,8 @@
             ]
           },
           {
-            "id": "sm",
-            "name": "Select.MoveNext()",
-            "slots": [
-              {
-                "name": "asks",
-                "value": "Where"
-              }
-            ],
-            "state": "new"
-          },
-          {
-            "id": "wm",
-            "name": "Where.MoveNext()",
+            "id": "qm",
+            "name": "ListWhereSelectIterator.MoveNext()",
             "slots": [
               {
                 "name": "asks",
@@ -164,7 +153,7 @@
           },
           {
             "id": "lm",
-            "name": "List enumerator.MoveNext()",
+            "name": "List<Order>.Enumerator.MoveNext()",
             "slots": [
               {
                 "name": "index",
@@ -195,33 +184,19 @@
             "state": "hot"
           },
           {
-            "id": "W",
-            "type": "Where iterator",
+            "id": "Q",
+            "type": "ListWhereSelectIterator",
             "fields": [
               {
-                "name": "source",
+                "name": "_source",
                 "ref": "L"
               },
               {
-                "name": "predicate",
+                "name": "_predicate",
                 "value": "Total > 100"
               },
               {
-                "name": "state",
-                "value": "running"
-              }
-            ]
-          },
-          {
-            "id": "S",
-            "type": "Select iterator",
-            "fields": [
-              {
-                "name": "source",
-                "ref": "W"
-              },
-              {
-                "name": "selector",
+                "name": "_selector",
                 "value": "o => o.Id"
               },
               {
@@ -236,7 +211,7 @@
     },
     {
       "title": "One item at a time",
-      "text": "Where reads order #1 (total 40), rejects it and reads #2 (250), which passes. Select projects it and `foreach` gets `2`. Only then does the next `MoveNext` continue from where Where left off.\n\nThese operators **stream**: each item goes through the whole pipeline before the next is read, and nothing is buffered.",
+      "text": "One `MoveNext` reads order #1 (total 40), and the predicate rejects it. It reads #2 (250), which passes; the selector projects it and `foreach` gets `2`. Only then does the next `MoveNext` continue from #3.\n\nThese operators **stream**: each item goes through the predicate and the selector before the next is read, and nothing is buffered.",
       "question": {
         "prompt": "`var q = list.Where(x => { Console.Write(\"W\"); return true; }).Select(x => { Console.Write(\"S\"); return x; });` with 2 items, then `foreach (var _ in q) { }`. What is printed?",
         "options": [
@@ -249,7 +224,7 @@
         "explanation": "Streaming operators pass each item through the whole chain before reading the next."
       },
       "scene": {
-        "code": "// #1 (40) fails the predicate, #2 (250) passes → Select yields 2",
+        "code": "// #1 (40) fails the predicate, #2 (250) passes → the selector yields 2",
         "stack": [
           {
             "id": "m",
@@ -261,7 +236,7 @@
               },
               {
                 "name": "q",
-                "ref": "S"
+                "ref": "Q"
               },
               {
                 "name": "id",
@@ -271,29 +246,23 @@
             ]
           },
           {
-            "id": "sm",
-            "name": "Select.MoveNext()",
+            "id": "qm",
+            "name": "ListWhereSelectIterator.MoveNext()",
             "slots": [
               {
-                "name": "current",
+                "name": "checked",
+                "value": "#1 ✗ #2 ✓"
+              },
+              {
+                "name": "selected",
                 "value": "2"
               }
             ],
             "state": "hot"
           },
           {
-            "id": "wm",
-            "name": "Where.MoveNext()",
-            "slots": [
-              {
-                "name": "checked",
-                "value": "#1 ✗ #2 ✓"
-              }
-            ]
-          },
-          {
             "id": "lm",
-            "name": "List enumerator.MoveNext()",
+            "name": "List<Order>.Enumerator.MoveNext()",
             "slots": [
               {
                 "name": "index",
@@ -325,33 +294,19 @@
             ]
           },
           {
-            "id": "W",
-            "type": "Where iterator",
+            "id": "Q",
+            "type": "ListWhereSelectIterator",
             "fields": [
               {
-                "name": "source",
+                "name": "_source",
                 "ref": "L"
               },
               {
-                "name": "predicate",
+                "name": "_predicate",
                 "value": "Total > 100"
               },
               {
-                "name": "state",
-                "value": "at #2"
-              }
-            ]
-          },
-          {
-            "id": "S",
-            "type": "Select iterator",
-            "fields": [
-              {
-                "name": "source",
-                "ref": "W"
-              },
-              {
-                "name": "selector",
+                "name": "_selector",
                 "value": "o => o.Id"
               },
               {
@@ -361,7 +316,7 @@
             ]
           }
         ],
-        "heapLabel": "one item through the whole pipeline"
+        "heapLabel": "one item through, then the next"
       }
     },
     {
@@ -380,7 +335,7 @@
               },
               {
                 "name": "q",
-                "ref": "S"
+                "ref": "Q"
               },
               {
                 "name": "first pass",
@@ -416,38 +371,24 @@
             "state": "hot"
           },
           {
-            "id": "W",
-            "type": "Where iterator",
+            "id": "Q",
+            "type": "ListWhereSelectIterator",
             "fields": [
               {
-                "name": "source",
+                "name": "_source",
                 "ref": "L"
               },
               {
-                "name": "predicate",
+                "name": "_predicate",
                 "value": "Total > 100"
               },
               {
-                "name": "state",
-                "value": "re-run (6 calls)"
-              }
-            ]
-          },
-          {
-            "id": "S",
-            "type": "Select iterator",
-            "fields": [
-              {
-                "name": "source",
-                "ref": "W"
-              },
-              {
-                "name": "selector",
+                "name": "_selector",
                 "value": "o => o.Id"
               },
               {
                 "name": "state",
-                "value": "re-run"
+                "value": "re-run (6 calls)"
               }
             ]
           }
@@ -482,7 +423,7 @@
               },
               {
                 "name": "q",
-                "ref": "S"
+                "ref": "Q"
               },
               {
                 "name": "ids",
@@ -513,33 +454,19 @@
             ]
           },
           {
-            "id": "W",
-            "type": "Where iterator",
+            "id": "Q",
+            "type": "ListWhereSelectIterator",
             "fields": [
               {
-                "name": "source",
+                "name": "_source",
                 "ref": "L"
               },
               {
-                "name": "predicate",
+                "name": "_predicate",
                 "value": "Total > 100"
               },
               {
-                "name": "state",
-                "value": "finished"
-              }
-            ]
-          },
-          {
-            "id": "S",
-            "type": "Select iterator",
-            "fields": [
-              {
-                "name": "source",
-                "ref": "W"
-              },
-              {
-                "name": "selector",
+                "name": "_selector",
                 "value": "o => o.Id"
               },
               {
@@ -617,31 +544,27 @@
             ]
           },
           {
-            "id": "W",
-            "type": "Where iterator",
+            "id": "W2",
+            "type": "ListWhereIterator",
             "fields": [
               {
-                "name": "source",
+                "name": "_source",
                 "ref": "L"
               },
               {
-                "name": "predicate",
+                "name": "_predicate",
                 "value": "captures",
                 "ref": "C"
-              },
-              {
-                "name": "state",
-                "value": "read by OrderBy"
               }
             ]
           },
           {
             "id": "O",
-            "type": "OrderBy iterator",
+            "type": "OrderedIterator",
             "fields": [
               {
-                "name": "source",
-                "ref": "W"
+                "name": "_source",
+                "ref": "W2"
               },
               {
                 "name": "buffer",
@@ -675,12 +598,12 @@
             "state": "new"
           }
         ],
-        "heapLabel": "OrderBy buffers · minTotal read when run"
+        "heapLabel": "not merged: OrderBy wraps Where and buffers"
       }
     }
   ],
   "wrapUp": {
-    "interviewAnswer": "Most LINQ operators use **deferred execution**: `Where`, `Select` and friends return iterator objects that wrap their source and store the lambda, and nothing runs until the query is enumerated. Enumeration is a **pull** model: `foreach` calls `MoveNext` on the last iterator, which pulls from the one before it, so streaming operators pass one item at a time through the whole pipeline.\n\nConsequences: enumerating twice runs everything twice; captured variables are read at execution time; and the source must still be valid when you enumerate. Operators like `ToList`, `ToArray`, `Count`, `First` and `Sum` execute immediately. `OrderBy` and `GroupBy` are deferred but buffer all input once started. I materialize with `ToList` when I need a stable snapshot or will iterate more than once.",
+    "interviewAnswer": "Most LINQ operators use **deferred execution**: `Where`, `Select` and friends return iterator objects that wrap their source and store the lambda, and nothing runs until the query is enumerated. Enumeration is a **pull** model: `foreach` calls `MoveNext` on the last iterator, which pulls from the one before it (adjacent `Where` and `Select` are merged into a single iterator, but the pull works the same), so streaming operators pass one item at a time through the whole pipeline.\n\nConsequences: enumerating twice runs everything twice; captured variables are read at execution time; and the source must still be valid when you enumerate. Operators like `ToList`, `ToArray`, `Count`, `First` and `Sum` execute immediately. `OrderBy` and `GroupBy` are deferred but buffer all input once started. I materialize with `ToList` when I need a stable snapshot or will iterate more than once.",
     "codeCaption": "Seeing when the lambdas run",
     "code": "List<Order> orders = [new(1, 40m), new(2, 250m), new(3, 120m)];\nvar minTotal = 100m;\n\nvar ids = orders\n    .Where(o => { Console.WriteLine($\"where #{o.Id}\"); return o.Total > minTotal; })\n    .Select(o => { Console.WriteLine($\"select #{o.Id}\"); return o.Id; });\n\nConsole.WriteLine(\"query built, nothing ran yet\");\n\nminTotal = 200m; // read when the query runs, not when it was written\n\nforeach (var id in ids)\n{\n    Console.WriteLine($\"got {id}\");      // only order 2 passes now\n}\n\nvar snapshot = ids.ToList();               // runs the whole pipeline again, once\nConsole.WriteLine(snapshot.Count);\n\n// Your own deferred operator: the body runs lazily, item by item.\nstatic IEnumerable<int> Evens(IEnumerable<int> source)\n{\n    foreach (var n in source)\n    {\n        if (n % 2 == 0) yield return n;\n    }\n}\n\nConsole.WriteLine(string.Join(\",\", Evens(Enumerable.Range(1, 6))));\n\npublic sealed record Order(int Id, decimal Total);",
     "traps": [
