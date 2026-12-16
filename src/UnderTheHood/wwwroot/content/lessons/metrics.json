@@ -1,0 +1,504 @@
+{
+  "id": "metrics",
+  "title": "Metrics",
+  "intro": "Metrics are numbers aggregated over time: request rates, error counts, latency distributions, queue lengths. They're cheap to store, fast to query and the basis of dashboards and alerts. .NET has a built-in metrics API, `System.Diagnostics.Metrics`, which ASP.NET Core, Kestrel and the runtime already use, and OpenTelemetry exports it. This lesson defines custom instruments in an ASP.NET Core 10 app on a real local port, scrapes it in Prometheus format, and measures buckets, cardinality and cost.",
+  "caseStudy": {
+    "title": "The metrics bill and the useless latency chart",
+    "question": "A team adds a `user.id` tag to their order counter \"for detail\", and their metrics backend bill jumps. Their latency histogram shows every request in the lowest bucket, so p95 is meaningless. And nobody can say what the error rate is. What went wrong?",
+    "answer": "Every distinct tag combination is a separate **time series**. Tagging by `user.id` turned one counter into **1,000** series for 1,000 users, and the scrape grew from **106** to **1,123** series; the bounded tags `payment.method` and `outcome` gave **6**. Use tags with a small, fixed set of values, and put per-user detail in traces or logs.\n\nThe histogram recorded **seconds** into default buckets meant for milliseconds (0, 5, 10, 25…): all 500 values landed in the first non-zero bucket. Bucket advice in seconds (0.005, 0.01, 0.025, 0.05…) spread them out. And the error rate was already there: ASP.NET Core's built-in `http.server.request.duration` showed **500** requests, **5.2%** with status 500, mean **92.4 ms**."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "instruments"
+      },
+      {
+        "tone": "teal",
+        "label": "built-in / scrape"
+      },
+      {
+        "tone": "violet",
+        "label": "histograms"
+      },
+      {
+        "tone": "amber",
+        "label": "cost"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "bad"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zi",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Meters and instruments",
+        "tone": "blue"
+      },
+      {
+        "id": "i-counter",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "Counter: shop.orders.placed + 2 tags",
+        "tone": "blue"
+      },
+      {
+        "id": "i-hist",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "Histogram: shop.checkout in seconds",
+        "tone": "blue"
+      },
+      {
+        "id": "i-updown",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "UpDownCounter: 35 active, then 0",
+        "tone": "blue"
+      },
+      {
+        "id": "i-gauge",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "ObservableGauge: read at scrape time",
+        "tone": "blue"
+      },
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Built-in metrics and scraping",
+        "tone": "teal"
+      },
+      {
+        "id": "b-scrape",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "GET /metrics: 106 series, 18.7 KB",
+        "tone": "teal"
+      },
+      {
+        "id": "b-http",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "http.server.request.duration, kestrel.*",
+        "tone": "teal"
+      },
+      {
+        "id": "b-runtime",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "dotnet.gc.collections, assembly count",
+        "tone": "teal"
+      },
+      {
+        "id": "b-red",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "RED: 500 req, 5.2% errors, 92.4 ms mean",
+        "tone": "green"
+      },
+      {
+        "id": "zh",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Histogram buckets",
+        "tone": "violet"
+      },
+      {
+        "id": "h-default",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "seconds in default buckets: all ≤ 5",
+        "tone": "red"
+      },
+      {
+        "id": "h-advice",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "bucket advice: 232 ≤ 25 ms, 500 ≤ 50 ms",
+        "tone": "green"
+      },
+      {
+        "id": "h-units",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "use seconds, name the unit",
+        "tone": "violet"
+      },
+      {
+        "id": "h-quant",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "percentiles come from buckets",
+        "tone": "violet"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Cardinality and cost",
+        "tone": "amber"
+      },
+      {
+        "id": "c-user",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "tag user.id: 1,000 series",
+        "tone": "red"
+      },
+      {
+        "id": "c-bounded",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "payment.method + outcome: 6 series",
+        "tone": "green"
+      },
+      {
+        "id": "c-cost",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "Counter.Add: 67 ns, no listener 16 ns",
+        "tone": "amber"
+      },
+      {
+        "id": "c-pg",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "Prometheus scrapes, Grafana graphs",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Meter and instruments",
+      "kind": "setup",
+      "text": "Create a `Meter` from `IMeterFactory` (\"Shop.Orders\") and instruments from it. A **Counter** only goes up: `shop.orders.placed`, with tags `payment.method` and `outcome`. A **Histogram** records a distribution: `shop.checkout` duration in seconds. An **UpDownCounter** goes both ways, and an **ObservableGauge** is read by a callback when metrics are collected.\n\nA `MeterListener` can read measurements in-process: 500 checkouts produced totals per tag combination, such as `payment.method=card,outcome=ok` **170**, across **6** combinations.",
+      "show": [
+        "zi",
+        "i-counter",
+        "i-hist"
+      ],
+      "focus": [
+        "i-counter",
+        "i-hist"
+      ],
+      "metrics": [
+        {
+          "label": "Checkouts",
+          "value": "500"
+        },
+        {
+          "label": "Tag combinations",
+          "value": "6"
+        }
+      ]
+    },
+    {
+      "title": "Gauges and up-down counters",
+      "kind": "insight",
+      "text": "Pick the instrument by what the number means. `shop.checkouts.active` is an **UpDownCounter**: +1 when a checkout starts, −1 when it ends. A scrape during 50 concurrent checkouts read **35**, and **0** afterwards.\n\n`shop.queue.length` is an **ObservableGauge**: nothing is recorded until a collector asks, then its callback runs (it read **11**). Use observable instruments for values you can read on demand, such as queue depth or cache size, and keep their callbacks fast.",
+      "show": [
+        "i-updown",
+        "i-gauge"
+      ],
+      "focus": [
+        "i-updown",
+        "i-gauge"
+      ],
+      "metrics": [
+        {
+          "label": "Active during load",
+          "value": "35"
+        },
+        {
+          "label": "After",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "title": "Built-in metrics and Prometheus",
+      "kind": "insight",
+      "text": "With OpenTelemetry's `AddPrometheusExporter` and `MapPrometheusScrapingEndpoint`, `GET /metrics` returned **106 series** (18.7 KB) in Prometheus text format, such as `shop_orders_placed_total{outcome=\"ok\",payment_method=\"card\"} 170`. Prometheus scrapes this endpoint on an interval and Grafana graphs it; OTLP push to a collector works too.\n\nYou get a lot for free by adding meters: **Microsoft.AspNetCore.Hosting** (`http.server.request.duration`, `http.server.active_requests`), **Kestrel** (`kestrel.active_connections`, queued connections) and **System.Runtime** (`dotnet.gc.collections`, allocated bytes, assembly count).",
+      "show": [
+        "zb",
+        "b-scrape",
+        "b-http",
+        "b-runtime"
+      ],
+      "focus": [
+        "b-scrape",
+        "b-http",
+        "b-runtime"
+      ],
+      "metrics": [
+        {
+          "label": "Series",
+          "value": "106"
+        },
+        {
+          "label": "Scrape size",
+          "value": "18.7 KB"
+        }
+      ]
+    },
+    {
+      "title": "RED and USE",
+      "kind": "insight",
+      "text": "For request-driven services, watch **RED**: **R**ate, **E**rrors and **D**uration. All three came from the built-in `http.server.request.duration` histogram for `/checkout`: **500** requests, **26** with status 500 (**5.2%**), mean **92.4 ms** (sum ÷ count), and percentiles from its buckets.\n\nFor resources (CPU, memory, thread pool, connection pools, queues), watch **USE**: **U**tilisation, **S**aturation and **E**rrors. Alert on symptoms users feel (error rate, latency) rather than every cause.",
+      "show": [
+        "b-red"
+      ],
+      "focus": [
+        "b-red"
+      ],
+      "metrics": [
+        {
+          "label": "Rate",
+          "value": "500 requests"
+        },
+        {
+          "label": "Errors",
+          "value": "5.2%"
+        },
+        {
+          "label": "Duration",
+          "value": "92.4 ms mean"
+        }
+      ],
+      "question": {
+        "prompt": "What does RED stand for?",
+        "options": [
+          "Read, Execute, Delete",
+          "Rate, Errors, Duration",
+          "Requests, Exceptions, Dependencies",
+          "Retries, Errors, Delays"
+        ],
+        "answer": 1,
+        "explanation": "All three came from http.server.request.duration."
+      }
+    },
+    {
+      "title": "Histogram buckets and units",
+      "kind": "insight",
+      "text": "A histogram keeps counts per **bucket**, not every value, and percentiles are estimated from those buckets. OpenTelemetry's default boundaries (0, 5, 10, 25, 50… 10,000) suit milliseconds. Recording **seconds** into them put all 500 checkouts into **≤ 5**: no percentile can be read.\n\nWith `InstrumentAdvice` boundaries in seconds (0.005, 0.01, 0.025, 0.05…), **232** fell at or below 25 ms and **500** at or below 50 ms. OpenTelemetry conventions use **seconds** for durations, as ASP.NET Core's built-in histograms do; set the unit and pick boundaries around your SLOs.",
+      "show": [
+        "zh",
+        "h-default",
+        "h-advice",
+        "h-units",
+        "h-quant"
+      ],
+      "focus": [
+        "h-default",
+        "h-advice"
+      ],
+      "metrics": [
+        {
+          "label": "Default buckets",
+          "value": "all ≤ 5",
+          "tone": "risk"
+        },
+        {
+          "label": "Advised buckets",
+          "value": "232 ≤ 25 ms",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Cardinality and cost",
+      "kind": "insight",
+      "text": "Each unique combination of tag values is a separate time series that the SDK keeps in memory and the backend stores and bills. Tagging a counter with **user.id** created **1,000** series for 1,000 users and grew the scrape from 106 to **1,123** series. `payment.method` and `outcome` give **6**. Never tag with IDs, emails, URLs with IDs or timestamps.\n\nRecording is cheap: `Counter.Add` with two tags took **67 ns** while OpenTelemetry aggregated, and **16 ns** with no listener. That's why metrics, not logs, are the right tool for counting things that happen thousands of times a second.",
+      "show": [
+        "zc",
+        "c-user",
+        "c-bounded",
+        "c-cost",
+        "c-pg"
+      ],
+      "focus": [
+        "c-user",
+        "c-bounded",
+        "c-cost"
+      ],
+      "metrics": [
+        {
+          "label": "Tagged by user",
+          "value": "1,000 series",
+          "tone": "risk"
+        },
+        {
+          "label": "Bounded tags",
+          "value": "6 series",
+          "tone": "ok"
+        },
+        {
+          "label": "Counter.Add",
+          "value": "67 ns"
+        }
+      ],
+      "question": {
+        "prompt": "Why shouldn't you tag a metric with user.id?",
+        "options": [
+          "It's not allowed",
+          "Each user becomes a separate time series, exploding memory and storage costs",
+          "It slows down Add",
+          "Prometheus can't read it"
+        ],
+        "answer": 1,
+        "explanation": "1,000 users made 1,000 series."
+      }
+    },
+    {
+      "title": "Metrics, in one picture",
+      "kind": "recap",
+      "text": "Create instruments from a `Meter`: **counters**, **histograms**, **up-down counters** and **observable gauges**. Export them with OpenTelemetry (a Prometheus scrape had **106** series, including ASP.NET Core, Kestrel and runtime metrics) and read **RED** from `http.server.request.duration` (5.2% errors).\n\nRecord durations in **seconds** with sensible **buckets** (default ones put everything in ≤ 5), keep **cardinality** bounded (user.id: 1,000 series vs 6), and use metrics for high-frequency counts (**67 ns** per Add).",
+      "focus": [
+        "i-counter",
+        "b-red",
+        "h-advice",
+        "c-user"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "right instrument, seconds, good buckets, few tag values",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "In .NET, metrics use System.Diagnostics.Metrics: I get a Meter from IMeterFactory and create instruments: counters for things that only increase, histograms for distributions such as durations, up-down counters for values that go both ways like active requests, and observable gauges whose callbacks are read at collection time. OpenTelemetry collects them and exports them through OTLP or a Prometheus scraping endpoint, and Grafana or Azure Monitor builds dashboards and alerts.\n\nASP.NET Core, Kestrel, HttpClient and the runtime already publish metrics, so I enable those meters first; http.server.request.duration gives me RED: rate, errors and duration per route. For resources I think in USE terms. I record durations in seconds with bucket boundaries around my SLOs, because percentiles come from buckets. I keep tag cardinality low, never tagging with user IDs or other unbounded values, since every combination is a time series that costs memory and money. Metrics are cheap to record, so they're the right tool for high-frequency counts, with traces and logs for per-request detail.",
+    "codeCaption": "System.Diagnostics.Metrics and OpenTelemetry 1.22 on ASP.NET Core 10, on a real local Kestrel port: a counter, histograms with default and advised buckets, an up-down counter and an observable gauge, a MeterListener, a Prometheus scrape with ASP.NET Core, Kestrel and runtime metrics, RED from the scrape, a user.id tag's cardinality, and the cost of Counter.Add",
+    "code": "// Metrics with System.Diagnostics.Metrics and OpenTelemetry on ASP.NET Core 10, on a real local\n// Kestrel port: custom instruments, a MeterListener, built-in ASP.NET Core and runtime metrics,\n// a Prometheus scrape endpoint, histogram buckets, cardinality and RED numbers from the scrape.\nusing System.Diagnostics;\nusing System.Diagnostics.Metrics;\nusing System.Text.RegularExpressions;\nusing OpenTelemetry.Metrics;\nusing OpenTelemetry.Resources;\n\nvar builder = WebApplication.CreateBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.WebHost.UseUrls(\"http://127.0.0.1:5121\");\nbuilder.Services.AddSingleton<ShopMetrics>();\nbuilder.Services.AddOpenTelemetry()\n    .ConfigureResource(r => r.AddService(\"orders-api\"))\n    .WithMetrics(m => m\n        .AddMeter(\"Shop.Orders\")\n        .AddMeter(\"Microsoft.AspNetCore.Hosting\", \"Microsoft.AspNetCore.Server.Kestrel\", \"System.Runtime\")\n        .AddPrometheusExporter(o => o.ScrapeResponseCacheDurationMilliseconds = 0));\nvar app = builder.Build();\napp.MapPrometheusScrapingEndpoint();           // GET /metrics in Prometheus text format\nvar rnd = Random.Shared;   // thread-safe\napp.MapPost(\"/checkout\", async (ShopMetrics m, string? user) =>\n{\n    var sw = Stopwatch.StartNew();\n    m.ActiveCheckouts.Add(1);\n    try\n    {\n        await Task.Delay(rnd.Next(2, 40));\n        var failed = rnd.Next(100) < 5;\n        m.OrdersPlaced.Add(1, new KeyValuePair<string, object?>(\"payment.method\", rnd.Next(3) switch { 0 => \"card\", 1 => \"paypal\", _ => \"voucher\" }),\n                              new KeyValuePair<string, object?>(\"outcome\", failed ? \"failed\" : \"ok\"));\n        if (user != null) m.ByUser.Add(1, new KeyValuePair<string, object?>(\"user.id\", user));     // don't do this\n        m.CheckoutSecondsDefault.Record(sw.Elapsed.TotalSeconds);\n        m.CheckoutSeconds.Record(sw.Elapsed.TotalSeconds);\n        return failed ? Results.StatusCode(500) : Results.Ok();\n    }\n    finally { m.ActiveCheckouts.Add(-1); }\n});\nawait app.StartAsync();\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5121\") };\nvar metrics = app.Services.GetRequiredService<ShopMetrics>();\n\n// 1) Reading instruments in-process with a MeterListener\nvar totals = new Dictionary<string, long>();\nusing (var listener = new MeterListener())\n{\n    listener.InstrumentPublished = (inst, l) => { if (inst.Meter.Name == \"Shop.Orders\" && inst.Name == \"shop.orders.placed\") l.EnableMeasurementEvents(inst); };\n    listener.SetMeasurementEventCallback<long>((inst, value, tags, _) =>\n    {\n        var key = string.Join(\",\", tags.ToArray().Select(t => $\"{t.Key}={t.Value}\"));\n        lock (totals) totals[key] = totals.GetValueOrDefault(key) + value;\n    });\n    listener.Start();\n    await Task.WhenAll(Enumerable.Range(0, 500).Select(_ => http.PostAsync(\"/checkout\", null)));\n}\nConsole.WriteLine($\"1) 500 checkouts seen by a MeterListener: {string.Join(\"; \", totals.OrderByDescending(t => t.Value).Take(3).Select(t => $\"{t.Key} {t.Value}\"))}; …{totals.Count} tag combinations\");\n\n// 2) The Prometheus scrape\nvar text = await http.GetStringAsync(\"/metrics\");\nvar series = text.Split('\\n').Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();\nstring Names(string prefix) => string.Join(\", \", series.Select(l => Regex.Match(l, \"^[a-z_]+\").Value).Where(n => n.StartsWith(prefix)).Distinct().Take(4));\nConsole.WriteLine($\"2) GET /metrics: {text.Length:N0} bytes, {series.Count} series\");\nConsole.WriteLine($\"2) ours: {Names(\"shop_\")}\");\nConsole.WriteLine($\"2) ASP.NET Core and Kestrel: {Names(\"http_server\")}, {Names(\"kestrel\")}\");\nConsole.WriteLine($\"2) runtime: {Names(\"dotnet_\")}\");\nConsole.WriteLine($\"2) a counter line: {series.First(l => l.StartsWith(\"shop_orders_placed_total\"))}\");\n\n// 3) RED from the scrape: rate, errors, duration\ndouble Sum(string metric, string? filter = null) => series.Where(l => l.StartsWith(metric + \"{\") && (filter == null || l.Contains(filter)) && l.Contains(\"http_route=\\\"/checkout\\\"\")).Sum(l => double.Parse(l.Split(' ')[1]));\nvar count = Sum(\"http_server_request_duration_seconds_count\"); var errors = Sum(\"http_server_request_duration_seconds_count\", \"http_response_status_code=\\\"500\\\"\");\nvar secs = Sum(\"http_server_request_duration_seconds_sum\");\nConsole.WriteLine($\"3) http.server.request.duration for /checkout: {count} requests, {errors} with status 500 ({errors / count:P1}), mean {secs / count * 1000:0.0} ms\");\n\n// 4) Histogram buckets: the same durations, two bucket layouts\nstring Buckets(string metric) => string.Join(\" \", series.Where(l => l.StartsWith(metric + \"_bucket\")).Select(l => (le: Regex.Match(l, \"le=\\\"([^\\\"]+)\\\"\").Groups[1].Value, n: double.Parse(l.Split(' ')[1])))\n    .Where(b => b.le != \"+Inf\").Take(7).Select(b => $\"≤{b.le}:{b.n}\"));\nConsole.WriteLine($\"4) seconds recorded into default buckets (0, 5, 10, 25… meant for ms): {Buckets(\"shop_checkout_default_seconds\")}\");\nConsole.WriteLine($\"4) with bucket advice 0.005, 0.01, 0.025, 0.05…:                 {Buckets(\"shop_checkout_seconds\")}\");\n\n// 5) Cardinality\nvar before = series.Count;\nfor (var i = 0; i < 1000; i++) await http.PostAsync($\"/checkout?user=u{i}\", null);\nvar after = (await http.GetStringAsync(\"/metrics\")).Split('\\n').Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();\nConsole.WriteLine($\"5) a counter tagged with user.id: {after.Count(l => l.StartsWith(\"shop_orders_by_user\"))} series for 1,000 users (scrape grew from {before} to {after.Count} series); tagged by payment.method and outcome: {after.Count(l => l.StartsWith(\"shop_orders_placed_total\"))}\");\n\n// 6) Gauges and up-down counters\nvar inFlight = Task.WhenAll(Enumerable.Range(0, 50).Select(_ => http.PostAsync(\"/checkout\", null)));\nawait Task.Delay(15);\nvar mid = await http.GetStringAsync(\"/metrics\");\nawait inFlight;\nvar end = await http.GetStringAsync(\"/metrics\");\nstring Line(string t, string name) => t.Split('\\n').First(l => l.StartsWith(name)).Split(' ')[1];\nConsole.WriteLine($\"6) shop_checkouts_active (UpDownCounter) during 50 concurrent checkouts: {Line(mid, \"shop_checkouts_active\")}, after: {Line(end, \"shop_checkouts_active\")}; shop_queue_length (ObservableGauge, read at scrape time): {Line(end, \"shop_queue_length\")}\");\n\n// 7) Cost of recording\nvar c = metrics.OrdersPlaced;\nvar sw2 = Stopwatch.StartNew();\nfor (var i = 0; i < 1_000_000; i++) c.Add(1, new KeyValuePair<string, object?>(\"payment.method\", \"card\"), new KeyValuePair<string, object?>(\"outcome\", \"ok\"));\nConsole.WriteLine($\"7) Counter.Add with 2 tags while OpenTelemetry aggregates: {sw2.Elapsed.TotalNanoseconds / 1_000_000:0} ns per call\");\nvar lonely = new Meter(\"Shop.Unheard\").CreateCounter<long>(\"x\"); sw2.Restart();\nfor (var i = 0; i < 1_000_000; i++) lonely.Add(1, new KeyValuePair<string, object?>(\"payment.method\", \"card\"));\nConsole.WriteLine($\"7) Counter.Add with no listener: {sw2.Elapsed.TotalNanoseconds / 1_000_000:0.0} ns per call\");\nawait app.StopAsync();\n\nsealed class ShopMetrics\n{\n    public readonly Counter<long> OrdersPlaced, ByUser;\n    public readonly Histogram<double> CheckoutSecondsDefault, CheckoutSeconds;\n    public readonly UpDownCounter<long> ActiveCheckouts;\n    public ShopMetrics(IMeterFactory factory)\n    {\n        var meter = factory.Create(\"Shop.Orders\");\n        OrdersPlaced = meter.CreateCounter<long>(\"shop.orders.placed\", \"{order}\", \"Orders placed\");\n        ByUser = meter.CreateCounter<long>(\"shop.orders.by_user\", \"{order}\");\n        CheckoutSecondsDefault = meter.CreateHistogram<double>(\"shop.checkout.default\", \"s\", \"Checkout duration, default buckets\");\n        CheckoutSeconds = meter.CreateHistogram<double>(\"shop.checkout\", \"s\", \"Checkout duration\",\n            advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1] });\n        ActiveCheckouts = meter.CreateUpDownCounter<long>(\"shop.checkouts.active\", \"{checkout}\");\n        meter.CreateObservableGauge(\"shop.queue.length\", () => Random.Shared.Next(10, 20), \"{job}\");\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Tagging metrics with user IDs, request IDs or other unbounded values.",
+      "Recording seconds into buckets designed for milliseconds, or vice versa.",
+      "Using a counter for something that goes down, or a gauge for something you should count.",
+      "Slow work inside observable instrument callbacks.",
+      "Logging every occurrence instead of counting it.",
+      "Rebuilding RED metrics by hand when ASP.NET Core already emits them.",
+      "Averages only: they hide the slow tail that percentiles show."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which instrument fits the number of requests in progress?",
+      "options": [
+        "Counter",
+        "UpDownCounter",
+        "Histogram",
+        "None"
+      ],
+      "answer": 1,
+      "explanation": "It went to 35 during load and back to 0."
+    },
+    {
+      "prompt": "What creates a new time series?",
+      "options": [
+        "Each recorded value",
+        "Each unique combination of tag values",
+        "Each scrape",
+        "Each meter"
+      ],
+      "answer": 1,
+      "explanation": "user.id created 1,000 series."
+    },
+    {
+      "prompt": "Where can you get request rate, errors and duration without writing any metrics code?",
+      "options": [
+        "Nowhere",
+        "ASP.NET Core's built-in http.server.request.duration histogram",
+        "The GC",
+        "Logs only"
+      ],
+      "answer": 1,
+      "explanation": "500 requests, 5.2% errors, 92.4 ms mean."
+    },
+    {
+      "prompt": "Why did the default histogram show every checkout in the ≤ 5 bucket?",
+      "options": [
+        "The app was too fast",
+        "Durations were recorded in seconds into buckets designed for milliseconds",
+        "Prometheus rounds values",
+        "Histograms only store averages"
+      ],
+      "answer": 1,
+      "explanation": "Bucket advice in seconds spread them out."
+    }
+  ]
+}
