@@ -1,0 +1,484 @@
+{
+  "id": "health-checks",
+  "title": "Health checks",
+  "intro": "Load balancers, Kubernetes and monitoring systems need a cheap way to ask a service \"are you alive, and can you take traffic?\" ASP.NET Core's health checks answer with an HTTP endpoint backed by checks you register. This lesson runs ASP.NET Core 9 on real local ports with a real Redis, EF Core on SQLite and a stand-in payments API, then slows and pauses dependencies to see how liveness, readiness, degraded states, timeouts and probe load behave.",
+  "caseStudy": {
+    "title": "A Redis blip restarts every pod",
+    "question": "During a 30-second Redis outage, Kubernetes restarted every pod of the orders service, and the restarts made the outage much longer. The health endpoint checks Redis, the database and the payments API, and is used for both liveness and readiness probes. What's wrong?",
+    "answer": "Liveness and readiness answer different questions. **Liveness** asks \"is this process broken, should I restart it?\" and should only check the process itself. **Readiness** asks \"should I send traffic here?\" and can check dependencies. With them separated by tags, pausing Redis left `/health/live` at **200** while `/health/ready` returned **503** after **1,662 ms** with a `RedisTimeoutException`: traffic is withheld, nothing restarts, and the pod returns to service when Redis recovers (**200** in 23 ms).\n\nAlso keep probes cheap: 200 readiness probes ran the Redis check **200** times. Running the checks in the background every 2 seconds and serving the last result answered 200 probes in **8 ms**."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "basics"
+      },
+      {
+        "tone": "teal",
+        "label": "probes"
+      },
+      {
+        "tone": "violet",
+        "label": "dependencies"
+      },
+      {
+        "tone": "amber",
+        "label": "operations"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "bad"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zb",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Health check basics",
+        "tone": "blue"
+      },
+      {
+        "id": "b-add",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "AddHealthChecks + MapHealthChecks",
+        "tone": "blue"
+      },
+      {
+        "id": "b-checks",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "database, Redis, payments API, self",
+        "tone": "blue"
+      },
+      {
+        "id": "b-json",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "JSON writer: status, ms per check",
+        "tone": "green"
+      },
+      {
+        "id": "b-codes",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "Healthy/Degraded 200, Unhealthy 503",
+        "tone": "blue"
+      },
+      {
+        "id": "zl",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Liveness vs readiness",
+        "tone": "teal"
+      },
+      {
+        "id": "l-live",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "live: only \"self\", 200 Healthy",
+        "tone": "teal"
+      },
+      {
+        "id": "l-ready",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "ready: dependencies, tagged \"ready\"",
+        "tone": "teal"
+      },
+      {
+        "id": "l-paused",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "Redis paused: live 200, ready 503",
+        "tone": "green"
+      },
+      {
+        "id": "l-loop",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "dependencies in liveness: restart loop",
+        "tone": "red"
+      },
+      {
+        "id": "zd",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Dependency checks",
+        "tone": "violet"
+      },
+      {
+        "id": "d-degraded",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "payments 699 ms: Degraded, still 200",
+        "tone": "amber"
+      },
+      {
+        "id": "d-timeout",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "Redis timeout: probe took 1,662 ms",
+        "tone": "red"
+      },
+      {
+        "id": "d-error",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "error: RedisTimeoutException",
+        "tone": "violet"
+      },
+      {
+        "id": "d-back",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "Redis back: 200 in 23 ms",
+        "tone": "green"
+      },
+      {
+        "id": "zo",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Protecting dependencies",
+        "tone": "amber"
+      },
+      {
+        "id": "o-every",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "200 probes: 200 Redis checks",
+        "tone": "red"
+      },
+      {
+        "id": "o-cached",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "background every 2 s: 200 probes, 8 ms",
+        "tone": "green"
+      },
+      {
+        "id": "o-port",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "details: 404 public, 200 on port 5132",
+        "tone": "green"
+      },
+      {
+        "id": "o-ui",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "publishers and UI read the same report",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "AddHealthChecks and MapHealthChecks",
+      "kind": "setup",
+      "text": "`AddHealthChecks()` registers checks; each returns **Healthy**, **Degraded** or **Unhealthy**. Here: `self`, an EF Core `AddDbContextCheck<AppDb>` (it calls `CanConnectAsync`), `AddRedis` from the AspNetCore.HealthChecks.Redis package, and a custom async check for the payments API. `MapHealthChecks(path, options)` exposes them.\n\nThe default response is plain text (\"Healthy\"). A custom `ResponseWriter` returned JSON with each check's status, duration and description, such as `database` **95 ms** on the first call. By default Healthy and Degraded map to **200**, Unhealthy to **503**.",
+      "show": [
+        "zb",
+        "b-add",
+        "b-checks",
+        "b-json",
+        "b-codes"
+      ],
+      "focus": [
+        "b-add",
+        "b-checks",
+        "b-json"
+      ],
+      "metrics": [
+        {
+          "label": "Checks",
+          "value": "4"
+        },
+        {
+          "label": "Unhealthy",
+          "value": "503"
+        }
+      ]
+    },
+    {
+      "title": "Liveness vs readiness",
+      "kind": "insight",
+      "text": "Use **tags** and a **Predicate** to build separate endpoints. `/health/live` runs only `self` (tag `live`); `/health/ready` runs the dependency checks (tag `ready`). Kubernetes restarts a container whose **liveness** probe fails, and removes it from the Service's endpoints while its **readiness** probe fails.\n\nPutting dependencies in liveness turns a dependency outage into a **restart loop** across every pod, and restarts don't fix Redis. Kubernetes also has **startup** probes for slow-starting apps, so liveness doesn't kill them during warm-up.",
+      "show": [
+        "zl",
+        "l-live",
+        "l-ready",
+        "l-loop"
+      ],
+      "focus": [
+        "l-live",
+        "l-ready",
+        "l-loop"
+      ],
+      "metrics": [
+        {
+          "label": "/health/live",
+          "value": "self only"
+        },
+        {
+          "label": "/health/ready",
+          "value": "dependencies"
+        }
+      ],
+      "question": {
+        "prompt": "Which checks belong in a Kubernetes liveness probe?",
+        "options": [
+          "Every dependency",
+          "Only checks that the process itself is working, so a restart would actually help",
+          "The database only",
+          "None, liveness isn't needed"
+        ],
+        "answer": 1,
+        "explanation": "Dependencies belong in readiness."
+      }
+    },
+    {
+      "title": "Degraded vs unhealthy",
+      "kind": "insight",
+      "text": "Not every problem should take an instance out of rotation. With the payments API responding in **699 ms**, its check returned **Degraded**: the overall report was Degraded, still **200**, so traffic keeps flowing while dashboards and alerts show the problem.\n\nYou choose what each state means through `ResultStatusCodes` and each check's `failureStatus`. A non-critical dependency (recommendations, a cache with a fallback) should report Degraded rather than Unhealthy.",
+      "show": [
+        "zd",
+        "d-degraded"
+      ],
+      "focus": [
+        "d-degraded"
+      ],
+      "metrics": [
+        {
+          "label": "Payments",
+          "value": "699 ms, Degraded"
+        },
+        {
+          "label": "Status code",
+          "value": "200"
+        }
+      ]
+    },
+    {
+      "title": "Timeouts and failing dependencies",
+      "kind": "insight",
+      "text": "`redis-cli CLIENT PAUSE` made Redis stop answering. `/health/live` stayed **200** in 0 ms; `/health/ready` returned **503** with redis **Unhealthy** and **RedisTimeoutException**, and the probe took **1,662 ms**, even with a 1-second check timeout, because the client's own timeouts also apply.\n\nProbes have timeouts too (Kubernetes defaults to 1 s), so slow checks make probes fail for the wrong reason. Give each check a timeout below the probe's, keep client timeouts short, and run checks in parallel (the framework does). When Redis came back, readiness was **200** in 23 ms.",
+      "show": [
+        "l-paused",
+        "d-timeout",
+        "d-error",
+        "d-back"
+      ],
+      "focus": [
+        "l-paused",
+        "d-timeout"
+      ],
+      "metrics": [
+        {
+          "label": "Liveness",
+          "value": "200",
+          "tone": "ok"
+        },
+        {
+          "label": "Readiness",
+          "value": "503 in 1,662 ms",
+          "tone": "risk"
+        }
+      ]
+    },
+    {
+      "title": "Not overloading dependencies",
+      "kind": "insight",
+      "text": "Every probe runs every check. 200 readiness probes ran the Redis check **200** times; multiply by pods, probe frequency, load balancers and monitoring, and health checks become real load on the database and caches they're meant to watch.\n\nA `BackgroundService` ran the readiness checks every 2 seconds through `HealthCheckService` and stored the report; a cheap `cached` check returned the last result. 200 probes were answered in **8 ms**, and the dependencies were checked only **3** times in the whole run. `IHealthCheckPublisher` offers the same pattern built in, pushing periodic reports to monitoring.",
+      "show": [
+        "zo",
+        "o-every",
+        "o-cached"
+      ],
+      "focus": [
+        "o-every",
+        "o-cached"
+      ],
+      "metrics": [
+        {
+          "label": "Direct",
+          "value": "200 Redis checks",
+          "tone": "risk"
+        },
+        {
+          "label": "Cached",
+          "value": "200 probes, 8 ms",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Who can see the details",
+      "kind": "insight",
+      "text": "Detailed reports reveal your dependencies, versions and error types. `/health/details` was mapped with `RequireHost(\"*:5132\")`: on the public port 5131 it returned **404**, on the management port 5132 **200** with the full JSON. You can also use `RequireAuthorization` or keep detailed endpoints off the internet entirely.\n\nPublic probes need only the status code. Health Checks UI (AspNetCore.HealthChecks.UI) and publishers to Application Insights or Prometheus can show history and details to the team instead.",
+      "show": [
+        "o-port",
+        "o-ui"
+      ],
+      "focus": [
+        "o-port"
+      ],
+      "metrics": [
+        {
+          "label": "Public port",
+          "value": "404"
+        },
+        {
+          "label": "Management port",
+          "value": "200"
+        }
+      ]
+    },
+    {
+      "title": "Health checks, in one picture",
+      "kind": "recap",
+      "text": "Register checks with `AddHealthChecks`, map them with predicates and tags, and return JSON where people read it. Keep **liveness** to the process itself (Redis paused: live **200**) and dependencies in **readiness** (**503**), or outages become restart loops.\n\nUse **Degraded** for non-critical slowness (699 ms, still 200), keep checks under the probe's **timeout** (1,662 ms was too slow), cache results to protect dependencies (200 probes in **8 ms**), and keep details on a **management port**.",
+      "focus": [
+        "l-paused",
+        "d-degraded",
+        "o-cached",
+        "o-port"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "live = process, ready = dependencies, fast, cached, private",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "ASP.NET Core health checks are registered with AddHealthChecks, from built-in and community packages for EF Core, Redis, SQL Server and so on, or as custom IHealthCheck classes, and exposed with MapHealthChecks. Each check reports Healthy, Degraded or Unhealthy, which map by default to 200, 200 and 503.\n\nI separate liveness from readiness using tags and predicates. Liveness only checks the process, because Kubernetes restarts containers that fail it, and a dependency outage would otherwise cause a restart loop. Readiness checks the dependencies needed to serve traffic, so failing instances are taken out of rotation until they recover; a startup probe covers slow starts. Non-critical dependencies report Degraded. Each check has a timeout shorter than the probe's. Because every probe runs the checks, I avoid hammering dependencies by running expensive checks periodically in the background, or with a publisher, and serving the cached result. Detailed JSON reports go on a management port or behind authorization, and publishers send results to monitoring.",
+    "codeCaption": "ASP.NET Core 9 on real local Kestrel ports with a real Redis on port 6380, EF Core on SQLite and a simulated payments API: liveness and readiness endpoints by tag, a JSON response writer, a slow dependency reported as Degraded, Redis paused with CLIENT PAUSE, 200 probes with and without a cached background check, and a details endpoint on a management port",
+    "code": "// Health checks in ASP.NET Core 9 on a real local Kestrel port, with a real Redis (port 6380),\n// EF Core on SQLite and a stand-in payments API: liveness vs readiness, a JSON report, degraded\n// vs unhealthy, timeouts, protecting dependencies from probes, and a separate management port.\nusing System.Diagnostics;\nusing System.Net;\nusing System.Text.Json;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.Extensions.Diagnostics.HealthChecks;\n\nvar paymentsDelayMs = 20;\nint redisChecks = 0;   // counts how often the readiness checks (and so Redis) run\nFile.Delete(\"health.db\");\n\nvar builder = WebApplication.CreateBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.WebHost.ConfigureKestrel(k => { k.Listen(IPAddress.Loopback, 5131); k.Listen(IPAddress.Loopback, 5132); });\nbuilder.Services.AddDbContext<AppDb>(o => o.UseSqlite(\"Data Source=health.db\"));\nbuilder.Services.AddSingleton<CachedHealth>();\nbuilder.Services.AddHostedService(sp => sp.GetRequiredService<CachedHealth>());\nbuilder.Services.AddHealthChecks()\n    .AddCheck(\"self\", () => HealthCheckResult.Healthy(\"process is running\"), tags: [\"live\"])\n    .AddDbContextCheck<AppDb>(\"database\", tags: [\"ready\"])\n    .AddRedis(\"127.0.0.1:6380,abortConnect=false,connectTimeout=500,syncTimeout=500\", \"redis\", tags: [\"ready\"], timeout: TimeSpan.FromSeconds(1))\n    .AddCheck(\"redis-counted\", () => { Interlocked.Increment(ref redisChecks); return HealthCheckResult.Healthy(); }, tags: [\"ready\"])\n    .AddAsyncCheck(\"payments-api\", async ct =>\n    {\n        var sw = Stopwatch.StartNew();\n        await Task.Delay(paymentsDelayMs, ct);                  // stands in for GET payments/health\n        return sw.ElapsedMilliseconds > 500\n            ? HealthCheckResult.Degraded($\"payments responded in {sw.ElapsedMilliseconds} ms\")\n            : HealthCheckResult.Healthy($\"payments responded in {sw.ElapsedMilliseconds} ms\");\n    }, tags: [\"ready\"])\n    .AddCheck<CachedHealth>(\"cached\");\nvar app = builder.Build();\nusing (var s = app.Services.CreateScope()) s.ServiceProvider.GetRequiredService<AppDb>().Database.EnsureCreated();\n\napp.MapHealthChecks(\"/health/live\", new() { Predicate = c => c.Tags.Contains(\"live\") });\napp.MapHealthChecks(\"/health/ready\", new() { Predicate = c => c.Tags.Contains(\"ready\"), ResponseWriter = WriteJson });\napp.MapHealthChecks(\"/health/ready-cached\", new() { Predicate = c => c.Name == \"cached\" });\napp.MapHealthChecks(\"/health/details\", new() { ResponseWriter = WriteJson }).RequireHost(\"*:5132\");   // management port only\nawait app.StartAsync();\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5131\"), Timeout = TimeSpan.FromSeconds(10) };\n\nasync Task<string> Get(string path, HttpClient? c = null)\n{\n    var sw = Stopwatch.StartNew();\n    var r = await (c ?? http).GetAsync(path);\n    var body = await r.Content.ReadAsStringAsync();\n    return $\"{(int)r.StatusCode} in {sw.ElapsedMilliseconds} ms, {body}\";\n}\n\n// 1) Liveness and readiness when everything works\nConsole.WriteLine($\"1) /health/live:  {await Get(\"/health/live\")}\");\nConsole.WriteLine($\"1) /health/ready: {await Get(\"/health/ready\")}\");\n\n// 2) A slow dependency: degraded\npaymentsDelayMs = 700;\nConsole.WriteLine($\"2) payments slow: /health/ready {await Get(\"/health/ready\")}\");\npaymentsDelayMs = 20;\n\n// 3) Redis stops answering (CLIENT PAUSE): readiness fails, liveness doesn't\nvar pause = Process.Start(new ProcessStartInfo(\"redis-cli\", \"-p 6380 CLIENT PAUSE 4000 ALL\") { RedirectStandardOutput = true })!; pause.WaitForExit();\nConsole.WriteLine($\"3) Redis paused: /health/live  {await Get(\"/health/live\")}\");\nConsole.WriteLine($\"3) Redis paused: /health/ready {await Get(\"/health/ready\")}\");\nawait Task.Delay(4000);\nConsole.WriteLine($\"3) Redis back:   /health/ready {(await Get(\"/health/ready\"))[..20]}…\");\n\n// 4) Probes hitting dependencies\nredisChecks = 0;\nawait Task.WhenAll(Enumerable.Range(0, 200).Select(_ => http.GetAsync(\"/health/ready\")));\nvar sw = Stopwatch.StartNew();\nawait Task.WhenAll(Enumerable.Range(0, 200).Select(_ => http.GetAsync(\"/health/ready-cached\")));\nConsole.WriteLine($\"4) 200 readiness probes run every check each time: {redisChecks} Redis checks; 200 probes served from a background check every 2 s: {app.Services.GetRequiredService<CachedHealth>().Runs} dependency rounds, {sw.ElapsedMilliseconds} ms total\");\n\n// 5) Details only on the management port\nvar mgmt = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5132\") };\nConsole.WriteLine($\"5) /health/details on the public port 5131: {(await Get(\"/health/details\"))[..3]}; on the management port 5132: {(await Get(\"/health/details\", mgmt))[..60]}…\");\nawait app.StopAsync();\n\nstatic Task WriteJson(HttpContext ctx, HealthReport report)\n{\n    ctx.Response.ContentType = \"application/json\";\n    return ctx.Response.WriteAsync(JsonSerializer.Serialize(new\n    {\n        status = report.Status.ToString(),\n        checks = report.Entries.Where(e => e.Key != \"redis-counted\").Select(e => new { name = e.Key, status = e.Value.Status.ToString(), ms = (int)e.Value.Duration.TotalMilliseconds, e.Value.Description, error = e.Value.Exception?.GetType().Name }),\n    }));\n}\n\nclass AppDb(DbContextOptions<AppDb> o) : DbContext(o);\n\n// Runs the expensive checks on a timer and exposes the last result as a cheap check.\nsealed class CachedHealth(IServiceProvider sp) : BackgroundService, IHealthCheck\n{\n    public int Runs;\n    volatile HealthReport? last;\n    protected override async Task ExecuteAsync(CancellationToken ct)\n    {\n        var service = sp.GetRequiredService<HealthCheckService>();\n        while (!ct.IsCancellationRequested)\n        {\n            last = await service.CheckHealthAsync(c => c.Tags.Contains(\"ready\"), ct);\n            Interlocked.Increment(ref Runs);\n            await Task.Delay(2000, ct);\n        }\n    }\n    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken ct = default) =>\n        Task.FromResult(last is null ? HealthCheckResult.Unhealthy(\"not checked yet\") : new HealthCheckResult(last.Status, $\"as of the last background check\"));\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Using the same endpoint, with dependency checks, for liveness and readiness.",
+      "Checks slower than the probe's timeout.",
+      "Marking non-critical dependencies Unhealthy, taking every instance out of rotation.",
+      "Running expensive checks on every probe, adding load to the dependencies.",
+      "Exposing detailed health reports publicly.",
+      "No startup probe for slow-starting apps, so liveness kills them during warm-up.",
+      "A health endpoint that always returns 200 regardless of state."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does Kubernetes do when a liveness probe keeps failing?",
+      "options": [
+        "Removes the pod from load balancing only",
+        "Restarts the container",
+        "Nothing",
+        "Scales out"
+      ],
+      "answer": 1,
+      "explanation": "That's why dependencies don't belong in liveness."
+    },
+    {
+      "prompt": "Redis is down. What should the probes return?",
+      "options": [
+        "Both 503",
+        "Liveness 200, readiness 503",
+        "Both 200",
+        "Liveness 503, readiness 200"
+      ],
+      "answer": 1,
+      "explanation": "Measured with Redis paused."
+    },
+    {
+      "prompt": "What status code does a Degraded result return by default?",
+      "options": [
+        "503",
+        "200",
+        "500",
+        "429"
+      ],
+      "answer": 1,
+      "explanation": "Traffic continues; monitoring shows the problem."
+    },
+    {
+      "prompt": "How do you stop frequent probes overloading a database?",
+      "options": [
+        "Disable health checks",
+        "Run the checks periodically in the background and serve the cached result",
+        "Probe less often only",
+        "Use liveness instead"
+      ],
+      "answer": 1,
+      "explanation": "200 probes answered in 8 ms."
+    }
+  ]
+}
