@@ -1,0 +1,509 @@
+{
+  "id": "event-driven-design",
+  "title": "Event-driven design",
+  "intro": "Once services talk through a broker, the harder questions are about design rather than plumbing. What's an event and what's a command? Who coordinates a business process that spans services? What does a user see while the system catches up? How do you change a message contract without breaking consumers? This lesson builds a small order flow on MassTransit's in-memory transport, with EF Core on SQLite for the domain side, and measures each answer.",
+  "caseStudy": {
+    "title": "Where is my order?",
+    "question": "An order flow is built from events: Orders publishes OrderPlaced, Payments reacts and publishes PaymentCompleted, Inventory reacts and publishes StockReserved, and Shipping ships. It's elegant until support asks why an order is stuck. Nobody can say where it stopped, and a declined payment leaves the order \"placed\" forever. What changes would you suggest?",
+    "answer": "That's **choreography** with no owner of the process. In our run, a declined payment ended with **only the payment service** knowing: the chain just stopped. Choreography is fine for loosely coupled reactions (analytics, emails), but a business process with steps, failures and deadlines needs an owner.\n\nWith **orchestration**, a coordinator sends commands in turn (ProcessPayment, ReserveStock, ShipOrder) and records the state: our orchestrator ended with **Completed** for one order and **Cancelled (payment declined)** for the other, and notified the customer. In MassTransit that owner is a saga state machine (next lesson)."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "messages"
+      },
+      {
+        "tone": "teal",
+        "label": "coordination"
+      },
+      {
+        "tone": "amber",
+        "label": "consistency"
+      },
+      {
+        "tone": "violet",
+        "label": "contracts"
+      },
+      {
+        "tone": "green",
+        "label": "works"
+      },
+      {
+        "tone": "red",
+        "label": "breaks"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zm",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Messages and events",
+        "tone": "blue"
+      },
+      {
+        "id": "m-event",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "OrderPlaced event: 3 subscribers",
+        "tone": "blue"
+      },
+      {
+        "id": "m-cmd",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "ProcessPayment command: 1 handler",
+        "tone": "blue"
+      },
+      {
+        "id": "m-domain",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "domain event + order: one transaction",
+        "tone": "green"
+      },
+      {
+        "id": "m-rollback",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "handler fails: rolled back, no event out",
+        "tone": "green"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Choreography vs orchestration",
+        "tone": "teal"
+      },
+      {
+        "id": "c-chain",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "choreography: payment, inventory, ship",
+        "tone": "teal"
+      },
+      {
+        "id": "c-lost",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "declined: only payment knows",
+        "tone": "red"
+      },
+      {
+        "id": "c-orch",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "orchestrator sends 3 commands in turn",
+        "tone": "teal"
+      },
+      {
+        "id": "c-state",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "state: Completed / Cancelled",
+        "tone": "green"
+      },
+      {
+        "id": "ze",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Eventual consistency",
+        "tone": "amber"
+      },
+      {
+        "id": "e-write",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "write committed, event published",
+        "tone": "amber"
+      },
+      {
+        "id": "e-miss",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "read model: not found for 160 ms",
+        "tone": "red"
+      },
+      {
+        "id": "e-poll",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "20 polls, then visible",
+        "tone": "amber"
+      },
+      {
+        "id": "e-202",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "202 Accepted + Location, or keep the data",
+        "tone": "green"
+      },
+      {
+        "id": "zv",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Versioning contracts",
+        "tone": "violet"
+      },
+      {
+        "id": "v-add",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "added field: v1 reads total 120.0",
+        "tone": "green"
+      },
+      {
+        "id": "v-rename",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "renamed field: total 0, no error",
+        "tone": "red"
+      },
+      {
+        "id": "v-req",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "required member: JsonException",
+        "tone": "amber"
+      },
+      {
+        "id": "v-rule",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "add fields; new type for breaking changes",
+        "tone": "violet"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Events, commands and queries",
+      "kind": "setup",
+      "text": "A **command** asks one handler to do something and may be refused: `ProcessPayment`, sent to the payment endpoint. An **event** states a fact that already happened and is published to anyone interested: one `OrderPlaced` was handled by **3** services (analytics, payment and the read model), and the publisher knows none of them. A **query** asks for data and changes nothing; it's usually a plain HTTP or gRPC call.\n\nName them accordingly: commands are imperative (`ReserveStock`), events are past tense (`StockReserved`).",
+      "show": [
+        "zm",
+        "m-event",
+        "m-cmd"
+      ],
+      "focus": [
+        "m-event",
+        "m-cmd"
+      ],
+      "metrics": [
+        {
+          "label": "OrderPlaced",
+          "value": "3 subscribers"
+        },
+        {
+          "label": "ProcessPayment",
+          "value": "1 handler"
+        }
+      ]
+    },
+    {
+      "title": "Domain events vs integration events",
+      "kind": "insight",
+      "text": "A **domain event** stays inside one service: the `Order` aggregate recorded `OrderPlacedDomainEvent`, and `SaveChangesAsync` ran its handler (loyalty points) in the **same transaction** as the order. Checkout 200 committed both, and **20** points were added. When the loyalty handler failed on checkout 300, everything **rolled back** and nothing left the service.\n\nAn **integration event** crosses service boundaries. It's published only after the commit, ideally through an outbox, and its contract is public, so it carries only what other services need.",
+      "show": [
+        "m-domain",
+        "m-rollback"
+      ],
+      "focus": [
+        "m-domain",
+        "m-rollback"
+      ],
+      "metrics": [
+        {
+          "label": "Orders saved",
+          "value": "1 of 2"
+        },
+        {
+          "label": "Loyalty points",
+          "value": "20"
+        },
+        {
+          "label": "Failed checkout",
+          "value": "no event out",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What distinguishes a domain event from an integration event?",
+        "options": [
+          "Its serializer",
+          "A domain event is handled inside the service, often in the same transaction; an integration event is published to other services after commit",
+          "Domain events are commands",
+          "Integration events are synchronous"
+        ],
+        "answer": 1,
+        "explanation": "The loyalty handler ran in the order's transaction; OrderPlaced went out only after commit."
+      }
+    },
+    {
+      "title": "Choreography",
+      "kind": "insight",
+      "text": "In **choreography**, each service reacts to events and publishes its own: **payment → inventory → shipping**, with no central coordinator. Services stay decoupled, and adding a reaction (an email, analytics) needs no change elsewhere.\n\nThe cost is visibility. When the payment was declined, the chain simply stopped, and **only the payment service** knew. Nobody owned the order's state, so nothing cancelled it, and the process exists only implicitly across several codebases. That gets hard to follow beyond three or four steps.",
+      "show": [
+        "zc",
+        "c-chain",
+        "c-lost"
+      ],
+      "focus": [
+        "c-chain",
+        "c-lost"
+      ],
+      "metrics": [
+        {
+          "label": "Coordinator",
+          "value": "none"
+        },
+        {
+          "label": "Declined order",
+          "value": "stuck",
+          "tone": "risk",
+          "icon": "alert"
+        }
+      ]
+    },
+    {
+      "title": "Orchestration",
+      "kind": "insight",
+      "text": "In **orchestration**, a coordinator owns the process. It sent **ProcessPayment**, waited for PaymentCompleted, sent **ReserveStock**, then **ShipOrder**, and recorded the state at each step. The finished order ended **Completed**; the declined one ended **Cancelled (payment declined)**, and the customer was notified.\n\nThe flow is in one place, failures and timeouts have an owner, and the state can be queried. The cost is a central component that knows the steps. Many systems mix the two: orchestrate core business processes, and let peripheral reactions follow events.",
+      "show": [
+        "c-orch",
+        "c-state"
+      ],
+      "focus": [
+        "c-orch",
+        "c-state"
+      ],
+      "metrics": [
+        {
+          "label": "Commands",
+          "value": "3, in order"
+        },
+        {
+          "label": "Final states",
+          "value": "Completed, Cancelled",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why choose orchestration for a multi-step order process?",
+        "options": [
+          "It removes the broker",
+          "One component owns the state, failures and timeouts of the process",
+          "It's always faster",
+          "Services don't need queues"
+        ],
+        "answer": 1,
+        "explanation": "The orchestrator recorded Cancelled for the declined order."
+      }
+    },
+    {
+      "title": "Eventual consistency",
+      "kind": "insight",
+      "text": "With events, other services and read models catch up **after** the write commits. We gave the read-model projection a realistic 150 ms of work: a GET straight after the POST returned **not found for 160 ms** (**20** polls), then the order appeared.\n\nDesign for it: return **202 Accepted** with a Location to poll, return the created data from the command so the client doesn't need to read it back, or push updates (SignalR). Never make a business decision from a read model that may be behind.",
+      "show": [
+        "ze",
+        "e-write",
+        "e-miss",
+        "e-poll",
+        "e-202"
+      ],
+      "focus": [
+        "e-miss",
+        "e-202"
+      ],
+      "metrics": [
+        {
+          "label": "Not found for",
+          "value": "160 ms",
+          "tone": "warn"
+        },
+        {
+          "label": "Polls",
+          "value": "20"
+        }
+      ]
+    },
+    {
+      "title": "Versioning event contracts",
+      "kind": "insight",
+      "text": "Producers and consumers deploy separately, so contracts must evolve compatibly. A v1 consumer reading a v2 message with an **added** field read total **120.0** and ignored `currency`: adding optional fields is safe. **Renaming** `total` to `amount` gave total **0** with **no error**: a silent bug. Marking the property `required` turned that into a **JsonException** (missing required properties) the consumer can dead-letter.\n\nRules: only add fields, never rename or change the meaning of one; for breaking changes, publish a new type (`OrderPlacedV2`) alongside the old one until every consumer moves over.",
+      "show": [
+        "zv",
+        "v-add",
+        "v-rename",
+        "v-req",
+        "v-rule"
+      ],
+      "focus": [
+        "v-add",
+        "v-rename",
+        "v-req"
+      ],
+      "metrics": [
+        {
+          "label": "Added field",
+          "value": "compatible",
+          "tone": "ok"
+        },
+        {
+          "label": "Renamed field",
+          "value": "total 0",
+          "tone": "risk",
+          "icon": "alert"
+        },
+        {
+          "label": "required",
+          "value": "fails loudly"
+        }
+      ]
+    },
+    {
+      "title": "Event-driven design, in one picture",
+      "kind": "recap",
+      "text": "**Commands** go to one handler, **events** to any number (**3**). **Domain events** run inside a service's transaction (rolled back together); **integration events** leave after commit. **Choreography** decouples but left a declined order with no owner; **orchestration** recorded **Completed** and **Cancelled**.\n\nReaders are **eventually consistent** (**160 ms** behind here), so APIs and UIs must allow for it. Evolve contracts by **adding** fields: a rename silently gave **0**.",
+      "focus": [
+        "m-cmd",
+        "m-rollback",
+        "c-state",
+        "e-miss",
+        "v-rename"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "facts as events, processes with an owner, additive contracts",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I separate **commands**, which ask one handler to do something and can fail, from **events**, which state facts in the past tense and go to any number of subscribers, and from **queries**, which read data. Inside a service, **domain events** raised by aggregates are handled in the same transaction; **integration events** are published to other services after the commit, through an outbox, with deliberately small public contracts.\n\nFor processes that span services, **choreography** (services reacting to each other's events) keeps coupling low but hides the process and makes failures hard to handle, so for core workflows I prefer **orchestration**: a saga or process manager owns the state, sends commands, handles failures with compensation and handles timeouts. Event-driven systems are **eventually consistent**, so APIs return 202 with a status resource or the created data, and UIs show pending states. Contracts evolve **additively**: new optional fields are fine, while renames or meaning changes get a new message type run in parallel until consumers migrate.",
+    "codeCaption": "MassTransit 8 on the in-memory transport with EF Core on SQLite: one event with three subscribers, a choreographed and an orchestrated order flow with a declined payment, a lagging read model, domain events dispatched inside the order's transaction, and a v1 consumer reading v2 contracts",
+    "code": "// Event-driven design on MassTransit's in-memory transport: commands vs events, choreography vs orchestration,\n// eventual consistency of a read model, domain vs integration events (EF Core on SQLite), and versioning event contracts.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.Text.Json;\nusing Contracts;\nusing MassTransit;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Hosting;\nusing Microsoft.Extensions.Logging;\n\nvar builder = Host.CreateApplicationBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.Services.AddMassTransit(x =>\n{\n    x.SetKebabCaseEndpointNameFormatter();\n    x.AddConsumer<PaymentService>(); x.AddConsumer<InventoryService>(); x.AddConsumer<ShippingService>();\n    x.AddConsumer<OrderReadModel>(); x.AddConsumer<AnalyticsService>(); x.AddConsumer<Orchestrator>();\n    x.AddConsumer<PayCommandHandler>(); x.AddConsumer<ReserveCommandHandler>(); x.AddConsumer<ShipCommandHandler>();\n    x.UsingInMemory((ctx, cfg) => cfg.ConfigureEndpoints(ctx));\n});\nvar app = builder.Build();\nawait app.StartAsync();\nvar bus = app.Services.GetRequiredService<IBus>();\n\n// 1) Commands vs events\nFlowlog.Clear();\nawait bus.Publish(new OrderPlaced(NewId.NextGuid(), 120m, Flow.Choreography));\nawait Flowlog.WaitFor(\"shipping: shipped\", 5000);\nConsole.WriteLine($\"1) one OrderPlaced event: handled by {Flowlog.Lines.Count(l => l.Contains(\"got OrderPlaced\"))} services ({string.Join(\", \", Flowlog.Lines.Where(l => l.Contains(\"got OrderPlaced\")).Select(l => l.Split(':')[0]).Order())})\");\n\n// 2) Choreography: each service reacts to the previous event\nConsole.WriteLine($\"2) choreography chain: {string.Join(\" -> \", Flowlog.Lines.Where(l => !l.Contains(\"read model\") && !l.Contains(\"analytics\")))}\");\nFlowlog.Clear();\nawait bus.Publish(new OrderPlaced(NewId.NextGuid(), 999_999m, Flow.Choreography)); // payment declines\nawait Task.Delay(500);\nConsole.WriteLine($\"2) choreography, payment declined: {string.Join(\" -> \", Flowlog.Lines.Where(l => !l.Contains(\"read model\") && !l.Contains(\"analytics\")))}; who knows the order failed? only payment (no single place holds the state)\");\n\n// 3) Orchestration: one coordinator sends commands and tracks state\nFlowlog.Clear();\nvar id3 = NewId.NextGuid();\nawait bus.Publish(new OrderPlaced(id3, 120m, Flow.Orchestration));\nawait Flowlog.WaitFor(\"orchestrator: order\", 5000);\nConsole.WriteLine($\"3) orchestration: {string.Join(\" -> \", Flowlog.Lines.Where(l => !l.Contains(\"read model\") && !l.Contains(\"analytics\")))}\");\nFlowlog.Clear();\nawait bus.Publish(new OrderPlaced(NewId.NextGuid(), 999_999m, Flow.Orchestration));\nawait Flowlog.WaitFor(\"orchestrator: order\", 5000);\nConsole.WriteLine($\"3) orchestration, payment declined: {string.Join(\" -> \", Flowlog.Lines.Where(l => !l.Contains(\"read model\") && !l.Contains(\"analytics\")))}\");\nConsole.WriteLine($\"3) orchestrator state: {string.Join(\", \", Orchestrator.State.Select(kv => kv.Value))}\");\n\n// 4) Eventual consistency: the read model lags\nOrderReadModel.Delay = TimeSpan.FromMilliseconds(150); // a busy projection\nint misses = 0; var sw = Stopwatch.StartNew();\nvar id4 = NewId.NextGuid();\nawait bus.Publish(new OrderPlaced(id4, 30m, Flow.None)); // the write side has committed\nwhile (!OrderReadModel.Orders.ContainsKey(id4)) { misses++; await Task.Delay(5); }\nConsole.WriteLine($\"4) GET /orders/{{id}} right after POST: not found for {sw.ElapsedMilliseconds} ms ({misses} polls), then visible\");\nConsole.WriteLine(\"4) the API returns 202 Accepted with a Location header, or the client keeps the data it just sent\");\n\n// 5) Domain events (in-process, same transaction) vs integration events (to other services, after commit)\nFile.Delete(\"edd.db\");\nasync Task<string> Checkout(decimal total, bool loyaltyFails)\n{\n    await using var db = new ShopDb(new DbContextOptionsBuilder<ShopDb>().UseSqlite(\"Data Source=edd.db\").Options, loyaltyFails);\n    await db.Database.EnsureCreatedAsync();\n    if (!db.Loyalty.Any()) { db.Loyalty.Add(new LoyaltyAccount { Id = 1 }); await db.SaveChangesAsync(); }\n    var order = Order.Place(NewId.NextGuid(), total); // raises OrderPlacedDomainEvent inside the aggregate\n    db.Orders.Add(order);\n    try\n    {\n        await db.SaveChangesAsync(); // dispatches domain events, then commits everything in one transaction\n        await bus.Publish(new OrderPlaced(order.Id, total, Flow.None)); // integration event: in production through the outbox\n        return \"committed, integration event published\";\n    }\n    catch (Exception e) { return $\"rolled back ({e.Message}), no integration event\"; }\n    finally { db.ChangeTracker.Clear(); }\n}\nConsole.WriteLine($\"5) checkout 200: {await Checkout(200m, false)}\");\nConsole.WriteLine($\"5) checkout 300, loyalty handler fails: {await Checkout(300m, true)}\");\nawait using (var check = new ShopDb(new DbContextOptionsBuilder<ShopDb>().UseSqlite(\"Data Source=edd.db\").Options, false))\n    Console.WriteLine($\"5) database: {check.Orders.Count()} order(s), loyalty points {check.Loyalty.Single().Points} (domain event and order saved together, or not at all)\");\n\n// 6) Versioning event contracts (System.Text.Json, as MassTransit uses)\nvar v2Added = \"\"\"{\"orderId\":\"5f0c0000-0000-0000-0000-000000000001\",\"total\":120.0,\"currency\":\"EUR\"}\"\"\";\nvar v2Renamed = \"\"\"{\"orderId\":\"5f0c0000-0000-0000-0000-000000000001\",\"amount\":120.0}\"\"\";\nvar opts = new JsonSerializerOptions(JsonSerializerDefaults.Web);\nvar a = JsonSerializer.Deserialize<PaymentV1>(v2Added, opts)!;\nConsole.WriteLine($\"6) v1 consumer reads v2 with an added field: total {a.Total} (unknown 'currency' ignored): compatible\");\nvar b = JsonSerializer.Deserialize<PaymentV1>(v2Renamed, opts)!;\nConsole.WriteLine($\"6) v1 consumer reads v2 with 'total' renamed to 'amount': total {b.Total}, no error: a silent bug\");\ntry { JsonSerializer.Deserialize<PaymentV1Required>(v2Renamed, opts); }\ncatch (JsonException e) { Console.WriteLine($\"6) with 'required' on Total: {e.GetType().Name}: {e.Message[e.Message.IndexOf(\"was missing\")..].Split(':')[0]}\"); }\nawait app.StopAsync();\n\nnamespace Contracts\n{\n    public enum Flow { None, Choreography, Orchestration }\n    // events: past tense, published, any number of subscribers\n    public record OrderPlaced(Guid OrderId, decimal Total, Flow Flow);\n    public record PaymentCompleted(Guid OrderId, Flow Flow);\n    public record PaymentDeclined(Guid OrderId, string Reason, Flow Flow);\n    public record StockReserved(Guid OrderId, Flow Flow);\n    public record OrderShipped(Guid OrderId, Flow Flow);\n    // commands: imperative, sent to one handler\n    public record ProcessPayment(Guid OrderId, decimal Amount);\n    public record ReserveStock(Guid OrderId);\n    public record ShipOrder(Guid OrderId);\n    public record PaymentV1(Guid OrderId, decimal Total);\n\n    // domain model: the aggregate records domain events; the DbContext dispatches them before committing\n    public record OrderPlacedDomainEvent(Guid OrderId, decimal Total);\n    public class Order\n    {\n        public Guid Id { get; private set; }\n        public decimal Total { get; private set; }\n        [System.ComponentModel.DataAnnotations.Schema.NotMapped] public List<object> DomainEvents { get; } = new();\n        public static Order Place(Guid id, decimal total) { var o = new Order { Id = id, Total = total }; o.DomainEvents.Add(new OrderPlacedDomainEvent(id, total)); return o; }\n    }\n    public class LoyaltyAccount { public int Id { get; set; } public int Points { get; set; } }\n    public class ShopDb(DbContextOptions<ShopDb> o, bool loyaltyFails) : DbContext(o)\n    {\n        public DbSet<Order> Orders => Set<Order>();\n        public DbSet<LoyaltyAccount> Loyalty => Set<LoyaltyAccount>();\n        public override async Task<int> SaveChangesAsync(CancellationToken ct = default)\n        {\n            await using var tx = await Database.BeginTransactionAsync(ct);\n            var events = ChangeTracker.Entries<Order>().SelectMany(e => e.Entity.DomainEvents).ToList();\n            foreach (var e in events.OfType<OrderPlacedDomainEvent>()) // in-process handler, same unit of work\n            {\n                if (loyaltyFails) throw new InvalidOperationException(\"loyalty rule failed\");\n                (await Loyalty.SingleAsync(ct)).Points += (int)(e.Total / 10);\n            }\n            var n = await base.SaveChangesAsync(ct);\n            await tx.CommitAsync(ct);\n            foreach (var en in ChangeTracker.Entries<Order>()) en.Entity.DomainEvents.Clear();\n            return n;\n        }\n    }\n    public class PaymentV1Required { public Guid OrderId { get; set; } public required decimal Total { get; set; } }\n\n    public static class Flowlog\n    {\n        public static ConcurrentQueue<string> Lines = new();\n        public static void Add(string s) => Lines.Enqueue(s);\n        public static void Clear() => Lines.Clear();\n        public static async Task WaitFor(string prefix, int ms) { var sw = Stopwatch.StartNew(); while (!Lines.Any(l => l.StartsWith(prefix)) && sw.ElapsedMilliseconds < ms) await Task.Delay(5); await Task.Delay(50); }\n    }\n    public class PaymentService : IConsumer<OrderPlaced>\n    {\n        public async Task Consume(ConsumeContext<OrderPlaced> c)\n        {\n            if (c.Message.Flow != Flow.Choreography) return;\n            Flowlog.Add(\"payment: got OrderPlaced\");\n            if (c.Message.Total > 10_000) { Flowlog.Add(\"payment: declined\"); await c.Publish(new PaymentDeclined(c.Message.OrderId, \"limit\", c.Message.Flow)); }\n            else await c.Publish(new PaymentCompleted(c.Message.OrderId, c.Message.Flow));\n        }\n    }\n    public class InventoryService : IConsumer<PaymentCompleted>\n    {\n        public async Task Consume(ConsumeContext<PaymentCompleted> c) { if (c.Message.Flow != Flow.Choreography) return; Flowlog.Add(\"inventory: got PaymentCompleted\"); await c.Publish(new StockReserved(c.Message.OrderId, c.Message.Flow)); }\n    }\n    public class ShippingService : IConsumer<StockReserved>\n    {\n        public async Task Consume(ConsumeContext<StockReserved> c) { if (c.Message.Flow != Flow.Choreography) return; Flowlog.Add(\"shipping: shipped\"); await c.Publish(new OrderShipped(c.Message.OrderId, c.Message.Flow)); }\n    }\n    public class OrderReadModel : IConsumer<OrderPlaced>\n    {\n        public static ConcurrentDictionary<Guid, decimal> Orders = new();\n        public static TimeSpan Delay = TimeSpan.Zero;\n        public async Task Consume(ConsumeContext<OrderPlaced> c) { Flowlog.Add(\"read model: got OrderPlaced\"); await Task.Delay(Delay); Orders[c.Message.OrderId] = c.Message.Total; }\n    }\n    public class AnalyticsService : IConsumer<OrderPlaced>\n    {\n        public Task Consume(ConsumeContext<OrderPlaced> c) { Flowlog.Add(\"analytics: got OrderPlaced\"); return Task.CompletedTask; }\n    }\n    // orchestration: one component owns the workflow and its state\n    public class Orchestrator : IConsumer<OrderPlaced>, IConsumer<PaymentCompleted>, IConsumer<PaymentDeclined>, IConsumer<StockReserved>, IConsumer<OrderShipped>\n    {\n        public static ConcurrentDictionary<Guid, string> State = new();\n        public async Task Consume(ConsumeContext<OrderPlaced> c)\n        {\n            if (c.Message.Flow != Flow.Orchestration) return;\n            State[c.Message.OrderId] = \"AwaitingPayment\"; Flowlog.Add(\"orchestrator: send ProcessPayment\");\n            await c.Send(new Uri(\"queue:pay-command-handler\"), new ProcessPayment(c.Message.OrderId, c.Message.Total));\n        }\n        public async Task Consume(ConsumeContext<PaymentCompleted> c)\n        {\n            if (c.Message.Flow != Flow.Orchestration) return;\n            State[c.Message.OrderId] = \"AwaitingStock\"; Flowlog.Add(\"orchestrator: send ReserveStock\");\n            await c.Send(new Uri(\"queue:reserve-command-handler\"), new ReserveStock(c.Message.OrderId));\n        }\n        public Task Consume(ConsumeContext<PaymentDeclined> c)\n        {\n            if (c.Message.Flow != Flow.Orchestration) return Task.CompletedTask;\n            State[c.Message.OrderId] = \"Cancelled (payment declined)\"; Flowlog.Add(\"orchestrator: order cancelled, customer notified\"); return Task.CompletedTask;\n        }\n        public async Task Consume(ConsumeContext<StockReserved> c)\n        {\n            if (c.Message.Flow != Flow.Orchestration) return;\n            State[c.Message.OrderId] = \"AwaitingShipment\"; Flowlog.Add(\"orchestrator: send ShipOrder\");\n            await c.Send(new Uri(\"queue:ship-command-handler\"), new ShipOrder(c.Message.OrderId));\n        }\n        public Task Consume(ConsumeContext<OrderShipped> c)\n        {\n            if (c.Message.Flow != Flow.Orchestration) return Task.CompletedTask;\n            State[c.Message.OrderId] = \"Completed\"; Flowlog.Add(\"orchestrator: order completed\"); return Task.CompletedTask;\n        }\n    }\n    public class PayCommandHandler : IConsumer<ProcessPayment>\n    {\n        public async Task Consume(ConsumeContext<ProcessPayment> c)\n        {\n            Flowlog.Add(\"payment: got ProcessPayment\");\n            if (c.Message.Amount > 10_000) await c.Publish(new PaymentDeclined(c.Message.OrderId, \"limit\", Flow.Orchestration));\n            else await c.Publish(new PaymentCompleted(c.Message.OrderId, Flow.Orchestration));\n        }\n    }\n    public class ReserveCommandHandler : IConsumer<ReserveStock>\n    {\n        public async Task Consume(ConsumeContext<ReserveStock> c) { Flowlog.Add(\"inventory: got ReserveStock\"); await c.Publish(new StockReserved(c.Message.OrderId, Flow.Orchestration)); }\n    }\n    public class ShipCommandHandler : IConsumer<ShipOrder>\n    {\n        public async Task Consume(ConsumeContext<ShipOrder> c) { Flowlog.Add(\"shipping: got ShipOrder\"); await c.Publish(new OrderShipped(c.Message.OrderId, Flow.Orchestration)); }\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Naming events like commands, or publishing commands.",
+      "Long choreographed chains nobody can follow or monitor.",
+      "No owner for failures and timeouts in a multi-step process.",
+      "Reading your own write from an eventually consistent read model.",
+      "Publishing integration events before the transaction commits.",
+      "Leaking internal domain events as public contracts.",
+      "Renaming or repurposing a field in a published contract."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which name fits an event?",
+      "options": [
+        "ReserveStock",
+        "StockReserved",
+        "GetStock",
+        "StockService"
+      ],
+      "answer": 1,
+      "explanation": "Events are facts in the past tense."
+    },
+    {
+      "prompt": "What's the main drawback of choreography for a long business process?",
+      "options": [
+        "It needs a database",
+        "No single place owns the process state, so failures and progress are hard to track",
+        "It's synchronous",
+        "It needs Kafka"
+      ],
+      "answer": 1,
+      "explanation": "The declined order was known only to payment."
+    },
+    {
+      "prompt": "A client reads an order straight after creating it and gets 404. Why?",
+      "options": [
+        "A bug in EF Core",
+        "The read model is eventually consistent and hasn't caught up",
+        "Caching",
+        "The broker lost the event"
+      ],
+      "answer": 1,
+      "explanation": "It was not found for 160 ms."
+    },
+    {
+      "prompt": "Which contract change is safe for existing consumers?",
+      "options": [
+        "Renaming a field",
+        "Adding an optional field",
+        "Changing a field's unit",
+        "Removing a field"
+      ],
+      "answer": 1,
+      "explanation": "The added currency field was ignored by v1."
+    }
+  ]
+}
