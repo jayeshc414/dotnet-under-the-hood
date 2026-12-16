@@ -273,6 +273,20 @@ All six lessons are written in the same format, so modules 1–19 are complete (
 
 Also: 20 glossary terms for module 19 (296 in total), existing caching and messaging terms linked to the new lessons, and a test that module 19 is complete.
 
+## Module 20 complete: Messaging and event-driven systems
+
+All seven lessons are written in the same format, so modules 1–20 are complete (111 of 156 lessons). The samples run against a local RabbitMQ 3.12 broker and a single Kafka 4.1 broker in KRaft mode, with RabbitMQ.Client 7, Confluent.Kafka 2 and MassTransit 8.5 (the Apache-licensed line); the event-driven, saga and event-sourcing samples run in-process on MassTransit's in-memory transport and SQLite.
+
+- **RabbitMQ fundamentals:** the default exchange, an unroutable message dropped silently vs returned with mandatory (312 NO_ROUTE), direct, topic (`*` vs `#`), fanout and headers routing, durability across a broker restart (non-durable queue gone, durable queue with transient messages 0 of 1,000, persistent 1,000 of 1,000), persistence cost, and a quorum queue with a delivery limit.
+- **RabbitMQ from .NET:** a connection per message (4.73 ms) vs a shared one, publisher confirms awaited one by one (1,547/s) vs 100 in flight (22,811/s), autoAck losing 90 jobs in a crash vs manual acks, prefetch (765 ms vs 4,065 ms), a requeue hot loop vs a TTL retry queue and dead-letter exchange, and an idempotent consumer.
+- **Kafka basics:** key hashing and partition skew, per-key but not global ordering, a consumer group with cooperative-sticky rebalancing and an idle fourth member, commits across a crash and the session timeout, auto.offset.reset, awaited vs batched producing (164 vs 346,781 msg/s), compaction and retention.
+- **MassTransit:** the RabbitMQ topology it creates, publish vs send, retries, the _error queue and Fault<T>, ghost events without an outbox, the EF Core transactional outbox on SQLite, and the in-memory test harness.
+- **Event-driven design:** commands vs events, domain events inside a transaction vs integration events, choreography leaving a declined order with no owner vs orchestration, a read model 160 ms behind, and contract versioning (an added field is safe, a rename silently gives 0).
+- **Sagas in practice:** TransactionScope across two resource managers throwing PlatformNotSupportedException on Linux, an order saga state machine with compensation, a scheduled timeout, 200 interleaved orders and duplicate or unknown events.
+- **Event sourcing:** a minimal SQLite event store with replay, optimistic concurrency, time travel, snapshots (185 ms vs 4.7 ms), projections over 150,005 events and upcasting.
+
+Also: 22 glossary terms for module 20 (318 in total), existing messaging terms linked to the new lessons, and a test that module 20 is complete.
+
 ## Next
 
-- Module 20 (Messaging and event-driven systems), when asked.
+- Module 21 (Real-time and push notifications), when asked.
