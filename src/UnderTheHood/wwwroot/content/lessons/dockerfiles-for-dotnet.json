@@ -1,0 +1,491 @@
+{
+  "id": "dockerfiles-for-dotnet",
+  "title": "Dockerfiles for .NET",
+  "intro": "A good .NET container image is built with the SDK but runs on a much smaller runtime image, rebuilds quickly, runs as a non-root user and contains nothing it doesn't need. This lesson builds the same minimal API (ShopApi, .NET 9) several ways with a real Docker Engine and the official mcr.microsoft.com images, and with `dotnet publish` container support, and measures size, rebuild time, build context, user and startup for each.",
+  "caseStudy": {
+    "title": "A 1.25 GB image running as root",
+    "question": "A team's API image is 1.25 GB, every one-line change re-runs the whole build, and a security review found the process running as root with a shell and package manager inside. The Dockerfile is `FROM sdk`, `COPY . .`, `RUN dotnet publish`. How would you fix it?",
+    "answer": "Use a **multi-stage build**: publish in an `sdk:9.0` stage and copy only the output into `aspnet:9.0`. The image went from **1.25 GB** to **331 MB**; the **chiseled** runtime image made it **171 MB**, and a self-contained, trimmed app on chiseled runtime-deps **58.7 MB**.\n\n**Copy the .csproj and restore before copying the source**, so a code edit reuses the cached restore layer. Add a **.dockerignore** for bin/ and obj/ (context 233 KB down to 360 bytes). Add **USER $APP_UID**: the .NET images include an `app` user, and the process ran as `app` instead of `root`. Chiseled images also have no shell or package manager."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "stages"
+      },
+      {
+        "tone": "violet",
+        "label": "caching"
+      },
+      {
+        "tone": "teal",
+        "label": "hardening"
+      },
+      {
+        "tone": "amber",
+        "label": "SDK publish"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "red",
+        "label": "bad"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zm",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Multi-stage builds",
+        "tone": "blue"
+      },
+      {
+        "id": "m-single",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "single stage on the SDK image: 1.25 GB",
+        "tone": "red"
+      },
+      {
+        "id": "m-multi",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "build on sdk, run on aspnet: 331 MB",
+        "tone": "green"
+      },
+      {
+        "id": "m-copy",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "COPY --from=build /app .",
+        "tone": "blue"
+      },
+      {
+        "id": "m-same",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "all answer in about 0.5 s, ~19 MiB",
+        "tone": "blue"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Layer caching and context",
+        "tone": "violet"
+      },
+      {
+        "id": "c-naive",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "COPY . . first: restore reruns on edits",
+        "tone": "red"
+      },
+      {
+        "id": "c-good",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "COPY csproj, restore, then COPY .",
+        "tone": "green"
+      },
+      {
+        "id": "c-proj",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": ".csproj edit: restore runs again",
+        "tone": "violet"
+      },
+      {
+        "id": "c-ignore",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": ".dockerignore: context 233 KB to 360 B",
+        "tone": "green"
+      },
+      {
+        "id": "zs",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Smaller and safer images",
+        "tone": "teal"
+      },
+      {
+        "id": "s-root",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "no USER: the app runs as root",
+        "tone": "red"
+      },
+      {
+        "id": "s-user",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "USER $APP_UID: runs as app",
+        "tone": "green"
+      },
+      {
+        "id": "s-chisel",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "chiseled: 171 MB, no shell",
+        "tone": "teal"
+      },
+      {
+        "id": "s-trim",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "self-contained, trimmed: 58.7 MB",
+        "tone": "teal"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "dotnet publish containers",
+        "tone": "amber"
+      },
+      {
+        "id": "p-pub",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "/t:PublishContainer: no Dockerfile",
+        "tone": "amber"
+      },
+      {
+        "id": "p-base",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "base picked: aspnet:9.0, user app",
+        "tone": "amber"
+      },
+      {
+        "id": "p-family",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "ContainerFamily=noble-chiseled: 171 MB",
+        "tone": "green"
+      },
+      {
+        "id": "p-when",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "Dockerfile when you need OS packages",
+        "tone": "amber"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Multi-stage builds",
+      "kind": "setup",
+      "text": "The **SDK image** (`mcr.microsoft.com/dotnet/sdk:9.0`) has compilers, NuGet and the CLI; the **runtime images** (`runtime`, `aspnet`) have only what's needed to run. A single-stage Dockerfile that publishes on the SDK image shipped **1.25 GB**.\n\nA **multi-stage** Dockerfile builds in a stage named `build` and starts again `FROM aspnet:9.0`, copying only the publish output with `COPY --from=build /app .`. The result was **331 MB**, mostly the shared base layers. Every variant answered its first request in about **0.5 s** and used about **19 MiB**: size affects pull time, storage and attack surface, not speed.",
+      "show": [
+        "zm",
+        "m-single",
+        "m-multi",
+        "m-copy",
+        "m-same"
+      ],
+      "focus": [
+        "m-single",
+        "m-multi",
+        "m-copy"
+      ],
+      "metrics": [
+        {
+          "label": "Single stage",
+          "value": "1.25 GB",
+          "tone": "risk"
+        },
+        {
+          "label": "Multi-stage",
+          "value": "331 MB",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Layer caching for restore",
+      "kind": "insight",
+      "text": "Each instruction is a cached layer, reused until its inputs change. With `COPY . .` before `dotnet restore`, any source edit changes that layer and **restore runs again**. Copying only `ShopApi.csproj`, restoring, and then copying the rest kept the **restore step cached** after a source edit.\n\nEditing the .csproj correctly invalidates it. This tiny app has no packages (restore took **1.3 s**, rebuilds 4.9 s vs 5.9 s); in real apps restore downloads many packages and the saving is much larger. Copy every .csproj (and Directory.Packages.props, NuGet.config) before restore in multi-project solutions.",
+      "show": [
+        "zc",
+        "c-naive",
+        "c-good",
+        "c-proj"
+      ],
+      "focus": [
+        "c-naive",
+        "c-good"
+      ],
+      "metrics": [
+        {
+          "label": "COPY . . first",
+          "value": "restore reruns",
+          "tone": "risk"
+        },
+        {
+          "label": "csproj first",
+          "value": "restore cached",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "The build context and .dockerignore",
+      "kind": "insight",
+      "text": "`docker build .` sends the directory, the **build context**, to the builder, and `COPY . .` copies all of it. After a local `dotnet build`, the context was **233 KB** of bin/ and obj/ (and, in real repos, .git and secrets). A `.dockerignore` with `bin/`, `obj/` and `.git/` cut it to **360 bytes**.\n\nKeeping host build output out also stops it leaking into the image or confusing the container's own restore and build.",
+      "show": [
+        "c-ignore"
+      ],
+      "focus": [
+        "c-ignore"
+      ],
+      "metrics": [
+        {
+          "label": "Without",
+          "value": "233 KB"
+        },
+        {
+          "label": "With .dockerignore",
+          "value": "360 B",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Non-root and chiseled images",
+      "kind": "insight",
+      "text": "Containers run as **root** unless told otherwise: `/whoami` returned `user=root` for the single-stage and naive images. The .NET 8+ images define an **app** user; `USER $APP_UID` made the process run as `app`. They listen on port **8080** by default so non-root works.\n\n**Chiseled** images (`aspnet:9.0-noble-chiseled`) are Ubuntu with only the runtime's dependencies: **171 MB**, no shell (`docker exec ... sh` failed) and no package manager, and they run as non-root by default. Fewer files means fewer vulnerabilities to patch. Alpine images (`-alpine`) are another small option.",
+      "show": [
+        "zs",
+        "s-root",
+        "s-user",
+        "s-chisel"
+      ],
+      "focus": [
+        "s-root",
+        "s-user",
+        "s-chisel"
+      ],
+      "metrics": [
+        {
+          "label": "No USER",
+          "value": "root",
+          "tone": "risk"
+        },
+        {
+          "label": "Chiseled",
+          "value": "171 MB, no shell",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What does USER $APP_UID do in a .NET Dockerfile?",
+        "options": [
+          "Creates a new user",
+          "Runs the app as the non-root app user the .NET images provide",
+          "Sets the app's port",
+          "Enables the SDK"
+        ],
+        "answer": 1,
+        "explanation": "/whoami returned user=app."
+      }
+    },
+    {
+      "title": "Self-contained and trimmed",
+      "kind": "insight",
+      "text": "A **self-contained** app carries its own runtime, so it can run on `runtime-deps`, which has only native dependencies. With **PublishTrimmed**, unused framework code is removed: on `runtime-deps:9.0-noble-chiseled` the image was **58.7 MB**.\n\nThe cost: trimming can break reflection-heavy code (check the trim warnings), this image took **760 ms** to answer its first request vs about 450 ms, and each image now carries its own runtime instead of sharing base layers. **Native AOT** goes further, with faster startup, and needs the AOT toolchain in the build stage.",
+      "show": [
+        "s-trim"
+      ],
+      "focus": [
+        "s-trim"
+      ],
+      "metrics": [
+        {
+          "label": "Trimmed, chiseled",
+          "value": "58.7 MB",
+          "tone": "ok"
+        },
+        {
+          "label": "First response",
+          "value": "760 ms"
+        }
+      ]
+    },
+    {
+      "title": "dotnet publish container support",
+      "kind": "insight",
+      "text": "The .NET SDK can build images **without a Dockerfile**: `dotnet publish /t:PublishContainer` picked the base image from the project (`aspnet:9.0` for a web app), built the image in **3.7 s** and loaded it into Docker as `shop/api:sdk`, running as **app**. Properties control it: `ContainerRepository`, `ContainerImageTag`, `ContainerFamily=noble-chiseled` (**171 MB**), and `ContainerRegistry` to push directly.\n\nFor the self-contained trimmed publish it chose `runtime-deps:9.0-noble-chiseled` automatically. Use a Dockerfile when you need OS packages, extra build steps or a build that runs entirely inside containers.",
+      "show": [
+        "zp",
+        "p-pub",
+        "p-base",
+        "p-family",
+        "p-when"
+      ],
+      "focus": [
+        "p-pub",
+        "p-base",
+        "p-family"
+      ],
+      "metrics": [
+        {
+          "label": "Build",
+          "value": "3.7 s, no Dockerfile"
+        },
+        {
+          "label": "Chiseled",
+          "value": "171 MB"
+        }
+      ]
+    },
+    {
+      "title": "Dockerfiles for .NET, in one picture",
+      "kind": "recap",
+      "text": "Build on **sdk**, run on **aspnet** (1.25 GB → 331 MB), or chiseled (171 MB) or trimmed self-contained (58.7 MB). Copy the **.csproj and restore first** so code edits reuse the restore layer, and keep bin/ and obj/ out with **.dockerignore**.\n\nRun as **non-root** (`USER $APP_UID`, port 8080), prefer images without a shell, and consider `dotnet publish /t:PublishContainer` when you don't need a Dockerfile at all.",
+      "focus": [
+        "m-multi",
+        "c-good",
+        "c-ignore",
+        "s-user",
+        "s-chisel",
+        "p-pub"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "multi-stage, restore first, non-root, small base",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I use a multi-stage Dockerfile. The build stage starts from the SDK image: it copies the project files and runs dotnet restore, then copies the source and publishes with --no-restore, so a code change reuses the cached restore layer. The final stage starts from the ASP.NET runtime image and copies only the publish output. That took an image from 1.25 GB on the SDK to 331 MB. A .dockerignore keeps bin, obj, .git and secrets out of the build context.\n\nFor security, I run as the non-root app user the .NET images provide, with USER $APP_UID, listening on 8080. I prefer chiseled images, which have no shell or package manager and were 171 MB here. Where startup or size matters, I publish self-contained and trimmed onto runtime-deps (58.7 MB), or use Native AOT, testing for trimming issues.\n\nThe SDK can also build images without a Dockerfile: dotnet publish /t:PublishContainer, with properties for the repository, tag and base family. I pin base images to a major version tag that receives patches, rebuild regularly to pick up fixes, and deploy by unique tag or digest.",
+    "codeCaption": "ShopApi (.NET 9 minimal API) built with Docker Engine 29.9 and the mcr.microsoft.com images: single-stage vs multi-stage vs chiseled, restore-layer caching after source and .csproj edits, the build context with and without .dockerignore, dotnet publish /t:PublishContainer (default, chiseled, and self-contained trimmed), and each container's user, shell, first-response time and memory. The Dockerfiles are at the top as comments.",
+    "code": "// Dockerfile (multi-stage, restore cached, non-root):\n//   # syntax=docker/dockerfile:1\n//   FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build\n//   WORKDIR /src\n//   COPY ShopApi.csproj .\n//   RUN dotnet restore\n//   COPY . .\n//   RUN dotnet publish -c Release -o /app --no-restore\n//\n//   FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS final\n//   WORKDIR /app\n//   COPY --from=build /app .\n//   USER $APP_UID\n//   EXPOSE 8080\n//   ENTRYPOINT [\"dotnet\", \"ShopApi.dll\"]\n// Dockerfile.naive (COPY . . before restore, runs as root):\n//   FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build\n//   WORKDIR /src\n//   COPY . .\n//   RUN dotnet restore\n//   RUN dotnet publish -c Release -o /app --no-restore\n//   FROM mcr.microsoft.com/dotnet/aspnet:9.0\n//   WORKDIR /app\n//   COPY --from=build /app .\n//   ENTRYPOINT [\"dotnet\", \"ShopApi.dll\"]\n// .dockerignore:\n//   bin/\n//   obj/\n//   .git/\n// ShopApi Program.cs:\n//   var app = WebApplication.CreateSlimBuilder(args).Build();\n//   app.MapGet(\"/orders/{id:int}\", (int id) => Results.Text($\"order {id}\"));\n//   app.MapGet(\"/whoami\", () => Results.Text($\"user={Environment.UserName} os={System.Runtime.InteropServices.RuntimeInformation.OSDescription} runtime={Environment.Version}\"));\n//   app.Run();\n\n// Dockerfiles for .NET: builds a small minimal API (ShopApi, net9.0) several ways with the real Docker Engine\n// and the .NET SDK, then measures image size, rebuild time, build context, user and startup.\nusing System.Diagnostics;\nusing System.Text.RegularExpressions;\n\nvar appDir = \"/tmp/claude-0/s/733195683552/scratchpad/m24d/app\";\nstatic (string Out, int Code, double Ms) Run(string file, string args, string dir)\n{\n    var sw = Stopwatch.StartNew();\n    var psi = new ProcessStartInfo(file, args) { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = dir };\n    using var p = Process.Start(psi)!;\n    var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();\n    p.WaitForExit();\n    return ((o.Result + e.Result).Trim(), p.ExitCode, sw.Elapsed.TotalMilliseconds);\n}\n(string Out, int Code, double Ms) D(string args) => Run(\"docker\", args, appDir);\n(string Out, int Code, double Ms) Build(string tag, string file, bool noCache = false) =>\n    D($\"build --progress=plain {(noCache ? \"--no-cache \" : \"\")}-t {tag} -f {file} .\");\nstring Size(string tag) => D($\"image ls --format {{{{.Size}}}} {tag}\").Out;\nbool RestoreCached(string log) => Regex.IsMatch(log, @\"#(\\d+) \\[build \\d/\\d\\] RUN dotnet restore[^\\n]*\\n#\\1 CACHED\");\nusing var http = new HttpClient();\nasync Task<(double Ms, string Body)> StartAndCall(string tag, int port)\n{\n    D($\"rm -f probe-{port}\");\n    var sw = Stopwatch.StartNew();\n    D($\"run -d --name probe-{port} -p {port}:8080 {tag}\");\n    while (true)\n    {\n        try { var body = await http.GetStringAsync($\"http://localhost:{port}/whoami\"); return (sw.Elapsed.TotalMilliseconds, body); }\n        catch { await Task.Delay(20); if (sw.Elapsed.TotalSeconds > 30) return (-1, \"timeout\"); }\n    }\n}\nstring Mem(int port) => D($\"stats --no-stream --format {{{{.MemUsage}}}} probe-{port}\").Out.Split(\" / \")[0];\nvar program = File.ReadAllText(Path.Combine(appDir, \"Program.cs\"));\nFile.Delete(Path.Combine(appDir, \".dockerignore\"));\nforeach (var d in new[] { \"bin\", \"obj\" }) if (Directory.Exists(Path.Combine(appDir, d))) Directory.Delete(Path.Combine(appDir, d), true);\n\n// 1. Single-stage vs multi-stage vs chiseled vs trimmed self-contained (cold builds)\nvar images = new (string Tag, string File)[] {\n    (\"shop/api:single\", \"Dockerfile.single\"), (\"shop/api:multi\", \"Dockerfile\"),\n    (\"shop/api:chiseled\", \"Dockerfile.chiseled\") };\nforeach (var (tag, file) in images)\n{\n    var b = Build(tag, file, noCache: true);\n    var restore = Regex.Match(b.Out, @\"#(\\d+) \\[build \\d/\\d\\] RUN dotnet restore[\\s\\S]*?\\n#\\1 DONE ([\\d.]+)s\");\n    Console.WriteLine($\"1) {tag,-18} {file,-20} exit {b.Code}, cold build {b.Ms / 1000:F1} s{(restore.Success ? $\" (restore step {restore.Groups[2].Value} s)\" : \"\")}, image {Size(tag)}\");\n}\n\n// 2. Layer caching: change one source line and rebuild\nD(\"build -q -t shop/api:naive -f Dockerfile.naive .\");\nforeach (var (tag, file) in new[] { (\"shop/api:naive\", \"Dockerfile.naive\"), (\"shop/api:multi\", \"Dockerfile\") })\n{\n    Build(tag, file); // warm\n    File.WriteAllText(Path.Combine(appDir, \"Program.cs\"), program + $\"\\n// edit {Guid.NewGuid()}\\n\");\n    var b = Build(tag, file);\n    Console.WriteLine($\"2) {file,-17} after a source edit: {b.Ms / 1000:F1} s, restore step cached: {RestoreCached(b.Out)}\");\n}\nFile.WriteAllText(Path.Combine(appDir, \"Program.cs\"), program);\nBuild(\"shop/api:multi\", \"Dockerfile\");\nvar csproj = File.ReadAllText(Path.Combine(appDir, \"ShopApi.csproj\"));\nFile.AppendAllText(Path.Combine(appDir, \"ShopApi.csproj\"), $\"<!-- {Guid.NewGuid()} -->\\n\");\nvar csprojEdit = Build(\"shop/api:multi\", \"Dockerfile\");\nConsole.WriteLine($\"2) Dockerfile        after a .csproj edit: {csprojEdit.Ms / 1000:F1} s, restore step cached: {RestoreCached(csprojEdit.Out)}\");\nFile.WriteAllText(Path.Combine(appDir, \"ShopApi.csproj\"), csproj);\n\n// 3. The build context and .dockerignore: bin/ and obj/ from a local build on the host\nRun(\"dotnet\", \"build -c Release\", appDir);\nstring Context(string log) => Regex.Matches(log, @\"transferring context: ([\\d.]+\\w?B)\").LastOrDefault()?.Groups[1].Value ?? \"?\";\nvar noIgnore = Build(\"shop/api:ctx\", \"Dockerfile\", noCache: true);\nConsole.WriteLine($\"3) without .dockerignore: context {Context(noIgnore.Out)}, build exit {noIgnore.Code}{(noIgnore.Code != 0 ? \": \" + noIgnore.Out.Split('\\n').FirstOrDefault(l => l.Contains(\"error\")) : \"\")}\");\nFile.Copy(Path.Combine(appDir, \"dockerignore.txt\"), Path.Combine(appDir, \".dockerignore\"), true);\nvar withIgnore = Build(\"shop/api:ctx\", \"Dockerfile\", noCache: true);\nConsole.WriteLine($\"3) with .dockerignore (bin/ obj/ .git/): context {Context(withIgnore.Out)}, build exit {withIgnore.Code}\");\n\n// 4. dotnet publish builds an image with no Dockerfile\nvar pub = Run(\"dotnet\", \"publish -c Release /t:PublishContainer -p:ContainerRepository=shop/api -p:ContainerImageTag=sdk\", appDir);\nConsole.WriteLine($\"4) dotnet publish /t:PublishContainer: exit {pub.Code} in {pub.Ms / 1000:F1} s, image {Size(\"shop/api:sdk\")}; base {Regex.Match(pub.Out, @\"base image '([^']+)'\").Groups[1].Value}\");\nvar pubCh = Run(\"dotnet\", \"publish -c Release /t:PublishContainer -p:ContainerRepository=shop/api -p:ContainerImageTag=sdk-chiseled -p:ContainerFamily=noble-chiseled\", appDir);\nConsole.WriteLine($\"4) ... with ContainerFamily=noble-chiseled: exit {pubCh.Code}, image {Size(\"shop/api:sdk-chiseled\")}\");\n\nvar pubTrim = Run(\"dotnet\", \"publish -c Release -r linux-x64 --self-contained -p:PublishTrimmed=true /t:PublishContainer -p:ContainerRepository=shop/api -p:ContainerImageTag=trimmed -p:ContainerFamily=noble-chiseled\", appDir);\nConsole.WriteLine($\"4) self-contained + trimmed, chiseled: exit {pubTrim.Code}, image {Size(\"shop/api:trimmed\")}; base {Regex.Match(pubTrim.Out, @\"base image '([^']+)'\").Groups[1].Value}\");\n\n// 5. Run each image: who is the process, how fast does it answer, how much memory\nint port = 8100;\nforeach (var tag in new[] { \"shop/api:single\", \"shop/api:naive\", \"shop/api:multi\", \"shop/api:chiseled\", \"shop/api:sdk\", \"shop/api:trimmed\" })\n{\n    var (ms, body) = await StartAndCall(tag, port);\n    await Task.Delay(500);\n    var shell = D($\"exec probe-{port} sh -c \\\"echo ok\\\"\");\n    Console.WriteLine($\"5) {tag,-18} first response {ms:F0} ms, memory {Mem(port)}, shell: {(shell.Code == 0 ? \"yes\" : \"none\")}, {body.Split(\" os=\")[0]}\");\n    D($\"rm -f probe-{port}\");\n    port++;\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Shipping the SDK image to production.",
+      "COPY . . before dotnet restore, so every edit re-downloads packages.",
+      "No .dockerignore, so bin, obj, .git or secrets end up in the build context or image.",
+      "Running as root because the Dockerfile has no USER.",
+      "Expecting port 80: .NET 8+ images listen on 8080 by default.",
+      "Trimming without checking trim warnings on reflection-heavy code.",
+      "Never rebuilding, so base image security patches never reach production."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why use a multi-stage Dockerfile for .NET?",
+      "options": [
+        "It builds faster",
+        "To build with the SDK but ship only the runtime and app (1.25 GB → 331 MB)",
+        "It's required by Docker",
+        "To run tests in production"
+      ],
+      "answer": 1,
+      "explanation": "The final stage copies only the publish output."
+    },
+    {
+      "prompt": "Why copy the .csproj and restore before copying the source?",
+      "options": [
+        "Restore needs an empty directory",
+        "So source edits reuse the cached restore layer",
+        "It makes the image smaller",
+        "It's required for --no-restore"
+      ],
+      "answer": 1,
+      "explanation": "The restore step stayed cached after a source edit."
+    },
+    {
+      "prompt": "What does a chiseled .NET image leave out?",
+      "options": [
+        "The .NET runtime",
+        "The shell and package manager",
+        "The app user",
+        "TLS support"
+      ],
+      "answer": 1,
+      "explanation": "docker exec sh failed: there's no shell."
+    },
+    {
+      "prompt": "How do you build a container image with the .NET SDK and no Dockerfile?",
+      "options": [
+        "dotnet docker",
+        "dotnet publish /t:PublishContainer",
+        "dotnet build --image",
+        "It isn't possible"
+      ],
+      "answer": 1,
+      "explanation": "It picked aspnet:9.0 and ran as app."
+    }
+  ]
+}
