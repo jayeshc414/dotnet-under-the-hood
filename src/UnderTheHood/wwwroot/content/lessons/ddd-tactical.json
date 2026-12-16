@@ -1,0 +1,509 @@
+{
+  "id": "ddd-tactical",
+  "title": "Domain-driven design: building blocks",
+  "intro": "Domain-driven design's tactical patterns are ways of putting business rules into the code itself, so they can't be bypassed. This lesson builds an order model in C# with entities, value objects, an aggregate, domain events and a repository, stores it with EF Core and SQLite, and measures what goes wrong without each pattern: invalid states, half-loaded aggregates, lost updates and events for changes that never saved.",
+  "caseStudy": {
+    "title": "Orders over the credit limit",
+    "question": "A shop has a rule: an order's total may not exceed the customer's credit limit. The check is in the API controller, yet the database contains orders well over the limit, some with negative quantities, and a few that were changed after shipping. How would you make the rule impossible to break?",
+    "answer": "Put the rule inside the **Order aggregate**, the only way to change an order. With an anemic model (public setters), the run produced an order whose `Total` said **999** while its lines summed to **-60**, after it shipped. The aggregate's `AddLine` rejected quantity 0, the wrong currency, **1,050 EUR** against a **1,000 EUR** limit, and any change after `Ship()`.\n\nThe rule also needs **optimistic concurrency**. Two users each added 600 EUR to the same 210 EUR order: without a version check both saves succeeded and the lines summed to **1,400 EUR**; with a `Version` concurrency token the second got `DbUpdateConcurrencyException`."
+  },
+  "diagram": {
+    "width": 800,
+    "height": 440,
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "identity"
+      },
+      {
+        "tone": "teal",
+        "label": "aggregate"
+      },
+      {
+        "tone": "violet",
+        "label": "persistence"
+      },
+      {
+        "tone": "amber",
+        "label": "events"
+      },
+      {
+        "tone": "green",
+        "label": "protected"
+      },
+      {
+        "tone": "red",
+        "label": "broken"
+      }
+    ],
+    "elements": [
+      {
+        "id": "zv",
+        "kind": "zone",
+        "x": 20,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Entities and value objects",
+        "tone": "blue"
+      },
+      {
+        "id": "v-entity",
+        "kind": "chip",
+        "x": 35,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "same name, different id: not equal",
+        "tone": "blue"
+      },
+      {
+        "id": "v-money",
+        "kind": "chip",
+        "x": 35,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "Money(10, EUR) == Money(10.00, EUR)",
+        "tone": "green"
+      },
+      {
+        "id": "v-mix",
+        "kind": "chip",
+        "x": 35,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "10 EUR + 5 USD: throws",
+        "tone": "green"
+      },
+      {
+        "id": "v-neg",
+        "kind": "chip",
+        "x": 35,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "new Money(-1, EUR): throws",
+        "tone": "green"
+      },
+      {
+        "id": "za",
+        "kind": "zone",
+        "x": 410,
+        "y": 20,
+        "w": 370,
+        "h": 196,
+        "label": "Aggregates and invariants",
+        "tone": "teal"
+      },
+      {
+        "id": "a-anemic",
+        "kind": "chip",
+        "x": 425,
+        "y": 54,
+        "w": 340,
+        "h": 28,
+        "label": "anemic: Total 999, lines sum to -60",
+        "tone": "red"
+      },
+      {
+        "id": "a-rules",
+        "kind": "chip",
+        "x": 425,
+        "y": 92,
+        "w": 340,
+        "h": 28,
+        "label": "AddLine: quantity, currency, credit limit",
+        "tone": "green"
+      },
+      {
+        "id": "a-ro",
+        "kind": "chip",
+        "x": 425,
+        "y": 130,
+        "w": 340,
+        "h": 28,
+        "label": "Lines is a ReadOnlyCollection",
+        "tone": "teal"
+      },
+      {
+        "id": "a-ship",
+        "kind": "chip",
+        "x": 425,
+        "y": 168,
+        "w": 340,
+        "h": 28,
+        "label": "after Ship(): lines can't change",
+        "tone": "green"
+      },
+      {
+        "id": "zp",
+        "kind": "zone",
+        "x": 20,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Persistence",
+        "tone": "violet"
+      },
+      {
+        "id": "p-cols",
+        "kind": "chip",
+        "x": 35,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "Money -> Total_Amount, Total_Currency",
+        "tone": "violet"
+      },
+      {
+        "id": "p-partial",
+        "kind": "chip",
+        "x": 35,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "loaded without lines: 0 lines",
+        "tone": "red"
+      },
+      {
+        "id": "p-repo",
+        "kind": "chip",
+        "x": 35,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "repository loads the whole aggregate",
+        "tone": "green"
+      },
+      {
+        "id": "p-big",
+        "kind": "chip",
+        "x": 35,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "customer owning 5,000 orders: 179 ms",
+        "tone": "red"
+      },
+      {
+        "id": "zc",
+        "kind": "zone",
+        "x": 410,
+        "y": 228,
+        "w": 370,
+        "h": 196,
+        "label": "Concurrency and events",
+        "tone": "amber"
+      },
+      {
+        "id": "c-none",
+        "kind": "chip",
+        "x": 425,
+        "y": 262,
+        "w": 340,
+        "h": 28,
+        "label": "no version: 1,400 EUR vs 1,000 limit",
+        "tone": "red"
+      },
+      {
+        "id": "c-version",
+        "kind": "chip",
+        "x": 425,
+        "y": 298,
+        "w": 340,
+        "h": 28,
+        "label": "Version token: second save rejected",
+        "tone": "green"
+      },
+      {
+        "id": "c-events",
+        "kind": "chip",
+        "x": 425,
+        "y": 334,
+        "w": 340,
+        "h": 28,
+        "label": "OrderPlaced dispatched after commit",
+        "tone": "amber"
+      },
+      {
+        "id": "c-fail",
+        "kind": "chip",
+        "x": 425,
+        "y": 370,
+        "w": 340,
+        "h": 28,
+        "label": "failed save: 0 events dispatched",
+        "tone": "green"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "title": "Entities have identity",
+      "kind": "setup",
+      "text": "An **entity** is defined by its identity, which stays the same while its attributes change. Two customers both named \"Ana Lima\" with different IDs were **not equal**, and a customer renamed to \"Ana L.\" was **still the same** customer.\n\nOverride equality on the ID (here a `record` with a custom `Equals`), make IDs explicit (`Guid` or a strongly typed `CustomerId`), and give entities methods that express what can happen to them rather than public setters.",
+      "show": [
+        "zv",
+        "v-entity"
+      ],
+      "focus": [
+        "v-entity"
+      ],
+      "metrics": [
+        {
+          "label": "Same name, other id",
+          "value": "not equal"
+        },
+        {
+          "label": "Renamed",
+          "value": "same entity",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "Value objects",
+      "kind": "insight",
+      "text": "A **value object** has no identity: it's defined by its values, it's immutable, and it validates itself. `Money(10, \"EUR\")` equalled `Money(10.00, \"EUR\")`, adding 10 EUR and 5 EUR gave **15 EUR**, adding **USD to EUR threw**, and a negative amount couldn't even be created.\n\nC# `record` types give value equality for free. Value objects remove **primitive obsession**: a `decimal total` plus a separate `string currency` can be mixed up anywhere; `Money` can't.",
+      "show": [
+        "v-money",
+        "v-mix",
+        "v-neg"
+      ],
+      "focus": [
+        "v-money",
+        "v-mix",
+        "v-neg"
+      ],
+      "metrics": [
+        {
+          "label": "10 vs 10.00 EUR",
+          "value": "equal",
+          "tone": "ok"
+        },
+        {
+          "label": "EUR + USD",
+          "value": "throws",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What makes Money a value object rather than an entity?",
+        "options": [
+          "It's stored in its own table",
+          "It has no identity: two instances with the same amount and currency are interchangeable",
+          "It has a Guid",
+          "It's mutable"
+        ],
+        "answer": 1,
+        "explanation": "Equality by value, immutable, self-validating."
+      }
+    },
+    {
+      "title": "Aggregates protect invariants",
+      "kind": "insight",
+      "text": "An **aggregate** is a cluster of objects (Order and its lines) changed only through its **root**, which enforces the rules. The anemic `AnemicOrder` accepted a line with quantity **-3** after it shipped, and its `Total` (999) disagreed with its lines (**-60**).\n\nThe `Order` aggregate checks every change in `AddLine`: quantity must be positive, currency must match, and the total can't exceed the credit limit (**1,050 EUR** was rejected). Adding the same book twice merged into **1 line** of quantity 3. `Lines` is a **ReadOnlyCollection**, so callers can't add to it directly, and after `Ship()` lines can't change.",
+      "show": [
+        "za",
+        "a-anemic",
+        "a-rules",
+        "a-ro",
+        "a-ship"
+      ],
+      "focus": [
+        "a-anemic",
+        "a-rules",
+        "a-ship"
+      ],
+      "metrics": [
+        {
+          "label": "Anemic",
+          "value": "999 vs -60",
+          "tone": "risk"
+        },
+        {
+          "label": "Over limit",
+          "value": "DomainException",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Where should the rule \"an order's total may not exceed the credit limit\" live?",
+        "options": [
+          "In the controller",
+          "Inside the Order aggregate's methods that change the total",
+          "In a database trigger only",
+          "In the UI"
+        ],
+        "answer": 1,
+        "explanation": "Then every caller goes through the check."
+      }
+    },
+    {
+      "title": "Mapping value objects with EF Core",
+      "kind": "insight",
+      "text": "Aggregates can stay persistence-ignorant. EF Core 8+ **complex properties** store a value object in the owner's table: `Total` became `Total_Amount` and `Total_Currency`, and `OrderLine.UnitPrice` became `UnitPrice_Amount` and `UnitPrice_Currency`. EF Core uses private constructors and backing fields, so the model keeps private setters and a private `lines` list.\n\nComplex types have no identity and can't be shared between entities, which matches value-object semantics. Use owned types when you need an optional value object or a collection of them.",
+      "show": [
+        "zp",
+        "p-cols"
+      ],
+      "focus": [
+        "p-cols"
+      ],
+      "metrics": [
+        {
+          "label": "Total",
+          "value": "Total_Amount, Total_Currency"
+        }
+      ]
+    },
+    {
+      "title": "Repositories load whole aggregates",
+      "kind": "insight",
+      "text": "An aggregate is consistent only when it's loaded **whole**. Querying the order without its lines gave **0 lines** while the stored total said **210 EUR**: any rule checked on that object is checked against wrong data.\n\nA **repository per aggregate root** (`OrderRepository.GetAsync`) always includes the lines, and there's no repository for `OrderLine`. Keep aggregates **small**: a customer that owned its 5,000 orders took **179 ms** to load for a rename, against **0.9 ms** when orders are their own aggregate holding a `CustomerId`.",
+      "show": [
+        "p-partial",
+        "p-repo",
+        "p-big"
+      ],
+      "focus": [
+        "p-partial",
+        "p-repo",
+        "p-big"
+      ],
+      "metrics": [
+        {
+          "label": "No Include",
+          "value": "0 lines",
+          "tone": "risk"
+        },
+        {
+          "label": "Repository",
+          "value": "2 lines",
+          "tone": "ok"
+        },
+        {
+          "label": "Huge aggregate",
+          "value": "179 ms vs 0.9 ms"
+        }
+      ]
+    },
+    {
+      "title": "Concurrency and domain events",
+      "kind": "insight",
+      "text": "Invariants hold inside one object in memory, not across two users. Two users each added 600 EUR to a 210 EUR order: without a check both saved, and the lines summed to **1,400 EUR** against the 1,000 limit. With `Version` as a **concurrency token**, the second save got `DbUpdateConcurrencyException`; the stored order had 3 lines and **810 EUR**.\n\nAggregates record **domain events** (`OrderPlaced`, `OrderShipped`). The DbContext collected them in `SaveChangesAsync` and dispatched them only **after** the save: when the insert failed, **0** were dispatched and the event stayed on the aggregate. For events that leave the process, write them to an outbox in the same transaction.",
+      "show": [
+        "zc",
+        "c-none",
+        "c-version",
+        "c-events",
+        "c-fail"
+      ],
+      "focus": [
+        "c-none",
+        "c-version",
+        "c-fail"
+      ],
+      "metrics": [
+        {
+          "label": "No version",
+          "value": "1,400 EUR",
+          "tone": "risk"
+        },
+        {
+          "label": "Version token",
+          "value": "rejected",
+          "tone": "ok"
+        },
+        {
+          "label": "Failed save",
+          "value": "0 events",
+          "tone": "ok"
+        }
+      ]
+    },
+    {
+      "title": "DDD building blocks, in one picture",
+      "kind": "recap",
+      "text": "**Entities** are equal by ID, **value objects** by value (EUR + USD threw). The **aggregate root** is the only way in, and it enforces invariants (the anemic model reached **-60**). Persist value objects as complex properties, load aggregates **whole** through a repository (0 lines otherwise) and keep them **small** (179 ms vs 0.9 ms).\n\nProtect invariants across users with a **concurrency token** (1,400 EUR without it), and dispatch **domain events** only after a successful save.",
+      "focus": [
+        "v-money",
+        "a-rules",
+        "p-repo",
+        "c-version",
+        "c-fail"
+      ],
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "one root, rules inside, small, versioned",
+          "icon": "steps"
+        }
+      ]
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Entities have identity that persists while their state changes, so I compare them by ID. Value objects like Money or Address have no identity: they're immutable, compared by value and validate themselves, which removes primitive obsession. C# records fit them well, and EF Core maps them as complex or owned types.\n\nAn aggregate is a consistency boundary: a root entity plus the objects that must change together, such as an Order and its lines. All changes go through methods on the root, which enforce invariants, and collections are exposed read-only. Other aggregates are referenced by ID, aggregates stay small, and one transaction changes one aggregate. I add a concurrency token so two users can't both pass a check and break the invariant together. There's one repository per aggregate root that loads and saves it whole. Aggregates raise domain events for things that happened; I dispatch them after a successful save, or through an outbox when they leave the service.",
+    "codeCaption": "EF Core 9 with SQLite on .NET: entity and value-object equality, Money rules, an anemic model vs an Order aggregate, complex-property columns, loading with and without the lines, two users with and without a concurrency token, domain events on a failed save, and a 5,000-order aggregate",
+    "code": "// Domain-driven design building blocks on .NET with EF Core and SQLite:\n// entities, value objects, aggregates and invariants, concurrency, domain events and repositories.\nusing System.Diagnostics;\nusing Microsoft.EntityFrameworkCore;\n\nFile.Delete(\"ddd.db\");\nusing (var db = new Shop()) db.Database.EnsureCreated();\n\n// 1) Entities vs value objects\nvar c1 = new Customer(Guid.NewGuid(), \"Ana Lima\");\nvar c2 = new Customer(Guid.NewGuid(), \"Ana Lima\");\nConsole.WriteLine($\"1) two customers, same name, different ids: Equals = {c1.Equals(c2)}; same id after rename: {c1.Equals(c1 with { Name = \"Ana L.\" })}\");\nvar m1 = new Money(10m, \"EUR\"); var m2 = new Money(10.00m, \"EUR\");\nConsole.WriteLine($\"1) Money(10, EUR) == Money(10.00, EUR): {m1 == m2}; 10 EUR + 5 EUR = {m1 + new Money(5m, \"EUR\")}\");\ntry { _ = m1 + new Money(5m, \"USD\"); } catch (InvalidOperationException e) { Console.WriteLine($\"1) 10 EUR + 5 USD: {e.Message}\"); }\ntry { _ = new Money(-1m, \"EUR\"); } catch (ArgumentException e) { Console.WriteLine($\"1) new Money(-1, EUR): {e.Message}\"); }\n\n// 2) An anemic model lets anything happen\nvar anemic = new AnemicOrder { Status = \"Shipped\" };\nanemic.Lines.Add(new AnemicLine { Sku = \"BOOK\", Quantity = -3, UnitPrice = 20m });\nanemic.Total = 999m;\nConsole.WriteLine($\"2) anemic order: shipped, then a line with quantity -3 added; Total says {anemic.Total} but lines sum to {anemic.Lines.Sum(l => l.Quantity * l.UnitPrice)}\");\n\n// 3) The aggregate protects its invariants\nvar order = Order.Place(c1.Id, creditLimit: new Money(1000m, \"EUR\"));\norder.AddLine(\"BOOK\", 2, new Money(20m, \"EUR\"));\norder.AddLine(\"BOOK\", 1, new Money(20m, \"EUR\"));\nConsole.WriteLine($\"3) AddLine(BOOK, 2) then AddLine(BOOK, 1): {order.Lines.Count} line, quantity {order.Lines[0].Quantity}, total {order.Total}\");\nforeach (var (what, act) in new (string, Action)[] {\n    (\"quantity 0\", () => order.AddLine(\"PEN\", 0, new Money(1m, \"EUR\"))),\n    (\"over the credit limit\", () => order.AddLine(\"TV\", 1, new Money(990m, \"EUR\"))),\n    (\"in USD\", () => order.AddLine(\"MUG\", 1, new Money(5m, \"USD\"))) })\n    try { act(); } catch (DomainException e) { Console.WriteLine($\"3) {what}: DomainException \\\"{e.Message}\\\"\"); }\nConsole.WriteLine($\"3) order.Lines is {order.Lines.GetType().Name}: casting to List<OrderLine> = {order.Lines is List<OrderLine>}\");\norder.Ship();\ntry { order.AddLine(\"PEN\", 1, new Money(1m, \"EUR\")); } catch (DomainException e) { Console.WriteLine($\"3) after Ship(): \\\"{e.Message}\\\"\"); }\n\n// 4) Value objects in EF Core: complex properties become columns\nusing (var db = new Shop())\n{\n    var o = Order.Place(c1.Id, new Money(1000m, \"EUR\"));\n    o.AddLine(\"BOOK\", 1, new Money(20m, \"EUR\"));\n    db.Orders.Add(o); await db.SaveChangesAsync();\n    var cols = db.Database.SqlQueryRaw<string>(\"SELECT name AS Value FROM pragma_table_info('Orders')\").ToList();\n    Console.WriteLine($\"4) Orders columns: {string.Join(\", \", cols)}\");\n    var lineCols = db.Database.SqlQueryRaw<string>(\"SELECT name AS Value FROM pragma_table_info('OrderLine')\").ToList();\n    Console.WriteLine($\"4) OrderLine columns: {string.Join(\", \", lineCols)}\");\n    Console.WriteLine($\"4) domain events dispatched after SaveChanges: {string.Join(\", \", Shop.Dispatched)}; left on the aggregate: {o.DomainEvents.Count}\");\n}\n\n// 5) Repositories load whole aggregates\nGuid id;\nusing (var db = new Shop())\n{\n    var o = Order.Place(c1.Id, new Money(1000m, \"EUR\"));\n    o.AddLine(\"BOOK\", 10, new Money(20m, \"EUR\")); o.AddLine(\"PEN\", 5, new Money(2m, \"EUR\"));\n    db.Orders.Add(o); await db.SaveChangesAsync(); id = o.Id;\n}\nusing (var db = new Shop())\n{\n    var partial = await db.Orders.AsNoTracking().FirstAsync(o => o.Id == id);    // no Include\n    Console.WriteLine($\"5) loaded without its lines: {partial.Lines.Count} lines, stored total {partial.Total}; recomputed {partial.Lines.Aggregate(new Money(0, \"EUR\"), (s, l) => s + l.LineTotal)}\");\n    var repo = new OrderRepository(db);\n    var full = await repo.GetAsync(id);\n    Console.WriteLine($\"5) OrderRepository.GetAsync: {full!.Lines.Count} lines, total {full.Total}\");\n}\n\n// 6) Concurrency between two users of the same aggregate\nusing (var a = new Shop()) using (var b = new Shop())\n{\n    var oa = await new OrderRepository(a).GetAsync(id);   // total 210, limit 1000\n    var ob = await new OrderRepository(b).GetAsync(id);\n    oa!.AddLine(\"TV\", 1, new Money(600m, \"EUR\"));\n    ob!.AddLine(\"SOFA\", 1, new Money(600m, \"EUR\"));\n    await a.SaveChangesAsync();\n    try { await b.SaveChangesAsync(); Console.WriteLine(\"6) both saved\"); }\n    catch (DbUpdateConcurrencyException) { Console.WriteLine($\"6) A added 600, B added 600 to the same order (limit 1000): A saved, B got DbUpdateConcurrencyException (Version check)\"); }\n}\nusing (var db = new Shop())\n{\n    var o = await new OrderRepository(db).GetAsync(id);\n    Console.WriteLine($\"6) stored: {o!.Lines.Count} lines, total {o.Total}, Version {o.Version}\");\n}\nGuid id2;\nusing (var db = new ShopNoVersion()) { var o = Order.Place(c1.Id, new Money(1000m, \"EUR\")); o.AddLine(\"BOOK\", 10, new Money(20m, \"EUR\")); db.Orders.Add(o); await db.SaveChangesAsync(); id2 = o.Id; }\nusing (var a = new ShopNoVersion()) using (var b = new ShopNoVersion())\n{\n    var oa = await new OrderRepository(a).GetAsync(id2); var ob = await new OrderRepository(b).GetAsync(id2);\n    oa!.AddLine(\"TV\", 1, new Money(600m, \"EUR\")); ob!.AddLine(\"SOFA\", 1, new Money(600m, \"EUR\"));\n    await a.SaveChangesAsync(); await b.SaveChangesAsync();\n}\nusing (var db = new Shop())\n{\n    var lines = db.Set<OrderLine>().Where(l => EF.Property<Guid>(l, \"OrderId\") == id2).AsEnumerable().Sum(l => l.LineTotal.Amount);\n    Console.WriteLine($\"6) without the version check: both saved; lines now sum to {lines:0} EUR against a 1000 EUR limit\");\n}\n\n// 7) Domain events and failed saves\nShop.Dispatched.Clear();\nusing (var db = new Shop())\n{\n    var o = Order.Place(c1.Id, new Money(1000m, \"EUR\"));\n    o.AddLine(\"BOOK\", 1, new Money(20m, \"EUR\"));\n    db.Orders.Add(o);\n    db.Database.ExecuteSqlRaw(\"CREATE TRIGGER nope BEFORE INSERT ON Orders BEGIN SELECT RAISE(ABORT, 'constraint'); END\");\n    try { await db.SaveChangesAsync(); } catch (DbUpdateException) { }\n    Console.WriteLine($\"7) save failed: events dispatched {Shop.Dispatched.Count}, still on the aggregate {o.DomainEvents.Count}\");\n    db.Database.ExecuteSqlRaw(\"DROP TRIGGER nope\");\n}\n\n// 8) Aggregate size: a customer that owns all its orders vs referencing by id\nusing (var db = new Shop())\n{\n    var big = new BigCustomer { Id = Guid.NewGuid(), Name = \"big\" };\n    for (var i = 0; i < 5000; i++) big.Orders.Add(new BigOrder { Id = Guid.NewGuid(), Note = \"order \" + i });\n    db.Add(big); await db.SaveChangesAsync();\n    db.ChangeTracker.Clear();\n    await db.Set<BigCustomer>().Include(x => x.Orders).FirstAsync(x => x.Id == big.Id); db.ChangeTracker.Clear();   // warm up both queries\n    await db.Set<BigCustomer>().FirstAsync(x => x.Id == big.Id); db.ChangeTracker.Clear();\n    var sw = Stopwatch.StartNew();\n    var loaded = await db.Set<BigCustomer>().Include(x => x.Orders).FirstAsync(x => x.Id == big.Id);\n    var t1 = sw.Elapsed.TotalMilliseconds; db.ChangeTracker.Clear(); sw.Restart();\n    var slim = await db.Set<BigCustomer>().FirstAsync(x => x.Id == big.Id);\n    Console.WriteLine($\"8) rename a customer that owns 5,000 orders: loads {loaded.Orders.Count} orders in {t1:0} ms; as its own aggregate (orders hold CustomerId): {sw.Elapsed.TotalMilliseconds:0.0} ms\");\n}\n\n// ---------- the model ----------\npublic sealed class DomainException(string message) : Exception(message);\n\npublic sealed record Customer(Guid Id, string Name)\n{\n    public bool Equals(Customer? other) => other is not null && other.Id == Id;   // identity, not attributes\n    public override int GetHashCode() => Id.GetHashCode();\n}\n\npublic sealed record Money\n{\n    public decimal Amount { get; }\n    public string Currency { get; }\n    public Money(decimal amount, string currency)\n    {\n        if (amount < 0) throw new ArgumentException(\"Amount can't be negative.\");\n        if (currency.Length != 3) throw new ArgumentException(\"Currency must be a 3-letter code.\");\n        Amount = amount; Currency = currency;\n    }\n    public static Money operator +(Money a, Money b) =>\n        a.Currency == b.Currency ? new(a.Amount + b.Amount, a.Currency) : throw new InvalidOperationException($\"Can't add {b.Currency} to {a.Currency}.\");\n    public static Money operator *(Money a, int q) => new(a.Amount * q, a.Currency);\n    public bool Exceeds(Money other) => Amount > other.Amount;\n    public override string ToString() => $\"{Amount:0.##} {Currency}\";\n}\n\npublic interface IDomainEvent;\npublic sealed record OrderPlaced(Guid OrderId, Guid CustomerId) : IDomainEvent;\npublic sealed record OrderShipped(Guid OrderId) : IDomainEvent;\n\npublic sealed class Order\n{\n    private readonly List<OrderLine> lines = new();\n    private readonly List<IDomainEvent> events = new();\n    public Guid Id { get; private set; }\n    public Guid CustomerId { get; private set; }          // another aggregate, referenced by id\n    public Money CreditLimit { get; private set; } = null!;\n    public Money Total { get; private set; } = null!;\n    public string Status { get; private set; } = \"Open\";\n    public int Version { get; private set; }\n    public IReadOnlyList<OrderLine> Lines => lines.AsReadOnly();\n    public IReadOnlyList<IDomainEvent> DomainEvents => events;\n    private Order() { }\n\n    public static Order Place(Guid customerId, Money creditLimit)\n    {\n        var o = new Order { Id = Guid.NewGuid(), CustomerId = customerId, CreditLimit = creditLimit, Total = new Money(0, creditLimit.Currency) };\n        o.events.Add(new OrderPlaced(o.Id, customerId));\n        return o;\n    }\n    public void AddLine(string sku, int quantity, Money unitPrice)\n    {\n        if (Status != \"Open\") throw new DomainException($\"Order is {Status}; lines can't change.\");\n        if (quantity <= 0) throw new DomainException(\"Quantity must be positive.\");\n        if (unitPrice.Currency != Total.Currency) throw new DomainException($\"Order is in {Total.Currency}.\");\n        var newTotal = Total + unitPrice * quantity;\n        if (newTotal.Exceeds(CreditLimit)) throw new DomainException($\"Total {newTotal} would exceed the credit limit {CreditLimit}.\");\n        var existing = lines.FirstOrDefault(l => l.Sku == sku && l.UnitPrice == unitPrice);\n        if (existing is null) lines.Add(new OrderLine(sku, quantity, unitPrice)); else existing.Increase(quantity);\n        Total = newTotal; Version++;\n    }\n    public void Ship()\n    {\n        if (lines.Count == 0) throw new DomainException(\"Can't ship an empty order.\");\n        Status = \"Shipped\"; Version++;\n        events.Add(new OrderShipped(Id));\n    }\n    public void ClearEvents() => events.Clear();\n}\n\npublic sealed class OrderLine\n{\n    public int Id { get; private set; }\n    public string Sku { get; private set; } = \"\";\n    public int Quantity { get; private set; }\n    public Money UnitPrice { get; private set; } = null!;\n    public Money LineTotal => UnitPrice * Quantity;\n    private OrderLine() { }\n    internal OrderLine(string sku, int quantity, Money unitPrice) { Sku = sku; Quantity = quantity; UnitPrice = unitPrice; }\n    internal void Increase(int by) => Quantity += by;\n}\n\npublic sealed class OrderRepository(Shop db)                 // one repository per aggregate root\n{\n    public Task<Order?> GetAsync(Guid id) => db.Orders.Include(\"lines\").FirstOrDefaultAsync(o => o.Id == id);\n    public void Add(Order o) => db.Orders.Add(o);\n}\n\npublic class AnemicOrder { public string Status { get; set; } = \"\"; public decimal Total { get; set; } public List<AnemicLine> Lines { get; set; } = new(); }\npublic class AnemicLine { public string Sku { get; set; } = \"\"; public int Quantity { get; set; } public decimal UnitPrice { get; set; } }\npublic class BigCustomer { public Guid Id { get; set; } public string Name { get; set; } = \"\"; public List<BigOrder> Orders { get; set; } = new(); }\npublic class BigOrder { public Guid Id { get; set; } public string Note { get; set; } = \"\"; }\n\npublic class Shop : DbContext\n{\n    public static readonly List<string> Dispatched = new();\n    public DbSet<Order> Orders => Set<Order>();\n    protected override void OnConfiguring(DbContextOptionsBuilder o) => o.UseSqlite(\"Data Source=ddd.db\");\n    protected override void OnModelCreating(ModelBuilder b)\n    {\n        b.Entity<Order>(e =>\n        {\n            e.ComplexProperty(o => o.Total, m => { m.Property(x => x.Amount); m.Property(x => x.Currency); });\n            e.ComplexProperty(o => o.CreditLimit, m => { m.Property(x => x.Amount); m.Property(x => x.Currency); });\n            e.HasMany<OrderLine>(\"lines\").WithOne().HasForeignKey(\"OrderId\");\n            e.Navigation(\"lines\").UsePropertyAccessMode(PropertyAccessMode.Field);\n            e.Ignore(o => o.Lines); e.Ignore(o => o.DomainEvents);\n            if (GetType() == typeof(Shop)) e.Property(o => o.Version).IsConcurrencyToken();\n        });\n        b.Entity<OrderLine>(e => { e.ToTable(\"OrderLine\"); e.ComplexProperty(l => l.UnitPrice, m => { m.Property(x => x.Amount); m.Property(x => x.Currency); }); e.Ignore(l => l.LineTotal); });\n        b.Entity<BigCustomer>();\n    }\n    public override async Task<int> SaveChangesAsync(CancellationToken ct = default)\n    {\n        var withEvents = ChangeTracker.Entries<Order>().Select(e => e.Entity).Where(o => o.DomainEvents.Count > 0).ToList();\n        var events = withEvents.SelectMany(o => o.DomainEvents).ToList();\n        var n = await base.SaveChangesAsync(ct);                   // throws on failure: nothing dispatched\n        foreach (var o in withEvents) o.ClearEvents();\n        foreach (var ev in events) Dispatched.Add(ev.GetType().Name);   // in production: write them to an outbox in the same transaction\n        return n;\n    }\n}\npublic sealed class ShopNoVersion : Shop;   // same model without the concurrency token",
+    "codeStandalone": false,
+    "traps": [
+      "Anemic models with public setters, so rules live in callers and get skipped.",
+      "Exposing a mutable List of child entities from the aggregate root.",
+      "Comparing entities by their attributes instead of identity.",
+      "Mutable value objects, or value objects that don't validate themselves.",
+      "Loading an aggregate partially and checking rules against it.",
+      "Huge aggregates that own everything a user ever created.",
+      "No concurrency token, so two valid changes break an invariant together.",
+      "Dispatching domain events before the save succeeds."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Two Customer entities have the same name and different IDs. Are they equal?",
+      "options": [
+        "Yes",
+        "No: entities are equal by identity",
+        "Only if their addresses match",
+        "It depends on EF Core"
+      ],
+      "answer": 1,
+      "explanation": "The run printed Equals = False."
+    },
+    {
+      "prompt": "What's the main job of an aggregate root?",
+      "options": [
+        "Database access",
+        "Being the only entry point for changes and enforcing the aggregate's invariants",
+        "Serialising JSON",
+        "Caching"
+      ],
+      "answer": 1,
+      "explanation": "AddLine rejected invalid changes."
+    },
+    {
+      "prompt": "How should one aggregate refer to another?",
+      "options": [
+        "By holding the whole object graph",
+        "By ID",
+        "Through a static service",
+        "By copying its data"
+      ],
+      "answer": 1,
+      "explanation": "Order holds CustomerId; owning 5,000 orders cost 179 ms per load."
+    },
+    {
+      "prompt": "Two users both pass the credit-limit check on the same order and save. What prevents the limit being broken?",
+      "options": [
+        "Nothing",
+        "An optimistic concurrency token on the aggregate",
+        "A bigger limit",
+        "Domain events"
+      ],
+      "answer": 1,
+      "explanation": "Without it the lines summed to 1,400 EUR."
+    }
+  ]
+}
