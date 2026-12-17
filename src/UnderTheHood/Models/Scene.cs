@@ -56,7 +56,7 @@ public sealed record SceneFrame
 
 /// <summary>
 /// A part of a data structure scene: a box with a title and its contents, drawn as rows (a table, a page, a hash),
-/// cells (an array, a queue, a list), chips (a set) or just a box. Placed explicitly for both layouts.
+/// cells (an array, a queue, a list), chips (a set), a grid (a SQL table or result set) or just a box. Placed explicitly for both layouts.
 /// </summary>
 public sealed record StructNode
 {
@@ -66,9 +66,15 @@ public sealed record StructNode
     /// <summary>A short caption beside the title (a box shows it as its body).</summary>
     public string Sub { get; set; } = "";
 
-    /// <summary>"rows", "cells", "chips" or "box".</summary>
+    /// <summary>"rows", "cells", "chips", "grid" or "box".</summary>
     public string Kind { get; set; } = "rows";
     public List<StructItem> Items { get; set; } = [];
+
+    /// <summary>A grid's column headings; each of its items has one cell per column.</summary>
+    public List<string> Columns { get; set; } = [];
+
+    /// <summary>Optional relative column widths for a grid (equal when empty).</summary>
+    public List<double> Widths { get; set; } = [];
 
     /// <summary>Position in the wide layout (1000 × 620).</summary>
     public StructPos At { get; set; } = new();
@@ -81,7 +87,7 @@ public sealed record StructNode
     /// <summary>"" , "new", "hot", "dim" or "garbage".</summary>
     public string State { get; set; } = "";
 
-    public static readonly IReadOnlySet<string> Kinds = new HashSet<string>(StringComparer.Ordinal) { "rows", "cells", "chips", "box" };
+    public static readonly IReadOnlySet<string> Kinds = new HashSet<string>(StringComparer.Ordinal) { "rows", "cells", "chips", "grid", "box" };
     public static readonly IReadOnlySet<string> States = new HashSet<string>(StringComparer.Ordinal) { "", "new", "hot", "dim", "garbage" };
 }
 
@@ -106,7 +112,13 @@ public sealed record StructItem
     /// <summary>Optional 0–1 bar drawn behind a row (how full a page is, a share of memory).</summary>
     public double? Fill { get; set; }
 
-    public string Key => Id.Length > 0 ? Id : Text;
+    /// <summary>A grid row's values, one per column.</summary>
+    public List<string> Cells { get; set; } = [];
+
+    /// <summary>Columns of a grid row to highlight (a value just computed, the column being compared).</summary>
+    public List<int> HotCells { get; set; } = [];
+
+    public string Key => Id.Length > 0 ? Id : Text.Length > 0 ? Text : string.Join("|", Cells);
 
     public static readonly IReadOnlySet<string> States = new HashSet<string>(StringComparer.Ordinal) { "", "new", "hot", "dim", "gone" };
 }

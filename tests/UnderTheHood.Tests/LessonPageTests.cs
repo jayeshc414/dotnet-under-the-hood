@@ -220,6 +220,16 @@ public class LessonPageTests : BunitTestBase
     }
 
     [Fact]
+    public void Grid_scene_draws_columns_cells_and_reports_new_result_rows()
+    {
+        var cut = RenderLesson("sql-grouping", 2);
+        var wide = cut.Find("svg.scene-wide");
+        Assert.Contains(wide.QuerySelectorAll(".st-colname"), t => t.TextContent == "SUM(Total)");
+        Assert.Contains(wide.QuerySelectorAll(".st-gridval"), t => t.TextContent == "260.00");
+        Assert.Contains("GROUP BY CustomerId: 5 rows", cut.Find(".what-changed").TextContent);
+    }
+
+    [Fact]
     public void Step_panel_has_kind_case_study_changes_key_idea_and_named_next()
     {
         var cut = RenderLesson("boxing", 1);

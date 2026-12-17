@@ -284,6 +284,20 @@ public class ContentValidationTests
                         Assert.All(n.Items, it => Assert.Contains(it.State, StructItem.States));
                         Assert.Equal(n.Items.Count, n.Items.Select(it => it.Key).Distinct().Count());
                         Assert.True(n.Tone.Length == 0 || DiagramElement.Tones.Contains(n.Tone), $"{where}: tone {n.Tone}");
+                        Assert.All(n.Items, it => Assert.True(it.Tone.Length == 0 || DiagramElement.Tones.Contains(it.Tone), $"{where}: item tone {it.Tone}"));
+                        if (n.Kind == "grid")
+                        {
+                            // A grid row has one value per column, and highlights only columns it has.
+                            Assert.NotEmpty(n.Columns);
+                            Assert.True(n.Widths.Count == 0 || n.Widths.Count == n.Columns.Count, $"{where}: '{n.Id}' widths");
+                            Assert.All(n.Items, it => Assert.True(it.Cells.Count == n.Columns.Count, $"{where}: '{n.Id}' row '{it.Key}' has {it.Cells.Count} cells for {n.Columns.Count} columns"));
+                            Assert.All(n.Items, it => Assert.All(it.HotCells, c => Assert.InRange(c, 0, n.Columns.Count - 1)));
+                        }
+                        else
+                        {
+                            Assert.Empty(n.Columns);
+                            Assert.All(n.Items, it => Assert.Empty(it.Cells));
+                        }
                         // Both layouts place every box, and every box fits its canvas.
                         foreach (var tall in new[] { false, true })
                         {

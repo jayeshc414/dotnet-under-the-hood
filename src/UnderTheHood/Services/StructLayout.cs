@@ -9,7 +9,7 @@ namespace UnderTheHood.Services;
 /// </summary>
 public static class StructLayout
 {
-    public const double HeadH = 38, RowH = 34, CellH = 54, ChipH = 30, ChipGap = 8, Pad = 8;
+    public const double HeadH = 38, ColH = 28, RowH = 34, CellH = 54, ChipH = 30, ChipGap = 8, Pad = 8;
     public const double WideW = 1000, WideH = 620, TallW = 600, TallH = 820, Top = 72;
 
     public sealed record Box(double X, double Y, double W, double H)
@@ -32,6 +32,7 @@ public static class StructLayout
     {
         "rows" => HeadH + Math.Max(1, n.Items.Count) * RowH + Pad,
         "cells" => HeadH + CellH + Pad + 2,
+        "grid" => HeadH + ColH + Math.Max(1, n.Items.Count) * RowH + Pad,
         "chips" => HeadH + ChipRows(n, w) * (ChipH + ChipGap) + Pad,
         _ => HeadH + (n.Sub.Length > 0 ? 34 : 4),
     };
@@ -44,6 +45,9 @@ public static class StructLayout
         {
             case "rows":
                 for (var i = 0; i < n.Items.Count; i++) boxes.Add(new Box(6, HeadH + 4 + i * RowH, w - 12, RowH - 4));
+                break;
+            case "grid":
+                for (var i = 0; i < n.Items.Count; i++) boxes.Add(new Box(6, HeadH + ColH + 4 + i * RowH, w - 12, RowH - 4));
                 break;
             case "cells":
             {
@@ -65,6 +69,20 @@ public static class StructLayout
             }
         }
         return boxes;
+    }
+
+    /// <summary>Whether items are full-width rows (arrows meet them at the sides).</summary>
+    public static bool RowLike(StructNode n) => n.Kind is "rows" or "grid";
+
+    /// <summary>A grid's column edges (x of each column's left side, plus the right end), relative to the node.</summary>
+    public static List<double> ColumnXs(StructNode n, double w)
+    {
+        var count = Math.Max(1, n.Columns.Count);
+        var weights = n.Widths.Count == count ? n.Widths : Enumerable.Repeat(1.0, count).ToList();
+        var total = weights.Sum();
+        var xs = new List<double> { 6 };
+        foreach (var wt in weights) xs.Add(xs[^1] + (w - 12) * wt / total);
+        return xs;
     }
 
     private static double ChipW(StructItem i) => (i.Text.Length + (i.Value.Length > 0 ? i.Value.Length + 1 : 0)) * 9 + 24;
