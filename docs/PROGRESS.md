@@ -355,12 +355,24 @@ The memory scene gained heap bands (generations), pointers that land on a field 
 
 Four more lessons now use scenes:
 
-- **LINQ and deferred execution** (memory scene): the Where and Select iterators sit on the heap wrapping their source; MoveNext frames show the pull from the consumer back to the list; one item passes all the way through before the next is read; a second loop re-runs everything; ToList stores a snapshot; OrderBy buffers and a captured variable is read when the query runs.
+- **LINQ and deferred execution** (memory scene): adjacent Where and Select merge into one ListWhereSelectIterator on the heap wrapping its source (checked on .NET 9.0.23); MoveNext frames show the pull from the consumer back to the list; one item passes all the way through before the next is read; a second loop re-runs everything; ToList stores a snapshot; OrderBy buffers and a captured variable is read when the query runs.
 - **Concurrent collections and channels:** two threads corrupting a Dictionary bucket; ConcurrentDictionary buckets mapped to 4 locks with lock-free reads; AddOrUpdate's retry giving exactly 50,000 / 50,000; GetOrAdd running its factory 8 times for 8 threads; Lazy<T> bringing that to 1; a bounded channel of 2 making the producer wait; how to choose.
 - **Redis data structures:** a counter and an NX lock with GET vs MGET bars; a listpack hash with HINCRBY, and 513 fields jumping to a hashtable; a list queue and BRPOP; set intersection; a sorted set re-ranking ana from 49,727 to 9,944; HyperLogLog's 14.1 KB against a 46.1 MB set; key name size and whole-key TTLs.
 - **Indexes in depth:** heap pages with forwarded rows; IDENTITY appending against NEWID() splitting pages; page density before and after REBUILD; key lookups from a nonclustered index into the clustered one and the tipping point; a datetime/datetime2 mismatch reading the wrong range; equality-first column order; filtered indexes with literals vs parameters; columnstore segments and an index that is only written.
 
 A new **structure** scene draws these: boxes of rows, cells or chips placed for both layouts, fill bars for sizes and page density, and arrows between boxes or rows (arrows from above into a row run down the box's side instead of across it). Items keep their identity, so a re-ranked row slides to its new place. The content test checks that every box fits both canvases and every arrow's ends exist; "What changed" lists added, changed and removed items.
+
+## Concept scenes, group 3: SQL
+
+Five SQL lessons now use structure scenes, with every value taken from the recorded SQL Server 2022 runs:
+
+- **Grouping and aggregates:** the three COUNTs over the orders, rows coloured by group with NULL as its own group, error 8120 on an ungrouped column, WHERE removing a row before HAVING removes groups, the logical order with the alias error 207, integer AVG and NULL SUM, ROLLUP subtotals and GROUPING SETS.
+- **Window functions:** ROW_NUMBER, RANK and DENSE_RANK on a tie; a customer total on every row; a running total with the frame for one row; RANGE against ROWS on tied values; LAG and FIRST_VALUE; top N per group from a CTE (error 4108 in WHERE); OFFSET/FETCH page 2 with COUNT(*) OVER ().
+- **The N+1 query problem:** the commands EF Core sends fill a list: 1 + 10 with lazy loading, 1 with Include, a 200-row cartesian join against three split queries, one projected query; logging and a query-count test.
+- **Transactions and isolation levels:** a writer, a reader and the rows and locks between them for each level, with a matrix of dirty reads, changed values, phantoms and wait times that fills in one level per step; snapshot versions in tempdb; a deadlock between two transfers and the pooled-connection trap.
+- **Execution plans and query tuning:** plan trees read right to left, each operator with estimated and actual rows; nested loops, hash and merge joins; stale statistics and the fix; parameter sniffing in both orders; the PSP dispatcher at level 160; RECOMPILE, OPTIMIZE FOR UNKNOWN and a plan forced in Query Store.
+
+Structure scenes gain a **grid** node (column headings, one cell per column, highlighted cells), so tables and result sets animate row by row; the content test checks each row has one cell per column. Box captions with capitals are squeezed before they overflow, and arrows leaving a row towards a box above or below no longer cross the rows.
 
 ## Next
 
