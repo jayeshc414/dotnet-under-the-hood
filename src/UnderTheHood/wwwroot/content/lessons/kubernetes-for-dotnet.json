@@ -1,0 +1,1148 @@
+{
+  "id": "kubernetes-for-dotnet",
+  "title": "Running .NET on Kubernetes",
+  "intro": "Kubernetes keeps Pods running, but it only knows what the app tells it and what limits you set. This lesson runs a .NET 10 API on a local three-node cluster (Kubernetes 1.37) and measures what matters for .NET: **startup, readiness and liveness probes**, what the runtime sees under **CPU and memory limits**, **graceful shutdown** during rollouts, and the **Horizontal Pod Autoscaler**.",
+  "caseStudy": {
+    "title": "Restarts, OOMKills and a few 502s on every deploy",
+    "question": "An ASP.NET Core API on Kubernetes has three complaints: Pods restart in a loop while they warm up, some Pods get OOMKilled under load, and every deployment causes a short burst of 502s. What would you check?",
+    "answer": "**Probes:** warm-up belongs to a **startup probe**, so liveness doesn't kill a Pod that's still starting. Here an app needing 8 s was Ready at **9.6 s** with no restarts. Readiness and liveness answer different questions: an unready Pod left the Service in **3.6 s** and was never restarted, while a failed liveness check restarted the container after **6.9 s**.\n\n**Memory:** .NET sets its GC heap limit to **75%** of the container limit (192 MB of 256 Mi). Over it, the app got an **OutOfMemoryException** and kept running. Overriding the heap limit above the container limit got the process **OOMKilled** (exit 137) instead.\n\n**502s on deploy:** the app stops accepting connections on SIGTERM, but traffic keeps arriving for a moment while the endpoint removal spreads. A rollout lost **8** requests; adding a `preStop` **sleep** of 5 s brought that to **0**."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "traffic and scaling"
+      },
+      {
+        "tone": "violet",
+        "label": "Kubernetes machinery"
+      },
+      {
+        "tone": "amber",
+        "label": "limits or warnings"
+      },
+      {
+        "tone": "red",
+        "label": "restart, kill or failure"
+      },
+      {
+        "tone": "green",
+        "label": "healthy or handled"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Startup probes for slow starts",
+      "kind": "setup",
+      "text": "The API maps three health endpoints with **tags**: `/healthz/startup`, `/healthz/ready` and `/healthz/live`, each running only the checks with its tag. With `STARTUP_SECONDS=8` it reports *warming up* for 8 s, like an app loading caches or compiling EF models.\n\nThe **startup probe** checks every **1 s** and allows **30** failures. Until it passes, Kubernetes doesn't run the readiness or liveness probes. Each Pod's startup probe failed **8** times (503) and then passed. The first Pod was **Ready at 9.6 s**, all three at **9.7 s**, with **0 restarts**. Without a startup probe, the usual workaround is a long `initialDelaySeconds` on liveness. That's either too short (a restart loop) or too long (slow recovery).",
+      "metrics": [
+        {
+          "label": "Ready",
+          "value": "9.6 s for an 8 s warm-up"
+        },
+        {
+          "label": "Restarts",
+          "value": "0",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "startupProbe: { httpGet: { path: /healthz/startup, port: 8080 }, periodSeconds: 1, failureThreshold: 30 }",
+        "nodes": [
+          {
+            "id": "probes",
+            "title": "Probes on the container",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "startupProbe",
+                "value": "/healthz/startup · 1 s × 30",
+                "tone": "violet",
+                "id": "s"
+              },
+              {
+                "text": "readinessProbe",
+                "value": "/healthz/ready · 2 s × 2",
+                "tone": "blue",
+                "id": "r"
+              },
+              {
+                "text": "livenessProbe",
+                "value": "/healthz/live · 3 s × 3",
+                "tone": "amber",
+                "id": "l"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "hc",
+            "title": "Health checks by tag",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "started",
+                "value": "startup, ready",
+                "id": "a"
+              },
+              {
+                "text": "accepting",
+                "value": "ready",
+                "id": "b"
+              },
+              {
+                "text": "alive",
+                "value": "live",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 250,
+              "w": 576
+            }
+          },
+          {
+            "id": "t",
+            "title": "One Pod starting (STARTUP_SECONDS=8)",
+            "kind": "grid",
+            "columns": [
+              "Time",
+              "Startup probe",
+              "Ready",
+              "Restarts"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "0-8 s",
+                  "503 × 8",
+                  "no",
+                  "0"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "9.6 s",
+                  "200: passed",
+                  "yes, gets traffic",
+                  "0"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "after",
+                  "liveness + readiness run",
+                  "yes",
+                  "0"
+                ],
+                "id": "c"
+              }
+            ],
+            "widths": [
+              0.6,
+              1.2,
+              1.2,
+              0.6
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 260,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 410,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Readiness and liveness are different",
+      "kind": "insight",
+      "text": "**Readiness** asks *should this Pod get traffic?* After `POST /admin/unready` on one Pod, its readiness check returned 503. Two failures 2 s apart took it out of the Service's endpoints in **3.6 s**, and 200 requests then went **94 / 106** to the other two and **0** to it. It was **never restarted**: readiness only takes a Pod out of rotation.\n\n**Liveness** asks *is this process stuck?* After `POST /admin/hang` on another Pod, three failures 3 s apart got the event *Container api failed liveness probe, will be restarted*: the container restarted after **6.9 s** and was Ready again **8.7 s** later, because the startup probe ran again. Its last state was exit **0**: the kubelet sends SIGTERM first, and .NET shut down cleanly. Keep liveness checks **local**: a liveness check that calls the database restarts every Pod when the database is slow.",
+      "question": {
+        "prompt": "Your liveness probe checks SQL Server. The database has a 30-second hiccup. What happens?",
+        "options": [
+          "Nothing: liveness ignores dependencies",
+          "Every Pod fails liveness and gets restarted, though restarting can't fix the database",
+          "Pods only stop getting traffic",
+          "Kubernetes restarts the database"
+        ],
+        "answer": 1,
+        "explanation": "Put dependency checks in readiness, or leave them out, and keep liveness to the process itself."
+      },
+      "metrics": [
+        {
+          "label": "Unready",
+          "value": "out of Service in 3.6 s, no restart"
+        },
+        {
+          "label": "Not live",
+          "value": "restarted after 6.9 s",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "kubectl get endpointslices -l kubernetes.io/service-name=shop-net",
+        "nodes": [
+          {
+            "id": "svc",
+            "title": "Service shop-net",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "endpoints",
+                "value": "3 → 2 in 3.6 s",
+                "tone": "blue",
+                "id": "a"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "pa",
+            "title": "Pod …7vkjd: POST /admin/unready",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "readiness",
+                "value": "503: removed from Service",
+                "tone": "amber",
+                "state": "hot",
+                "id": "a"
+              },
+              {
+                "text": "requests",
+                "value": "0 of 200",
+                "id": "b"
+              },
+              {
+                "text": "restarts",
+                "value": "0",
+                "id": "c"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 370,
+              "y": 90,
+              "w": 290
+            },
+            "tall": {
+              "x": 12,
+              "y": 196,
+              "w": 576
+            }
+          },
+          {
+            "id": "pb",
+            "title": "Pod …tq2hj: POST /admin/hang",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "liveness",
+                "value": "503 × 3",
+                "tone": "red",
+                "state": "hot",
+                "id": "a"
+              },
+              {
+                "text": "restarted",
+                "value": "after 6.9 s, exit 0",
+                "tone": "red",
+                "id": "b"
+              },
+              {
+                "text": "Ready again",
+                "value": "8.7 s later",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 270
+            },
+            "tall": {
+              "x": 12,
+              "y": 356,
+              "w": 576
+            }
+          },
+          {
+            "id": "cmp",
+            "title": "Which probe does what",
+            "kind": "grid",
+            "columns": [
+              "Probe",
+              "Fails →",
+              "Use for"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "readiness",
+                  "out of the Service, kept running",
+                  "can I serve right now?"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "liveness",
+                  "container restarted",
+                  "is the process stuck? keep it local"
+                ],
+                "id": "b",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              0.6,
+              1.3,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 300,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 516,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "svc",
+            "to": "pa",
+            "dashed": true
+          }
+        ]
+      }
+    },
+    {
+      "title": "CPU limits: what .NET sees",
+      "kind": "insight",
+      "text": "The runtime reads the container's **cgroup** limits. With no limit, `Environment.ProcessorCount` was **4** (the node's CPUs). With `limits.cpu: 500m` it was **1**, and with `2` it was **2**. ProcessorCount sizes the thread pool (minimum worker threads equalled it: **4, 1, 2**) and picks the GC: with one CPU, **server GC was off** even though ASP.NET Core asks for it.\n\nA CPU limit is a **quota**, enforced by **throttling**. A loop spinning for 1 s of wall time used **1,011 ms** of CPU without a limit but only **516 ms** under `500m`: the kernel paused it half the time. On the 2-CPU Pod, four parallel 500 ms requests finished at **0.51, 0.51, 0.51 and 1.01 s**: the fourth waited for a thread-pool thread. Set **requests** to what the app needs; many teams leave the CPU **limit** off, or well above the request, to avoid throttling.",
+      "metrics": [
+        {
+          "label": "500m limit",
+          "value": "ProcessorCount 1, workstation GC"
+        },
+        {
+          "label": "1 s busy loop",
+          "value": "516 ms of CPU",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "resources: { requests: { cpu: 500m, memory: 256Mi }, limits: { cpu: 500m, memory: 256Mi } }",
+        "nodes": [
+          {
+            "id": "cpu",
+            "title": "What .NET saw",
+            "kind": "grid",
+            "columns": [
+              "Pod",
+              "CPU limit",
+              "ProcessorCount",
+              "Server GC",
+              "Min workers"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "nolimit",
+                  "none",
+                  "4",
+                  "true",
+                  "4"
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "half-cpu",
+                  "500m",
+                  "1",
+                  "false",
+                  "1"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  2,
+                  3
+                ]
+              },
+              {
+                "cells": [
+                  "two-cpu",
+                  "2",
+                  "2",
+                  "true",
+                  "2"
+                ],
+                "id": "c",
+                "tone": "blue"
+              }
+            ],
+            "widths": [
+              0.9,
+              0.8,
+              1,
+              0.8,
+              0.9
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "th",
+            "title": "A 1 s busy loop",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "no limit",
+                "value": "1,011 ms of CPU",
+                "tone": "green",
+                "fill": 1,
+                "id": "a"
+              },
+              {
+                "text": "500m limit: throttled",
+                "value": "516 ms of CPU",
+                "tone": "red",
+                "state": "hot",
+                "fill": 0.51,
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 296,
+              "w": 576
+            }
+          },
+          {
+            "id": "pp",
+            "title": "two-cpu: 4 parallel 500 ms calls",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "finished at",
+                "value": "0.51, 0.51, 0.51 s",
+                "id": "a"
+              },
+              {
+                "text": "the fourth",
+                "value": "1.01 s",
+                "tone": "amber",
+                "id": "b"
+              }
+            ],
+            "sub": "it waited for a thread-pool thread",
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 296,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 436,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Memory limits and the GC",
+      "kind": "insight",
+      "text": "With a memory limit, .NET caps its GC heap at **75%** of it: **192 MB** for 256 Mi, **384 MB** for 512 Mi, **96 MB** for 128 Mi (12,065 MB without a limit, from the node). The GC collects harder as it nears the cap, and allocating past it throws.\n\n`/alloc?mb=150` on the 128 Mi Pod returned **500** with **System.OutOfMemoryException** in the log, and the Pod kept running with **0 restarts**. On an identical Pod with `DOTNET_GCHeapHardLimit` set to 256 MB, above the container limit, the same request got no response (curl exit 52). The kernel **OOMKilled** the process: last state **OOMKilled, exit 137**, restart count **1**. Leave headroom for memory outside the GC heap, such as native libraries, thread stacks and JIT code.",
+      "metrics": [
+        {
+          "label": "GC heap limit",
+          "value": "75% of the container limit"
+        },
+        {
+          "label": "Heap limit too high",
+          "value": "OOMKilled, exit 137",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "env: [{ name: DOTNET_GCHeapHardLimit, value: \"0x10000000\" }]   # 256 MB, above the 128Mi limit",
+        "nodes": [
+          {
+            "id": "mem",
+            "title": "GC heap limit from the container limit",
+            "kind": "grid",
+            "columns": [
+              "Memory limit",
+              "GC heap limit"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "none",
+                  "12,065 MB (the node)"
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "512Mi",
+                  "384 MB"
+                ],
+                "id": "b"
+              },
+              {
+                "cells": [
+                  "256Mi",
+                  "192 MB"
+                ],
+                "id": "c"
+              },
+              {
+                "cells": [
+                  "128Mi",
+                  "96 MB"
+                ],
+                "id": "d",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              1,
+              1.4
+            ],
+            "sub": "75%",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "oh",
+            "title": "oom-heap: 128Mi, default",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "/alloc?mb=150",
+                "value": "500",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "log",
+                "value": "System.OutOfMemoryException",
+                "tone": "amber",
+                "id": "b"
+              },
+              {
+                "text": "restarts",
+                "value": "0",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "amber",
+            "state": "new",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 330,
+              "w": 282
+            }
+          },
+          {
+            "id": "ok",
+            "title": "oom-kill: heap limit 256 MB",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "/alloc?mb=150",
+                "value": "no response",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "last state",
+                "value": "OOMKilled, exit 137",
+                "tone": "red",
+                "state": "hot",
+                "id": "b"
+              },
+              {
+                "text": "restarts",
+                "value": "1",
+                "tone": "red",
+                "id": "c"
+              }
+            ],
+            "tone": "red",
+            "state": "new",
+            "at": {
+              "x": 516,
+              "y": 270,
+              "w": 460
+            },
+            "tall": {
+              "x": 306,
+              "y": 330,
+              "w": 282
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Graceful shutdown and preStop",
+      "kind": "insight",
+      "text": "Deleting a Pod sends **SIGTERM**. The host stops accepting new connections and waits for in-flight requests, up to `HostOptions.ShutdownTimeout` (30 s by default). A 4 s request in flight when the Pod was deleted **completed with 200**; the log showed *SIGTERM received, in flight 1*, then *stopped* 3.1 s later, and the Pod was gone in **4.2 s**. With `--grace-period=5` and a 15 s request, the kubelet sent **SIGKILL** after 5 s and the request **failed**. Keep `terminationGracePeriodSeconds` longer than your slowest request.\n\nRemoving a Pod from Service endpoints happens **in parallel** with SIGTERM, so for a moment new connections still arrive at a Pod that's no longer listening. A rollout under load lost **8** of 2,563 requests. Adding `lifecycle.preStop.sleep.seconds: 5` (built in, so it needs no shell in a chiseled image) delays SIGTERM until the endpoint change has spread: **0** of 3,072 failed.",
+      "question": {
+        "prompt": "Why did requests fail during a rollout even with readiness probes?",
+        "options": [
+          "The new Pods weren't ready",
+          "SIGTERM and endpoint removal happen at the same time, so traffic briefly reaches a Pod that's stopping",
+          "The Service was deleted",
+          "The image pull was slow"
+        ],
+        "answer": 1,
+        "explanation": "A short preStop sleep keeps the Pod serving until it's out of rotation: 8 failures became 0."
+      },
+      "metrics": [
+        {
+          "label": "Rollout, no preStop",
+          "value": "8 failed",
+          "tone": "risk"
+        },
+        {
+          "label": "preStop sleep 5 s",
+          "value": "0 failed",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "lifecycle: { preStop: { sleep: { seconds: 5 } } }   # terminationGracePeriodSeconds: 30",
+        "nodes": [
+          {
+            "id": "ro",
+            "title": "Requests during a rollout",
+            "kind": "grid",
+            "columns": [
+              "Setup",
+              "Failed"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "probes only",
+                  "8 of 2,563"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "+ preStop sleep 5 s",
+                  "0 of 3,072"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "grace 5 s, 15 s request",
+                  "killed"
+                ],
+                "id": "c",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1.3,
+              0.9
+            ],
+            "state": "new",
+            "at": {
+              "x": 616,
+              "y": 80,
+              "w": 360
+            },
+            "tall": {
+              "x": 12,
+              "y": 464,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "c",
+              "title": "Client",
+              "tone": "slate"
+            },
+            {
+              "id": "p",
+              "title": "Pod (Kestrel)",
+              "tone": "blue"
+            },
+            {
+              "id": "k",
+              "title": "Kubernetes",
+              "sub": "kubelet + control plane",
+              "tone": "slate"
+            },
+            {
+              "id": "e",
+              "title": "Endpoints",
+              "tone": "violet"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "c",
+              "to": "p",
+              "label": "GET /slow?ms=4000",
+              "note": "in flight",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "k",
+              "to": "p",
+              "label": "preStop: sleep 5 s",
+              "note": "still serving",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "k",
+              "to": "e",
+              "label": "remove Pod",
+              "note": "in parallel",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "k",
+              "to": "p",
+              "label": "SIGTERM",
+              "note": "stop accepting, drain",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "p",
+              "to": "c",
+              "label": "200 after 4,000 ms",
+              "tone": "green",
+              "state": "new",
+              "dashed": true
+            },
+            {
+              "id": "6",
+              "from": "k",
+              "to": "p",
+              "label": "SIGKILL if still running",
+              "note": "after terminationGracePeriodSeconds",
+              "tone": "red",
+              "state": "new",
+              "dashed": true
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 560
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "The Horizontal Pod Autoscaler",
+      "kind": "insight",
+      "text": "The **HPA** reads CPU use from **metrics-server** and sets the Deployment's replica count from `desired = ceil(current × usage / target)`. The target was **50%** of a **200m** CPU request, with 2 to 8 replicas. A load Pod ran six request loops.\n\nAt **+15 s** usage was **81%** of the request, so 3 Pods became **5** (3 × 81 / 50 = 4.9, rounded up). At **+31 s** usage was **406%** and the HPA hit the maximum, **8**; usage settled at about **195%** per Pod, still over target. After the load stopped, the metrics lagged: usage read about 190% for another **46 s** and then 1%. Replicas went back to **2** after **122 s**, because a scale-down **stabilization window** (60 s here, **300 s** by default) prevents flapping. Utilization is measured against the **request**, so the HPA only works if requests are realistic.",
+      "metrics": [
+        {
+          "label": "Scale up",
+          "value": "3 → 5 → 8 in 31 s"
+        },
+        {
+          "label": "Back to 2",
+          "value": "122 s after the load"
+        }
+      ],
+      "scene": {
+        "code": "kubectl apply -f hpa.yaml   # metrics from metrics-server",
+        "nodes": [
+          {
+            "id": "hpa",
+            "title": "HPA: 50% of a 200m request, 2-8 replicas",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "idle",
+                "value": "3 Pods · 10%",
+                "tone": "slate",
+                "fill": 0.375,
+                "id": "i"
+              },
+              {
+                "text": "+15 s",
+                "value": "5 Pods · 81%",
+                "tone": "amber",
+                "state": "new",
+                "fill": 0.625,
+                "id": "a"
+              },
+              {
+                "text": "+31 s",
+                "value": "8 Pods · 406%",
+                "tone": "red",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "b"
+              },
+              {
+                "text": "+61 to +245 s",
+                "value": "8 Pods · ~195%",
+                "tone": "amber",
+                "fill": 1.0,
+                "id": "c"
+              },
+              {
+                "text": "load stops, +61 s",
+                "value": "8 Pods · 87% (lag)",
+                "tone": "slate",
+                "fill": 1.0,
+                "id": "d"
+              },
+              {
+                "text": "+122 s",
+                "value": "2 Pods · 0%",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.25,
+                "id": "e"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 600
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "f",
+            "title": "desired = ceil(current × usage / target)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "3 × 81 / 50",
+                "value": "4.9 → 5",
+                "id": "a"
+              },
+              {
+                "text": "5 × 406 / 50",
+                "value": "40 → max 8",
+                "tone": "red",
+                "id": "b"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 656,
+              "y": 90,
+              "w": 320
+            },
+            "tall": {
+              "x": 12,
+              "y": 352,
+              "w": 576
+            }
+          },
+          {
+            "id": "sw",
+            "title": "Scale-down stabilization",
+            "kind": "box",
+            "items": [],
+            "sub": "60 s here, 300 s by default: no flapping",
+            "tone": "green",
+            "at": {
+              "x": 656,
+              "y": 232,
+              "w": 320
+            },
+            "tall": {
+              "x": 12,
+              "y": 490,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": ".NET on Kubernetes, in one picture",
+      "kind": "recap",
+      "text": "A **startup probe** covers warm-up (Ready at 9.6 s, no restarts). **Readiness** takes a Pod out of rotation (3.6 s) and **liveness** restarts it (6.9 s): keep liveness local. Limits shape the runtime: **ProcessorCount** follows the CPU limit, **throttling** gave 516 ms of CPU per second at 500m, and the GC heap is capped at **75%** of the memory limit, which gives an OutOfMemoryException instead of an OOMKill.\n\n**Graceful shutdown** finishes in-flight requests within the grace period, and a **preStop sleep** turned 8 failed requests into 0. The **HPA** scaled from 3 to 8 in 31 s against the CPU **request**, and back down after a stabilization window.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "probe each concern, size requests, respect SIGTERM, scale on requests",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "probe each concern, size requests, respect SIGTERM, scale on requests",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": ".NET on Kubernetes",
+            "kind": "grid",
+            "columns": [
+              "Concern",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "startup probe",
+                  "Ready at 9.6 s, 0 restarts"
+                ],
+                "id": "a",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "readiness vs liveness",
+                  "out of rotation in 3.6 s vs restart in 6.9 s"
+                ],
+                "id": "b",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "CPU limit",
+                  "ProcessorCount 1, 516 ms CPU per second"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "memory limit",
+                  "GC heap 75%: OOM exception, not OOMKill"
+                ],
+                "id": "d",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "shutdown",
+                  "preStop sleep: 8 failures → 0"
+                ],
+                "id": "e",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "HPA",
+                  "3 → 8 in 31 s, back to 2 after 122 s"
+                ],
+                "id": "f",
+                "tone": "blue"
+              }
+            ],
+            "widths": [
+              1,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "First, probes. A startup probe covers warm-up, so liveness doesn't kill a slow-starting Pod. Readiness decides whether a Pod gets traffic, and can include dependencies the Pod needs to serve. Liveness should only check that the process isn't stuck, because a failing liveness probe restarts the container, and restarting every Pod when the database is slow makes things worse. In ASP.NET Core I map separate health endpoints filtered by tags.\n\nSecond, resources. .NET reads the cgroup limits: ProcessorCount follows the CPU limit, which sizes the thread pool and can switch off server GC at one CPU. CPU limits are enforced by throttling, which shows up as latency, so I set realistic requests and keep limits generous or off. The GC heap defaults to 75% of the memory limit, so the app normally sees an OutOfMemoryException before the kernel OOM-kills it, but native memory still needs headroom.\n\nThird, shutdown. Kubernetes sends SIGTERM and removes the Pod from endpoints in parallel. The host drains in-flight requests up to its shutdown timeout, terminationGracePeriodSeconds must be longer than that, and a short preStop sleep covers the endpoint propagation delay; in my test it took rollout errors from 8 to 0. Finally, the HPA scales replicas on CPU or custom metrics relative to requests, with a stabilization window to avoid flapping.",
+    "codeCaption": "A .NET 10 API on a local kind cluster (Kubernetes 1.37) with metrics-server, driven from C# through kubectl: startup, readiness and liveness probes; ProcessorCount, GC mode, thread pool and GC heap limit under different CPU and memory limits; CPU throttling; OutOfMemoryException vs OOMKilled; graceful shutdown with in-flight requests, a short grace period and a preStop sleep during rollouts; and an HPA scaling under load. The app and manifests are at the top as comments.",
+    "code": "// ShopApi/Program.cs (.NET 10, image shop/api):\n//   using System.Runtime;\n//   using Microsoft.AspNetCore.Diagnostics.HealthChecks;\n//   using Microsoft.Extensions.Diagnostics.HealthChecks;\n//\n//   var builder = WebApplication.CreateBuilder(args);\n//   var state = new AppState(int.TryParse(Environment.GetEnvironmentVariable(\"STARTUP_SECONDS\"), out var s) ? s : 0);\n//   builder.Services.AddSingleton(state);\n//   builder.Services.AddHealthChecks()\n//       .AddCheck(\"started\", () => state.Started ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy(\"warming up\"), [\"startup\", \"ready\"])\n//       .AddCheck(\"accepting\", () => state.Ready ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy(\"draining\"), [\"ready\"])\n//       .AddCheck(\"alive\", () => state.Alive ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy(\"deadlocked\"), [\"live\"]);\n//   var app = builder.Build();\n//   var pod = Environment.MachineName;\n//   var version = Environment.GetEnvironmentVariable(\"APP_VERSION\") ?? \"dev\";\n//   var held = new List<byte[]>();\n//   app.Lifetime.ApplicationStopping.Register(() => Console.WriteLine($\"{DateTime.UtcNow:HH:mm:ss.fff} SIGTERM received: stopping, in flight {state.InFlight}\"));\n//   app.Lifetime.ApplicationStopped.Register(() => Console.WriteLine($\"{DateTime.UtcNow:HH:mm:ss.fff} stopped, in flight {state.InFlight}\"));\n//   app.Use(async (ctx, next) => { Interlocked.Increment(ref state.InFlight); try { await next(); } finally { Interlocked.Decrement(ref state.InFlight); } });\n//\n//   app.MapGet(\"/\", () => $\"{pod} {version}\");\n//   app.MapGet(\"/whoami\", (IConfiguration c) => new\n//   {\n//       pod, version, greeting = c[\"Greeting\"], file = File.Exists(\"/config/greeting.txt\") ? File.ReadAllText(\"/config/greeting.txt\").Trim() : null,\n//       secretLength = c[\"Db:Password\"]?.Length, cpus = Environment.ProcessorCount, serverGc = GCSettings.IsServerGC,\n//       heapLimitMb = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1048576, minWorkers = MinWorkers()\n//   });\n//   app.MapHealthChecks(\"/healthz/startup\", new HealthCheckOptions { Predicate = r => r.Tags.Contains(\"startup\") });\n//   app.MapHealthChecks(\"/healthz/ready\", new HealthCheckOptions { Predicate = r => r.Tags.Contains(\"ready\") });\n//   app.MapHealthChecks(\"/healthz/live\", new HealthCheckOptions { Predicate = r => r.Tags.Contains(\"live\") });\n//   app.MapPost(\"/admin/unready\", () => { state.Ready = false; return pod; });\n//   app.MapPost(\"/admin/hang\", () => { state.Alive = false; return pod; });\n//   app.MapGet(\"/slow\", async (int ms) => { await Task.Delay(ms); return $\"{pod} done after {ms} ms\"; });\n//   app.MapGet(\"/cpu\", (int ms) =>\n//   {\n//       var sw = System.Diagnostics.Stopwatch.StartNew(); var cpu = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime;\n//       double x = 0; while (sw.ElapsedMilliseconds < ms) x += Math.Sqrt(sw.ElapsedTicks);\n//       return new { pod, wallMs = sw.ElapsedMilliseconds, cpuMs = (int)(System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime - cpu).TotalMilliseconds };\n//   });\n//   app.MapGet(\"/work\", (int ms) => { var sw = System.Diagnostics.Stopwatch.StartNew(); double x = 0; while (sw.ElapsedMilliseconds < ms) x += Math.Sqrt(sw.ElapsedTicks); return pod; });\n//   app.MapGet(\"/alloc\", (int mb) => { for (var i = 0; i < mb; i++) { var b = new byte[1048576]; Random.Shared.NextBytes(b); held.Add(b); } return new { pod, heldMb = held.Count, gcHeapMb = GC.GetTotalMemory(false) / 1048576 }; });\n//   // Work done before Kestrel listens (building caches, warming EF models): the port is closed meanwhile.\n//   if (int.TryParse(Environment.GetEnvironmentVariable(\"WARMUP_SECONDS\"), out var warm) && warm > 0)\n//   {\n//       Console.WriteLine($\"{DateTime.UtcNow:HH:mm:ss.fff} warming up for {warm} s before listening\");\n//       Thread.Sleep(warm * 1000);\n//   }\n//   app.Run();\n//\n//   static int MinWorkers() { ThreadPool.GetMinThreads(out var w, out _); return w; }\n//\n//   class AppState(int startupSeconds)\n//   {\n//       readonly DateTime _start = DateTime.UtcNow;\n//       public bool Started => (DateTime.UtcNow - _start).TotalSeconds >= startupSeconds;\n//       public bool Ready = true, Alive = true;\n//       public int InFlight;\n//   }\n// k8s/probes.yaml:\n//   apiVersion: apps/v1\n//   kind: Deployment\n//   metadata: { name: shop-net }\n//   spec:\n//     replicas: 3\n//     selector: { matchLabels: { app: shop-net } }\n//     strategy: { rollingUpdate: { maxSurge: 1, maxUnavailable: 0 } }\n//     template:\n//       metadata: { labels: { app: shop-net } }\n//       spec:\n//         containers:\n//         - name: api\n//           image: shop/api:v1\n//           ports: [{ containerPort: 8080 }]\n//           env: [{ name: STARTUP_SECONDS, value: \"8\" }]\n//           startupProbe:\n//             httpGet: { path: /healthz/startup, port: 8080 }\n//             periodSeconds: 1\n//             failureThreshold: 30\n//           readinessProbe:\n//             httpGet: { path: /healthz/ready, port: 8080 }\n//             periodSeconds: 2\n//             failureThreshold: 2\n//           livenessProbe:\n//             httpGet: { path: /healthz/live, port: 8080 }\n//             periodSeconds: 3\n//             failureThreshold: 3\n//   ---\n//   apiVersion: v1\n//   kind: Service\n//   metadata: { name: shop-net }\n//   spec:\n//     type: NodePort\n//     selector: { app: shop-net }\n//     ports: [{ port: 80, targetPort: 8080, nodePort: 30080 }]\n// k8s/limits.yaml:\n//   apiVersion: v1\n//   kind: Pod\n//   metadata: { name: nolimit, labels: { demo: limits } }\n//   spec:\n//     containers: [{ name: api, image: shop/api:v1 }]\n//   ---\n//   apiVersion: v1\n//   kind: Pod\n//   metadata: { name: half-cpu, labels: { demo: limits } }\n//   spec:\n//     containers:\n//     - name: api\n//       image: shop/api:v1\n//       resources: { requests: { cpu: 500m, memory: 256Mi }, limits: { cpu: 500m, memory: 256Mi } }\n//   ---\n//   apiVersion: v1\n//   kind: Pod\n//   metadata: { name: two-cpu, labels: { demo: limits } }\n//   spec:\n//     containers:\n//     - name: api\n//       image: shop/api:v1\n//       resources: { requests: { cpu: \"2\", memory: 512Mi }, limits: { cpu: \"2\", memory: 512Mi } }\n//   ---\n//   apiVersion: v1\n//   kind: Pod\n//   metadata: { name: oom-heap, labels: { demo: limits } }\n//   spec:\n//     containers:\n//     - name: api\n//       image: shop/api:v1\n//       resources: { limits: { cpu: \"1\", memory: 128Mi } }\n//   ---\n//   apiVersion: v1\n//   kind: Pod\n//   metadata: { name: oom-kill, labels: { demo: limits } }\n//   spec:\n//     containers:\n//     - name: api\n//       image: shop/api:v1\n//       # a GC heap limit above the container limit: the kernel kills the process first\n//       env: [{ name: DOTNET_GCHeapHardLimit, value: \"0x10000000\" }]\n//       resources: { limits: { cpu: \"1\", memory: 128Mi } }\n// k8s/prestop-patch.yaml:\n//   spec:\n//     template:\n//       spec:\n//         terminationGracePeriodSeconds: 30\n//         containers:\n//         - name: api\n//           lifecycle:\n//             preStop:\n//               sleep: { seconds: 5 }\n// k8s/hpa-resources.yaml:\n//   spec:\n//     template:\n//       spec:\n//         containers:\n//         - name: api\n//           resources: { requests: { cpu: 200m, memory: 128Mi }, limits: { cpu: \"1\", memory: 256Mi } }\n// k8s/hpa.yaml:\n//   apiVersion: autoscaling/v2\n//   kind: HorizontalPodAutoscaler\n//   metadata: { name: shop-net }\n//   spec:\n//     scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: shop-net }\n//     minReplicas: 2\n//     maxReplicas: 8\n//     metrics:\n//     - type: Resource\n//       resource: { name: cpu, target: { type: Utilization, averageUtilization: 50 } }\n//     behavior:\n//       scaleDown: { stabilizationWindowSeconds: 60 }\n// k8s/load.yaml:\n//   apiVersion: v1\n//   kind: Pod\n//   metadata: { name: load }\n//   spec:\n//     containers:\n//     - name: load\n//       image: curlimages/curl:8.17.0\n//       command: [sh, -c, \"for i in 1 2 3 4 5 6; do (while true; do curl -s -m 5 -o /dev/null http://shop-net/work?ms=50; done) & done; wait\"]\n\nusing System.Diagnostics;\nusing System.Text.RegularExpressions;\n\nvar dir = \"/tmp/claude-0/s/733195683552/scratchpad/m24k/k8s2\";\nstatic (string Out, int Code, double Ms) Run(string file, string args, string dir)\n{\n    var sw = Stopwatch.StartNew();\n    var psi = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = dir };\n    foreach (var a in Split(args)) psi.ArgumentList.Add(a);\n    using var p = Process.Start(psi)!;\n    var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();\n    p.WaitForExit();\n    return ((p.ExitCode == 0 ? o.Result : o.Result + e.Result).Trim(), p.ExitCode, sw.Elapsed.TotalMilliseconds);\n}\nstatic IEnumerable<string> Split(string s)\n{\n    // split on spaces, keeping '...' and \"...\" together (quotes removed), like a shell would\n    var cur = new System.Text.StringBuilder(); char q = '\\0'; bool any = false;\n    foreach (var c in s)\n    {\n        if (q != '\\0') { if (c == q) q = '\\0'; else cur.Append(c); }\n        else if (c is '\\'' or '\"') { q = c; any = true; }\n        else if (c == ' ') { if (cur.Length > 0 || any) yield return cur.ToString(); cur.Clear(); any = false; }\n        else cur.Append(c);\n    }\n    if (cur.Length > 0 || any) yield return cur.ToString();\n}\n(string Out, int Code, double Ms) K(string args) => Run(\"kubectl\", args, dir);\nstring[] Lines(string s) => s.Split('\\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);\nstring Pods(string sel = \"app=shop-api\", string ns = \"default\") =>\n    K($\"get pods -n {ns} -l {sel} -o 'jsonpath={{range .items[*]}}{{.metadata.name}}@{{.spec.nodeName}}:{{.status.phase}}{{\\\"\\\\n\\\"}}{{end}}'\").Out;\nstring InCluster(string cmd, string ns = \"default\") => K($\"exec -n {ns} client -- sh -c \\\"{cmd}\\\"\").Out;\n// a new TCP connection per request, so every request is balanced afresh (keep-alive would pin one pod)\n// a new TCP connection per request, so every request is balanced afresh\nusing var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };\nhttp.DefaultRequestHeaders.ConnectionClose = true;\nstring Jp(string obj, string path, string ns = \"default\") => K($\"get {obj} -n {ns} -o 'jsonpath={path}'\").Out;\nstring[] NetPods() => Lines(K(\"get pods -l app=shop-net --field-selector=status.phase=Running -o 'jsonpath={range .items[*]}{.metadata.name}{\\\"\\\\n\\\"}{end}'\").Out);\nint ReadyEndpoints() => Lines(K(\"get endpointslices -l kubernetes.io/service-name=shop-net -o 'jsonpath={range .items[*].endpoints[?(@.conditions.ready==true)]}{.addresses[0]}{\\\"\\\\n\\\"}{end}'\").Out).Count(l => Regex.IsMatch(l, @\"^\\d+\\.\\d+\\.\\d+\\.\\d+$\"));\nstring Curl(string url, int max = 30) => K($\"exec client -- curl -s -m {max} -w ' [%{{http_code}} in %{{time_total}}s]' {url}\").Out.Replace(\"\\n\", \" \");\nstring PodIp(string pod) => Jp($\"pod/{pod}\", \"{.status.podIP}\");\nasync Task<double> Until(Func<bool> cond, double maxSeconds = 120) { var sw = Stopwatch.StartNew(); while (!cond() && sw.Elapsed.TotalSeconds < maxSeconds) await Task.Delay(250); return sw.Elapsed.TotalSeconds; }\n\n// clean slate: remove the basics lesson's objects\nforeach (var o in new[] { \"deploy/shop-api\", \"svc/shop-api\", \"deploy/shop-beta\", \"svc/shop-beta\", \"ingress/shop\", \"configmap/shop-config\", \"secret/shop-secret\", \"deploy/shop-net\", \"svc/shop-net\", \"hpa/shop-net\", \"pod/load\" }) K($\"delete {o} --ignore-not-found --wait\");\nK(\"delete ns staging traefik --ignore-not-found --wait\"); K(\"delete pods -l demo=limits --ignore-not-found --wait\");\nif (K(\"get pod client\").Code != 0) { K(\"run client --image=curlimages/curl:8.17.0 --restart=Never --command -- sleep 36000\"); K(\"wait --for=condition=Ready pod/client --timeout=60s\"); }\n\nawait Until(() => K(\"get endpointslices -l kubernetes.io/service-name=shop-net -o name\").Out == \"\", 60);\nK(\"delete events --all\");\n\n// 1. Startup probe: an app that needs 8 s before it is ready to serve\nvar sw1 = Stopwatch.StartNew();\nK(\"apply -f probes.yaml\");\nvar t1first = await Until(() => ReadyEndpoints() >= 1);\nvar t1all = await Until(() => ReadyEndpoints() >= 3) + t1first;\nConsole.WriteLine($\"1) apply probes.yaml (STARTUP_SECONDS=8): first Pod Ready after {sw1.Elapsed.TotalSeconds - (t1all - t1first):F1} s, all 3 after {sw1.Elapsed.TotalSeconds:F1} s; restarts {Jp(\"pods -l app=shop-net\", \"{.items[*].status.containerStatuses[0].restartCount}\")}\");\nvar ev = Lines(K(\"get events --field-selector reason=Unhealthy -o 'jsonpath={range .items[*]}{.involvedObject.name} {.count} {.message}{\\\"\\\\n\\\"}{end}'\").Out).Where(l => l.StartsWith(\"shop-net\")).ToArray();\nConsole.WriteLine($\"1) Unhealthy events while starting: {ev.Length}, e.g. {ev.FirstOrDefault()}\");\n\n// 2. Readiness: one Pod says it is not ready\nvar pods = NetPods(); var p1 = pods[0]; var p2 = pods[1];\nConsole.WriteLine($\"2) POST /admin/unready on {p1}: {Curl($\"-X POST http://{PodIp(p1)}:8080/admin/unready\")}\");\nvar t2 = await Until(() => ReadyEndpoints() == 2);\nConsole.WriteLine($\"2) Service endpoints 3 -> 2 after {t2:F1} s; {p1} Ready={Jp($\"pod/{p1}\", \"{.status.containerStatuses[0].ready}\")} restarts={Jp($\"pod/{p1}\", \"{.status.containerStatuses[0].restartCount}\")}\");\nvar hits = Lines(K(\"exec client -- sh -c \\\"for i in $(seq 200); do curl -s http://shop-net/; echo; done\\\"\").Out).GroupBy(l => l.Split(' ')[0]).ToDictionary(g => g.Key, g => g.Count());\nConsole.WriteLine($\"2) 200 requests through the Service: {string.Join(\", \", hits.Select(h => $\"{h.Key[^5..]} {h.Value}\"))}; {p1[^5..]} got {hits.GetValueOrDefault(p1)}\");\n\n// 3. Liveness: another Pod reports it is stuck\nConsole.WriteLine($\"3) POST /admin/hang on {p2}: {Curl($\"-X POST http://{PodIp(p2)}:8080/admin/hang\")}\");\nvar t3 = await Until(() => Jp($\"pod/{p2}\", \"{.status.containerStatuses[0].restartCount}\") == \"1\");\nvar t3b = await Until(() => Jp($\"pod/{p2}\", \"{.status.containerStatuses[0].ready}\") == \"true\");\nConsole.WriteLine($\"3) liveness failed: container restarted after {t3:F1} s, Ready again {t3b:F1} s later (startup probe ran again); reason {Jp($\"pod/{p2}\", \"{.status.containerStatuses[0].lastState.terminated.reason}\")} exit {Jp($\"pod/{p2}\", \"{.status.containerStatuses[0].lastState.terminated.exitCode}\")}\");\nConsole.WriteLine($\"3) events: {string.Join(\" | \", Lines(K($\"get events --field-selector involvedObject.name={p2} -o 'jsonpath={{range .items[*]}}{{.reason}}: {{.message}}{{\\\"\\\\n\\\"}}{{end}}'\").Out).Where(l => l.StartsWith(\"Killing\") || l.Contains(\"Liveness\")).Distinct().Take(2))}\");\nConsole.WriteLine($\"3) meanwhile {p1}: still Ready={Jp($\"pod/{p1}\", \"{.status.containerStatuses[0].ready}\")}, restarts={Jp($\"pod/{p1}\", \"{.status.containerStatuses[0].restartCount}\")} (readiness never restarts)\");\nK($\"delete pod {p1} --wait=false\"); await Until(() => ReadyEndpoints() == 3);\n\n// 4. CPU limits: what .NET sees, and throttling\nK(\"apply -f limits.yaml\"); K(\"wait --for=condition=Ready pod -l demo=limits --timeout=90s\");\nforeach (var p in new[] { \"nolimit\", \"half-cpu\", \"two-cpu\", \"oom-heap\" })\n    Console.WriteLine($\"4) {p,-9} limits {Jp($\"pod/{p}\", \"{.spec.containers[0].resources.limits}\"),-30} /whoami {Curl($\"http://{PodIp(p)}:8080/whoami\")}\");\nforeach (var p in new[] { \"nolimit\", \"half-cpu\" })\n    Console.WriteLine($\"4) {p,-9} /cpu?ms=1000 single thread, run 2: {(Curl($\"http://{PodIp(p)}:8080/cpu?ms=1000\") is var _ ? Curl($\"http://{PodIp(p)}:8080/cpu?ms=1000\") : \"\")}\");\nvar par = K($\"exec client -- sh -c \\\"for i in 1 2 3 4; do curl -s -o /dev/null -w '%{{time_total}} ' http://{PodIp(\"two-cpu\")}:8080/work?ms=500 & done; wait\\\"\").Out;\nConsole.WriteLine($\"4) two-cpu: 4 parallel /work?ms=500 finished after {par} s\");\n\n// 5. Memory limits: the GC's limit, and the kernel's\nConsole.WriteLine($\"5) oom-heap (128Mi, GC limit 75%) /alloc?mb=150: {Curl($\"http://{PodIp(\"oom-heap\")}:8080/alloc?mb=150\")}\");\nConsole.WriteLine($\"5) oom-heap after: restarts {Jp(\"pod/oom-heap\", \"{.status.containerStatuses[0].restartCount}\")}, last log: {Lines(K(\"logs oom-heap --tail=40\").Out).FirstOrDefault(l => l.Contains(\"OutOfMemory\")) ?? \"-\"}\");\nConsole.WriteLine($\"5) oom-kill (128Mi, DOTNET_GCHeapHardLimit=256 MB) /whoami: {Curl($\"http://{PodIp(\"oom-kill\")}:8080/whoami\")}\");\nConsole.WriteLine($\"5) oom-kill /alloc?mb=150: {K($\"exec client -- sh -c \\\"curl -s -m 30 -w ' [%{{http_code}}] exit ' http://{PodIp(\"oom-kill\")}:8080/alloc?mb=150; echo $?\\\"\").Out}\");\nawait Until(() => Jp(\"pod/oom-kill\", \"{.status.containerStatuses[0].restartCount}\") == \"1\", 30);\nConsole.WriteLine($\"5) oom-kill after: restarts {Jp(\"pod/oom-kill\", \"{.status.containerStatuses[0].restartCount}\")}, last state {Jp(\"pod/oom-kill\", \"{.status.containerStatuses[0].lastState.terminated.reason}\")} exit {Jp(\"pod/oom-kill\", \"{.status.containerStatuses[0].lastState.terminated.exitCode}\")}\");\nK(\"delete pods -l demo=limits --wait=false\");\n\n// 6. Graceful shutdown\n(string Log, Process P) Follow(string pod)\n{\n    var psi = new ProcessStartInfo(\"kubectl\") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = dir };\n    foreach (var a in new[] { \"logs\", \"-f\", pod }) psi.ArgumentList.Add(a);\n    var p = Process.Start(psi)!; return (\"\", p);\n}\nasync Task Shutdown(int slowMs, int? grace)\n{\n    var pod = NetPods()[0]; var ip = PodIp(pod);\n    var f = Follow(pod); var logTask = f.P.StandardOutput.ReadToEndAsync();\n    var req = Task.Run(() => Curl($\"http://{ip}:8080/slow?ms={slowMs}\"));\n    await Task.Delay(1000);\n    var sw = Stopwatch.StartNew();\n    K($\"delete pod {pod}\" + (grace is int g ? $\" --grace-period={g}\" : \"\"));\n    var took = sw.Elapsed.TotalSeconds; var r = await req;\n    await Task.WhenAny(logTask, Task.Delay(3000)); try { f.P.Kill(); } catch { }\n    var logs = Lines(logTask.IsCompleted ? logTask.Result : \"\").Where(l => l.Contains(\"SIGTERM\") || l.Contains(\"stopped\")).ToList();\n    Console.WriteLine($\"6) /slow?ms={slowMs} in flight, delete pod{(grace is int g2 ? $\" --grace-period={g2}\" : \"\")}: request {r}; Pod gone after {took:F1} s; app log: {string.Join(\" | \", logs)}\");\n    await Until(() => ReadyEndpoints() == 3);\n}\nawait Shutdown(4000, null);\nawait Shutdown(15000, 5);\nasync Task<string> Rollout(string image, string label)\n{\n    var counts = new Dictionary<string, int>(); int errors = 0; var cts = new CancellationTokenSource();\n    var load = Task.Run(async () =>\n    {\n        while (!cts.IsCancellationRequested)\n        {\n            try { var body = await http.GetStringAsync(\"http://localhost:30080/\"); var v = body.Split(' ')[^1]; lock (counts) counts[v] = counts.GetValueOrDefault(v) + 1; }\n            catch { Interlocked.Increment(ref errors); }\n            await Task.Delay(10);\n        }\n    });\n    await Task.Delay(1000);\n    var sw = Stopwatch.StartNew();\n    K($\"set image deploy/shop-net api={image}\"); K(\"rollout status deploy/shop-net --timeout=300s\");\n    var s = sw.Elapsed.TotalSeconds;\n    await Task.Delay(8000); cts.Cancel(); await load;\n    return $\"{label}: rollout to {image} took {s:F1} s; succeeded {counts.Values.Sum()}, failed {errors}\";\n}\nConsole.WriteLine($\"6) {await Rollout(\"shop/api:v2\", \"probes, no preStop\")}\");\nK(\"patch deploy/shop-net --patch-file prestop-patch.yaml\"); K(\"rollout status deploy/shop-net --timeout=300s\");\nConsole.WriteLine($\"6) {await Rollout(\"shop/api:v1\", \"probes + preStop sleep 5 s\")}\");\n\n// 7. Horizontal Pod Autoscaler\nK(\"patch deploy/shop-net --patch-file hpa-resources.yaml\"); K(\"rollout status deploy/shop-net --timeout=300s\");\nK(\"apply -f hpa.yaml\");\nawait Until(() => Jp(\"hpa/shop-net\", \"{.status.currentMetrics[0].resource.current.averageUtilization}\") != \"\", 180);\nstring Hpa() => $\"replicas {Jp(\"hpa/shop-net\", \"{.status.currentReplicas}\")}->{Jp(\"hpa/shop-net\", \"{.status.desiredReplicas}\")}, cpu {Jp(\"hpa/shop-net\", \"{.status.currentMetrics[0].resource.current.averageUtilization}\")}%\";\nConsole.WriteLine($\"7) HPA (target 50% of a 200m request, 2-8 replicas), idle: {Hpa()}\");\nK(\"apply -f load.yaml\");\nvar sw7 = Stopwatch.StartNew(); double firstUp = -1; int max = 0;\nwhile (sw7.Elapsed.TotalSeconds < 240)\n{\n    await Task.Delay(15000);\n    var h = Hpa(); var cur = int.TryParse(Jp(\"hpa/shop-net\", \"{.status.currentReplicas}\"), out var c) ? c : 0;\n    if (cur > 2 && firstUp < 0) firstUp = sw7.Elapsed.TotalSeconds; max = Math.Max(max, cur);\n    Console.WriteLine($\"7) load +{sw7.Elapsed.TotalSeconds:F0} s: {h}\");\n}\nK(\"delete pod load --wait=false\");\nvar sw7b = Stopwatch.StartNew();\nwhile (sw7b.Elapsed.TotalSeconds < 300)\n{\n    await Task.Delay(15000);\n    Console.WriteLine($\"7) after load +{sw7b.Elapsed.TotalSeconds:F0} s: {Hpa()}\");\n    if (Jp(\"hpa/shop-net\", \"{.status.currentReplicas}\") == \"2\") break;\n}\nConsole.WriteLine($\"7) summary: first scale-up seen at +{firstUp:F0} s, max {max} replicas, back to 2 after {sw7b.Elapsed.TotalSeconds:F0} s\");",
+    "codeStandalone": false,
+    "traps": [
+      "Using liveness for warm-up instead of a startup probe, so slow starts end in a restart loop.",
+      "Checking the database in a liveness probe, so a database blip restarts every Pod.",
+      "Assuming Environment.ProcessorCount is the node's CPU count: it follows the CPU limit, and so do the thread pool and GC mode.",
+      "Setting a tight CPU limit and then chasing latency caused by throttling.",
+      "Setting DOTNET_GCHeapHardLimit (or a percentage) above the container limit, turning a catchable OutOfMemoryException into an OOMKill.",
+      "Setting terminationGracePeriodSeconds shorter than the slowest request, so SIGKILL cuts requests off.",
+      "Expecting readiness probes alone to give zero-error rollouts: the endpoint update races with SIGTERM without a preStop delay.",
+      "Configuring an HPA without CPU requests, or with unrealistic ones: utilization is measured against the request."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "An app needs 40 s to warm up. Which probe should cover that?",
+      "options": [
+        "Liveness with a long period",
+        "A startup probe, with enough failureThreshold × periodSeconds",
+        "Readiness only",
+        "None: use a sleep in the Dockerfile"
+      ],
+      "answer": 1,
+      "explanation": "Liveness and readiness don't run until the startup probe passes."
+    },
+    {
+      "prompt": "A container has limits.cpu: 500m. What does Environment.ProcessorCount return?",
+      "options": [
+        "The node's CPU count",
+        "1",
+        "0.5",
+        "2"
+      ],
+      "answer": 1,
+      "explanation": "It rounds the quota up to whole CPUs; server GC was also off at 1."
+    },
+    {
+      "prompt": "With a 256 Mi memory limit and default settings, what is the GC heap limit?",
+      "options": [
+        "256 MB",
+        "No limit",
+        "About 192 MB (75%)",
+        "128 MB"
+      ],
+      "answer": 2,
+      "explanation": "Measured: 192 MB, and 96 MB for a 128 Mi limit."
+    },
+    {
+      "prompt": "What does a preStop sleep fix during rollouts?",
+      "options": [
+        "Slow image pulls",
+        "Requests that arrive after SIGTERM because endpoint removal hasn't spread yet",
+        "Memory leaks",
+        "Readiness probe timeouts"
+      ],
+      "answer": 1,
+      "explanation": "Here it took failures from 8 to 0."
+    }
+  ]
+}
