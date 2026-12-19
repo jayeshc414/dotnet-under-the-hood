@@ -26,13 +26,14 @@ public class StageInfoTests
     };
 
     [Fact]
-    public void Metrics_carry_forward_until_a_step_sets_new_ones()
+    public void Metrics_belong_to_their_own_step_and_do_not_carry_forward()
     {
         var lesson = Sample();
         Assert.Equal("0", StageInfo.MetricsAt(lesson, 1)[0].Value);
-        Assert.Equal("0", StageInfo.MetricsAt(lesson, 2)[0].Value);
+        Assert.Empty(StageInfo.MetricsAt(lesson, 2));
         Assert.Equal("1", StageInfo.MetricsAt(lesson, 3)[0].Value);
         Assert.Empty(StageInfo.MetricsAt(new Lesson { Steps = [new LessonStep()] }, 1));
+        Assert.Empty(StageInfo.MetricsAt(lesson, 4));
     }
 
     [Fact]
