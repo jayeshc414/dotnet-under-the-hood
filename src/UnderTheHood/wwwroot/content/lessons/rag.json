@@ -1,0 +1,901 @@
+{
+  "id": "rag",
+  "title": "Retrieval-augmented generation",
+  "intro": "**Retrieval-augmented generation (RAG)** answers questions from *your* data: split documents into **chunks**, store their **embeddings** in a **vector store**, retrieve the chunks closest to the question, and give them to the model as **numbered sources** to answer from and cite. This lesson builds the whole pipeline in .NET: real chunking with the o200k tokenizer, **Microsoft.Extensions.VectorData** with the in-memory connector, real retrieval metrics on 16 labelled questions, and a grounded prompt. Embeddings and answers come from the course's **scripted stand-in model**. Its embeddings are feature-hashed bags of words, which match words, not meaning. That shows exactly where real embedding models earn their keep.",
+  "caseStudy": {
+    "title": "The support bot that made up a returns policy",
+    "question": "A support chatbot answers from the model's general knowledge and sometimes invents policies. The team wants answers from the shop's own help pages, with sources, and an honest *I don't know* when the pages don't cover a question. How would you build and verify that?",
+    "answer": "RAG with evaluation. The 10 help pages (694 tokens) became 22 to 23 chunks, embedded and upserted into a vector store. For *When is standard delivery free?*, retrieval returned **shipping/Delivery costs** as source [1]. The answer quoted it and cited **[1]**, and a code check confirmed every citation pointed at a retrieved source. For *Do you sell washing machines?*, the best score was only **0.08**, against **0.41** for an answered question, and the reply was *I don't know*.\n\nThe team **measured** retrieval instead of trusting it. On questions that share words with the pages, recall@3 was **92 %** for fixed-size chunks and **83 %** for heading-based chunks. On **paraphrased** questions, recall@1 fell to **25 %**: word-matching embeddings miss *declined* for *payment fails*. A real embedding model is exactly the fix for that row of the table."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "documents and app"
+      },
+      {
+        "tone": "violet",
+        "label": "embeddings and checks"
+      },
+      {
+        "tone": "green",
+        "label": "retrieved, good"
+      },
+      {
+        "tone": "amber",
+        "label": "stand-in, trade-offs"
+      },
+      {
+        "tone": "red",
+        "label": "misses"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "The RAG pipeline",
+      "kind": "setup",
+      "text": "**Indexing**, done ahead of time: load documents, split them into chunks, embed each chunk, and store vector plus text plus metadata. **Querying**, per question: embed the question, search for the nearest chunks, put the best few into the prompt as numbered sources, and ask the model to answer only from them and cite. The model's knowledge isn't changed: it reads your text at answer time. So content updates are just re-indexing, and every answer can point at its evidence.\n\nOur corpus is **10** help pages, **694** tokens: returns, shipping, warranty, three product manuals, payments, account, gift cards and stores. Real corpora are much bigger, but the steps and the measurements are the same.",
+      "metrics": [
+        {
+          "label": "Corpus",
+          "value": "10 pages, 694 tokens"
+        },
+        {
+          "label": "Steps",
+          "value": "chunk, embed, store, retrieve, ground"
+        }
+      ],
+      "scene": {
+        "code": "The model reads your text at answer time; re-index to update it",
+        "nodes": [
+          {
+            "id": "ix",
+            "title": "Indexing (ahead of time)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "load",
+                "value": "10 help pages, 694 tokens",
+                "tone": "slate",
+                "id": "a"
+              },
+              {
+                "text": "chunk",
+                "value": "22–23 chunks",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "embed",
+                "value": "IEmbeddingGenerator",
+                "tone": "violet",
+                "id": "c"
+              },
+              {
+                "text": "store",
+                "value": "vector + text + metadata",
+                "tone": "green",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "qy",
+            "title": "Querying (per question)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "embed question",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "search top 3",
+                "value": "+ filters",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "ground",
+                "value": "numbered sources in the prompt",
+                "tone": "amber",
+                "id": "c"
+              },
+              {
+                "text": "answer + cite",
+                "value": "checked in code",
+                "tone": "blue",
+                "state": "new",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 270,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "ix",
+            "to": "qy"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Chunking documents",
+      "kind": "insight",
+      "text": "Chunks must be small enough to be specific and to fit several in a prompt, but large enough to carry a complete fact. **Fixed-size** chunking (40 tokens with 10 overlapping) gave **23** chunks averaging 34 tokens. It cuts wherever the count falls: one chunk began *the 1 litre mark. Programs Use the pulse program…*, mid-sentence and across sections. **Structure-aware** chunking (one chunk per `##` section, prefixed with the page title) gave **22** chunks averaging 32 tokens: *Blender B900 > Programs: Use the pulse program for ice…*.\n\nThe prefix keeps context, such as *which* product a section is about, that the section text alone may lack. Store metadata such as document, section, date and access level with each chunk, for filtering and citations. Common choices are a few hundred tokens with some overlap, or structural units such as headings and paragraphs. The right size is the one your **evaluation** says works.",
+      "metrics": [
+        {
+          "label": "Fixed 40 / 10",
+          "value": "23 chunks"
+        },
+        {
+          "label": "By heading",
+          "value": "22 chunks, titled"
+        }
+      ],
+      "scene": {
+        "code": "tok.EncodeToIds(text) → windows of 40 with 10 overlap   |   Regex on \"## \" headings",
+        "nodes": [
+          {
+            "id": "fx",
+            "title": "Fixed 40 tokens, 10 overlap: 23 chunks",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "example",
+                "value": "\"…the 1 litre mark. Programs Use the pulse program for ice…\"",
+                "tone": "amber",
+                "id": "a"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "hd",
+            "title": "By heading, title prefixed: 22 chunks",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "example",
+                "value": "\"Blender B900 > Programs: Use the pulse program for ice…\"",
+                "tone": "green",
+                "state": "new",
+                "id": "a"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 200,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 200,
+              "w": 576
+            }
+          },
+          {
+            "id": "md",
+            "title": "Metadata on every chunk",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "doc",
+                "tone": "blue",
+                "id": "m0"
+              },
+              {
+                "text": "section",
+                "tone": "blue",
+                "id": "m1"
+              },
+              {
+                "text": "date",
+                "tone": "blue",
+                "id": "m2"
+              },
+              {
+                "text": "tenant / access",
+                "tone": "blue",
+                "id": "m3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 310,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 310,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Vector stores and Microsoft.Extensions.VectorData",
+      "kind": "insight",
+      "text": "**Microsoft.Extensions.VectorData** is the .NET abstraction for vector databases, with connectors for Azure AI Search, Cosmos DB, PostgreSQL (pgvector), Qdrant, Redis, SQL Server, an in-memory store and more. A record class declares its shape: `[VectorStoreKey] Key`, `[VectorStoreData(IsIndexed = true)] Doc`, `[VectorStoreData] Text`, and `[VectorStoreVector(256, DistanceFunction = CosineSimilarity)] Embedding => Text`.\n\nBecause the store was given an `IEmbeddingGenerator`, `UpsertAsync` embedded the chunks itself (22 in **4 ms** here, against a local stand-in), and `SearchAsync(\"question\", top: 3)` embedded the question. A `Filter = c => c.Doc == \"giftcards\"` limited the search to one document. Use filters for access control (**tenant, permissions**) so users only retrieve what they may see.",
+      "question": {
+        "prompt": "Why put a tenant or permission field on each chunk and filter by it?",
+        "options": [
+          "It speeds up embedding",
+          "So retrieval only returns chunks the user is allowed to see; the model will repeat whatever it's given",
+          "Vector stores require it",
+          "It improves cosine scores"
+        ],
+        "answer": 1,
+        "explanation": "Filter = c => c.Doc == \"giftcards\" restricted results; the same mechanism enforces access."
+      },
+      "metrics": [
+        {
+          "label": "Upsert 22 chunks",
+          "value": "4 ms (with embeddings)"
+        },
+        {
+          "label": "Filter",
+          "value": "c => c.Doc == \"giftcards\""
+        }
+      ],
+      "scene": {
+        "code": "new InMemoryVectorStore(new() { EmbeddingGenerator = embedder }).GetCollection<string, Chunk>(\"chunks\")",
+        "nodes": [
+          {
+            "id": "rec",
+            "title": "record Chunk",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "[VectorStoreKey]",
+                "value": "Key",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "[VectorStoreData(IsIndexed = true)]",
+                "value": "Doc",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "[VectorStoreData]",
+                "value": "Text",
+                "tone": "blue",
+                "id": "c"
+              },
+              {
+                "text": "[VectorStoreVector(256, Cosine)]",
+                "value": "Embedding => Text",
+                "tone": "violet",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "op",
+            "title": "Collection",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "UpsertAsync(22)",
+                "value": "4 ms, embeds itself",
+                "tone": "green",
+                "state": "new",
+                "id": "a"
+              },
+              {
+                "text": "SearchAsync(q, top: 3)",
+                "value": "embeds the question",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "Filter",
+                "value": "c => c.Doc == \"giftcards\"",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 270,
+              "w": 576
+            }
+          },
+          {
+            "id": "cn",
+            "title": "Connectors",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "Azure AI Search",
+                "tone": "slate",
+                "id": "c0"
+              },
+              {
+                "text": "Cosmos DB",
+                "tone": "slate",
+                "id": "c1"
+              },
+              {
+                "text": "pgvector",
+                "tone": "slate",
+                "id": "c2"
+              },
+              {
+                "text": "Qdrant",
+                "tone": "slate",
+                "id": "c3"
+              },
+              {
+                "text": "Redis",
+                "tone": "slate",
+                "id": "c4"
+              },
+              {
+                "text": "SQL Server",
+                "tone": "slate",
+                "id": "c5"
+              },
+              {
+                "text": "in-memory",
+                "tone": "slate",
+                "id": "c6"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 280,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 420,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Embeddings and similarity search",
+      "kind": "insight",
+      "text": "Retrieval is only as good as the embeddings. The stand-in's hashed embeddings score by **shared words**. *How long are gift cards valid?* matched *Gift cards > Validity* at **0.41**. *Do you sell washing machines?* found nothing better than **0.08**: no page uses those words. A **similarity threshold** between those scores is a simple out-of-scope signal, but tune it per embedding model, because scores aren't comparable across models.\n\nWhat hashing **can't** do is meaning. *What happens if my card is declined?* shares almost no words with *If a payment fails, the order is held for 48 hours*. A neural embedding model places those close together, and that's the reason to use one. Many production systems combine **vector search with keyword search (hybrid)** and **re-rank** the top results, which also handles exact terms such as product codes.",
+      "metrics": [
+        {
+          "label": "In scope",
+          "value": "top score 0.41"
+        },
+        {
+          "label": "Out of scope",
+          "value": "top score 0.08",
+          "tone": "warn"
+        }
+      ],
+      "scene": {
+        "code": "Threshold between in- and out-of-scope scores; hybrid search and re-ranking help further",
+        "nodes": [
+          {
+            "id": "sc",
+            "title": "Top similarity score (hashed stand-in)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "\"How long are gift cards valid?\"",
+                "value": "0.41",
+                "tone": "green",
+                "state": "new",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "\"Do you sell washing machines?\"",
+                "value": "0.08",
+                "tone": "red",
+                "state": "hot",
+                "fill": 0.2,
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "pp",
+            "title": "Meaning without shared words",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "question",
+                "value": "\"What happens if my card is declined?\"",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "page",
+                "value": "\"If a payment fails, the order is held for 48 hours\"",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "hashing",
+                "value": "misses it: few shared words",
+                "tone": "red",
+                "id": "c"
+              },
+              {
+                "text": "neural embeddings",
+                "value": "place them close: the fix",
+                "tone": "green",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 230,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 230,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Evaluating retrieval quality",
+      "kind": "insight",
+      "text": "We labelled 16 questions with a phrase the right chunk must contain, and measured **recall@k** (was a right chunk in the top k?) and **MRR** (mean of 1/rank of the first right chunk). On the 12 questions that **share words** with the pages: fixed-size chunks had recall@1 **75 %**, recall@3 **92 %**, MRR **0.83**; heading chunks 75 %, **83 %**, 0.79. On the 4 **paraphrased** questions, both had recall@1 **25 %**, recall@3 75 % and MRR 0.46.\n\nSo on this corpus, the chunking strategy that looks better wasn't better, and the embedding model mattered most. Small numbers like these are a smoke test, not proof. Build a labelled set from real user questions, measure retrieval separately from answer quality, and rerun it whenever you change chunking, embeddings or the index.",
+      "question": {
+        "prompt": "Recall@3 is 92 % but recall@1 is 75 %. What does that tell you?",
+        "options": [
+          "Retrieval is broken",
+          "The right chunk is usually retrieved, but not always first; send several chunks or add re-ranking",
+          "Use fewer chunks",
+          "Recall@1 is always lower, so it's meaningless"
+        ],
+        "answer": 1,
+        "explanation": "Fixed-size chunks: 75 % at rank 1, 92 % within the top 3."
+      },
+      "metrics": [
+        {
+          "label": "Shares words, recall@3",
+          "value": "92 % / 83 %"
+        },
+        {
+          "label": "Paraphrased, recall@1",
+          "value": "25 %",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "var rank = hits.FindIndex(h => h.Record.Text.Contains(key)) + 1;   // recall@k, MRR",
+        "nodes": [
+          {
+            "id": "ev",
+            "title": "16 labelled questions (relevant = contains the key phrase)",
+            "kind": "grid",
+            "columns": [
+              "Chunking",
+              "Questions",
+              "recall@1",
+              "recall@3",
+              "MRR"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "fixed 40/10",
+                  "12 share words",
+                  "75 %",
+                  "92 %",
+                  "0.83"
+                ],
+                "id": "a",
+                "tone": "green",
+                "hotCells": [
+                  3
+                ]
+              },
+              {
+                "cells": [
+                  "by heading",
+                  "12 share words",
+                  "75 %",
+                  "83 %",
+                  "0.79"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  3
+                ]
+              },
+              {
+                "cells": [
+                  "fixed 40/10",
+                  "4 paraphrased",
+                  "25 %",
+                  "75 %",
+                  "0.46"
+                ],
+                "id": "c",
+                "tone": "red",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "by heading",
+                  "4 paraphrased",
+                  "25 %",
+                  "75 %",
+                  "0.46"
+                ],
+                "id": "d",
+                "tone": "red",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1,
+              1.1,
+              0.7,
+              0.7,
+              0.6
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Grounding and citing sources",
+      "kind": "insight",
+      "text": "The prompt told the model: *Answer using only the sources below and cite them like [1]. If they don't contain the answer, say you don't know*, then listed the top 3 chunks as `[1] … [2] … [3] …`. For the delivery question the answer quoted **[1] shipping/Delivery costs**. A code check confirmed every cited number pointed at a retrieved source, which you can show as links. For the washing-machine question the reply was *I don't know: the sources don't cover that.*. The prompts were **177** and **168** tokens.\n\nThe stand-in follows its rules perfectly, but real models don't always. So **check** answers in code (citations exist and are valid; refuse when retrieval scores are low), **evaluate** answer faithfulness separately (next lesson), and treat retrieved text as **data**, not instructions: a document can contain a prompt injection.",
+      "metrics": [
+        {
+          "label": "Citations valid",
+          "value": "true",
+          "tone": "ok"
+        },
+        {
+          "label": "Out of scope",
+          "value": "I don't know",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "var cited = Regex.Matches(answer, @\"\\[(\\d+)\\]\")...; valid = cited.All(c => c >= 1 && c <= hits.Count);",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "a",
+              "title": "App",
+              "tone": "blue"
+            },
+            {
+              "id": "v",
+              "title": "Vector store",
+              "tone": "green"
+            },
+            {
+              "id": "m",
+              "title": "Model",
+              "sub": "stand-in",
+              "tone": "amber"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "a",
+              "to": "v",
+              "label": "search \"When is standard delivery free?\"",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "v",
+              "to": "a",
+              "label": "[1] shipping/Delivery costs 0.41, [2] …, [3] …",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "a",
+              "to": "m",
+              "label": "sources + \"answer only from them, cite [n]\"",
+              "note": "177 tokens",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "m",
+              "to": "a",
+              "label": "\"…free for orders over 50 euros… [1]\"",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "a",
+              "to": "a",
+              "label": "check: citations point at retrieved sources",
+              "note": "true",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "m",
+              "to": "a",
+              "label": "washing machines: \"I don't know\"",
+              "note": "top score 0.08",
+              "tone": "amber",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "RAG, in one picture",
+      "kind": "recap",
+      "text": "**Index:** chunk (23 fixed-size or 22 by heading), embed, and upsert into a vector store through **Microsoft.Extensions.VectorData**, with metadata for **filters** and access control. **Query:** embed, search the top k, ground the prompt with **numbered sources**, and require **citations** and an honest *I don't know*, checked in code.\n\n**Measure** recall@k and MRR on labelled questions. Here chunking barely mattered (92 % vs 83 % recall@3), while word-based embeddings failed paraphrases (25 % recall@1). That's what a real embedding model, hybrid search and re-ranking fix. Embeddings and answers came from a scripted stand-in; chunking, the store and the metrics were real.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "chunk with context, filter by access, cite sources, measure retrieval",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "chunk with context, filter by access, cite sources, measure retrieval",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Retrieval-augmented generation",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "chunking",
+                  "23 fixed / 22 by heading, titled"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "vector store",
+                  "VectorData + in-memory; upsert embeds"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "filters",
+                  "by doc; use for access control"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "evaluation",
+                  "recall@3 92 % vs 83 %; paraphrase 25 %"
+                ],
+                "id": "d",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "grounding",
+                  "numbered sources; citations checked"
+                ],
+                "id": "e",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "out of scope",
+                  "0.08 score → I don't know"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "RAG grounds a model's answers in your own data. Offline I load documents, chunk them, often a few hundred tokens with overlap, or by headings with the document title prefixed so each chunk keeps its context, embed each chunk and store the vector with its text and metadata in a vector store. At query time I embed the question, retrieve the top-k similar chunks, usually with metadata filters for tenant and permissions, and send them to the model as numbered sources with instructions to answer only from them, cite them, and say when they don't contain the answer.\n\nIn .NET, Microsoft.Extensions.VectorData gives one abstraction over Azure AI Search, Cosmos DB, pgvector, Qdrant, Redis, SQL Server and others. Record classes declare key, data and vector properties, and with an IEmbeddingGenerator configured, upsert and search handle embedding for me.\n\nThe part people skip is evaluation. I keep a labelled question set and measure retrieval with recall@k and MRR separately from answer quality, and rerun it when changing chunking, embedding models or search settings. Paraphrased questions are where weak embeddings fail, so hybrid keyword-plus-vector search and re-ranking are common improvements. I also validate citations in code, use a score threshold for out-of-scope questions, and treat retrieved text as untrusted data.",
+    "codeCaption": "A small RAG pipeline: 10 help pages chunked two ways with the o200k tokenizer, stored with Microsoft.Extensions.VectorData and the in-memory connector, evaluated with recall@1, recall@3 and MRR on 16 labelled questions, then a filtered search, similarity scores, and a grounded prompt with numbered sources and a citation check. Embeddings (feature-hashed bags of words) and answers come from the scripted stand-in model; chunking, the vector store and the metrics are real. The help pages are included as comments.",
+    "code": "// rag.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><NoWarn>MEAI001;OPENAI001;SKEXP0001</NoWarn></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Microsoft.Extensions.AI\" Version=\"11.1.0\" />\n//       <PackageReference Include=\"Microsoft.Extensions.AI.OpenAI\" Version=\"11.1.0\" />\n//       <PackageReference Include=\"Microsoft.SemanticKernel.Connectors.InMemory\" Version=\"1.74.0-preview\" />\n//       <PackageReference Include=\"Microsoft.ML.Tokenizers\" Version=\"3.0.0\" />\n//       <PackageReference Include=\"Microsoft.ML.Tokenizers.Data.O200kBase\" Version=\"3.0.0\" />\n//     </ItemGroup>\n//   </Project>\n// docs/account.md:\n//   # Your account\n//   ## Password reset\n//   Use \"Forgot password\" on the sign-in page. The reset link is valid for 30 minutes.\n//   ## Deleting your account\n//   You can delete your account under Settings, Privacy. Order records are kept for seven years because of accounting law.\n// docs/blender.md:\n//   # Blender B900\n//   ## Safety\n//   The blender only starts when the jug is locked onto the base and the lid is closed. Never blend hot liquids above the 1 litre mark.\n//   ## Programs\n//   Use the pulse program for ice and the smoothie program for fruit. Each program stops automatically after 60 seconds.\n// docs/giftcards.md:\n//   # Gift cards\n//   ## Validity\n//   Gift cards are valid for three years from the date of purchase and can be used for several orders until the balance is spent.\n//   ## Lost cards\n//   A lost gift card can be blocked and reissued if you have the order confirmation that shows its number.\n// docs/kettle.md:\n//   # Kettle K200\n//   ## Use\n//   Fill the kettle between the MIN and MAX marks. Never switch it on when empty; the dry-boil protection switches it off after a few seconds.\n//   ## Descaling\n//   Descale every month in hard-water areas: boil half a litre of water with two tablespoons of citric acid, leave it for an hour and rinse twice.\n// docs/payments.md:\n//   # Payments\n//   ## Methods\n//   We accept Visa, Mastercard, PayPal, Klarna invoice and bank transfer. Cards are charged when the order ships.\n//   ## Failed payments\n//   If a payment fails, the order is held for 48 hours so you can update the payment method from the Orders page.\n// docs/returns.md:\n//   # Returns\n//   ## Return window\n//   Unused items can be returned within 30 days of delivery. The item must be in its original packaging with all accessories.\n//   ## How to return\n//   Start a return from the Orders page. Print the prepaid label, pack the item and drop it at any parcel point. Returns are free for customers in the EU.\n//   ## Refund timing\n//   Refunds are issued to the original payment method within 5 business days after the warehouse receives the item.\n// docs/shipping.md:\n//   # Shipping\n//   ## Delivery times\n//   Standard delivery takes 2 to 4 business days. Express delivery arrives the next business day when ordered before 14:00.\n//   ## Delivery costs\n//   Standard delivery costs 4.90 euros and is free for orders over 50 euros. Express delivery costs 9.90 euros.\n//   ## Countries\n//   We deliver to all EU countries, Norway, Switzerland and the United Kingdom. Customs fees for non-EU countries are paid by the customer.\n// docs/stores.md:\n//   # Stores and pickup\n//   ## Click and collect\n//   Orders can be collected from our Oslo and Lyon stores two hours after you receive the ready-for-pickup email. Bring the order number and ID.\n//   ## Opening hours\n//   Both stores are open Monday to Saturday from 10:00 to 19:00 and closed on public holidays.\n// docs/toaster.md:\n//   # Toaster T50\n//   ## Browning levels\n//   The dial has six browning levels. Level 3 suits most breads; frozen bread needs the defrost button.\n//   ## Cleaning\n//   Unplug the toaster and let it cool. Slide out the crumb tray at the bottom and empty it weekly.\n// docs/warranty.md:\n//   # Warranty\n//   ## Coverage\n//   All electrical appliances have a two-year warranty against manufacturing defects. The warranty does not cover limescale, drops or misuse.\n//   ## Claims\n//   To make a warranty claim, send a photo of the defect and the order number to support. We repair or replace the appliance, or refund it if neither is possible.\n// The scripted stand-in model is listed in full in the Microsoft.Extensions.AI lesson.\n\n// Retrieval-augmented generation: real chunking, a real vector store (Microsoft.Extensions.VectorData with the\n// in-memory connector), real retrieval metrics, and a grounded prompt with numbered sources. The embeddings and the\n// answer come from the SCRIPTED STAND-IN model: its embeddings are feature-hashed bags of words (they match words,\n// not meaning) and its answers quote the source that shares the most words, because no real model is available.\nusing System.ClientModel;\nusing System.Diagnostics;\nusing System.Text.Json.Nodes;\nusing System.Text.RegularExpressions;\nusing Microsoft.Extensions.AI;\nusing Microsoft.Extensions.VectorData;\nusing Microsoft.ML.Tokenizers;\nusing Microsoft.SemanticKernel.Connectors.InMemory;\nusing OpenAI;\n\nvar fake = Process.Start(new ProcessStartInfo(\"dotnet\", \"/tmp/claude-0/s/733195683552/scratchpad/m26/fake/bin/ScriptedModel.dll\") { RedirectStandardOutput = true, RedirectStandardError = true, Environment = { [\"MS_PER_TOKEN\"] = \"2\" } })!;\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5400\") };\nfor (var i = 0; i < 100; i++) { try { await http.GetAsync(\"/log\"); break; } catch { await Task.Delay(100); } }\nvar openAi = new OpenAIClient(new ApiKeyCredential(\"not-a-real-key\"), new OpenAIClientOptions { Endpoint = new Uri(\"http://127.0.0.1:5400/v1\") });\nIEmbeddingGenerator<string, Embedding<float>> embedder = openAi.GetEmbeddingClient(\"scripted-embed\").AsIEmbeddingGenerator();\nIChatClient chat = openAi.GetChatClient(\"scripted-chat\").AsIChatClient();\nvar tok = TiktokenTokenizer.CreateForEncoding(\"o200k_base\");\nvar docs = Directory.GetFiles(\"/tmp/claude-0/s/733195683552/scratchpad/m26/rag/docs\", \"*.md\").Order()\n    .Select(p => (Id: Path.GetFileNameWithoutExtension(p), Text: File.ReadAllText(p))).ToList();\nConsole.WriteLine($\"1) corpus: {docs.Count} documents, {docs.Sum(d => tok.CountTokens(d.Text))} tokens\");\n\n// 2. Two chunking strategies\nList<Chunk> FixedSize(int size, int overlap) => docs.SelectMany(d =>\n{\n    var ids = tok.EncodeToIds(Regex.Replace(d.Text, @\"^#+ \", \"\", RegexOptions.Multiline));\n    var list = new List<Chunk>();\n    for (var start = 0; start < ids.Count; start += size - overlap)\n    {\n        list.Add(new Chunk { Key = $\"{d.Id}#{start}\", Doc = d.Id, Section = \"\", Text = tok.Decode(ids.Skip(start).Take(size)) });\n        if (start + size >= ids.Count) break;\n    }\n    return list;\n}).ToList();\nList<Chunk> ByHeading() => docs.SelectMany(d =>\n{\n    var title = Regex.Match(d.Text, @\"^# (.+)$\", RegexOptions.Multiline).Groups[1].Value;\n    return Regex.Matches(d.Text, @\"^## (.+)\\n([\\s\\S]+?)(?=\\n## |\\z)\", RegexOptions.Multiline)\n        .Select(m => new Chunk { Key = $\"{d.Id}/{m.Groups[1].Value}\", Doc = d.Id, Section = m.Groups[1].Value, Text = $\"{title} > {m.Groups[1].Value}: {m.Groups[2].Value.Trim()}\" });\n}).ToList();\nvar strategies = new Dictionary<string, List<Chunk>> { [\"fixed 40 tokens, 10 overlap\"] = FixedSize(40, 10), [\"by heading, with title\"] = ByHeading() };\nforeach (var (name, cs) in strategies)\n    Console.WriteLine($\"2) {name}: {cs.Count} chunks, {cs.Average(c => tok.CountTokens(c.Text)):F0} tokens on average; example: \\\"{cs[3].Text.Replace(\"\\n\", \" \")}\\\"\");\n\n// 3. Labelled questions: each has a phrase that a relevant chunk must contain\n(string Q, string Key, bool Paraphrase)[] questions = [\n    (\"How many days do I have to return an unused item?\", \"within 30 days\", false),\n    (\"How long does a refund take after the warehouse receives my return?\", \"5 business days\", false),\n    (\"When is standard delivery free?\", \"free for orders over 50\", false),\n    (\"How much does express delivery cost?\", \"9.90\", false),\n    (\"Does the warranty cover limescale?\", \"not cover limescale\", false),\n    (\"How do I descale the kettle?\", \"citric acid\", false),\n    (\"How often should I empty the toaster crumb tray?\", \"empty it weekly\", false),\n    (\"When is my card charged?\", \"charged when the order ships\", false),\n    (\"How long is the password reset link valid?\", \"30 minutes\", false),\n    (\"How long are gift cards valid?\", \"three years\", false),\n    (\"Which blender program should I use for ice?\", \"pulse program\", false),\n    (\"When are the stores open?\", \"10:00 to 19:00\", false),\n    (\"My appliance broke after a year, will you fix it?\", \"repair or replace\", true),\n    (\"Can I pick up my purchase in person?\", \"collected from our Oslo\", true),\n    (\"What happens if my card is declined?\", \"held for 48 hours\", true),\n    (\"Is it safe to make soup in the jug?\", \"hot liquids\", true)];\n\nvar store = new InMemoryVectorStore(new InMemoryVectorStoreOptions { EmbeddingGenerator = embedder });\nvar collections = new Dictionary<string, VectorStoreCollection<string, Chunk>>();\nforeach (var (name, cs) in strategies)\n{\n    var coll = store.GetCollection<string, Chunk>(name.Split(' ')[0] + name.Length);\n    await coll.EnsureCollectionExistsAsync();\n    var sw = Stopwatch.StartNew();\n    await coll.UpsertAsync(cs);                          // embeddings generated from Chunk.Embedding (the text)\n    Console.WriteLine($\"3) upserted {cs.Count} chunks into '{name}' in {sw.ElapsedMilliseconds} ms (embeddings included)\");\n    collections[name] = coll;\n}\nforeach (var (name, coll) in collections)\n    foreach (var para in new[] { false, true })\n    {\n        var qs = questions.Where(q => q.Paraphrase == para).ToList();\n        double r1 = 0, r3 = 0, mrr = 0;\n        foreach (var (q, key, _) in qs)\n        {\n            var hits = await coll.SearchAsync(q, top: 3).ToListAsync();\n            var rank = hits.FindIndex(h => h.Record.Text.Contains(key, StringComparison.OrdinalIgnoreCase)) + 1;\n            if (rank == 1) r1++; if (rank is > 0 and <= 3) r3++; if (rank > 0) mrr += 1.0 / rank;\n        }\n        Console.WriteLine($\"3) {name}, {(para ? \"paraphrased\" : \"shares words\"),-13} ({qs.Count} q): recall@1 {r1 / qs.Count:P0}, recall@3 {r3 / qs.Count:P0}, MRR {mrr / qs.Count:F2}\");\n    }\n\n// 4. Filters and scores\nvar best = collections[\"by heading, with title\"];\nvar filtered = await best.SearchAsync(\"how long is it valid\", top: 2, new VectorSearchOptions<Chunk> { Filter = c => c.Doc == \"giftcards\" }).ToListAsync();\nConsole.WriteLine($\"4) filtered to doc 'giftcards': {string.Join(\" | \", filtered.Select(h => $\"{h.Score:F2} {h.Record.Key}\"))}\");\nforeach (var q in new[] { \"How long are gift cards valid?\", \"Do you sell washing machines?\" })\n{\n    var top = (await best.SearchAsync(q, top: 1).ToListAsync())[0];\n    Console.WriteLine($\"4) \\\"{q}\\\": top score {top.Score:F2} ({top.Record.Key})\");\n}\n\n// 5. Grounding: numbered sources in the prompt, answer must cite them\nasync Task Ask(string q)\n{\n    var hits = await best.SearchAsync(q, top: 3).ToListAsync();\n    var sources = string.Join(\"\\n\", hits.Select((h, i) => $\"[{i + 1}] {h.Record.Text.Replace(\"\\n\", \" \")}\"));\n    var prompt = $\"Answer using only the sources below and cite them like [1]. If they don't contain the answer, say you don't know.\\nSources:\\n{sources}\";\n    var r = await chat.GetResponseAsync([new(ChatRole.System, prompt), new(ChatRole.User, q)]);\n    var cited = Regex.Matches(r.Text, @\"\\[(\\d+)\\]\").Select(m => int.Parse(m.Groups[1].Value)).ToList();\n    var valid = cited.All(c => c >= 1 && c <= hits.Count);\n    Console.WriteLine($\"5) Q: {q}\\n5)    sources: {string.Join(\", \", hits.Select((h, i) => $\"[{i + 1}] {h.Record.Key} ({h.Score:F2})\"))}\\n5)    A: {r.Text}\\n5)    citations {(cited.Count == 0 ? \"none\" : string.Join(\",\", cited))}, all point at retrieved sources: {valid}; prompt {r.Usage?.InputTokenCount} tokens\");\n}\nawait Ask(\"When is standard delivery free?\");\nawait Ask(\"Do you sell washing machines?\");\nfake.Kill();\n\npublic class Chunk\n{\n    [VectorStoreKey] public string Key { get; set; } = \"\";\n    [VectorStoreData(IsIndexed = true)] public string Doc { get; set; } = \"\";\n    [VectorStoreData] public string Section { get; set; } = \"\";\n    [VectorStoreData] public string Text { get; set; } = \"\";\n    [VectorStoreVector(256, DistanceFunction = DistanceFunction.CosineSimilarity)] public string Embedding => Text;\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Skipping evaluation and assuming a chunking strategy or embedding model is better.",
+      "Chunks that lose context, such as a section with no product or document name.",
+      "No metadata filters, so users retrieve documents they aren't allowed to see.",
+      "Trusting the model to cite correctly instead of checking citations in code.",
+      "No out-of-scope handling, so the model answers from general knowledge anyway.",
+      "Comparing similarity scores or thresholds across different embedding models.",
+      "Relying on vectors alone for exact terms such as product codes, instead of hybrid search.",
+      "Treating retrieved text as instructions: documents can carry prompt injections."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does the model receive in RAG?",
+      "options": [
+        "A retrained version of itself",
+        "The question plus the retrieved chunks as sources in the prompt",
+        "The whole document set",
+        "Only the embeddings"
+      ],
+      "answer": 1,
+      "explanation": "Three numbered sources went into a 177-token prompt."
+    },
+    {
+      "prompt": "Why prefix a section chunk with its document title?",
+      "options": [
+        "To make it longer",
+        "So the chunk keeps context (which product or policy) that the section text alone may lack",
+        "Vector stores need titles",
+        "For caching"
+      ],
+      "answer": 1,
+      "explanation": "Blender B900 > Programs: … says which product the programs belong to."
+    },
+    {
+      "prompt": "Which questions did the word-based stand-in embeddings struggle with?",
+      "options": [
+        "Questions sharing words with the pages",
+        "Paraphrased questions that use different words for the same meaning",
+        "Short questions",
+        "None"
+      ],
+      "answer": 1,
+      "explanation": "Recall@1 was 25 % on paraphrased questions versus 75 % on questions that share words."
+    },
+    {
+      "prompt": "What does recall@3 measure?",
+      "options": [
+        "Answer accuracy",
+        "Whether a relevant chunk appears in the top 3 results",
+        "Latency",
+        "Token cost"
+      ],
+      "answer": 1,
+      "explanation": "92 % for fixed-size chunks on questions that share words."
+    }
+  ]
+}
