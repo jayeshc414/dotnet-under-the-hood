@@ -434,6 +434,44 @@ The glossary gained 37 module 24 terms (431 in all), and modules 1 to 24 are now
 
 Slips found along the way: the Dockerfiles lesson's earlier .NET 9 images (moved to .NET 10), and `aspire publish` dropping health-based waits. The second is taught in the Aspire lesson, not fixed.
 
+## Module 25 complete: Azure for .NET developers
+
+All six lessons are written and measured. There was no Azure subscription, so each lesson runs the real Azure SDKs or the real Functions host against local emulators and stand-ins, and its code caption says which. Every app targets .NET 10. Each lesson has structure scenes from its own run:
+
+- **Hosting .NET on Azure:** one minimal API packaged as a 160 kB publish folder and as aspnet, chiseled and Native AOT images (342, 182 and 64 MB). All three run as non-root user 1654 on port 8080. Start to the first healthy probe: 401 ms, 399 ms and 157 ms; working set 64 MB with JIT and 19 MB with AOT. Behind a forwarded-headers front end the app saw http and the proxy IP until `ASPNETCORE_FORWARDEDHEADERS_ENABLED`, then https and the client IP. `SQLAZURECONNSTR_Orders` read back through `GetConnectionString`. SIGTERM mid-request: a 10 s grace period finished it with exit 0; 1 s killed it with exit 137. The host comparison is descriptive, with no prices.
+- **Managed identity:** Azure.Identity 1.21 against a local token endpoint. DefaultAzureCredential tried 9 credentials and failed after 27.3 s. A managed identity token came back in 190 ms, and user-assigned requests add client_id. The token cache made 0 requests across 100 calls. A role check went from 403 to 200 after the assignment. `AZURE_TOKEN_CREDENTIALS=prod` cut the chain to 3 credentials (21.5 s to fail), and `dev` to 6 (6 ms).
+- **Key Vault:** the Secrets, Keys and Certificates clients against Lowkey Vault, pinned to API 7.6. The first call went 401, then 200 in 767 ms; the next took 13 ms. The configuration provider loaded in 89 ms with 7 requests, and a rotation was seen after 3.0 s.
+- **Service Bus:** Azure.Messaging.ServiceBus 7.21 against the Service Bus emulator.
+  - Sends: 234 per second one at a time; 2,000 batched in 82 ms.
+  - Locks and duplicates: a lock expiry redelivered after 5.0 s. Duplicate detection: 3 sent, 2 received.
+  - Dead-letter reasons: MaxDeliveryCountExceeded, the handler's own reason, and TTL.
+  - Filters and sessions: subscription filters delivered 10, 4 and 2. Sessions kept per-order sequence.
+  - Processor concurrency: 7.6 s at 1, 0.60 s at 32. Lock renewal turned 3 deliveries into 1.
+- **Azure Functions:** an isolated-worker app (Worker 2.52) in the official host image with Azurite.
+  - Cold start: 2.2 s to the first 200, against 2.4 ms for a warm request.
+  - Processes: the host uses 182 MB and the worker 108 MB.
+  - DI: one singleton, but a new function class per invocation.
+  - Keys and bindings: 401 without a function key. HTTP to queue to blob took 921 ms.
+  - Poison: a failing message reached the poison queue after 3 tries.
+  - Queues: batchSize was overridden by an app setting, and polling backed off after the queue sat idle.
+- **Durable Functions:** DurableTask extension 1.24.0 on the same host.
+  - Replay: the orchestrator's first line ran 4 times; each activity ran once (16 history events).
+  - Determinism: `DateTime.UtcNow` changed on each replay while `ctx.CurrentUtcDateTime` stayed fixed. The DURABLE0001 analyzer flagged it at build time.
+  - Fan-out: 20 one-second activities took 1.2 s.
+  - Retries: one activity succeeded on attempt 3; another's failure was caught as TaskFailedException.
+  - Approval: approved at 2.1 s, or escalated by the timer at 9.9 s.
+  - Crash: a container killed mid-chain re-ran only the in-flight step, 5 min later by default and 20.5 s with a shorter work-item visibility timeout.
+  - Entities: 100 concurrent signals gave 100.
+
+The glossary gained 37 module 25 terms (468 in all), and modules 1 to 25 are now checked as complete.
+
+Slips found along the way:
+- The sandbox blocks the real instance metadata address, so the managed identity lesson points the SDK at a local token endpoint.
+- Lowkey Vault needs API version 7.6.
+- The Functions host image found no keys until a file-based secrets store was mounted.
+- Durable's built-in status URLs need `WEBSITE_HOSTNAME` outside Azure.
+- Emulator timings are local only, and no lesson claims cloud latencies or prices.
+
 ## Next
 
-- Module 25 (Azure for .NET developers), when asked.
+- Module 26 (AI and agents in .NET), when asked.
