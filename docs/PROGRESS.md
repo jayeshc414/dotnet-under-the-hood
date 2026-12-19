@@ -374,6 +374,24 @@ Five SQL lessons now use structure scenes, with every value taken from the recor
 
 Structure scenes gain a **grid** node (column headings, one cell per column, highlighted cells), so tables and result sets animate row by row; the content test checks each row has one cell per column. Box captions with capitals are squeezed before they overflow, and arrows leaving a row towards a box above or below no longer cross the rows.
 
+## Concept scenes, group 4: request flow and messaging
+
+Eleven lessons now use structure scenes, with values from each lesson's recorded run:
+
+- **Middleware pipeline:** a request travelling in through A, Timing, the health branch and the key check and back out, short-circuits, the late header, and endpoint routing.
+- **DI lifetimes:** instance numbers per request for transient, scoped and singleton services, the captive dependency (PriceCache #6 holding Cart #5), scope validation and a background job with its own scope.
+- **Cookies and login:** sign-in and the ticket in the cookie, SameSite and HttpOnly, tamper detection, a shared key ring, sliding expiry and the defences.
+- **JWT in depth:** header, payload and signature, validation steps that fail one by one, key rotation and refresh tokens.
+- **OAuth and OIDC:** the authorization code flow with PKCE, discovery and JWKS, tokens and their audiences.
+- **Cache patterns:** cache-aside (1,000 queries → 50), the invalidation race, write-through and write-behind, versioned keys, a stampede lock, TTL jitter and a two-level cache with pub/sub.
+- **RabbitMQ from .NET:** one connection, publisher confirms (22,811/s with 100 in flight), manual acks, prefetch, a TTL retry queue ending in a DLQ, idempotent consumers.
+- **Kafka basics:** keys to partitions, per-key order, consumer groups and rebalancing, committed offsets, batched producing, compaction and retention, and a comparison with RabbitMQ and Service Bus.
+- **Sagas in practice:** no 2PC on Linux, the order saga completing, compensating, timing out after 510 ms, 200 correlated orders, duplicate and unknown events.
+- **SignalR hubs:** negotiation and transports, who receives with All, Others, Caller and a group, transient hubs, typed hubs, client results and the 32 KB limit.
+- **Distributed tracing:** the five-span trace, custom spans, traceparent and baggage, context lost and carried into background work, errors, OTLP export and sampling.
+
+Structure scenes gain a **sequence chart** (actors with lifelines and numbered messages that draw in order, self messages, failed messages marked ✗); the description and the "what changed" line list its messages, and the content test checks actors, message ends, states and that the chart fits both canvases.
+
 ## Next
 
 - Module 24 (Docker and Kubernetes), when asked.
