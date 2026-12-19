@@ -1,0 +1,974 @@
+{
+  "id": "agents",
+  "title": "Agentic AI",
+  "intro": "An **agent** is a model given instructions, tools and a loop: it decides which tool to call, reads the result, and keeps going until it can answer. Add **memory** that persists across turns, and other agents to work with, and you have agentic AI. This lesson uses the **Microsoft Agent Framework** (`Microsoft.Agents.AI` 1.29 and its Workflows package) for real: tool loops, sessions that serialize to JSON, sequential, concurrent and handoff workflows, agents used as tools, and approvals that pause a run. The model is the course's **scripted stand-in**: its choices come from fixed rules, not reasoning, so the replies are mechanical, but every request the framework sends is real and was counted.",
+  "caseStudy": {
+    "title": "The refund agent that needed a manager",
+    "question": "A shop wants a support agent that answers order questions with live data, remembers the conversation across server restarts, routes billing problems to a specialist, and never issues a refund without a person approving it. How would you build that on .NET?",
+    "answer": "One `ChatClientAgent` per role, built on `IChatClient`. The support agent got two C# tools. For *Where is my parcel for order 1001?* it made **2 model requests** and **1 tool call**, and answered with the tool's data.\n\nMemory lives in an **AgentSession**. With a session, the requests carried **2, 4, 6 and 8** messages as the history grew; without one, the second question arrived with no memory of the first. The session serialized to **1,281 characters of JSON**. Restored, as if loaded from a database, the next request carried all **10** messages.\n\nA **handoff workflow** gave the triage agent `handoff_to_1` (*Payments, charges and refunds*) and `handoff_to_2` (*Shipping and parcels*). The billing agent took over in **2 model requests**. The refund tool was wrapped in **ApprovalRequiredAIFunction**: the run **paused** with an approval request and **0** refunds, the session was stored and restored, and only the approval produced **1** refund."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "app and history"
+      },
+      {
+        "tone": "violet",
+        "label": "agents"
+      },
+      {
+        "tone": "amber",
+        "label": "model and routing"
+      },
+      {
+        "tone": "green",
+        "label": "tools and approvals"
+      },
+      {
+        "tone": "red",
+        "label": "risks"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Model, instructions, tools and a loop",
+      "kind": "setup",
+      "text": "`chatClient.AsAIAgent(instructions, name, tools)` turns any **IChatClient** into a `ChatClientAgent`. `RunAsync` sends the instructions as the system message, offers the tools, and runs the **tool loop**: the model asks for `GetOrderStatus(1001)`, the agent runs the C# method, sends the result back, and the model answers.\n\nThe run took **2 model requests** and **1 tool call** (387 ms with the stand-in's scripted latency). The response's messages show the loop: an assistant **FunctionCall**, a tool **FunctionResult**, then assistant **Text**, with **412 input and 51 output tokens** summed over both requests. That's the difference from a chatbot: the model chooses the steps, and your code carries them out.",
+      "metrics": [
+        {
+          "label": "Model requests",
+          "value": "2",
+          "tone": "ok",
+          "icon": "refresh"
+        },
+        {
+          "label": "Tool calls",
+          "value": "1",
+          "tone": "ok"
+        },
+        {
+          "label": "Tokens",
+          "value": "412 in / 51 out"
+        }
+      ],
+      "scene": {
+        "code": "AIAgent support = chat.AsAIAgent(instructions: \"...\", name: \"Support\", tools: [AIFunctionFactory.Create(shop.GetOrderStatus), ...]);",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "u",
+              "title": "App",
+              "tone": "blue"
+            },
+            {
+              "id": "a",
+              "title": "ChatClientAgent",
+              "sub": "Support",
+              "tone": "violet"
+            },
+            {
+              "id": "m",
+              "title": "Model",
+              "sub": "stand-in",
+              "tone": "amber"
+            },
+            {
+              "id": "t",
+              "title": "C# tool",
+              "tone": "green"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "u",
+              "to": "a",
+              "label": "RunAsync(\"Where is my parcel for order 1001?\")",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "a",
+              "to": "m",
+              "label": "instructions + question + 2 tools",
+              "note": "request 1",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "m",
+              "to": "a",
+              "label": "call GetOrderStatus(orderId: 1001)",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "a",
+              "to": "t",
+              "label": "GetOrderStatus(1001)",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "t",
+              "to": "a",
+              "label": "\"Order 1001 shipped Tuesday, parcel NL123.\"",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "a",
+              "to": "m",
+              "label": "history + tool result",
+              "note": "request 2",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "7",
+              "from": "a",
+              "to": "u",
+              "label": "answer: 412 in / 51 out tokens",
+              "tone": "blue",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Memory: the session carries the conversation",
+      "kind": "insight",
+      "text": "Models are stateless: each request must contain everything the model should know. Without a session, *What's my name?* arrived as **2 messages** (system and question), so the agent couldn't know the user had said *I'm Dana*.\n\nWith `CreateSessionAsync()` passed to each run, the session's **InMemoryChatHistoryProvider** replayed the history: **2, 4, 6, 8** messages over four requests in three runs, the tool call and result included. That growth is the cost of memory: every turn resends the whole history. Long conversations need **compaction**, such as a sliding window or a summary of older turns, and facts worth keeping across conversations belong in long-term memory, added through an `AIContextProvider` rather than an ever-growing transcript.",
+      "metrics": [
+        {
+          "label": "No session",
+          "value": "2 messages",
+          "tone": "risk"
+        },
+        {
+          "label": "With session",
+          "value": "2, 4, 6, 8",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why did the request without a session not know the user's name?",
+        "options": [
+          "The model forgot it",
+          "Each request is stateless; without a session the earlier turn wasn't sent",
+          "Names are filtered out",
+          "The tool failed"
+        ],
+        "answer": 1,
+        "explanation": "Only the system message and the new question, 2 messages, were sent."
+      },
+      "scene": {
+        "code": "AgentSession session = await support.CreateSessionAsync();   await support.RunAsync(\"Hi, I'm Dana.\", session);",
+        "nodes": [
+          {
+            "id": "mm",
+            "title": "Messages sent per request",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "no session",
+                "value": "2 messages (system + question)",
+                "tone": "red",
+                "state": "hot",
+                "fill": 0.25,
+                "id": "a"
+              },
+              {
+                "text": "session, run 1",
+                "value": "2 messages",
+                "tone": "blue",
+                "fill": 0.25,
+                "id": "b"
+              },
+              {
+                "text": "session, run 2",
+                "value": "4 messages (+ answer + question)",
+                "tone": "blue",
+                "fill": 0.5,
+                "id": "c"
+              },
+              {
+                "text": "session, run 3 (request 1)",
+                "value": "6 messages",
+                "tone": "blue",
+                "fill": 0.75,
+                "id": "d"
+              },
+              {
+                "text": "session, run 3 (request 2)",
+                "value": "8 messages (+ tool call + result)",
+                "tone": "green",
+                "state": "new",
+                "fill": 1.0,
+                "id": "e"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "cp",
+            "title": "When history grows",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "sliding window",
+                "tone": "amber",
+                "id": "c0"
+              },
+              {
+                "text": "summarize old turns",
+                "tone": "amber",
+                "id": "c1"
+              },
+              {
+                "text": "truncate",
+                "tone": "amber",
+                "id": "c2"
+              },
+              {
+                "text": "AIContextProvider for long-term facts",
+                "tone": "amber",
+                "id": "c3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 322,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 322,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "State you can store and restore",
+      "kind": "insight",
+      "text": "A web server can't keep sessions in memory: requests land on different instances and processes restart. `SerializeSessionAsync(session)` returned **1,281 characters of JSON**, the chat history under `stateBag.InMemoryChatHistoryProvider`. `DeserializeSessionAsync` rebuilt it, and the next request carried **10 messages**: system, the 8 earlier messages and the new one.\n\nStore that JSON per conversation, in a database, a cache or blob storage, keyed by conversation and user. Treat it as sensitive: it holds everything the user and the tools said. Some services keep the history on their side instead, and the session then stores only a conversation id. Either way, the agent object itself stays stateless and can be a singleton.",
+      "metrics": [
+        {
+          "label": "Serialized",
+          "value": "1,281 chars",
+          "tone": "ok"
+        },
+        {
+          "label": "After restore",
+          "value": "10 messages",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "var json = (await support.SerializeSessionAsync(session)).GetRawText();   var restored = await support.DeserializeSessionAsync(saved);",
+        "nodes": [
+          {
+            "id": "s1",
+            "title": "Instance A",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "session",
+                "value": "8 messages",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "SerializeSessionAsync",
+                "value": "1,281 chars of JSON",
+                "tone": "violet",
+                "state": "new",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "db",
+            "title": "Store per conversation",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "stateBag",
+                "value": "InMemoryChatHistoryProvider",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "key",
+                "value": "conversation + user",
+                "tone": "amber",
+                "id": "b"
+              },
+              {
+                "text": "sensitive",
+                "value": "encrypt, expire",
+                "tone": "red",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 350,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 210,
+              "w": 576
+            }
+          },
+          {
+            "id": "s2",
+            "title": "Instance B",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "DeserializeSessionAsync",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "next request",
+                "value": "10 messages",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 676,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 364,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "s1",
+            "to": "db"
+          },
+          {
+            "from": "db",
+            "to": "s2"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Agent Framework and Semantic Kernel agents",
+      "kind": "insight",
+      "text": "The **Microsoft Agent Framework** is the successor to Semantic Kernel's agents and to AutoGen, built by the same teams. It builds on **Microsoft.Extensions.AI**: a `ChatClientAgent` wraps any `IChatClient`, its tools are `AIFunction`s, and the same middleware applies. Tools from `AIFunctionFactory`, Semantic Kernel functions and MCP tools all plug in.\n\nSemantic Kernel's agents (`ChatCompletionAgent` and its group chats) still work and appear in existing code, and the concepts carry over: instructions, tools, threads of history and orchestrations. For new agent code, the Agent Framework is the recommended path; Semantic Kernel remains useful for its plugins, prompt templates and filters. Both run against the same model providers.",
+      "metrics": [
+        {
+          "label": "Built on",
+          "value": "IChatClient + AIFunction"
+        },
+        {
+          "label": "Replaces",
+          "value": "SK agents, AutoGen",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "What does a ChatClientAgent build on?",
+        "options": [
+          "A dedicated agent service only",
+          "Microsoft.Extensions.AI's IChatClient, with AIFunction tools",
+          "Semantic Kernel's Kernel class",
+          "MCP"
+        ],
+        "answer": 1,
+        "explanation": "`chatClient.AsAIAgent(...)` wraps the same IChatClient used in the earlier lessons."
+      },
+      "scene": {
+        "code": "chat.AsAIAgent(...)   // Agent Framework: the successor to Semantic Kernel agents and AutoGen",
+        "nodes": [
+          {
+            "id": "fw",
+            "title": "Agents on .NET",
+            "kind": "grid",
+            "columns": [
+              "",
+              "Agent Framework",
+              "Semantic Kernel agents"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "agent",
+                  "ChatClientAgent",
+                  "ChatCompletionAgent"
+                ],
+                "id": "a",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "built on",
+                  "IChatClient",
+                  "Kernel + chat service"
+                ],
+                "id": "b",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "tools",
+                  "AIFunction, MCP tools",
+                  "KernelFunction plugins"
+                ],
+                "id": "c",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "memory",
+                  "AgentSession",
+                  "agent threads"
+                ],
+                "id": "d",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "multi-agent",
+                  "workflows: sequential, concurrent, handoff, group chat",
+                  "group chat, orchestrations"
+                ],
+                "id": "e",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "for new code",
+                  "recommended",
+                  "existing code"
+                ],
+                "id": "f",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              0.7,
+              1.3,
+              1.1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Orchestration: sequential, concurrent and handoff",
+      "kind": "insight",
+      "text": "`AgentWorkflowBuilder` builds common multi-agent patterns, and `InProcessExecution` runs them while streaming events.\n\n- **Sequential** (writer, reviewer, translator): **3 requests, 497 ms**. Each agent saw the conversation so far: the reviewer's request carried **3** messages and the translator's **4**.\n- **Concurrent** (the same input to all three): **3 requests, 143 ms**, because they ran at the same time and their results were aggregated.\n- **Handoff**: the triage agent was offered `handoff_to_1` and `handoff_to_2`, described as *Payments, charges and refunds* and *Shipping and parcels*. It chose billing, and the billing agent took over: **2 requests** in total, with the handoff call removed from the history it saw.\n\nThe stand-in's replies just echo their input. With a real model, each step adds its work.",
+      "metrics": [
+        {
+          "label": "Sequential",
+          "value": "3 requests, 497 ms"
+        },
+        {
+          "label": "Concurrent",
+          "value": "3 requests, 143 ms",
+          "tone": "ok",
+          "icon": "bolt"
+        },
+        {
+          "label": "Handoff",
+          "value": "2 requests"
+        }
+      ],
+      "scene": {
+        "code": "AgentWorkflowBuilder.BuildSequential(...) | BuildConcurrent(...) | CreateHandoffBuilderWith(triage).WithHandoffs(...)",
+        "nodes": [
+          {
+            "id": "sq",
+            "title": "Sequential: 3 requests, 497 ms",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Writer",
+                "value": "sees 2 messages",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "Reviewer",
+                "value": "sees 3",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "Translator",
+                "value": "sees 4",
+                "tone": "blue",
+                "id": "c"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "cc",
+            "title": "Concurrent: 3 requests, 143 ms",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Writer",
+                "value": "same input",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "Reviewer",
+                "value": "same input",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "Translator",
+                "value": "same input",
+                "tone": "green",
+                "id": "c"
+              },
+              {
+                "text": "aggregate",
+                "value": "results merged",
+                "tone": "violet",
+                "state": "new",
+                "id": "d"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 350,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 236,
+              "w": 576
+            }
+          },
+          {
+            "id": "ho",
+            "title": "Handoff: 2 requests",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Triage",
+                "value": "handoff_to_1, handoff_to_2",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "handoff_to_1",
+                "value": "\"Payments, charges and refunds\"",
+                "tone": "amber",
+                "state": "hot",
+                "id": "b"
+              },
+              {
+                "text": "Billing",
+                "value": "takes over the conversation",
+                "tone": "green",
+                "state": "new",
+                "id": "c"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 676,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 416,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Agents as tools, and a human in the loop",
+      "kind": "insight",
+      "text": "`support.AsAIFunction()` turned the support agent into a tool named **Support** with one `query` parameter. The lead agent called it, the support agent ran its own tool loop, and the whole run took **4 model requests** and **1 order lookup**. Nesting is simple, but costs multiply.\n\nFor side effects, wrap the tool in **ApprovalRequiredAIFunction**. The refund run **paused**: the response held a `ToolApprovalRequestContent` for `Refund(orderId 1002, amount 30)`, and **0** refunds had happened. The session was serialized and restored, as if the approval took a day. Sending `approval.CreateResponse(true)` then ran the tool: **1 refund**. Approval belongs where the action is costly or irreversible; the person must see the exact arguments.",
+      "metrics": [
+        {
+          "label": "Agent as tool",
+          "value": "4 requests",
+          "tone": "warn"
+        },
+        {
+          "label": "Before approval",
+          "value": "0 refunds",
+          "tone": "ok",
+          "icon": "lock"
+        },
+        {
+          "label": "After approval",
+          "value": "1 refund",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What happened when the agent wanted to call a tool wrapped in ApprovalRequiredAIFunction?",
+        "options": [
+          "The tool ran and the user was told afterwards",
+          "The run returned an approval request and the tool ran only after an approval response",
+          "The call failed with an error",
+          "The model was asked to approve it"
+        ],
+        "answer": 1,
+        "explanation": "0 refunds until approval.CreateResponse(true) was sent; then 1."
+      },
+      "scene": {
+        "code": "tools: [new ApprovalRequiredAIFunction(AIFunctionFactory.Create(shop.Refund))]   |   support.AsAIFunction(): 4 requests",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "u",
+              "title": "App",
+              "tone": "blue"
+            },
+            {
+              "id": "r",
+              "title": "Refunds agent",
+              "tone": "violet"
+            },
+            {
+              "id": "m",
+              "title": "Model",
+              "sub": "stand-in",
+              "tone": "amber"
+            },
+            {
+              "id": "p",
+              "title": "Person",
+              "sub": "approver",
+              "tone": "green"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "u",
+              "to": "r",
+              "label": "\"Refund 30 euros on order 1002\"",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "m",
+              "to": "r",
+              "label": "call Refund(1002, 30)",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "r",
+              "to": "u",
+              "label": "ToolApprovalRequestContent",
+              "note": "0 refunds",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "u",
+              "to": "u",
+              "label": "serialize session, wait",
+              "tone": "slate",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "u",
+              "to": "p",
+              "label": "show Refund(orderId 1002, amount 30)",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "p",
+              "to": "u",
+              "label": "approve",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "7",
+              "from": "u",
+              "to": "r",
+              "label": "approval.CreateResponse(true)",
+              "note": "1 refund",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "An agent is **a model, instructions, tools and a loop**: 2 requests and 1 tool call answered an order question. **Sessions** hold memory: messages grew 2, 4, 6, 8, and serialized to 1,281 characters of JSON that restored to 10 messages. The **Agent Framework** builds on `IChatClient` and replaces Semantic Kernel's agents and AutoGen. **Workflows** run agents in sequence (497 ms), concurrently (143 ms) or by handoff. Agents can be **tools** for other agents, and **approvals** pause a run until a person decides.\n\nKeep agents small and scoped, cap their iterations, log every tool call, and evaluate them like any other feature.",
+      "metrics": [
+        {
+          "label": "Patterns",
+          "value": "5"
+        },
+        {
+          "label": "Model",
+          "value": "scripted stand-in",
+          "tone": "warn"
+        }
+      ],
+      "scene": {
+        "code": "small agents, scoped tools, capped loops, approvals on side effects, traces and evaluation",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Agentic AI",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "agent",
+                  "model + instructions + tools + loop: 2 requests"
+                ],
+                "id": "a",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "memory",
+                  "session: 2, 4, 6, 8 messages"
+                ],
+                "id": "b",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "state",
+                  "1,281 chars of JSON, restored to 10"
+                ],
+                "id": "c",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "orchestration",
+                  "sequential 497 ms, concurrent 143 ms, handoff"
+                ],
+                "id": "d",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "agent as tool",
+                  "4 requests for one answer"
+                ],
+                "id": "e",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "approval",
+                  "0 refunds until approved, then 1"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "An agent is a model with instructions, tools and a loop: it decides which tool to call, my code runs it, the result goes back, and it repeats until it can answer. On .NET I build agents with the Microsoft Agent Framework, the successor to Semantic Kernel's agents and AutoGen. A ChatClientAgent wraps any Microsoft.Extensions.AI IChatClient, so tools are AIFunctions, middleware like telemetry applies, and I can swap providers.\n\nModels are stateless, so memory is explicit. An AgentSession holds the chat history; I serialize it to JSON and store it per conversation so any instance can continue it, and I compact long histories with a sliding window or summaries. Long-term facts go in through a context provider, not an endless transcript.\n\nFor multiple agents I use workflows: sequential pipelines, concurrent fan-out with aggregation, handoffs where an agent routes to a specialist, or an agent exposed as a tool of another. I keep each agent narrow, with only the tools its role needs, cap iterations, and put ApprovalRequiredAIFunction on side effects like refunds so a person approves the exact arguments. Then I trace every model and tool call and evaluate the agent on test conversations, because agents fail in more ways than single prompts.",
+    "codeCaption": "Agents with Microsoft.Agents.AI 1.29 against the course's scripted stand-in model: a tool loop, sessions, workflows, an agent as a tool and an approval.",
+    "code": "// agents.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><NoWarn>MEAI001;OPENAI001;MAAI001</NoWarn></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Microsoft.Agents.AI\" Version=\"1.29.0\" />\n//       <PackageReference Include=\"Microsoft.Agents.AI.Workflows\" Version=\"1.29.0\" />\n//       <PackageReference Include=\"Microsoft.Extensions.AI.OpenAI\" Version=\"11.1.0\" />\n//     </ItemGroup>\n//   </Project>\n// The scripted stand-in model is listed in full in the Microsoft.Extensions.AI lesson.\n\n// Agents with the Microsoft Agent Framework (Microsoft.Agents.AI 1.29 and its Workflows package), against the\n// SCRIPTED STAND-IN model (fixed rules, OpenAI-compatible API) because no real model is available. The agent loop,\n// sessions, tools, workflows, handoffs and approvals are the real framework; the model's choices come from rules.\nusing System.ClientModel;\nusing System.ComponentModel;\nusing System.Diagnostics;\nusing System.Text.Json;\nusing System.Text.Json.Nodes;\nusing Microsoft.Agents.AI;\nusing Microsoft.Agents.AI.Workflows;\nusing Microsoft.Extensions.AI;\nusing OpenAI;\n\nvar fake = Process.Start(new ProcessStartInfo(\"dotnet\", \"/tmp/claude-0/s/733195683552/scratchpad/m26/fake/bin/ScriptedModel.dll\") { RedirectStandardOutput = true, RedirectStandardError = true, Environment = { [\"MS_PER_TOKEN\"] = \"2\" } })!;\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5400\") };\nfor (var i = 0; i < 100; i++) { try { await http.GetAsync(\"/log\"); break; } catch { await Task.Delay(100); } }\nasync Task<JsonArray> Log() => JsonNode.Parse(await http.GetStringAsync(\"/log\"))!.AsArray();\nasync Task ClearLog() => await http.DeleteAsync(\"/log\");\nstring Short(string s, int n = 160) => s.Replace(\"\\n\", \" \").Length > n ? s.Replace(\"\\n\", \" \")[..n] + \"…\" : s.Replace(\"\\n\", \" \");\nIChatClient chat = new OpenAIClient(new ApiKeyCredential(\"not-a-real-key\"), new OpenAIClientOptions { Endpoint = new Uri(\"http://127.0.0.1:5400/v1\") })\n    .GetChatClient(\"scripted-chat\").AsIChatClient();\nvar shop = new Shop();\n\n// 1. An agent = model + instructions + tools + a loop\nAIAgent support = chat.AsAIAgent(\n    instructions: \"You are the shop's support agent. Use the tools; never guess order data.\",\n    name: \"Support\",\n    tools: [AIFunctionFactory.Create(shop.GetOrderStatus), AIFunctionFactory.Create(shop.TrackParcel)]);\nawait ClearLog();\nvar sw = Stopwatch.StartNew();\nvar r1 = await support.RunAsync(\"Where is my parcel for order 1001? [[call GetOrderStatus {\\\"orderId\\\":1001}]]\");\nvar log = await Log();\nConsole.WriteLine($\"1) agent run: \\\"{r1.Text}\\\" in {sw.ElapsedMilliseconds} ms; model requests {log.Count}; tool calls {shop.Calls}; system prompt sent: \\\"{Short(log[0]![\"messages\"]![0]![\"content\"]!.ToString(), 70)}\\\"\");\nConsole.WriteLine($\"1) response messages: {string.Join(\" > \", r1.Messages.Select(m => $\"{m.Role}[{string.Join(\",\", m.Contents.Select(c => c.GetType().Name.Replace(\"Content\", \"\")))}]\"))}; usage {r1.Usage?.InputTokenCount} in / {r1.Usage?.OutputTokenCount} out\");\n\n// 2. Memory: sessions carry the conversation\nawait ClearLog();\nawait support.RunAsync(\"Hi, I'm Dana.\");\nawait support.RunAsync(\"What's my name?\");\nvar noSession = await Log();\nConsole.WriteLine($\"2) without a session: 2nd request carried {noSession[1]![\"messages\"]!.AsArray().Count} messages\");\nawait ClearLog();\nAgentSession session = await support.CreateSessionAsync();\nawait support.RunAsync(\"Hi, I'm Dana.\", session);\nawait support.RunAsync(\"What's my name?\", session);\nawait support.RunAsync(\"And my order 1002? [[call GetOrderStatus {\\\"orderId\\\":1002}]]\", session);\nvar withSession = await Log();\nConsole.WriteLine($\"2) with a session: messages per request {string.Join(\", \", withSession.Select(r => r![\"messages\"]!.AsArray().Count))}\");\nvar saved = await support.SerializeSessionAsync(session);\nvar json = saved.GetRawText();\nConsole.WriteLine($\"2) session serialized: {json.Length} chars of JSON; {Short(json, 150)}\");\nvar restored = await support.DeserializeSessionAsync(saved);\nawait ClearLog();\nawait support.RunAsync(\"Thanks!\", restored);\nConsole.WriteLine($\"2) after restoring it (e.g. from a database): next request carried {(await Log())[0]![\"messages\"]!.AsArray().Count} messages\");\n\n// 3. Multi-agent: sequential, concurrent, handoff\nAIAgent writer = chat.AsAIAgent(instructions: \"Write a one-line product blurb.\", name: \"Writer\");\nAIAgent reviewer = chat.AsAIAgent(instructions: \"Review the blurb for claims we can't prove.\", name: \"Reviewer\");\nAIAgent translator = chat.AsAIAgent(instructions: \"Translate the blurb into French.\", name: \"Translator\");\nasync Task<(List<string> Lines, int Requests, long Ms)> RunWorkflow(Workflow wf, string input)\n{\n    await ClearLog();\n    var lines = new List<string>(); var texts = new Dictionary<string, string>(); var t = Stopwatch.StartNew();\n    await using var run = await InProcessExecution.RunStreamingAsync(wf, new List<ChatMessage> { new(ChatRole.User, input) });\n    await run.TrySendMessageAsync(new TurnToken(emitEvents: true));\n    await foreach (var evt in run.WatchStreamAsync())\n    {\n        if (evt is AgentResponseUpdateEvent up) { var id = up.ExecutorId.Split('_')[0]; texts[id] = (texts.TryGetValue(id, out var t0) ? t0 : \"\") + up.Update.Text; }\n        if (evt is AgentResponseEvent are) lines.Add($\"{are.ExecutorId.Split('_')[0]}: {Short(are.Response.Text, 60)}\");\n    }\n    if (lines.Count == 0) lines = texts.Select(kv => $\"{kv.Key}: {Short(kv.Value, 60)}\").ToList();\n    return (lines, (await Log()).Count, t.ElapsedMilliseconds);\n}\nvar seq = await RunWorkflow(AgentWorkflowBuilder.BuildSequential(writer, reviewer, translator), \"Kettle K200, 1.7 litres, boils in 3 minutes.\");\nConsole.WriteLine($\"3) sequential Writer > Reviewer > Translator: {seq.Requests} model requests, {seq.Ms} ms; {string.Join(\" | \", seq.Lines)}\");\nvar seqLog = await Log();\nConsole.WriteLine($\"3) the reviewer's request carried {seqLog[1]![\"messages\"]!.AsArray().Count} messages, the translator's {seqLog[2]![\"messages\"]!.AsArray().Count}\");\nvar con = await RunWorkflow(AgentWorkflowBuilder.BuildConcurrent([writer, reviewer, translator]), \"Kettle K200, 1.7 litres, boils in 3 minutes.\");\nConsole.WriteLine($\"3) concurrent (same input to all 3): {con.Requests} model requests, {con.Ms} ms\");\n\nAIAgent triage = chat.AsAIAgent(instructions: \"Route the customer to the right specialist.\", name: \"Triage\");\nAIAgent billing = chat.AsAIAgent(instructions: \"You handle payments and refunds.\", name: \"Billing\", description: \"Payments, charges and refunds\");\nAIAgent delivery = chat.AsAIAgent(instructions: \"You handle shipping questions.\", name: \"Delivery\", description: \"Shipping and parcels\");\nvar handoff = AgentWorkflowBuilder.CreateHandoffBuilderWith(triage).WithHandoffs(triage, [billing, delivery]).WithHandoffs([billing, delivery], triage).Build();\nvar ho = await RunWorkflow(handoff, \"I was charged twice for order 1002. [[route refunds]]\");\nvar hoLog = await Log();\nConsole.WriteLine($\"3) handoff: tools offered to Triage: {string.Join(\", \", hoLog[0]![\"tools\"]?.AsArray().Select(t => t![\"function\"]![\"name\"]) ?? [])}\");\nConsole.WriteLine($\"3) handoff run: {ho.Requests} model requests; {string.Join(\" | \", ho.Lines)}\");\n\n// 4. An agent as a tool of another agent\nAIAgent lead = chat.AsAIAgent(instructions: \"Answer customers; ask the specialist when needed.\", name: \"Lead\", tools: [support.AsAIFunction()]);\nawait ClearLog(); shop.Calls = 0;\nvar nested = await lead.RunAsync(\"Ask support. [[call Support {\\\"query\\\":\\\"What is the status of order 1001?\\\"}]]\");\nConsole.WriteLine($\"4) agent-as-tool: tools offered to Lead: {string.Join(\", \", (await Log())[0]![\"tools\"]!.AsArray().Select(t => t![\"function\"]![\"name\"]))}; model requests {(await Log()).Count}; order tool calls {shop.Calls}; answer \\\"{Short(nested.Text, 100)}\\\"\");\n\n// 5. Human in the loop: approval before a side effect\nAIAgent refunds = chat.AsAIAgent(instructions: \"You issue refunds.\", name: \"Refunds\", tools: [new ApprovalRequiredAIFunction(AIFunctionFactory.Create(shop.Refund))]);\nvar rs = await refunds.CreateSessionAsync();\nvar pending = await refunds.RunAsync(\"Refund 30 euros on order 1002 [[call Refund {\\\"orderId\\\":1002,\\\"amount\\\":30}]]\", rs);\nvar approval = pending.Messages.SelectMany(m => m.Contents).OfType<ToolApprovalRequestContent>().Single();\nConsole.WriteLine($\"5) run paused for approval of {((FunctionCallContent)approval.ToolCall).Name}({JsonSerializer.Serialize(((FunctionCallContent)approval.ToolCall).Arguments)}); refunds so far {shop.Refunds}\");\nvar persisted = await refunds.SerializeSessionAsync(rs);          // the approval can wait: store the session\nvar later = await refunds.DeserializeSessionAsync(persisted);\nvar done = await refunds.RunAsync(new ChatMessage(ChatRole.User, [approval.CreateResponse(true)]), later);\nConsole.WriteLine($\"5) approved after a session round-trip: refunds {shop.Refunds}; \\\"{done.Text}\\\"\");\nfake.Kill();\n\npublic class Shop\n{\n    public int Calls, Refunds;\n    [Description(\"Gets an order's status.\")] public string GetOrderStatus(int orderId) { Calls++; return orderId == 1001 ? \"Order 1001 shipped Tuesday, parcel NL123.\" : $\"Order {orderId} is being packed.\"; }\n    [Description(\"Tracks a parcel by its number.\")] public string TrackParcel(string parcel) { Calls++; return $\"{parcel}: at the local depot.\"; }\n    [Description(\"Refunds an amount in euros on an order.\")] public string Refund(int orderId, decimal amount) { Refunds++; return $\"Refunded {amount} euros on order {orderId}.\"; }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Treating the model as if it remembers: without a session, each request starts from nothing.",
+      "Letting the history grow forever: every turn resends it, so cost and latency rise until the context window overflows.",
+      "Keeping sessions in server memory when several instances serve requests: serialize and store them per conversation.",
+      "Storing serialized sessions as if they were harmless: they hold everything users and tools said.",
+      "Giving one agent every tool: scope tools to each agent's role.",
+      "Running side-effecting tools without approval: refunds, emails and deletes should pause for a person who sees the arguments.",
+      "Using multi-agent orchestration where one agent or plain code would do: each agent and nested call multiplies requests.",
+      "Shipping an agent without tracing and evaluation: you can't fix loops or bad tool choices you can't see."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What turns a chat model into an agent?",
+      "options": [
+        "A larger model",
+        "Instructions, tools and a loop that runs the tools the model asks for",
+        "A vector store",
+        "Streaming"
+      ],
+      "answer": 1,
+      "explanation": "The support agent answered in 2 model requests with 1 tool call."
+    },
+    {
+      "prompt": "How did the session's history reach the model?",
+      "options": [
+        "The model stored it",
+        "The session replayed it in every request: 2, 4, 6, 8 messages",
+        "It was sent once at the start",
+        "Through a tool"
+      ],
+      "answer": 1,
+      "explanation": "Memory is resent each turn, which is why compaction matters."
+    },
+    {
+      "prompt": "Why did the concurrent workflow finish faster than the sequential one?",
+      "options": [
+        "It used fewer requests",
+        "Its 3 requests ran at the same time instead of one after another",
+        "It skipped the model",
+        "It cached replies"
+      ],
+      "answer": 1,
+      "explanation": "143 ms versus 497 ms, with 3 requests each."
+    },
+    {
+      "prompt": "What does a handoff workflow give the triage agent?",
+      "options": [
+        "Direct access to the other agents' tools",
+        "handoff_to_n functions described by each target agent's description",
+        "A shared database",
+        "Nothing"
+      ],
+      "answer": 1,
+      "explanation": "handoff_to_1 was described as Payments, charges and refunds."
+    }
+  ]
+}
