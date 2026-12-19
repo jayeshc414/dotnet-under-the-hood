@@ -1,0 +1,1128 @@
+{
+  "id": "dotnet-aspire",
+  "title": "Orchestrating with Aspire",
+  "intro": "Aspire (called .NET Aspire until version 13) describes a distributed app in C#: an **AppHost** project lists the containers and services and how they depend on each other, and running it starts everything, injects connection strings and service addresses, and collects telemetry in a dashboard. This lesson runs an AppHost with Redis, SQL Server and two .NET services using Aspire 17.0.2 and its CLI on .NET 10, and measures startup order, what gets injected, retries, traces and what `aspire publish` produces.",
+  "caseStudy": {
+    "title": "Twelve terminal windows and a wiki page",
+    "question": "New developers on a team spend a day getting the API running locally: start SQL Server and Redis in Docker, copy connection strings from a wiki, start the catalog service, then the API, in the right order, with matching ports. Traces and logs are spread across consoles. How would Aspire help, and what doesn't it do for you?",
+    "answer": "An **AppHost** declares the resources once: `AddRedis(\"cache\")`, `AddSqlServer(\"sql\").AddDatabase(\"shopdb\")`, and the two projects with `WithReference` and `WaitFor`. `aspire start` brought it all up: Redis healthy at **9 s**, SQL Server at **14 s**, the database at **25 s**, and only then the catalog and the API, with the first 200 at **27 s**.\n\n`WithReference` **injected** `ConnectionStrings:cache` and `services:catalog:http:0` into the API, so nobody copies connection strings. **Service defaults** added telemetry, health checks, service discovery and a retry policy to both services, and the **dashboard** showed one trace across both, including a 503 that was retried.\n\nIt doesn't deploy production for you: `aspire publish` wrote a Docker Compose file and a .env, but the health-based waiting became plain `service_started`, so the services must still retry on startup."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "api"
+      },
+      {
+        "tone": "violet",
+        "label": "catalog or AppHost wiring"
+      },
+      {
+        "tone": "amber",
+        "label": "SQL Server"
+      },
+      {
+        "tone": "red",
+        "label": "Redis or failure"
+      },
+      {
+        "tone": "green",
+        "label": "healthy or handled"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "The AppHost: resources and dependencies",
+      "kind": "setup",
+      "text": "The **AppHost** is a C# program that builds a model of the app. `AddRedis(\"cache\")` and `AddSqlServer(\"sql\").WithDataVolume().AddDatabase(\"shopdb\")` add **container resources**; `AddDotnetProject(\"catalog\", ...)` and `AddDotnetProject(\"api\", ...)` add the services. `WithReference(shopdb)` says catalog uses the database, and `WaitFor(shopdb)` says it may not start until the database is **healthy**.\n\n`aspire start` returned in **4.6 s** and kept the AppHost running in the background. Redis was healthy at **9.0 s** and SQL Server at **14.3 s**; catalog and api stayed **Waiting** until the shopdb database was healthy too, and everything was running at **24.9 s**. The first request to the API returned 200 at **27.3 s**.",
+      "metrics": [
+        {
+          "label": "Everything healthy",
+          "value": "24.9 s"
+        },
+        {
+          "label": "First 200",
+          "value": "27.3 s",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "builder.AddDotnetProject(\"catalog\", \"../Catalog/Catalog.csproj\").WithReference(shopdb).WaitFor(shopdb);",
+        "nodes": [
+          {
+            "id": "api",
+            "title": "api",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "WithReference",
+                "value": "cache, catalog",
+                "id": "r"
+              },
+              {
+                "text": "WaitFor",
+                "value": "cache, catalog",
+                "id": "w"
+              }
+            ],
+            "sub": "port 5300",
+            "tone": "blue",
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "catalog",
+            "title": "catalog",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "WithReference",
+                "value": "shopdb",
+                "id": "r"
+              },
+              {
+                "text": "WaitFor",
+                "value": "shopdb",
+                "id": "w"
+              }
+            ],
+            "tone": "violet",
+            "state": "new",
+            "at": {
+              "x": 370,
+              "y": 90,
+              "w": 290
+            },
+            "tall": {
+              "x": 12,
+              "y": 222,
+              "w": 576
+            }
+          },
+          {
+            "id": "sql",
+            "title": "sql (container)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "database",
+                "value": "shopdb",
+                "tone": "amber",
+                "id": "d"
+              },
+              {
+                "text": "data volume",
+                "value": "kept",
+                "id": "v"
+              }
+            ],
+            "tone": "amber",
+            "state": "new",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 270
+            },
+            "tall": {
+              "x": 12,
+              "y": 354,
+              "w": 282
+            }
+          },
+          {
+            "id": "cache",
+            "title": "cache (container)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "redis:8.10",
+                "id": "i"
+              }
+            ],
+            "tone": "red",
+            "state": "new",
+            "at": {
+              "x": 370,
+              "y": 226,
+              "w": 290
+            },
+            "tall": {
+              "x": 306,
+              "y": 354,
+              "w": 282
+            }
+          },
+          {
+            "id": "tl",
+            "title": "aspire start",
+            "kind": "grid",
+            "columns": [
+              "Time",
+              "sql",
+              "shopdb",
+              "cache",
+              "catalog",
+              "api"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "6.5 s",
+                  "Starting",
+                  "Starting",
+                  "Starting",
+                  "Starting",
+                  "Starting"
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "9.0 s",
+                  "Running",
+                  "Unhealthy",
+                  "Healthy",
+                  "Waiting",
+                  "Waiting"
+                ],
+                "id": "b",
+                "hotCells": [
+                  3
+                ]
+              },
+              {
+                "cells": [
+                  "14.3 s",
+                  "Healthy",
+                  "Unhealthy",
+                  "Healthy",
+                  "Waiting",
+                  "Waiting"
+                ],
+                "id": "c",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "24.9 s",
+                  "Healthy",
+                  "Healthy",
+                  "Healthy",
+                  "Running",
+                  "Running"
+                ],
+                "id": "d",
+                "tone": "green",
+                "hotCells": [
+                  2,
+                  4,
+                  5
+                ]
+              }
+            ],
+            "widths": [
+              0.7,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "sub": "first 200 at 27.3 s",
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 330,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 476,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "api",
+            "to": "catalog"
+          },
+          {
+            "from": "catalog",
+            "to": "sql"
+          },
+          {
+            "from": "api",
+            "to": "cache"
+          }
+        ]
+      }
+    },
+    {
+      "title": "What WithReference injects",
+      "kind": "insight",
+      "text": "The services contain no connection strings or addresses. When it starts a project, the AppHost sets environment variables from its references: the API received **`ConnectionStrings:cache`** (`localhost:33611,password=***,ssl=true`, a port picked for this run) and **`services:catalog:http:0=http://localhost:37281`**, plus `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME=api` and an API key for the dashboard.\n\nIn the API, `builder.AddRedisClient(\"cache\")` reads the connection string by name and registers `IConnectionMultiplexer` with a health check and tracing. These **client integrations** are ordinary NuGet packages (`Aspire.StackExchange.Redis`, `Aspire.Microsoft.Data.SqlClient`, and others for RabbitMQ, Kafka, PostgreSQL, Azure services) and work without the AppHost too, given the same configuration.",
+      "metrics": [
+        {
+          "label": "Connection strings in code",
+          "value": "0",
+          "tone": "ok"
+        },
+        {
+          "label": "Injected",
+          "value": "cache, catalog, OTLP"
+        }
+      ],
+      "scene": {
+        "code": "builder.AddRedisClient(\"cache\");   // ConnectionStrings:cache, injected by WithReference(cache)",
+        "nodes": [
+          {
+            "id": "ci",
+            "title": "Client integrations",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Aspire.StackExchange.Redis",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "Aspire.Microsoft.Data.SqlClient",
+                "tone": "amber",
+                "id": "b"
+              },
+              {
+                "text": "adds",
+                "value": "health check + tracing",
+                "tone": "green",
+                "id": "c"
+              },
+              {
+                "text": "without the AppHost",
+                "value": "same config works",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 372,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 372,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "h",
+              "title": "AppHost",
+              "tone": "slate"
+            },
+            {
+              "id": "a",
+              "title": "api",
+              "tone": "blue"
+            },
+            {
+              "id": "r",
+              "title": "cache",
+              "sub": "redis",
+              "tone": "red"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "h",
+              "to": "a",
+              "label": "ConnectionStrings:cache",
+              "note": "localhost:33611,password=***,ssl=true",
+              "tone": "red",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "h",
+              "to": "a",
+              "label": "services:catalog:http:0",
+              "note": "http://localhost:37281",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "h",
+              "to": "a",
+              "label": "OTEL_EXPORTER_OTLP_ENDPOINT",
+              "note": "the dashboard · OTEL_SERVICE_NAME=api",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "a",
+              "to": "r",
+              "label": "AddRedisClient(\"cache\")",
+              "note": "reads the connection string by name",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 90,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 90,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Service defaults: discovery and resilience",
+      "kind": "insight",
+      "text": "Each service calls `builder.AddServiceDefaults()` from a shared **ServiceDefaults** project: OpenTelemetry logs, metrics and traces exported over OTLP, health checks, **service discovery**, and `AddStandardResilienceHandler()` on every HttpClient. The API's client uses `https+http://catalog`, a **logical name** that service discovery resolved to the injected address.\n\nThe catalog fails every other call on purpose. `GET /products/2` took **2,426 ms**: the first catalog call returned **503**, the standard handler **retried** after its backoff, and the second call returned the item from SQL Server, so the catalog saw **2** calls. The API cached the result in Redis, and the repeat request was a **hit** with **0** catalog calls.",
+      "question": {
+        "prompt": "The API calls https+http://catalog. What turns that into an address?",
+        "options": [
+          "DNS",
+          "Service discovery, from the services:catalog configuration the AppHost injected",
+          "The Redis cache",
+          "A hard-coded port in the API"
+        ],
+        "answer": 1,
+        "explanation": "AddServiceDiscovery resolved it to http://localhost:37281 for this run."
+      },
+      "metrics": [
+        {
+          "label": "Catalog calls",
+          "value": "2 (503, then 200)"
+        },
+        {
+          "label": "Second request",
+          "value": "cache hit, 0 calls",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "builder.Services.ConfigureHttpClientDefaults(h => { h.AddStandardResilienceHandler(); h.AddServiceDiscovery(); });",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "c",
+              "title": "Client",
+              "tone": "slate"
+            },
+            {
+              "id": "a",
+              "title": "api",
+              "tone": "blue"
+            },
+            {
+              "id": "k",
+              "title": "catalog",
+              "tone": "violet"
+            },
+            {
+              "id": "s",
+              "title": "sql",
+              "tone": "amber"
+            },
+            {
+              "id": "r",
+              "title": "cache",
+              "tone": "red"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "c",
+              "to": "a",
+              "label": "GET /products/2",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "a",
+              "to": "r",
+              "label": "GET product:2",
+              "note": "miss",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "a",
+              "to": "k",
+              "label": "GET https+http://catalog",
+              "note": "resolved: localhost:37281",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "k",
+              "to": "a",
+              "label": "503",
+              "tone": "red",
+              "state": "fail",
+              "dashed": true
+            },
+            {
+              "id": "5",
+              "from": "a",
+              "to": "k",
+              "label": "retry after the backoff",
+              "note": "standard resilience handler",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "k",
+              "to": "s",
+              "label": "SELECT",
+              "note": "6 ms",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "7",
+              "from": "k",
+              "to": "a",
+              "label": "200 item-2 from shopdb",
+              "tone": "green",
+              "state": "new",
+              "dashed": true
+            },
+            {
+              "id": "8",
+              "from": "a",
+              "to": "c",
+              "label": "200 · X-Cache: miss",
+              "note": "2,426 ms",
+              "state": "new",
+              "dashed": true
+            },
+            {
+              "id": "9",
+              "from": "c",
+              "to": "a",
+              "label": "GET /products/2 again",
+              "note": "cache hit, 0 catalog calls",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "The dashboard: traces and logs",
+      "kind": "insight",
+      "text": "The AppHost starts the **Aspire dashboard** and points every service's OTLP exporter at it. The trace for that request had **6 spans** across both services: the API's server span (**2,425 ms**), its two client calls (503 in 3 ms, 200 in 10 ms), the catalog's two server spans, and a **SELECT** against SQL Server (6 ms).\n\nAll the work took about **20 ms**; the rest was the retry **waiting**. That's exactly what a trace is for: without it, the request just looks slow. The dashboard also held **39** structured log entries from the catalog, plus metrics, console output and each resource's state. `aspire otel traces` and `aspire otel logs` read the same data from the command line.",
+      "metrics": [
+        {
+          "label": "Spans in the trace",
+          "value": "6"
+        },
+        {
+          "label": "Retry wait",
+          "value": "≈ 2.4 s of 2.4 s",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "aspire otel traces --format json   # the same data the dashboard shows",
+        "nodes": [
+          {
+            "id": "trace",
+            "title": "Trace 8a7261dd… · 6 spans",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "api · Server · GET /products/{id:int}",
+                "value": "2,425 ms",
+                "tone": "blue",
+                "fill": 1.0,
+                "id": "s"
+              },
+              {
+                "text": "api · Client · GET",
+                "value": "503 · 3 ms",
+                "tone": "red",
+                "state": "hot",
+                "fill": 0.016,
+                "id": "c1"
+              },
+              {
+                "text": "catalog · Server · GET /items/{id:int}",
+                "value": "503 · 2 ms",
+                "tone": "red",
+                "fill": 0.016,
+                "id": "k1"
+              },
+              {
+                "text": "api · Client · GET",
+                "value": "200 · 10 ms",
+                "tone": "green",
+                "fill": 0.016,
+                "id": "c2"
+              },
+              {
+                "text": "catalog · Server · GET /items/{id:int}",
+                "value": "200 · 9 ms",
+                "tone": "green",
+                "fill": 0.016,
+                "id": "k2"
+              },
+              {
+                "text": "catalog · Client · SELECT",
+                "value": "6 ms",
+                "tone": "amber",
+                "fill": 0.016,
+                "id": "q"
+              }
+            ],
+            "sub": "the dashboard",
+            "tone": "slate",
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "wait",
+            "title": "Where the time went",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "work in all spans",
+                "value": "about 20 ms",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "waiting to retry",
+                "value": "about 2.4 s",
+                "tone": "red",
+                "state": "hot",
+                "id": "b"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 348,
+              "w": 600
+            },
+            "tall": {
+              "x": 12,
+              "y": 348,
+              "w": 576
+            }
+          },
+          {
+            "id": "logs",
+            "title": "Also in the dashboard",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "catalog log entries",
+                "value": "39",
+                "id": "a"
+              },
+              {
+                "text": "metrics, console, resource state",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 660,
+              "y": 348,
+              "w": 316
+            },
+            "tall": {
+              "x": 12,
+              "y": 470,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Health checks and integrations",
+      "kind": "insight",
+      "text": "Service defaults map **`/health`** (every check: the API's Redis check, the catalog's SQL Server check) and **`/alive`** (only checks tagged `live`, here just the process itself). Both returned **Healthy**. The AppHost uses the resources' health for `WaitFor`, which is why catalog waited about 11 s after SQL Server's container was running.\n\nThe template maps these endpoints **only in Development**, because health details can reveal what a service depends on. In production, expose them deliberately (with authorization or on an internal port), and point Kubernetes probes at them, as the next lessons do.",
+      "metrics": [
+        {
+          "label": "/health",
+          "value": "Healthy",
+          "tone": "ok"
+        },
+        {
+          "label": "/alive",
+          "value": "Healthy",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "if (app.Environment.IsDevelopment()) { app.MapHealthChecks(\"/health\"); app.MapHealthChecks(\"/alive\", …); }",
+        "nodes": [
+          {
+            "id": "h",
+            "title": "Endpoints from MapDefaultEndpoints()",
+            "kind": "grid",
+            "columns": [
+              "Endpoint",
+              "Checks",
+              "api"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "/health",
+                  "all: self + Redis (api), SQL Server (catalog)",
+                  "Healthy"
+                ],
+                "id": "h",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "/alive",
+                  "only tagged \"live\": the process",
+                  "Healthy"
+                ],
+                "id": "a",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              0.6,
+              2,
+              0.6
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "wf",
+            "title": "WaitFor uses health",
+            "kind": "box",
+            "items": [],
+            "sub": "catalog waited about 11 s after SQL Server's container was running",
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 256,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 256,
+              "w": 576
+            }
+          },
+          {
+            "id": "dev",
+            "title": "Mapped only in Development",
+            "kind": "box",
+            "items": [],
+            "sub": "health details reveal dependencies: expose them on purpose in production",
+            "tone": "amber",
+            "at": {
+              "x": 516,
+              "y": 256,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 380,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Stopping, and publishing to Compose",
+      "kind": "insight",
+      "text": "`aspire stop` returned in **1.7 s**; the containers were removed **10 s** later, and the SQL Server **data volume** was kept, so the database survives the next run (its password is a secret **parameter**, stored in user secrets, so it stays the same).\n\n`AddDockerComposeEnvironment(\"compose\")` plus `aspire publish` wrote **docker-compose.yaml** and a **.env** in **4.2 s**: Redis, SQL Server, the two services (as `${API_IMAGE}` and `${CATALOG_IMAGE}`), the dashboard, a network and the volume, with the same connection strings rewritten to service names (`Server=sql,1433`, `http://catalog:...`). But **WaitFor became `condition: service_started`**, with no healthchecks, so in Compose the catalog can start before SQL Server accepts logins. Other publishers target Kubernetes and Azure Container Apps.",
+      "question": {
+        "prompt": "After aspire publish, what still makes the catalog wait until SQL Server accepts logins?",
+        "options": [
+          "WaitFor, which became a healthcheck",
+          "Nothing in the Compose file: depends_on is service_started, so the app must retry",
+          "The dashboard",
+          "The .env file"
+        ],
+        "answer": 1,
+        "explanation": "The published file had no healthchecks."
+      },
+      "metrics": [
+        {
+          "label": "Published",
+          "value": "compose + .env"
+        },
+        {
+          "label": "WaitFor became",
+          "value": "service_started",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "builder.AddDockerComposeEnvironment(\"compose\");   // aspire publish -o aspire-output",
+        "nodes": [
+          {
+            "id": "stop",
+            "title": "aspire stop",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "command",
+                "value": "1.7 s",
+                "id": "a"
+              },
+              {
+                "text": "containers removed",
+                "value": "10 s later",
+                "id": "b"
+              },
+              {
+                "text": "sql data volume",
+                "value": "kept",
+                "tone": "green",
+                "id": "c"
+              },
+              {
+                "text": "sql password",
+                "value": "secret parameter",
+                "tone": "violet",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 400
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "compose",
+            "title": "aspire publish → docker-compose.yaml (4.2 s)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "cache, sql",
+                "value": "images",
+                "id": "a"
+              },
+              {
+                "text": "catalog, api",
+                "value": "${CATALOG_IMAGE}, ${API_IMAGE}",
+                "id": "b"
+              },
+              {
+                "text": "compose-dashboard",
+                "value": "aspire/dashboard:17.0",
+                "id": "c"
+              },
+              {
+                "text": "Server=sql,1433",
+                "value": "names, not ports",
+                "tone": "green",
+                "id": "d"
+              },
+              {
+                "text": "passwords",
+                "value": ".env",
+                "tone": "amber",
+                "id": "e"
+              }
+            ],
+            "tone": "blue",
+            "state": "new",
+            "at": {
+              "x": 460,
+              "y": 90,
+              "w": 516
+            },
+            "tall": {
+              "x": 12,
+              "y": 270,
+              "w": 576
+            }
+          },
+          {
+            "id": "wf",
+            "title": "WaitFor in the output",
+            "kind": "grid",
+            "columns": [
+              "AppHost",
+              "docker-compose.yaml"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "WaitFor(shopdb)",
+                  "depends_on sql: service_started"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "health checks",
+                  "none"
+                ],
+                "id": "b",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1,
+              1.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 330,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 490,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Aspire, in one picture",
+      "kind": "recap",
+      "text": "The **AppHost** models containers and services in C#; `WithReference` **injects** connection strings and service addresses, and `WaitFor` starts services only when their dependencies are healthy (here everything at **24.9 s**). **Service defaults** give every service OpenTelemetry, health checks, service discovery and resilience.\n\nThe **dashboard** showed the retried 503 and that the 2.4 s request spent almost all its time waiting. `aspire publish` produced a Compose file, but health-based ordering didn't carry over: production still needs services that retry and real readiness checks.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "model in C#, inject config, defaults everywhere, check what publish produces",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "model in C#, inject config, defaults everywhere, check what publish produces",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Aspire",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "AppHost model",
+                  "4 resources, healthy at 24.9 s"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "WithReference",
+                  "connection strings and addresses injected"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "WaitFor",
+                  "catalog waited for shopdb"
+                ],
+                "id": "c",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "service defaults",
+                  "telemetry, health, discovery, retries"
+                ],
+                "id": "d",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "dashboard",
+                  "a 2.4 s request was a retry wait"
+                ],
+                "id": "e",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "publish",
+                  "Compose file; WaitFor → service_started"
+                ],
+                "id": "f",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1,
+              1.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Aspire is a set of tools for building and running distributed .NET apps. The AppHost is a C# project that models the app: containers such as Redis and SQL Server, my own projects, and how they connect. WithReference injects connection strings and service addresses as configuration, so services contain no hard-coded endpoints, and WaitFor starts a service only when its dependencies are healthy.\n\nEach service calls AddServiceDefaults from a shared project, which adds OpenTelemetry, health checks, service discovery and the standard HTTP resilience handler. Client integrations such as AddRedisClient read the injected connection string by name and add health checks and tracing. Running the AppHost also starts the dashboard, where I can see traces across services, structured logs, metrics and resource state; in my test a slow request turned out to be a retry backoff after a 503.\n\nFor deployment, aspire publish turns the model into artifacts such as a Docker Compose file, Kubernetes manifests or Azure Container Apps. I review what it produces: for example, health-based waits became plain service_started in Compose, so services still need startup retries and readiness checks.",
+    "codeCaption": "An Aspire 17.0.2 AppHost on .NET 10 with Redis, SQL Server (with a data volume), a catalog service and an API, driven with the Aspire CLI from C#: startup order, injected configuration, service discovery and the standard resilience handler against a catalog that fails every other call, the dashboard trace and logs, health endpoints, stop, and aspire publish to Docker Compose. The four project files are at the top as comments.",
+    "code": "// AppHost/AppHost.cs (Aspire.Hosting.* 17.0.2):\n//   var builder = DistributedApplication.CreateBuilder(args);\n//\n//   // aspire publish turns the model into a Docker Compose file\n//   builder.AddDockerComposeEnvironment(\"compose\");\n//\n//   var cache = builder.AddRedis(\"cache\");\n//   // The data volume outlives runs, so the sa password must not change between runs: keep it in a secret parameter\n//   var sqlPassword = builder.AddParameter(\"sql-password\", secret: true);\n//   var sql = builder.AddSqlServer(\"sql\", password: sqlPassword).WithDataVolume();\n//   var shopdb = sql.AddDatabase(\"shopdb\");\n//\n//   var catalog = builder.AddDotnetProject(\"catalog\", \"../Catalog/Catalog.csproj\")\n//       .WithHttpEndpoint()\n//       .WithEnvironment(\"ASPNETCORE_ENVIRONMENT\", \"Development\")\n//       .WithReference(shopdb)\n//       .WaitFor(shopdb);\n//\n//   builder.AddDotnetProject(\"api\", \"../Api/Api.csproj\")\n//       .WithHttpEndpoint(port: 5300, name: \"public\")\n//       .WithExternalHttpEndpoints()\n//       .WithEnvironment(\"ASPNETCORE_ENVIRONMENT\", \"Development\")\n//       .WithReference(cache)\n//       .WithReference(catalog)\n//       .WaitFor(cache)\n//       .WaitFor(catalog);\n//\n//   builder.Build().Run();\n// ServiceDefaults/Extensions.cs:\n//   // Service defaults: one call gives every service the same telemetry, health checks, service discovery and resilience.\n//   using Microsoft.AspNetCore.Builder;\n//   using Microsoft.AspNetCore.Diagnostics.HealthChecks;\n//   using Microsoft.Extensions.DependencyInjection;\n//   using Microsoft.Extensions.Diagnostics.HealthChecks;\n//   using Microsoft.Extensions.Hosting;\n//   using Microsoft.Extensions.Logging;\n//   using OpenTelemetry;\n//   using OpenTelemetry.Metrics;\n//   using OpenTelemetry.Trace;\n//\n//   namespace Microsoft.Extensions.Hosting;\n//\n//   public static class ServiceDefaultsExtensions\n//   {\n//       public static TBuilder AddServiceDefaults<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder\n//       {\n//           builder.Logging.AddOpenTelemetry(l => { l.IncludeFormattedMessage = true; l.IncludeScopes = true; });\n//           builder.Services.AddOpenTelemetry()\n//               .WithMetrics(m => m.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation().AddRuntimeInstrumentation())\n//               .WithTracing(t => t.AddSource(builder.Environment.ApplicationName).AddAspNetCoreInstrumentation().AddHttpClientInstrumentation());\n//           // The AppHost sets OTEL_EXPORTER_OTLP_ENDPOINT to the dashboard\n//           if (!string.IsNullOrWhiteSpace(builder.Configuration[\"OTEL_EXPORTER_OTLP_ENDPOINT\"]))\n//               builder.Services.AddOpenTelemetry().UseOtlpExporter();\n//           builder.Services.AddHealthChecks().AddCheck(\"self\", () => HealthCheckResult.Healthy(), [\"live\"]);\n//           builder.Services.AddServiceDiscovery();\n//           builder.Services.ConfigureHttpClientDefaults(http =>\n//           {\n//               http.AddStandardResilienceHandler();\n//               http.AddServiceDiscovery();\n//           });\n//           return builder;\n//       }\n//\n//       public static WebApplication MapDefaultEndpoints(this WebApplication app)\n//       {\n//           if (app.Environment.IsDevelopment())\n//           {\n//               app.MapHealthChecks(\"/health\");\n//               app.MapHealthChecks(\"/alive\", new HealthCheckOptions { Predicate = r => r.Tags.Contains(\"live\") });\n//           }\n//           return app;\n//       }\n//   }\n// Api/Program.cs:\n//   using StackExchange.Redis;\n//\n//   var builder = WebApplication.CreateBuilder(args);\n//   builder.AddServiceDefaults();\n//   builder.AddRedisClient(\"cache\"); // reads ConnectionStrings:cache\n//   // \"catalog\" is a logical name: service discovery resolves it from configuration the AppHost injects\n//   builder.Services.AddHttpClient(\"catalog\", c => c.BaseAddress = new Uri(\"https+http://catalog\"));\n//   var app = builder.Build();\n//   app.MapDefaultEndpoints();\n//   app.MapGet(\"/products/{id:int}\", async (int id, IConnectionMultiplexer redis, IHttpClientFactory f, HttpResponse res) =>\n//   {\n//       var db = redis.GetDatabase();\n//       var cached = await db.StringGetAsync($\"product:{id}\");\n//       if (cached.HasValue) { res.Headers[\"X-Cache\"] = \"hit\"; return Results.Text((string)cached!, \"application/json\"); }\n//       var json = await f.CreateClient(\"catalog\").GetStringAsync($\"/items/{id}\");\n//       await db.StringSetAsync($\"product:{id}\", json, TimeSpan.FromMinutes(1));\n//       res.Headers[\"X-Cache\"] = \"miss\";\n//       return Results.Text(json, \"application/json\");\n//   });\n//   // What the AppHost injected (secrets masked)\n//   app.MapGet(\"/injected\", (IConfiguration c) => c.AsEnumerable()\n//       .Where(kv => kv.Key.StartsWith(\"ConnectionStrings\") || kv.Key.StartsWith(\"services\") || kv.Key.StartsWith(\"OTEL_\") || kv.Key.StartsWith(\"CATALOG\"))\n//       .OrderBy(kv => kv.Key)\n//       .Select(kv => $\"{kv.Key}={System.Text.RegularExpressions.Regex.Replace(kv.Value ?? \"\", \"(?i)(password=|api-key=)[^;,]+\", \"$1***\")}\"));\n//   app.Run();\n// Catalog/Program.cs:\n//   using Microsoft.Data.SqlClient;\n//\n//   var builder = WebApplication.CreateBuilder(args);\n//   builder.AddServiceDefaults();\n//   builder.AddSqlServerClient(\"shopdb\"); // reads ConnectionStrings:shopdb, adds a health check and tracing\n//   var app = builder.Build();\n//   app.MapDefaultEndpoints();\n//   var calls = 0;\n//   app.MapGet(\"/items/{id:int}\", async (int id, SqlConnection db) =>\n//   {\n//       // Every other call fails, to show the standard resilience handler retrying\n//       if (Interlocked.Increment(ref calls) % 2 == 1) return Results.StatusCode(503);\n//       await db.OpenAsync();\n//       var name = await new SqlCommand(\"SELECT CONCAT('item-', @id, ' from ', DB_NAME())\", db) { Parameters = { new(\"@id\", id) } }.ExecuteScalarAsync();\n//       return Results.Ok(new { id, name });\n//   });\n//   app.MapGet(\"/calls\", () => calls);\n//   app.Run();\n\n// .NET Aspire 17.0.2: an AppHost with Redis, SQL Server and two .NET services, driven with the Aspire CLI from C#.\nusing System.Diagnostics;\nusing System.Text.Json;\nusing System.Text.RegularExpressions;\n\nvar appHost = \"/tmp/claude-0/s/733195683552/scratchpad/m24a/AppHost\";\n(string Out, int Code, double Ms) Aspire(string args)\n{\n    var sw = Stopwatch.StartNew();\n    var psi = new ProcessStartInfo(\"dotnet\", $\"dnx --yes aspire.cli@17.0.2 -- {args} --non-interactive --nologo\")\n    { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = appHost };\n    psi.Environment[\"DOTNET_CLI_TELEMETRY_OPTOUT\"] = \"1\";\n    psi.Environment[\"ASPIRE_ALLOW_UNSECURED_TRANSPORT\"] = \"true\";\n    using var p = Process.Start(psi)!;\n    var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();\n    p.WaitForExit();\n    return (Regex.Replace(o.Result + e.Result, @\"\\x1b\\[[0-9;?]*[a-zA-Z]\", \"\").Trim(), p.ExitCode, sw.Elapsed.TotalMilliseconds);\n}\nJsonElement Json(string text) => JsonDocument.Parse(text[text.IndexOfAny(['{', '['])..]).RootElement;\nDictionary<string, string> States()\n{\n    var d = Json(Aspire(\"describe --format json\").Out);\n    return d.GetProperty(\"resources\").EnumerateArray()\n        .Where(r => r.GetProperty(\"name\").GetString() != \"sql-password\")\n        .ToDictionary(r => Regex.Replace(r.GetProperty(\"name\").GetString()!, \"-[a-z]{8}$\", \"\"),\n                      r => $\"{r.GetProperty(\"state\")}{(r.TryGetProperty(\"healthStatus\", out var h) && h.ValueKind == JsonValueKind.String ? \"/\" + h.GetString() : \"\")}\");\n}\nusing var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };\n\nAspire(\"stop\");\n\n// 1. Start the AppHost: containers for Redis and SQL Server, then the .NET services, in dependency order\nvar total = Stopwatch.StartNew();\nvar start = Aspire(\"start\");\nConsole.WriteLine($\"1) aspire start returned in {start.Ms / 1000:F1} s (exit {start.Code}); the AppHost keeps running in the background\");\nvar seen = new List<string>(); string last = \"\";\nwhile (total.Elapsed.TotalSeconds < 240)\n{\n    var s = States();\n    var line = $\"sql {s.GetValueOrDefault(\"sql\")}, shopdb {s.GetValueOrDefault(\"shopdb\")}, cache {s.GetValueOrDefault(\"cache\")}, catalog {s.GetValueOrDefault(\"catalog\")}, api {s.GetValueOrDefault(\"api\")}\";\n    if (line != last) { seen.Add($\"{total.Elapsed.TotalSeconds,5:F1} s: {line}\"); last = line; }\n    if (s.GetValueOrDefault(\"api\")?.StartsWith(\"Running\") == true) break;\n    await Task.Delay(1000);\n}\nforeach (var l in seen) Console.WriteLine($\"1) {l}\");\ndouble firstOk = 0;\nfor (int attempt = 0; attempt < 20; attempt++)\n{\n    try { if ((await http.GetAsync(\"http://localhost:5300/products/1\")).IsSuccessStatusCode) { firstOk = total.Elapsed.TotalSeconds; break; } } catch (Exception ex) { Console.WriteLine($\"1) attempt failed: {ex.GetType().Name}\"); }\n    await Task.Delay(250);\n}\nConsole.WriteLine($\"1) first 200 from api after {firstOk:F1} s; containers: {string.Join(\", \", RunDocker(\"ps --format {{.Image}}\").Split('\\n'))}\");\n\n// 2. What the AppHost injected into the api: connection strings, service discovery, telemetry endpoint\nvar sec = RunDocker(\"ps --format {{.Image}}\");\nforeach (var l in JsonSerializer.Deserialize<string[]>(await http.GetStringAsync(\"http://localhost:5300/injected\"))!)\n    Console.WriteLine($\"2) {l}\");\n\n// 3. Service discovery + standard resilience: catalog fails every other call\nvar injected = JsonSerializer.Deserialize<string[]>(await http.GetStringAsync(\"http://localhost:5300/injected\"))!;\nvar catalogUrl = injected.First(l => l.StartsWith(\"services:catalog:http:0=\")).Split('=')[1];\nvar before = int.Parse(await http.GetStringAsync($\"{catalogUrl}/calls\"));\nvar sw3 = Stopwatch.StartNew();\nvar r1 = await http.GetAsync(\"http://localhost:5300/products/2\");\nvar t1 = sw3.ElapsedMilliseconds;\nvar afterFirst = int.Parse(await http.GetStringAsync($\"{catalogUrl}/calls\"));\nvar r2 = await http.GetAsync(\"http://localhost:5300/products/2\");\nvar afterSecond = int.Parse(await http.GetStringAsync($\"{catalogUrl}/calls\"));\nConsole.WriteLine($\"3) /products/2: {(int)r1.StatusCode} {r1.Headers.GetValues(\"X-Cache\").First()} {await r1.Content.ReadAsStringAsync()} in {t1} ms, catalog calls {afterFirst - before}; again: {r2.Headers.GetValues(\"X-Cache\").First()}, catalog calls {afterSecond - afterFirst}\");\n\n// 4. Telemetry in the dashboard: one trace across api, catalog and SQL\nawait Task.Delay(6000);\nvar traces = Json(Aspire(\"otel traces --format json -n 50\").Out);\nvar trace = traces.EnumerateArray().First(t => t.GetProperty(\"spans\").EnumerateArray().Any(s => s.GetProperty(\"attributes\").TryGetProperty(\"url.path\", out var u) && u.GetString() == \"/products/2\"));\nConsole.WriteLine($\"4) trace {trace.GetProperty(\"traceId\").GetString()![..8]}...: {trace.GetProperty(\"durationMs\")} ms, {trace.GetProperty(\"spans\").GetArrayLength()} spans\");\nforeach (var sp in trace.GetProperty(\"spans\").EnumerateArray())\n    Console.WriteLine($\"4)   {sp.GetProperty(\"source\").GetString()} {sp.GetProperty(\"kind\").GetString()} '{sp.GetProperty(\"name\").GetString()}' {sp.GetProperty(\"durationMs\")} ms {(sp.TryGetProperty(\"status\", out var st) ? st.GetString() : \"\")} {(sp.GetProperty(\"attributes\").TryGetProperty(\"http.response.status_code\", out var sc) ? sc.GetString() : \"\")}\");\nvar logText = Aspire(\"otel logs catalog --format json -n 200\").Out;\nConsole.WriteLine($\"4) structured logs from catalog in the dashboard: {Json(logText).GetArrayLength()}\");\n\n// 5. Health endpoints from the service defaults\nConsole.WriteLine($\"5) api /health: {await http.GetStringAsync(\"http://localhost:5300/health\")}, /alive: {await http.GetStringAsync(\"http://localhost:5300/alive\")}\");\n\n// 6. Stop, then publish to Docker Compose\nvar stop = Aspire(\"stop\");\nvar swStop = Stopwatch.StartNew();   // the command returns at once; the containers are removed in the background\nwhile (RunDocker(\"ps -q\").Length > 0 && swStop.Elapsed.TotalSeconds < 300) await Task.Delay(1000);\nConsole.WriteLine($\"6) aspire stop: exit {stop.Code} in {stop.Ms / 1000:F1} s; containers gone {swStop.Elapsed.TotalSeconds:F0} s later (left: {RunDocker(\"ps -q\").Split('\\n', StringSplitOptions.RemoveEmptyEntries).Length}); volume kept: {RunDocker(\"volume ls -q\").Contains(\"sql-data\")}\");\nvar outDir = Path.Combine(appHost, \"aspire-output\");\nif (Directory.Exists(outDir)) Directory.Delete(outDir, true);\nvar pub = Aspire($\"publish -o {outDir}\");\nConsole.WriteLine($\"6) aspire publish: exit {pub.Code} in {pub.Ms / 1000:F1} s; files: {(Directory.Exists(outDir) ? string.Join(\", \", Directory.GetFiles(outDir, \"*\", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(outDir, f))) : \"none\")}\");\nif (pub.Code != 0) Console.WriteLine($\"6) publish output: {pub.Out[^Math.Min(800, pub.Out.Length)..]}\");\n\nstatic string RunDocker(string args)\n{\n    var p = Process.Start(new ProcessStartInfo(\"docker\", args) { RedirectStandardOutput = true })!;\n    var o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o.Trim();\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Hard-coding connection strings and ports instead of using WithReference and client integrations.",
+      "Using WithReference without WaitFor, so a service starts before its database accepts connections.",
+      "Thinking the AppHost runs in production: it's a development-time orchestrator; publish produces the deployment artifacts.",
+      "Assuming publish keeps WaitFor's health checks: in the Compose output it became condition: service_started.",
+      "Exposing /health and /alive publicly: the template maps them only in Development for a reason.",
+      "Reading a slow request as slow work when a trace would show a retry backoff.",
+      "Letting the SQL password change between runs while keeping a data volume: store it as a secret parameter."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does WithReference(shopdb) do for the catalog project?",
+      "options": [
+        "Copies the database into the catalog's container",
+        "Injects the shopdb connection string into the catalog's configuration",
+        "Opens a firewall port",
+        "Creates an EF Core migration"
+      ],
+      "answer": 1,
+      "explanation": "The catalog read it as ConnectionStrings:shopdb via AddSqlServerClient(\"shopdb\")."
+    },
+    {
+      "prompt": "Why did catalog and api stay Waiting for about 11 s after SQL Server's container was running?",
+      "options": [
+        "Image pulls",
+        "WaitFor waited for the shopdb database to report healthy",
+        "The dashboard was starting",
+        "Port conflicts"
+      ],
+      "answer": 1,
+      "explanation": "WaitFor uses the resource's health, not just whether the container is running."
+    },
+    {
+      "prompt": "A request took 2.4 s but its spans' work added up to about 20 ms. What does the trace show?",
+      "options": [
+        "SQL Server was slow",
+        "Redis was slow",
+        "The standard resilience handler waited before retrying a 503",
+        "The dashboard added latency"
+      ],
+      "answer": 2,
+      "explanation": "The first catalog call returned 503 and the retry ran after the backoff."
+    },
+    {
+      "prompt": "What happened to WaitFor when the app was published to Docker Compose?",
+      "options": [
+        "It became a healthcheck with service_healthy",
+        "It became depends_on with condition: service_started",
+        "It was dropped and depends_on removed",
+        "Compose doesn't support dependencies"
+      ],
+      "answer": 1,
+      "explanation": "So services must still retry until their dependencies are ready."
+    }
+  ]
+}
