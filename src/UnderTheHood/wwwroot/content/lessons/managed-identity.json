@@ -1,0 +1,1053 @@
+{
+  "id": "managed-identity",
+  "title": "Managed identity and Azure.Identity",
+  "intro": "A **managed identity** is an identity in Microsoft Entra ID that Azure creates for an app, so the app can get tokens for Key Vault, Storage, Service Bus or SQL **without any secret in its configuration**. This lesson runs **Azure.Identity 1.21** for real. A small local app stands in for two Azure pieces: the App Service managed identity endpoint, and an API that checks role assignments. No Azure subscription is used.",
+  "caseStudy": {
+    "title": "The connection string in the repository",
+    "question": "An API reads a storage account key and a Service Bus connection string from appsettings.json. One of them ended up in a public fork, and rotating them means redeploying four services. How would managed identity change this, and what still has to be set up?",
+    "answer": "With a managed identity, the platform gives the app an identity, and the app asks a **local endpoint** for tokens. On App Service that's `IDENTITY_ENDPOINT` with a per-app `X-IDENTITY-HEADER`. `ManagedIdentityCredential` got a token in **190 ms**; the config has no secret to leak, and nothing to rotate.\n\nA token only says **who** the app is. Access comes from a **role assignment**: the API returned **403** for the identity's token until it was given *Orders.Reader*, then **200**. The code uses `DefaultAzureCredential`, which tries **9** credential types in order. It works unchanged on a laptop (Azure CLI or Visual Studio sign-in) and in Azure (managed identity). Off Azure, with no identity found, the chain took **27.3 s** to fail, so production code should narrow it."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "the app and its tokens"
+      },
+      {
+        "tone": "violet",
+        "label": "platform and roles"
+      },
+      {
+        "tone": "amber",
+        "label": "stand-in or slow"
+      },
+      {
+        "tone": "red",
+        "label": "secret, failure or denial"
+      },
+      {
+        "tone": "green",
+        "label": "works or allowed"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Secrets in config, and the alternative",
+      "kind": "setup",
+      "text": "A connection string or client secret in configuration is a **credential that can be copied**. It ends up in source control, logs, CI variables and support screenshots, and every copy keeps working until someone rotates it. Key Vault helps, but the app still needs *some* credential to reach Key Vault.\n\nA **managed identity** removes that last secret. Azure creates a service principal for the app, and the hosting platform (App Service, Functions, Container Apps, VMs, AKS with workload identity) runs a **token endpoint only that app can reach**. The app asks it for a token for a **resource** such as Key Vault, and Entra ID signs it. In this lab a local app plays that endpoint and also an *orders* API, and the client side is the real Azure.Identity package.",
+      "metrics": [
+        {
+          "label": "Secrets in config",
+          "value": "0",
+          "tone": "ok"
+        },
+        {
+          "label": "Azure.Identity",
+          "value": "1.21.0"
+        }
+      ],
+      "scene": {
+        "code": "var credential = new DefaultAzureCredential();   // no secret anywhere",
+        "nodes": [
+          {
+            "id": "old",
+            "title": "appsettings.json",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Storage key",
+                "value": "copied to logs, CI, forks",
+                "tone": "red",
+                "state": "hot",
+                "id": "a"
+              },
+              {
+                "text": "Service Bus connection string",
+                "value": "works until rotated",
+                "tone": "red",
+                "id": "b"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "new",
+            "title": "With a managed identity",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "secrets in config",
+                "value": "0",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "token endpoint",
+                "value": "only this app can reach it",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "tokens",
+                "value": "signed by Entra ID",
+                "tone": "blue",
+                "id": "c"
+              }
+            ],
+            "tone": "green",
+            "state": "new",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 216,
+              "w": 576
+            }
+          },
+          {
+            "id": "lab",
+            "title": "This lab",
+            "kind": "grid",
+            "columns": [
+              "Part",
+              "Real or stand-in"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Azure.Identity 1.21",
+                  "real"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "App Service token endpoint",
+                  "local stand-in"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "orders API checking roles",
+                  "local stand-in"
+                ],
+                "id": "c",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              1.3,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 270,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 376,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "System-assigned and user-assigned",
+      "kind": "insight",
+      "text": "On App Service the platform sets **`IDENTITY_ENDPOINT`** and **`IDENTITY_HEADER`**. `new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned)` sent `GET ?api-version=2019-08-01&resource=api://orders` with the **X-IDENTITY-HEADER**, and got a token in **190 ms**. The scope `api://orders/.default` became `resource=api://orders`. The token's claims held the audience `api://orders` and the identity's object id `oid-system-7f3a`.\n\nA **system-assigned** identity is created with the app and deleted with it: one per resource. A **user-assigned** identity is its own Azure resource that you attach to one or more apps, and it survives redeployments. Selecting it with `ManagedIdentityId.FromUserAssignedClientId(...)` added `client_id=5b1c-user-assigned` to the request and returned a different principal, `oid-user-91d2`. Use user-assigned when several apps need the same access, or when role assignments must exist before the app does.",
+      "metrics": [
+        {
+          "label": "Token",
+          "value": "190 ms"
+        },
+        {
+          "label": "User-assigned",
+          "value": "adds client_id"
+        }
+      ],
+      "scene": {
+        "code": "new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(\"5b1c-user-assigned\"))",
+        "nodes": [
+          {
+            "id": "c",
+            "title": "Two kinds",
+            "kind": "grid",
+            "columns": [
+              "",
+              "System-assigned",
+              "User-assigned"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "lifetime",
+                  "the app's",
+                  "its own resource"
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "shared",
+                  "no",
+                  "yes, many apps"
+                ],
+                "id": "b",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "select with",
+                  "SystemAssigned",
+                  "client id"
+                ],
+                "id": "c"
+              }
+            ],
+            "widths": [
+              0.7,
+              1,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 352,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 352,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "a",
+              "title": "App (Azure.Identity)",
+              "tone": "blue"
+            },
+            {
+              "id": "e",
+              "title": "IDENTITY_ENDPOINT",
+              "sub": "platform",
+              "tone": "violet"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "a",
+              "to": "e",
+              "label": "GET ?resource=api://orders",
+              "note": "X-IDENTITY-HEADER · api-version=2019-08-01",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "e",
+              "to": "a",
+              "label": "token: aud api://orders, oid-system-7f3a",
+              "note": "190 ms",
+              "tone": "green",
+              "state": "new",
+              "dashed": true
+            },
+            {
+              "id": "3",
+              "from": "a",
+              "to": "e",
+              "label": "… &client_id=5b1c-user-assigned",
+              "note": "user-assigned",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "e",
+              "to": "a",
+              "label": "token: oid-user-91d2",
+              "tone": "green",
+              "state": "new",
+              "dashed": true
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 600
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "DefaultAzureCredential: a chain",
+      "kind": "insight",
+      "text": "`DefaultAzureCredential` tries credentials **in order** and uses the first that works. With nothing set up, it failed with `CredentialUnavailableException` listing **9**: Environment, WorkloadIdentity, ManagedIdentity, VisualStudio, VisualStudioCode, AzureCli, AzurePowerShell, AzureDeveloperCli and Broker. The managed identity step probes the Azure Instance Metadata Service (IMDS). Here IMDS was pointed at a local port that **refused connections**, so the SDK **retried**, and the whole chain took **27.3 s** to give up.\n\nWith `IDENTITY_ENDPOINT` set, a new `DefaultAzureCredential` logged *Managed Identity source selected: AppService* and returned the token in **10 ms**, from the cache filled in the previous step. The same code works everywhere. That's the point of the chain, and also its cost: a misconfigured app spends seconds working through credentials that can never succeed.",
+      "question": {
+        "prompt": "Why can the same DefaultAzureCredential code run on a laptop and on App Service?",
+        "options": [
+          "It embeds a secret",
+          "It tries several credentials in order: managed identity in Azure, developer sign-ins such as the Azure CLI locally",
+          "App Service disables authentication",
+          "It always uses the Azure CLI"
+        ],
+        "answer": 1,
+        "explanation": "Off Azure with nothing signed in, all 9 failed after 27.3 s."
+      },
+      "metrics": [
+        {
+          "label": "Credentials tried",
+          "value": "9"
+        },
+        {
+          "label": "Failing chain",
+          "value": "27.3 s",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "await new DefaultAzureCredential().GetTokenAsync(new([\"api://orders/.default\"]))",
+        "nodes": [
+          {
+            "id": "chain",
+            "title": "DefaultAzureCredential, nothing set up",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Environment",
+                "value": "not configured",
+                "tone": "slate",
+                "id": "c0"
+              },
+              {
+                "text": "WorkloadIdentity",
+                "value": "not configured",
+                "tone": "slate",
+                "id": "c1"
+              },
+              {
+                "text": "ManagedIdentity",
+                "value": "IMDS refused, retried",
+                "tone": "red",
+                "state": "hot",
+                "id": "c2"
+              },
+              {
+                "text": "VisualStudio",
+                "value": "no token provider",
+                "tone": "slate",
+                "id": "c3"
+              },
+              {
+                "text": "VisualStudioCode",
+                "value": "needs Broker package",
+                "tone": "slate",
+                "id": "c4"
+              },
+              {
+                "text": "AzureCli",
+                "value": "not installed",
+                "tone": "slate",
+                "id": "c5"
+              },
+              {
+                "text": "AzurePowerShell",
+                "value": "not installed",
+                "tone": "slate",
+                "id": "c6"
+              },
+              {
+                "text": "AzureDeveloperCli",
+                "value": "not found",
+                "tone": "slate",
+                "id": "c7"
+              },
+              {
+                "text": "Broker",
+                "value": "needs Broker package",
+                "tone": "slate",
+                "id": "c8"
+              }
+            ],
+            "sub": "failed after 27.3 s",
+            "tone": "slate",
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 600
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "ok",
+            "title": "With IDENTITY_ENDPOINT set",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "selected",
+                "value": "AppService, SystemAssigned",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "token",
+                "value": "10 ms (cached)",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "green",
+            "state": "new",
+            "at": {
+              "x": 656,
+              "y": 90,
+              "w": 320
+            },
+            "tall": {
+              "x": 12,
+              "y": 452,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Tokens are cached",
+      "kind": "insight",
+      "text": "Getting a token is a network call, so Azure.Identity **caches** tokens per scope. 100 more `GetTokenAsync` calls on the same credential made **0** requests to the endpoint (18.7 ms in all). A **new** `DefaultAzureCredential` instance also made **0**, because the managed identity token cache is **shared** across the process. A **different scope** made **1** request: each resource needs its own token.\n\nTokens are refreshed **before** they expire. With tokens that expired in 3 minutes, 5 calls made **5** requests, because a token within 5 minutes of expiry counts as due for refresh. Real managed identity tokens last much longer, so in practice the app fetches one token per resource and refreshes it occasionally. Azure SDK clients call `GetTokenAsync` on every request and rely on this cache, so create the credential once and share it.",
+      "metrics": [
+        {
+          "label": "100 calls",
+          "value": "0 requests",
+          "tone": "ok"
+        },
+        {
+          "label": "Token near expiry",
+          "value": "refetched every call",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "for (var i = 0; i < 100; i++) await credential.GetTokenAsync(ctx);",
+        "nodes": [
+          {
+            "id": "cache",
+            "title": "Requests to the token endpoint",
+            "kind": "grid",
+            "columns": [
+              "Calls",
+              "Requests"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "100 more on the same credential",
+                  "0 (18.7 ms)"
+                ],
+                "id": "a",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "a new DefaultAzureCredential",
+                  "0: process-wide cache"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "a different scope",
+                  "1"
+                ],
+                "id": "c",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "5 calls, token expiring in 3 min",
+                  "5"
+                ],
+                "id": "d",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.6,
+              1
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "tip",
+            "title": "Create one credential, share it",
+            "kind": "box",
+            "items": [],
+            "sub": "SDK clients call GetTokenAsync on every request and rely on the cache",
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 316,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 316,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Role assignments decide access",
+      "kind": "insight",
+      "text": "A token is **authentication**: it proves which principal is calling. **Authorization** is a **role assignment**: a principal, a role and a scope (a subscription, resource group or single resource). The stand-in orders API checked exactly that. With no token it returned **401**. With the system identity's token it returned **403**: *oid-system-7f3a has no role assignment for Orders.Reader*. A token for `api://other` got **401** (wrong audience).\n\nAfter assigning *Orders.Reader* to `oid-system-7f3a`, the same token got **200**, and the user-assigned identity, still unassigned, kept getting 403. In Azure these are built-in **data-plane roles** such as *Key Vault Secrets User*, *Storage Blob Data Reader* or *Azure Service Bus Data Receiver*. Assign the narrowest role at the narrowest scope. New assignments can take a few minutes to apply.",
+      "question": {
+        "prompt": "An app gets a token fine but the service returns 403. What's missing?",
+        "options": [
+          "A client secret",
+          "A role assignment for the app's identity on that resource",
+          "A new token",
+          "A different api-version"
+        ],
+        "answer": 1,
+        "explanation": "Here the same token went from 403 to 200 once Orders.Reader was assigned."
+      },
+      "metrics": [
+        {
+          "label": "Before the assignment",
+          "value": "403",
+          "tone": "risk"
+        },
+        {
+          "label": "After",
+          "value": "200",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "roleAssignments[\"oid-system-7f3a\"] = [\"Orders.Reader\"];   // in Azure: az role assignment create",
+        "nodes": [
+          {
+            "id": "tok",
+            "title": "Token",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "aud",
+                "value": "api://orders",
+                "id": "a"
+              },
+              {
+                "text": "oid",
+                "value": "oid-system-7f3a",
+                "tone": "blue",
+                "id": "b"
+              }
+            ],
+            "sub": "who is calling",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "ra",
+            "title": "Role assignment",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "principal",
+                "value": "oid-system-7f3a",
+                "id": "a"
+              },
+              {
+                "text": "role",
+                "value": "Orders.Reader",
+                "tone": "violet",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "scope",
+                "value": "the orders API",
+                "id": "c"
+              }
+            ],
+            "sub": "what it may do",
+            "tone": "violet",
+            "at": {
+              "x": 370,
+              "y": 90,
+              "w": 290
+            },
+            "tall": {
+              "x": 12,
+              "y": 236,
+              "w": 576
+            }
+          },
+          {
+            "id": "api",
+            "title": "orders API (stand-in)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "checks",
+                "value": "audience, then role",
+                "id": "a"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 270
+            },
+            "tall": {
+              "x": 12,
+              "y": 420,
+              "w": 576
+            }
+          },
+          {
+            "id": "r",
+            "title": "GET /orders",
+            "kind": "grid",
+            "columns": [
+              "Caller",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "no token",
+                  "401"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "system identity, no role",
+                  "403"
+                ],
+                "id": "b",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "token for api://other",
+                  "401 wrong audience"
+                ],
+                "id": "c",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "after assigning Orders.Reader",
+                  "200"
+                ],
+                "id": "d",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "user-assigned, no role",
+                  "403"
+                ],
+                "id": "e",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1.4,
+              1
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 530,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "tok",
+            "to": "ra"
+          },
+          {
+            "from": "ra",
+            "to": "api"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Local development, and narrowing the chain",
+      "kind": "insight",
+      "text": "On a developer machine the chain's **developer credentials** sign in as *you*: `az login` for AzureCliCredential, the Visual Studio account, `azd auth login` or Azure PowerShell. Give developers their own role assignments on development resources. Here AzureCliCredential failed with *Azure CLI not installed*, which is the message to expect when a tool is missing.\n\nThe **`AZURE_TOKEN_CREDENTIALS`** environment variable narrows the chain. `prod` keeps only Environment, WorkloadIdentity and ManagedIdentity: **3** credentials, which off Azure still took **21.5 s** to fail because of the IMDS retries. `dev` keeps only the **6** developer credentials, and failed in **6 ms**. In production, many teams create `ManagedIdentityCredential` directly, or set `prod`, so a missing identity fails clearly instead of falling through to developer tools.",
+      "metrics": [
+        {
+          "label": "prod: 3 credentials",
+          "value": "21.5 s to fail off Azure"
+        },
+        {
+          "label": "dev: 6 credentials",
+          "value": "6 ms to fail"
+        }
+      ],
+      "scene": {
+        "code": "AZURE_TOKEN_CREDENTIALS=prod   # or: new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned)",
+        "nodes": [
+          {
+            "id": "n",
+            "title": "AZURE_TOKEN_CREDENTIALS",
+            "kind": "grid",
+            "columns": [
+              "Value",
+              "Credentials",
+              "Off Azure, nothing signed in"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "(unset)",
+                  "9",
+                  "fails after 27.3 s"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "prod",
+                  "3: Environment, WorkloadIdentity, ManagedIdentity",
+                  "fails after 21.5 s"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "dev",
+                  "6 developer credentials",
+                  "fails after 6 ms"
+                ],
+                "id": "c",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              0.6,
+              2,
+              1.2
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "dev",
+            "title": "Developer credentials sign in as you",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "az login",
+                "value": "AzureCliCredential",
+                "id": "a"
+              },
+              {
+                "text": "Visual Studio account",
+                "value": "VisualStudioCredential",
+                "id": "b"
+              },
+              {
+                "text": "azd auth login",
+                "value": "AzureDeveloperCliCredential",
+                "id": "c"
+              },
+              {
+                "text": "here",
+                "value": "\"Azure CLI not installed\"",
+                "tone": "amber",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 280,
+              "w": 600
+            },
+            "tall": {
+              "x": 12,
+              "y": 280,
+              "w": 576
+            }
+          },
+          {
+            "id": "prod",
+            "title": "In production",
+            "kind": "box",
+            "items": [],
+            "sub": "ManagedIdentityCredential directly, or prod",
+            "tone": "violet",
+            "at": {
+              "x": 656,
+              "y": 280,
+              "w": 320
+            },
+            "tall": {
+              "x": 12,
+              "y": 478,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Managed identity, in one picture",
+      "kind": "recap",
+      "text": "The platform gives the app an identity and a **local token endpoint**, so no secret sits in config (**190 ms** for a token here). **System-assigned** identities live and die with the app; **user-assigned** ones are separate resources selected by client id. `DefaultAzureCredential` tries **9** credentials, which suits code that runs on laptops and in Azure but took **27.3 s** to fail when nothing worked.\n\nTokens are **cached** per scope and shared across the process (100 calls, 0 requests). A token proves identity; a **role assignment** grants access (403, then 200). Narrow the chain in production with `ManagedIdentityCredential` or `AZURE_TOKEN_CREDENTIALS=prod`.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "no secrets, one shared credential, narrow roles, narrow chain in production",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "no secrets, one shared credential, narrow roles, narrow chain in production",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Managed identity",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "identity, no secret",
+                  "token in 190 ms from the local endpoint"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "system vs user-assigned",
+                  "client_id selects the user-assigned one"
+                ],
+                "id": "b",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "DefaultAzureCredential",
+                  "9 credentials; 27.3 s to fail"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "token cache",
+                  "100 calls, 0 requests"
+                ],
+                "id": "d",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "role assignment",
+                  "403, then 200"
+                ],
+                "id": "e",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "narrow the chain",
+                  "prod: 3 credentials"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1,
+              1.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A managed identity is an Entra ID identity that Azure manages for a resource such as an App Service, Function or Container App. The platform exposes a local token endpoint only that app can reach, so the app gets tokens for Key Vault, Storage, Service Bus or Azure SQL without storing any secret, and nothing needs rotating. A system-assigned identity is tied to one resource's lifecycle; a user-assigned identity is a separate resource that can be shared by several apps and set up in advance.\n\nIn .NET I use Azure.Identity. DefaultAzureCredential tries a chain: environment variables, workload identity, managed identity, then developer credentials such as Visual Studio and the Azure CLI. So the same code runs locally under my own account and in Azure under the managed identity. The token says who the caller is; access comes from RBAC role assignments, ideally data-plane roles like Key Vault Secrets User at the narrowest scope.\n\nTokens are cached per scope, so I create one credential and share it across SDK clients. In production I narrow the chain, either with ManagedIdentityCredential directly or AZURE_TOKEN_CREDENTIALS=prod, because a failing chain can take many seconds and falls through to credentials that can never work there.",
+    "codeCaption": "Azure.Identity 1.21 on .NET 10 against a local stand-in for the App Service managed identity endpoint and a role-checking API: the failing DefaultAzureCredential chain, system- and user-assigned tokens, the chain selecting managed identity, token caching and early refresh, 401/403/200 from role assignments, and AZURE_TOKEN_CREDENTIALS. The IMDS probe was pointed at a local port, so no request left the machine and no Azure subscription was used.",
+    "code": "// mi.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk.Web\">\n//     <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//     <ItemGroup><PackageReference Include=\"Azure.Identity\" Version=\"1.21.0\" /></ItemGroup>\n//   </Project>\n\n// Managed identity with Azure.Identity 1.21, measured locally: a Kestrel app stands in for the\n// App Service managed identity endpoint (IDENTITY_ENDPOINT / IDENTITY_HEADER) and for an API that\n// checks role assignments. The Azure.Identity code is the real library; no Azure subscription is used.\nusing System.Diagnostics;\nusing System.Diagnostics.Tracing;\nusing System.Text;\nusing System.Text.Json;\nusing Azure.Core;\nusing Azure.Core.Diagnostics;\nusing Azure.Identity;\n\n// The managed identity credential probes the Azure Instance Metadata Service (IMDS) when no other source is set.\n// Point that probe at a local port with nothing listening, so it never leaves this machine.\nEnvironment.SetEnvironmentVariable(\"AZURE_POD_IDENTITY_AUTHORITY_HOST\", \"http://localhost:5402\");\nforeach (var v in new[] { \"IDENTITY_ENDPOINT\", \"IDENTITY_HEADER\", \"MSI_ENDPOINT\", \"MSI_SECRET\", \"AZURE_CLIENT_ID\", \"AZURE_TENANT_ID\", \"AZURE_CLIENT_SECRET\", \"AZURE_FEDERATED_TOKEN_FILE\", \"AZURE_TOKEN_CREDENTIALS\" })\n    Environment.SetEnvironmentVariable(v, null);\n\nvar tokenRequests = new List<string>();\nvar roleAssignments = new Dictionary<string, HashSet<string>>(); // principal id -> roles on the orders API\nvar tokenLifetime = TimeSpan.FromHours(24);\nvar identities = new Dictionary<string, string> { [\"\"] = \"oid-system-7f3a\", [\"5b1c-user-assigned\"] = \"oid-user-91d2\" };\nvar builder = WebApplication.CreateBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.WebHost.UseUrls(\"http://localhost:5401\");\nvar web = builder.Build();\nstatic string B64(object o) => Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(o)).TrimEnd('=').Replace('+', '-').Replace('/', '_');\nweb.MapGet(\"/msi/token\", (HttpRequest r) =>\n{\n    lock (tokenRequests) tokenRequests.Add($\"{r.QueryString} header={(r.Headers.ContainsKey(\"X-IDENTITY-HEADER\") ? \"X-IDENTITY-HEADER\" : \"missing\")}\");\n    if (r.Headers[\"X-IDENTITY-HEADER\"] != \"header-secret-123\") return Results.StatusCode(400);\n    var oid = identities.GetValueOrDefault(r.Query[\"client_id\"].ToString() ?? \"\");\n    if (oid is null) return Results.BadRequest(new { error = \"invalid_request\", error_description = \"Identity not found\" });\n    var exp = DateTimeOffset.UtcNow.Add(tokenLifetime);\n    var jwt = $\"{B64(new { alg = \"none\", typ = \"JWT\" })}.{B64(new { aud = r.Query[\"resource\"].ToString(), oid, iss = \"https://sts.windows.net/tenant-0001/\", exp = exp.ToUnixTimeSeconds() })}.\";\n    return Results.Json(new { access_token = jwt, expires_on = exp.ToUnixTimeSeconds().ToString(), resource = r.Query[\"resource\"].ToString(), token_type = \"Bearer\", client_id = r.Query[\"client_id\"].ToString() });\n});\nweb.MapGet(\"/orders\", (HttpRequest r) =>\n{\n    var auth = r.Headers.Authorization.ToString();\n    if (!auth.StartsWith(\"Bearer \")) return Results.Unauthorized();\n    var payload = JsonDocument.Parse(Convert.FromBase64String(Pad(auth[7..].Split('.')[1]))).RootElement;\n    if (payload.GetProperty(\"aud\").GetString() != \"api://orders\") return Results.Json(new { error = \"wrong audience\", aud = payload.GetProperty(\"aud\").GetString() }, statusCode: 401);\n    var oid = payload.GetProperty(\"oid\").GetString()!;\n    return roleAssignments.GetValueOrDefault(oid)?.Contains(\"Orders.Reader\") == true\n        ? Results.Json(new { orders = 3, caller = oid })\n        : Results.Json(new { error = $\"{oid} has no role assignment for Orders.Reader\" }, statusCode: 403);\n});\nstatic string Pad(string s) { s = s.Replace('-', '+').Replace('_', '/'); return s + new string('=', (4 - s.Length % 4) % 4); }\nawait web.StartAsync();\nvar http = new HttpClient();\nasync Task<string> CallOrders(string? token) { var m = new HttpRequestMessage(HttpMethod.Get, \"http://localhost:5401/orders\"); if (token != null) m.Headers.Authorization = new(\"Bearer\", token); var res = await http.SendAsync(m); return $\"{(int)res.StatusCode} {await res.Content.ReadAsStringAsync()}\"; }\nstring Claims(string jwt) => Encoding.UTF8.GetString(Convert.FromBase64String(Pad(jwt.Split('.')[1])));\n\n// Which credential DefaultAzureCredential picks shows up in the SDK's own event source.\nvar selected = new List<string>();\nusing var listener = new AzureEventSourceListener((e, msg) =>\n{\n    if (e.EventSource.Name == \"Azure-Identity\" && (msg.Contains(\"selected\") || msg.Contains(\"DefaultAzureCredential\"))) lock (selected) selected.Add(msg);\n}, EventLevel.Informational);\n\n// 1. Nothing configured: DefaultAzureCredential tries its chain and fails\nvar sw = Stopwatch.StartNew();\ntry { await new DefaultAzureCredential().GetTokenAsync(new TokenRequestContext([\"api://orders/.default\"])); }\ncatch (CredentialUnavailableException ex)\n{\n    Console.WriteLine($\"1) no identity anywhere: CredentialUnavailableException after {sw.ElapsedMilliseconds} ms\");\n    foreach (var l in ex.Message.Split('\\n').Where(l => l.TrimStart().StartsWith(\"-\"))) Console.WriteLine($\"1)   {l.Trim()[..Math.Min(150, l.Trim().Length)]}\");\n}\n\n// 2. On App Service the platform sets IDENTITY_ENDPOINT and IDENTITY_HEADER\nEnvironment.SetEnvironmentVariable(\"IDENTITY_ENDPOINT\", \"http://localhost:5401/msi/token\");\nEnvironment.SetEnvironmentVariable(\"IDENTITY_HEADER\", \"header-secret-123\");\nvar mi = new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned);\nsw.Restart(); var t1 = await mi.GetTokenAsync(new TokenRequestContext([\"api://orders/.default\"]));\nConsole.WriteLine($\"2) system-assigned: token in {sw.ElapsedMilliseconds} ms, expires {t1.ExpiresOn:HH:mm} UTC; request: {tokenRequests[^1]}\");\nConsole.WriteLine($\"2) token claims: {Claims(t1.Token)}\");\nvar ua = new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(\"5b1c-user-assigned\"));\nvar t2 = await ua.GetTokenAsync(new TokenRequestContext([\"api://orders/.default\"]));\nConsole.WriteLine($\"2) user-assigned: request {tokenRequests[^1]}; oid {JsonDocument.Parse(Claims(t2.Token)).RootElement.GetProperty(\"oid\")}\");\n\n// 3. DefaultAzureCredential now finds the managed identity\nselected.Clear(); sw.Restart();\nvar dac = new DefaultAzureCredential();\nvar t3 = await dac.GetTokenAsync(new TokenRequestContext([\"api://orders/.default\"]));\nConsole.WriteLine($\"3) DefaultAzureCredential with IDENTITY_ENDPOINT set: token in {sw.ElapsedMilliseconds} ms; SDK log: {selected.FirstOrDefault(s => s.Contains(\"selected\")) ?? string.Join(\" | \", selected.Take(2))}\");\n\n// 4. Caching: the same credential instance reuses its token\nvar before = tokenRequests.Count; sw.Restart();\nfor (var i = 0; i < 100; i++) await dac.GetTokenAsync(new TokenRequestContext([\"api://orders/.default\"]));\nConsole.WriteLine($\"4) 100 more GetTokenAsync calls on the same credential: {tokenRequests.Count - before} requests to the endpoint, {sw.Elapsed.TotalMilliseconds:F1} ms in all\");\nbefore = tokenRequests.Count;\nawait new DefaultAzureCredential().GetTokenAsync(new TokenRequestContext([\"api://orders/.default\"]));\nConsole.WriteLine($\"4) a new DefaultAzureCredential instance: {tokenRequests.Count - before} request(s) to the endpoint (the managed identity token cache is shared by the process)\");\nbefore = tokenRequests.Count;\nawait dac.GetTokenAsync(new TokenRequestContext([\"api://other/.default\"]));\nConsole.WriteLine($\"4) a different scope on the same instance: {tokenRequests.Count - before} request(s)\");\ntokenLifetime = TimeSpan.FromMinutes(3);\nvar shortCred = new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned);\nbefore = tokenRequests.Count;\nfor (var i = 0; i < 5; i++) await shortCred.GetTokenAsync(new TokenRequestContext([\"api://short/.default\"]));\nConsole.WriteLine($\"4) tokens that expire in 3 minutes, 5 calls: {tokenRequests.Count - before} requests (within 5 minutes of expiry counts as due for refresh)\");\ntokenLifetime = TimeSpan.FromHours(24);\n\n// 5. A token proves who you are; a role assignment decides what you may do\nConsole.WriteLine($\"5) GET /orders with no token: {await CallOrders(null)}\");\nConsole.WriteLine($\"5) with the system identity's token: {await CallOrders(t3.Token)}\");\nvar wrong = await mi.GetTokenAsync(new TokenRequestContext([\"api://other/.default\"]));\nConsole.WriteLine($\"5) with a token for api://other: {await CallOrders(wrong.Token)}\");\nroleAssignments[\"oid-system-7f3a\"] = [\"Orders.Reader\"];\nConsole.WriteLine($\"5) after assigning Orders.Reader to oid-system-7f3a: {await CallOrders(t3.Token)}\");\nConsole.WriteLine($\"5) the user-assigned identity, not assigned: {await CallOrders(t2.Token)}\");\n\n// 6. Narrowing the chain, and local development credentials\nEnvironment.SetEnvironmentVariable(\"AZURE_TOKEN_CREDENTIALS\", \"prod\");\nsw.Restart(); var t6 = await new DefaultAzureCredential().GetTokenAsync(new TokenRequestContext([\"api://orders/.default\"]));\nConsole.WriteLine($\"6) AZURE_TOKEN_CREDENTIALS=prod: still gets the (cached) token in {sw.ElapsedMilliseconds} ms: environment, workload identity and managed identity only\");\nEnvironment.SetEnvironmentVariable(\"IDENTITY_ENDPOINT\", null); Environment.SetEnvironmentVariable(\"IDENTITY_HEADER\", null);\nsw.Restart();\ntry { await new DefaultAzureCredential().GetTokenAsync(new TokenRequestContext([\"api://orders/.default\"])); }\ncatch (Exception ex) { Console.WriteLine($\"6) prod, off Azure: {ex.GetType().Name} after {sw.ElapsedMilliseconds} ms; tried {ex.Message.Split('\\n').Count(l => l.TrimStart().StartsWith(\"-\"))} credentials\"); }\nEnvironment.SetEnvironmentVariable(\"AZURE_TOKEN_CREDENTIALS\", \"dev\");\nsw.Restart();\ntry { await new DefaultAzureCredential().GetTokenAsync(new TokenRequestContext([\"api://orders/.default\"])); }\ncatch (Exception ex) { Console.WriteLine($\"6) AZURE_TOKEN_CREDENTIALS=dev: {ex.GetType().Name} after {sw.ElapsedMilliseconds} ms; tried: {string.Join(\", \", ex.Message.Split('\\n').Where(l => l.TrimStart().StartsWith(\"-\")).Select(l => l.Trim().TrimStart('-', ' ').Replace(\"The \", \"\").Split(' ')[0].TrimEnd(':')))}\"); }\nEnvironment.SetEnvironmentVariable(\"AZURE_TOKEN_CREDENTIALS\", null);\ntry { await new AzureCliCredential().GetTokenAsync(new TokenRequestContext([\"api://orders/.default\"])); }\ncatch (Exception ex) { Console.WriteLine($\"6) AzureCliCredential here: {ex.Message.Split('\\n')[0]}\"); }\nConsole.WriteLine($\"total token requests served: {tokenRequests.Count}\");\nawait web.StopAsync();",
+    "codeStandalone": false,
+    "traps": [
+      "Keeping connection strings or client secrets in config when the service supports Entra ID with managed identity.",
+      "Treating a successful token as access: without a role assignment the service returns 403.",
+      "Creating a new credential per request instead of sharing one, which wastes the token cache in other credential types.",
+      "Relying on DefaultAzureCredential in production without narrowing it, so a missing identity takes seconds to fail and falls through to developer credentials.",
+      "Using a system-assigned identity when several apps need the same access, then repeating every role assignment per app.",
+      "Assigning broad roles like Contributor when a data-plane role such as Key Vault Secrets User is enough.",
+      "Expecting a new role assignment to work instantly: it can take a few minutes to apply."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does the app send to the App Service managed identity endpoint to get a token?",
+      "options": [
+        "A client secret",
+        "The resource it wants a token for, with the X-IDENTITY-HEADER the platform provided",
+        "Its connection string",
+        "Nothing: tokens are pushed to it"
+      ],
+      "answer": 1,
+      "explanation": "Here: GET ?api-version=2019-08-01&resource=api://orders with X-IDENTITY-HEADER."
+    },
+    {
+      "prompt": "When is a user-assigned identity a better fit than a system-assigned one?",
+      "options": [
+        "Never",
+        "When several apps share the same access, or the identity must exist before the app",
+        "Only for virtual machines",
+        "When you want a secret"
+      ],
+      "answer": 1,
+      "explanation": "It's a separate resource selected by client id."
+    },
+    {
+      "prompt": "100 GetTokenAsync calls on one credential made how many requests to the token endpoint?",
+      "options": [
+        "100",
+        "50",
+        "0: the token was cached",
+        "1 per second"
+      ],
+      "answer": 2,
+      "explanation": "A different scope did make 1 request."
+    },
+    {
+      "prompt": "What does AZURE_TOKEN_CREDENTIALS=prod do?",
+      "options": [
+        "Turns off caching",
+        "Limits DefaultAzureCredential to environment, workload identity and managed identity",
+        "Uses the Azure CLI only",
+        "Enables a client secret"
+      ],
+      "answer": 1,
+      "explanation": "3 credentials instead of 9; dev keeps the 6 developer ones."
+    }
+  ]
+}
