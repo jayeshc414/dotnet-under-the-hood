@@ -1,0 +1,1051 @@
+{
+  "id": "mcp-dotnet",
+  "title": "Model Context Protocol in C#",
+  "intro": "The **Model Context Protocol (MCP)** is an open protocol that lets an AI application connect to **servers** offering **tools**, **resources** and **prompts**, so any compatible host can use them without custom glue code. This lesson builds a shop server with the official **C# SDK** (`ModelContextProtocol` 2.5.0) and talks to it in three ways: raw JSON-RPC over stdio, the SDK client over stdio, and **Streamable HTTP** with a token. It measures the handshake, the schemas generated from C# signatures, errors, latency and the security edges. MCP itself needs no model, so everything here is the real protocol.",
+  "caseStudy": {
+    "title": "One set of order tools for every assistant",
+    "question": "Support wants their AI assistant to look up and cancel orders. Another team wants the same in an IDE agent, and a third in a desktop chat app. Each would write its own integration. What would you build, and what would you worry about?",
+    "answer": "One **MCP server**. Its tools are C# methods with `[McpServerTool]`, and the SDK generates their JSON schemas: `quote_shipping` became `weightKg: number` (required) and `carrier: \"Standard\" | \"Express\"` (default Standard). Any MCP host can list and call them, locally over **stdio** (0.42 ms per call here) or remotely over **Streamable HTTP** (0.93 ms).\n\nThe worries are security. The HTTP endpoint returned **401** without a token. `read_manual(\"../../../../etc/passwd\")` was refused by a path check *inside* the tool, because the schema only said `string`. `cancel_order` is marked `destructiveHint`, but that's a **hint**: the host has to ask a human. And tool descriptions are text the model reads, so a malicious server can hide instructions in them. Only install servers you trust."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "client and HTTP"
+      },
+      {
+        "tone": "violet",
+        "label": "server and protocol"
+      },
+      {
+        "tone": "green",
+        "label": "success, validated"
+      },
+      {
+        "tone": "amber",
+        "label": "hints, resources, care"
+      },
+      {
+        "tone": "red",
+        "label": "errors and risks"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "What MCP is: JSON-RPC between a host and servers",
+      "kind": "setup",
+      "text": "A **host** (a chat app, an IDE, your agent) runs one **client** per **server**. They speak **JSON-RPC 2.0**: over **stdio**, the server is a child process with one JSON message per line on stdin and stdout; over **Streamable HTTP**, the messages go in POST requests to one endpoint. Our raw client sent `initialize` with protocol version **2025-06-18**. The server answered in **455 ms**, process start included, with that version, its `serverInfo` and its **capabilities**: `tools`, `resources`, `prompts` (each with `listChanged`) and `logging`.\n\nThen came `notifications/initialized` (no reply), `tools/list` and `tools/call`. The SDK client negotiated the newer **2026-07-28**: each side states what it supports and they agree on a version. A call to `no_such_tool` returned a JSON-RPC **error -32602** *Unknown tool*.",
+      "metrics": [
+        {
+          "label": "Handshake",
+          "value": "455 ms, process start included"
+        },
+        {
+          "label": "Wire format",
+          "value": "JSON-RPC 2.0"
+        }
+      ],
+      "scene": {
+        "code": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",…}}",
+        "nodes": [
+          {
+            "id": "cp",
+            "title": "Capabilities",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "tools",
+                "tone": "violet",
+                "id": "k0"
+              },
+              {
+                "text": "resources",
+                "tone": "violet",
+                "id": "k1"
+              },
+              {
+                "text": "prompts",
+                "tone": "violet",
+                "id": "k2"
+              },
+              {
+                "text": "logging",
+                "tone": "violet",
+                "id": "k3"
+              }
+            ],
+            "sub": "negotiated in initialize",
+            "tone": "slate",
+            "at": {
+              "x": 644,
+              "y": 80,
+              "w": 332
+            },
+            "tall": {
+              "x": 12,
+              "y": 540,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "c",
+              "title": "Client",
+              "sub": "in the host",
+              "tone": "blue"
+            },
+            {
+              "id": "s",
+              "title": "ShopMcp server",
+              "sub": "child process (stdio)",
+              "tone": "violet"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "c",
+              "to": "s",
+              "label": "initialize",
+              "note": "protocolVersion 2025-06-18",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "s",
+              "to": "c",
+              "label": "result: capabilities, serverInfo",
+              "note": "455 ms incl. process start",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "c",
+              "to": "s",
+              "label": "notifications/initialized",
+              "note": "no reply",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "c",
+              "to": "s",
+              "label": "tools/list",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "s",
+              "to": "c",
+              "label": "4 tools + input schemas",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "c",
+              "to": "s",
+              "label": "tools/call get_order_status {orderId: 1001}",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "7",
+              "from": "s",
+              "to": "c",
+              "label": "\"Order 1001 is shipped.\"",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "8",
+              "from": "c",
+              "to": "s",
+              "label": "tools/call no_such_tool",
+              "note": "error -32602",
+              "tone": "red",
+              "state": "fail"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 600
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Tools, resources and prompts",
+      "kind": "insight",
+      "text": "**Tools** are actions the *model* may choose to call. **Resources** are data the *application* reads, by URI: a fixed `shop://catalog` and a template `shop://orders/{orderId}`, which returned `{\"orderId\":1002,\"lines\":2,\"total\":98.00}`. **Prompts** are templates the *user* picks: `reply_to_customer(orderId*, tone)` returned a ready-made instruction.\n\nThe C# SDK builds each tool's **input schema** from the method signature. `int` became `integer`, `double` became `number`, the `Carrier` enum became a string `enum` with `\"default\":\"Standard\"`, and parameters without defaults became `required`. `[Description]` text went into the schema for the model to read. Method names became snake_case (`GetOrderStatus` became `get_order_status`). `ReadOnly`, `Idempotent` and `Destructive` became **annotations** such as `readOnlyHint` and `destructiveHint`.",
+      "question": {
+        "prompt": "In MCP, who normally decides when a tool is called, and who reads a resource?",
+        "options": [
+          "The user calls tools; the model reads resources",
+          "The model chooses tools; the application reads resources (and the user picks prompts)",
+          "The server calls both",
+          "Both are only called by the user"
+        ],
+        "answer": 1,
+        "explanation": "Tools are model-controlled, resources application-controlled, prompts user-controlled."
+      },
+      "metrics": [
+        {
+          "label": "Tools",
+          "value": "4, schemas from C#"
+        },
+        {
+          "label": "Resources and prompts",
+          "value": "1 + 1 template, 1 prompt"
+        }
+      ],
+      "scene": {
+        "code": "[McpServerTool(ReadOnly = true), Description(\"Quotes shipping for a weight in kilograms.\")]",
+        "nodes": [
+          {
+            "id": "tl",
+            "title": "Tools (the model calls)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "get_order_status",
+                "value": "readOnly, idempotent",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "cancel_order",
+                "value": "destructiveHint",
+                "tone": "red",
+                "id": "b"
+              },
+              {
+                "text": "quote_shipping",
+                "value": "readOnly",
+                "tone": "green",
+                "id": "c"
+              },
+              {
+                "text": "read_manual",
+                "value": "readOnly",
+                "tone": "green",
+                "id": "d"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "rs",
+            "title": "Resources (the app reads)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "shop://catalog",
+                "value": "text",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "shop://orders/{orderId}",
+                "value": "template",
+                "tone": "amber",
+                "state": "new",
+                "id": "b"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 350,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 262,
+              "w": 576
+            }
+          },
+          {
+            "id": "pr",
+            "title": "Prompts (the user picks)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "reply_to_customer",
+                "value": "orderId*, tone",
+                "tone": "violet",
+                "id": "a"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 676,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 368,
+              "w": 576
+            }
+          },
+          {
+            "id": "sc",
+            "title": "Schema generated from double weightKg, Carrier carrier = Standard",
+            "kind": "grid",
+            "columns": [
+              "Property",
+              "JSON schema",
+              "Required"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "weightKg",
+                  "number + description",
+                  "yes"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "carrier",
+                  "string enum [Standard, Express], default Standard",
+                  "no"
+                ],
+                "id": "b",
+                "tone": "violet",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              0.7,
+              2,
+              0.6
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 452,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Building the server in C#",
+      "kind": "insight",
+      "text": "A stdio server is a generic host: `AddMcpServer().WithStdioServerTransport().WithTools<OrderTools>().WithResources<ShopResources>().WithPrompts<ShopPrompts>()`. The same classes behind `WithHttpTransport()` and `app.MapMcp(\"/mcp\")` give an ASP.NET Core endpoint. Tool classes can take DI services, an `McpServer` and a `CancellationToken` as parameters.\n\nOn stdio, **stdout is the protocol**, so logging goes to stderr (`LogToStandardErrorThreshold = LogLevel.Trace`). A server that wrote `ShopMcp starting...` to stdout before starting still worked with the C# client, which skipped the line that wasn't JSON. Don't rely on that: a stray write in the middle of a message corrupts it, and the server can't control which client reads it.",
+      "metrics": [
+        {
+          "label": "stdio",
+          "value": "stdout = protocol, logs to stderr",
+          "tone": "warn"
+        },
+        {
+          "label": "HTTP",
+          "value": "MapMcp(\"/mcp\")"
+        }
+      ],
+      "scene": {
+        "code": "builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);",
+        "nodes": [
+          {
+            "id": "st",
+            "title": "stdio server",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "AddMcpServer()",
+                "value": ".WithStdioServerTransport()",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": ".WithTools<OrderTools>()",
+                "value": ".WithResources / .WithPrompts",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "logging",
+                "value": "stderr",
+                "tone": "green",
+                "state": "new",
+                "id": "c"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "ht",
+            "title": "HTTP server",
+            "kind": "rows",
+            "items": [
+              {
+                "text": ".WithHttpTransport()",
+                "value": "same tool classes",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "app.MapMcp(\"/mcp\")",
+                "value": "Streamable HTTP",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "auth",
+                "value": "middleware in front",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 236,
+              "w": 576
+            }
+          },
+          {
+            "id": "ns",
+            "title": "stdout is the protocol",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "noisy server",
+                "value": "printed \"ShopMcp starting...\"",
+                "tone": "amber",
+                "state": "hot",
+                "id": "a"
+              },
+              {
+                "text": "C# client",
+                "value": "skipped the line, call worked",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "but",
+                "value": "a write mid-message corrupts it",
+                "tone": "red",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 260,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 392,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Errors and validation",
+      "kind": "insight",
+      "text": "A tool that throws doesn't break the session. The result comes back with **isError: true**, so the model can read it and try something else. By default the SDK **hides exception details**: `quote_shipping` with weight 500 (out of range), `\"heavy\"` (not a number) and `\"Drone\"` (not in the enum) all returned *An error occurred invoking 'quote_shipping'.* Throwing **McpException** passes the message through: *Order 9999 does not exist.* So use it for messages the model should act on, and keep internal details out.\n\nThe schema helps the model, but it doesn't **validate** for you: the range check (0.1 to 30 kg) is in the method. Business rules belong there too. Cancelling packing order 1002 worked; cancelling shipped 1001 returned *can't be cancelled* as a normal result.",
+      "question": {
+        "prompt": "A tool throws InvalidOperationException with a stack of internal details. What does an MCP client see by default with the C# SDK?",
+        "options": [
+          "The full exception and stack trace",
+          "isError: true with a generic message; throw McpException to pass a message through",
+          "The session closes",
+          "A JSON-RPC parse error"
+        ],
+        "answer": 1,
+        "explanation": "Details were hidden until the tool threw McpException."
+      },
+      "metrics": [
+        {
+          "label": "Bad arguments",
+          "value": "isError, generic message"
+        },
+        {
+          "label": "McpException",
+          "value": "message reaches the client",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "throw new McpException($\"Order {orderId} does not exist.\");   // other exceptions: details hidden",
+        "nodes": [
+          {
+            "id": "er",
+            "title": "tools/call results",
+            "kind": "grid",
+            "columns": [
+              "Call",
+              "isError",
+              "Client sees"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "get_order_status 1001",
+                  "false",
+                  "Order 1001 is shipped."
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "get_order_status 9999 (McpException)",
+                  "true",
+                  "… Order 9999 does not exist."
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "quote_shipping 500 kg",
+                  "true",
+                  "An error occurred invoking …"
+                ],
+                "id": "c",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "quote_shipping \"heavy\"",
+                  "true",
+                  "An error occurred invoking …"
+                ],
+                "id": "d",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "quote_shipping \"Drone\"",
+                  "true",
+                  "An error occurred invoking …"
+                ],
+                "id": "e",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "cancel_order 1001 (shipped)",
+                  "false",
+                  "can't be cancelled"
+                ],
+                "id": "f",
+                "tone": "slate"
+              }
+            ],
+            "widths": [
+              1.4,
+              0.5,
+              1.6
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Consuming MCP servers from an agent",
+      "kind": "insight",
+      "text": "`McpClient.CreateAsync(new StdioClientTransport(...))` started the server and connected in **376 ms**. Over `HttpClientTransport` with a bearer token, it connected in **178 ms**. `ListToolsAsync()` returns `McpClientTool` objects, and each one **is an `AIFunction`** from Microsoft.Extensions.AI. Its `JsonSchema` is the server's schema, and `InvokeAsync(weightKg: 4)` made the `tools/call` and returned `7.8`.\n\nSo an agent hands them straight to a model: `new ChatOptions { Tools = [.. tools] }`, with `FunctionInvokingChatClient` running the call loop. Over 200 calls each, the median `tools/call` took **0.42 ms** over stdio and **0.93 ms** over HTTP on one machine. Next to a model's response time, the protocol costs almost nothing.",
+      "metrics": [
+        {
+          "label": "tools/call, stdio",
+          "value": "0.42 ms"
+        },
+        {
+          "label": "tools/call, HTTP",
+          "value": "0.93 ms"
+        }
+      ],
+      "scene": {
+        "code": "var options = new ChatOptions { Tools = [.. await client.ListToolsAsync()] };",
+        "nodes": [
+          {
+            "id": "cl",
+            "title": "McpClient",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "stdio",
+                "value": "connected in 376 ms",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "HTTP + token",
+                "value": "connected in 178 ms",
+                "tone": "blue",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "af",
+            "title": "McpClientTool : AIFunction",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "JsonSchema",
+                "value": "the server's schema",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "InvokeAsync(weightKg 4)",
+                "value": "7.8",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 350,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 196,
+              "w": 576
+            }
+          },
+          {
+            "id": "co",
+            "title": "ChatOptions.Tools",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "tools",
+                "value": "4 MCP tools",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "loop",
+                "value": "FunctionInvokingChatClient",
+                "tone": "amber",
+                "id": "b"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 676,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 302,
+              "w": 576
+            }
+          },
+          {
+            "id": "lt",
+            "title": "tools/call median (200 calls)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "stdio",
+                "value": "0.42 ms",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.45,
+                "id": "a"
+              },
+              {
+                "text": "Streamable HTTP",
+                "value": "0.93 ms",
+                "tone": "blue",
+                "fill": 1.0,
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 240,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 420,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "cl",
+            "to": "af"
+          },
+          {
+            "from": "af",
+            "to": "co"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Security of MCP tools",
+      "kind": "insight",
+      "text": "A remote server is an API: protect it like one. Without the token, the client got **401**. The MCP specification uses **OAuth** for remote authorization. A **local stdio server runs with your user's permissions**, so installing one is like installing any program. `read_manual(\"../../../../etc/passwd\")` was refused by the path check in the tool: validate every argument as hostile, because a model can be tricked into sending anything.\n\nAnnotations such as `destructiveHint` are **hints from the server**, not enforcement: the host should ask a human before running `cancel_order`. Tool **descriptions and results are untrusted text** that goes into the model's context. A malicious or compromised server can hide instructions there (*tool poisoning*) or change its tools later. Give servers the least access they need, pin versions, and review what they expose.",
+      "question": {
+        "prompt": "A server marks a tool destructiveHint: true. What does that guarantee?",
+        "options": [
+          "The tool can't run without approval",
+          "Nothing by itself: it's a hint the host should use to ask for confirmation",
+          "The server will refuse the call",
+          "The client sandboxes it"
+        ],
+        "answer": 1,
+        "explanation": "Annotations describe the tool; the host decides what to enforce."
+      },
+      "metrics": [
+        {
+          "label": "No token",
+          "value": "401",
+          "tone": "ok"
+        },
+        {
+          "label": "Path traversal",
+          "value": "refused by the tool",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "if (!full.StartsWith(root + Path.DirectorySeparatorChar)) throw new UnauthorizedAccessException(...);",
+        "nodes": [
+          {
+            "id": "sg",
+            "title": "Security edges",
+            "kind": "grid",
+            "columns": [
+              "Risk",
+              "Seen here",
+              "Defence"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "unauthenticated remote",
+                  "401 without token",
+                  "OAuth / tokens"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "hostile arguments",
+                  "../../etc/passwd refused",
+                  "validate in the tool"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "destructive tools",
+                  "destructiveHint only",
+                  "host asks a human"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "tool poisoning",
+                  "descriptions go to the model",
+                  "trusted servers, review, pin"
+                ],
+                "id": "d",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "local servers",
+                  "run as your user",
+                  "least privilege"
+                ],
+                "id": "e",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              1.1,
+              1.3,
+              1.2
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "MCP in C#, in one picture",
+      "kind": "recap",
+      "text": "MCP is **JSON-RPC 2.0** between a host's clients and servers, over **stdio** or **Streamable HTTP**, with version negotiation in `initialize`. Servers offer **tools** (the model calls them), **resources** (the application reads them) and **prompts** (the user picks them). The C# SDK generates schemas and annotations from your methods.\n\nErrors come back as **isError**, with details hidden unless you throw **McpException**. On the client, MCP tools are **AIFunctions**, ready for any IChatClient. Calls took 0.42 ms over stdio and 0.93 ms over HTTP. For security: authenticate remote servers, validate arguments inside tools, treat annotations as hints and descriptions as untrusted, and trust a server before you install it.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "schemas from C#, validate in the tool, auth remote servers, trust before install",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "schemas from C#, validate in the tool, auth remote servers, trust before install",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Model Context Protocol in C#",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "protocol",
+                  "JSON-RPC 2.0; initialize in 455 ms"
+                ],
+                "id": "a",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "primitives",
+                  "4 tools, 2 resources, 1 prompt"
+                ],
+                "id": "b",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "schemas",
+                  "generated from C# signatures"
+                ],
+                "id": "c",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "errors",
+                  "isError; McpException passes the message"
+                ],
+                "id": "d",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "clients",
+                  "McpClientTool is an AIFunction"
+                ],
+                "id": "e",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "latency",
+                  "0.42 ms stdio, 0.93 ms HTTP"
+                ],
+                "id": "f",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "security",
+                  "401, path check, hints not enforcement"
+                ],
+                "id": "g",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "MCP, the Model Context Protocol, is an open standard for connecting AI applications to external capabilities. A host such as a chat app, IDE or agent runs a client per server, and they talk JSON-RPC 2.0 over stdio for local servers or Streamable HTTP for remote ones. Servers expose tools that the model can call, resources the application can read by URI, and prompts the user can pick; the initialize handshake negotiates the protocol version and capabilities.\n\nIn .NET I use the official C# SDK. On the server, AddMcpServer with a stdio or HTTP transport and attributes on methods: [McpServerTool] with [Description] produces the tool name, JSON schema and annotations such as readOnlyHint or destructiveHint. Over stdio I log to stderr, because stdout carries the protocol. Tool exceptions become isError results; the SDK hides details unless I throw McpException. On the client, McpClient lists tools as McpClientTool, which derives from AIFunction, so I can pass them straight into ChatOptions.Tools of any IChatClient with function invocation.\n\nSecurity is the main design concern: authenticate remote servers (OAuth in the spec), validate every argument inside the tool because the schema isn't enforcement, require human confirmation for destructive tools, run local servers with least privilege, and treat tool descriptions and results as untrusted input that can carry prompt injection.",
+    "codeCaption": "A shop MCP server built with the official C# SDK (ModelContextProtocol 2.5.0) with tools, resources and a prompt, run over stdio and Streamable HTTP, and a client that speaks raw JSON-RPC first and then uses the SDK: the handshake and version negotiation, generated schemas and annotations, errors and validation, a path-traversal attempt, MCP tools as Microsoft.Extensions.AI functions, bearer-token auth, stdio versus HTTP latency, and a server that writes to stdout. No model is involved: MCP is the protocol between host and server.",
+    "code": "// ShopMcp/ShopMcp.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk.Web\">\n//     <PropertyGroup>\n//       <TargetFramework>net10.0</TargetFramework>\n//       <OutputType>Exe</OutputType>\n//       <Nullable>enable</Nullable>\n//       <ImplicitUsings>enable</ImplicitUsings>\n//     </PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"ModelContextProtocol\" Version=\"2.5.0\" />\n//       <PackageReference Include=\"ModelContextProtocol.AspNetCore\" Version=\"2.5.0\" />\n//     </ItemGroup>\n//     <ItemGroup><None Include=\"docs/**\" CopyToOutputDirectory=\"PreserveNewest\" /></ItemGroup>\n//   </Project>\n// ShopMcp/Program.cs:\n//   using ModelContextProtocol.Server;\n//\n//   // One server, two transports: \"stdio\" (a local child process) or \"http\" (Streamable HTTP for remote clients).\n//   if (args.Contains(\"http\"))\n//   {\n//       var web = WebApplication.CreateBuilder(args);\n//       web.Services.AddMcpServer().WithHttpTransport().WithTools<OrderTools>().WithResources<ShopResources>().WithPrompts<ShopPrompts>();\n//       var app = web.Build();\n//       app.Use(async (ctx, next) =>                         // a stand-in for real auth: remote MCP servers need it\n//       {\n//           if (ctx.Request.Headers.Authorization != \"Bearer demo-token\") { ctx.Response.StatusCode = 401; return; }\n//           await next();\n//       });\n//       app.MapMcp(\"/mcp\");\n//       app.Run(\"http://127.0.0.1:5310\");\n//   }\n//   else\n//   {\n//       if (args.Contains(\"noisy\")) Console.WriteLine(\"ShopMcp starting...\");   // the classic stdio bug: a stray stdout write\n//       var builder = Host.CreateApplicationBuilder(args);\n//       builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);   // stdout belongs to the protocol\n//       builder.Services.AddMcpServer().WithStdioServerTransport().WithTools<OrderTools>().WithResources<ShopResources>().WithPrompts<ShopPrompts>();\n//       await builder.Build().RunAsync();\n//   }\n// ShopMcp/Shop.cs:\n//   using System.ComponentModel;\n//   using ModelContextProtocol.Server;\n//\n//   public enum Carrier { Standard, Express }\n//\n//   [McpServerToolType]\n//   public class OrderTools\n//   {\n//       static readonly Dictionary<int, string> Orders = new() { [1001] = \"shipped\", [1002] = \"packing\", [1003] = \"delivered\" };\n//\n//       [McpServerTool(ReadOnly = true, Idempotent = true), Description(\"Gets the status of an order by its number.\")]\n//       public static string GetOrderStatus([Description(\"The order number, for example 1001.\")] int orderId) =>\n//           Orders.TryGetValue(orderId, out var s) ? $\"Order {orderId} is {s}.\"\n//           : throw new ModelContextProtocol.McpException($\"Order {orderId} does not exist.\");   // McpException messages reach the client\n//\n//       [McpServerTool(Destructive = true), Description(\"Cancels an order that has not shipped yet.\")]\n//       public static string CancelOrder(int orderId, [Description(\"Why the customer is cancelling.\")] string reason)\n//       {\n//           if (!Orders.TryGetValue(orderId, out var s)) throw new ArgumentException($\"Order {orderId} does not exist.\");\n//           if (s != \"packing\") return $\"Order {orderId} is {s} and can't be cancelled.\";\n//           Orders[orderId] = \"cancelled\";\n//           return $\"Order {orderId} cancelled ({reason}).\";\n//       }\n//\n//       [McpServerTool(ReadOnly = true), Description(\"Quotes shipping for a weight in kilograms.\")]\n//       public static decimal QuoteShipping([Description(\"Weight in kg, 0.1 to 30.\")] double weightKg, Carrier carrier = Carrier.Standard) =>\n//           weightKg is < 0.1 or > 30 ? throw new ArgumentOutOfRangeException(nameof(weightKg), \"Weight must be 0.1 to 30 kg.\")\n//           : Math.Round((decimal)weightKg * (carrier == Carrier.Express ? 2.5m : 1.2m) + 3m, 2);\n//\n//       [McpServerTool(ReadOnly = true), Description(\"Returns a product manual from the docs folder.\")]\n//       public static string ReadManual([Description(\"File name, for example kettle.md.\")] string fileName)\n//       {\n//           var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, \"docs\"));\n//           var full = Path.GetFullPath(Path.Combine(root, fileName));\n//           if (!full.StartsWith(root + Path.DirectorySeparatorChar)) throw new UnauthorizedAccessException(\"Only files in the docs folder can be read.\");\n//           return File.ReadAllText(full);\n//       }\n//   }\n//\n//   [McpServerResourceType]\n//   public class ShopResources\n//   {\n//       [McpServerResource(UriTemplate = \"shop://catalog\", Name = \"catalog\", MimeType = \"text/plain\"), Description(\"The product catalog.\")]\n//       public static string Catalog() => \"kettle 39.00\\ntoaster 59.00\\nblender 89.00\";\n//\n//       [McpServerResource(UriTemplate = \"shop://orders/{orderId}\", Name = \"order\"), Description(\"One order as JSON.\")]\n//       public static string Order(int orderId) => $$\"\"\"{\"orderId\":{{orderId}},\"lines\":2,\"total\":98.00}\"\"\";\n//   }\n//\n//   [McpServerPromptType]\n//   public class ShopPrompts\n//   {\n//       [McpServerPrompt, Description(\"Drafts a reply to a customer about an order.\")]\n//       public static string ReplyToCustomer([Description(\"The order number.\")] int orderId, [Description(\"friendly or formal\")] string tone = \"friendly\") =>\n//           $\"Write a {tone} reply to the customer about order {orderId}. Call GetOrderStatus first and don't promise dates.\";\n//   }\n\n// The Model Context Protocol from C#, measured: a raw JSON-RPC session over stdio, then the C# SDK client against\n// the same server over stdio and over Streamable HTTP, MCP tools used as Microsoft.Extensions.AI functions, and\n// the security edges (argument validation, a path-traversal attempt, auth on the HTTP endpoint, stdout pollution).\nusing System.Diagnostics;\nusing System.Text.Json;\nusing System.Text.Json.Nodes;\nusing Microsoft.Extensions.AI;\nusing ModelContextProtocol.Client;\nusing ModelContextProtocol.Protocol;\n\nvar dll = \"/tmp/claude-0/s/733195683552/scratchpad/m26/mcp/server-bin/ShopMcp.dll\";\nstring Short(string s, int n = 230) => s.Length > n ? s[..n] + \"…\" : s;\n\n// 1. The protocol itself: newline-delimited JSON-RPC 2.0 on the child process's stdin and stdout\n{\n    var sw = Stopwatch.StartNew();\n    var p = Process.Start(new ProcessStartInfo(\"dotnet\", dll) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true })!;\n    async Task<string> Send(object msg, bool expectReply = true)\n    {\n        var line = JsonSerializer.Serialize(msg);\n        Console.WriteLine($\"1) → {Short(line)}\");\n        await p.StandardInput.WriteLineAsync(line); await p.StandardInput.FlushAsync();\n        if (!expectReply) return \"\";\n        var reply = (await p.StandardOutput.ReadLineAsync())!;\n        Console.WriteLine($\"1) ← {Short(reply)}\");\n        return reply;\n    }\n    await Send(new { jsonrpc = \"2.0\", id = 1, method = \"initialize\", @params = new { protocolVersion = \"2025-06-18\", capabilities = new { }, clientInfo = new { name = \"raw-client\", version = \"1.0\" } } });\n    Console.WriteLine($\"1) initialize answered after {sw.ElapsedMilliseconds} ms (process start included)\");\n    await Send(new { jsonrpc = \"2.0\", method = \"notifications/initialized\" }, expectReply: false);\n    var tools = JsonNode.Parse(await Send(new { jsonrpc = \"2.0\", id = 2, method = \"tools/list\" }))![\"result\"]![\"tools\"]!.AsArray();\n    foreach (var t in tools)\n        Console.WriteLine($\"1)   tool {t![\"name\"]}: schema {t[\"inputSchema\"]!.ToJsonString()} annotations {t[\"annotations\"]?.ToJsonString()}\");\n    await Send(new { jsonrpc = \"2.0\", id = 3, method = \"tools/call\", @params = new { name = \"get_order_status\", arguments = new { orderId = 1001 } } });\n    await Send(new { jsonrpc = \"2.0\", id = 4, method = \"tools/call\", @params = new { name = \"no_such_tool\", arguments = new { } } });\n    p.Kill();\n}\n\n// 2. The SDK client over stdio\nvar swc = Stopwatch.StartNew();\nawait using var client = await McpClient.CreateAsync(new StdioClientTransport(new() { Name = \"shop\", Command = \"dotnet\", Arguments = [dll] }));\nConsole.WriteLine($\"2) SDK client connected in {swc.ElapsedMilliseconds} ms: server {client.ServerInfo.Name} {client.ServerInfo.Version}, protocol {client.NegotiatedProtocolVersion}\");\nvar list = await client.ListToolsAsync();\nConsole.WriteLine($\"2) tools: {string.Join(\", \", list.Select(t => t.Name))}\");\nConsole.WriteLine($\"2) resources: {string.Join(\", \", (await client.ListResourcesAsync()).Select(r => r.Uri))}; templates: {string.Join(\", \", (await client.ListResourceTemplatesAsync()).Select(r => r.UriTemplate))}\");\nConsole.WriteLine($\"2) prompts: {string.Join(\", \", (await client.ListPromptsAsync()).Select(p => $\"{p.Name}({string.Join(\", \", p.ProtocolPrompt.Arguments?.Select(a => a.Name + (a.Required == true ? \"*\" : \"\")) ?? [])})\"))}\");\nvar res = await client.ReadResourceAsync(\"shop://orders/1002\");\nConsole.WriteLine($\"2) read shop://orders/1002: {((TextResourceContents)res.Contents[0]).Text}\");\nvar prompt = await client.GetPromptAsync(\"reply_to_customer\", new Dictionary<string, object?> { [\"orderId\"] = 1002, [\"tone\"] = \"formal\" });\nConsole.WriteLine($\"2) prompt reply_to_customer: {((TextContentBlock)prompt.Messages[0].Content).Text}\");\n\nasync Task Call(string name, Dictionary<string, object?> a)\n{\n    var sw = Stopwatch.StartNew();\n    try\n    {\n        var r = await client.CallToolAsync(name, a);\n        Console.WriteLine($\"3) {name}({JsonSerializer.Serialize(a)}): isError={r.IsError == true} \\\"{Short(string.Join(\" \", r.Content.OfType<TextContentBlock>().Select(c => c.Text)), 140)}\\\" ({sw.Elapsed.TotalMilliseconds:F1} ms)\");\n    }\n    catch (Exception e) { Console.WriteLine($\"3) {name}({JsonSerializer.Serialize(a)}): {e.GetType().Name}: {Short(e.Message, 140)}\"); }\n}\n// 3. Calls, errors and validation\nawait Call(\"get_order_status\", new() { [\"orderId\"] = 1001 });\nawait Call(\"get_order_status\", new() { [\"orderId\"] = 9999 });\nawait Call(\"quote_shipping\", new() { [\"weightKg\"] = 2.0, [\"carrier\"] = \"Express\" });\nawait Call(\"quote_shipping\", new() { [\"weightKg\"] = 500 });\nawait Call(\"quote_shipping\", new() { [\"weightKg\"] = \"heavy\" });\nawait Call(\"quote_shipping\", new() { [\"weightKg\"] = 2.0, [\"carrier\"] = \"Drone\" });\nawait Call(\"cancel_order\", new() { [\"orderId\"] = 1002, [\"reason\"] = \"ordered twice\" });\nawait Call(\"cancel_order\", new() { [\"orderId\"] = 1001, [\"reason\"] = \"too slow\" });\nawait Call(\"read_manual\", new() { [\"fileName\"] = \"kettle.md\" });\nawait Call(\"read_manual\", new() { [\"fileName\"] = \"../../../../etc/passwd\" });\n\n// 4. MCP tools are Microsoft.Extensions.AI functions: hand them to any IChatClient as ChatOptions.Tools\nAIFunction quote = list.First(t => t.Name == \"quote_shipping\");\nConsole.WriteLine($\"4) McpClientTool is AIFunction: {quote is AIFunction}; JsonSchema {quote.JsonSchema.GetRawText()}\");\nvar viaAi = await quote.InvokeAsync(new AIFunctionArguments { [\"weightKg\"] = 4.0 });\nConsole.WriteLine($\"4) AIFunction.InvokeAsync(weightKg 4): {Short(JsonSerializer.Serialize(viaAi), 200)}\");\nvar options = new ChatOptions { Tools = [.. list] };\nConsole.WriteLine($\"4) ChatOptions.Tools: {options.Tools.Count} tools, ready for FunctionInvokingChatClient\");\n\n// 5. Latency: stdio vs Streamable HTTP\nvar timesStdio = new List<double>();\nfor (var i = 0; i < 200; i++) { var sw = Stopwatch.StartNew(); await client.CallToolAsync(\"get_order_status\", new Dictionary<string, object?> { [\"orderId\"] = 1001 }); timesStdio.Add(sw.Elapsed.TotalMilliseconds); }\nvar http = Process.Start(new ProcessStartInfo(\"dotnet\", $\"{dll} http\") { RedirectStandardOutput = true, RedirectStandardError = true })!;\nvar hc = new HttpClient();\nfor (var i = 0; i < 100; i++) { try { await hc.GetAsync(\"http://127.0.0.1:5310/\"); break; } catch { await Task.Delay(100); } }\ntry\n{\n    await using var noAuth = await McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = new Uri(\"http://127.0.0.1:5310/mcp\") }));\n    Console.WriteLine(\"5) HTTP without a token: connected (unexpected)\");\n}\ncatch (Exception e) { Console.WriteLine($\"5) HTTP without a token: {e.GetType().Name}: {Short(e.Message, 120)}\"); }\nswc.Restart();\nawait using var remote = await McpClient.CreateAsync(new HttpClientTransport(new()\n{ Endpoint = new Uri(\"http://127.0.0.1:5310/mcp\"), AdditionalHeaders = new Dictionary<string, string> { [\"Authorization\"] = \"Bearer demo-token\" } }));\nConsole.WriteLine($\"5) HTTP with a token: connected in {swc.ElapsedMilliseconds} ms, protocol {remote.NegotiatedProtocolVersion}, session {(remote.SessionId is null ? \"none\" : \"id issued\")}\");\nvar timesHttp = new List<double>();\nfor (var i = 0; i < 200; i++) { var sw = Stopwatch.StartNew(); await remote.CallToolAsync(\"get_order_status\", new Dictionary<string, object?> { [\"orderId\"] = 1001 }); timesHttp.Add(sw.Elapsed.TotalMilliseconds); }\ndouble Med(List<double> l) => l.Order().ElementAt(l.Count / 2);\nConsole.WriteLine($\"5) tools/call median: stdio {Med(timesStdio):F2} ms, HTTP {Med(timesHttp):F2} ms (200 calls each, after warm-up)\");\nhttp.Kill();\n\n// 6. A stdio server that writes one stray line to stdout\nswc.Restart();\ntry\n{\n    await using var noisy = await McpClient.CreateAsync(new StdioClientTransport(new() { Name = \"noisy\", Command = \"dotnet\", Arguments = [dll, \"noisy\"] }));\n    var r = await noisy.CallToolAsync(\"get_order_status\", new Dictionary<string, object?> { [\"orderId\"] = 1003 });\n    Console.WriteLine($\"6) noisy server: connected in {swc.ElapsedMilliseconds} ms anyway; call returned \\\"{((TextContentBlock)r.Content[0]).Text}\\\"\");\n}\ncatch (Exception e) { Console.WriteLine($\"6) noisy server: {e.GetType().Name} after {swc.ElapsedMilliseconds} ms: {Short(e.Message, 160)}\"); }",
+    "codeStandalone": false,
+    "traps": [
+      "Writing to stdout in a stdio server: stdout carries the protocol.",
+      "Trusting the JSON schema as validation: check ranges, paths and rules inside the tool.",
+      "Leaking exception details to the model, or hiding the messages it needs: use McpException deliberately.",
+      "Treating destructiveHint or readOnlyHint as enforcement instead of hints the host should act on.",
+      "Exposing a remote MCP endpoint without authentication.",
+      "Installing local MCP servers you haven't reviewed: they run with your permissions.",
+      "Treating tool descriptions and results as trusted: they're untrusted text in the model's context (tool poisoning, prompt injection).",
+      "Giving one server broad access, such as a whole file system or an admin database user, when it needs a narrow slice."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which wire format does MCP use?",
+      "options": [
+        "gRPC",
+        "JSON-RPC 2.0 over stdio or Streamable HTTP",
+        "GraphQL",
+        "Plain REST with OpenAPI"
+      ],
+      "answer": 1,
+      "explanation": "initialize, tools/list and tools/call were JSON-RPC messages, one per line over stdio."
+    },
+    {
+      "prompt": "Where does the C# SDK get a tool's input schema?",
+      "options": [
+        "You write it by hand in JSON",
+        "From the method's parameters, types, defaults and [Description] attributes",
+        "From the model",
+        "From an OpenAPI file"
+      ],
+      "answer": 1,
+      "explanation": "double weightKg became a required number; the Carrier enum became a string enum with a default."
+    },
+    {
+      "prompt": "How do MCP tools from McpClient reach an IChatClient?",
+      "options": [
+        "Through a separate adapter service",
+        "McpClientTool is an AIFunction, so it goes straight into ChatOptions.Tools",
+        "They can't",
+        "Only through Semantic Kernel"
+      ],
+      "answer": 1,
+      "explanation": "AIFunction.InvokeAsync made the tools/call and returned 7.8."
+    },
+    {
+      "prompt": "read_manual got \"../../../../etc/passwd\". What stopped it?",
+      "options": [
+        "The JSON schema",
+        "A path check inside the tool",
+        "The MCP client",
+        "JSON-RPC"
+      ],
+      "answer": 1,
+      "explanation": "The schema only said string; the tool refused paths outside its docs folder."
+    }
+  ]
+}
