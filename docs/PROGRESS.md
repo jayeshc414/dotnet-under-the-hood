@@ -396,11 +396,13 @@ Structure scenes gain a **sequence chart** (actors with lifelines and numbered m
 
 The last three shortlisted lessons now use structure scenes, with values from their recorded runs:
 
-- **Dockerfiles for .NET:** the build stage handing only the publish output to the aspnet stage (1.25 GB → 331 MB), two layer stacks showing which steps rerun after a source edit, the build context with bin/, obj/ and .git/ ignored (233 KB → 360 bytes), who the app runs as, image sizes down to 58.7 MB trimmed and the trade-offs, and `/t:PublishContainer` as a sequence.
+- **Dockerfiles for .NET:** the build stage handing only the publish output to the aspnet stage (1.32 GB → 342 MB), two layer stacks showing which steps rerun after a source edit, the build context with bin/, obj/ and .git/ ignored (300 KB → 360 bytes), who the app runs as, the trimmed image that crashed and the fix (63.9 MB), and `/t:PublishContainer` as a sequence.
 - **Docker Compose:** a request through api, redis and sql on shop_default (miss, then hit), what `down` and `down -v` do to the volume, the API crashing before SQL accepts logins against healthchecks with service_healthy, `up --wait` returning before the API listens, env vars visible in `docker inspect` against a mounted secret, and two isolated test stacks on random ports.
 - **gRPC:** the .proto, the generated types and the bytes on the wire (182 vs 583), unary calls and 2,000 multiplexed calls, server, client and bidirectional streams, a deadline cancelling the server at 125 ms, NotFound with a trailer and field-number evolution, and HTTP/1.1 rejected against JSON transcoding.
 
 All 33 shortlisted lessons now have concept scenes.
+
+Then, as asked, the Dockerfiles lesson moved from the .NET 9 images to .NET 10 (sdk:10.0, aspnet:10.0, aspnet:10.0-noble-chiseled, runtime-deps:10.0-noble-chiseled; the app targets net10.0), with every number re-measured on Docker Engine 29.9: 1.32 GB single stage, 342 MB multi-stage, 182 MB chiseled, 300 KB context without .dockerignore, rebuilds 4.9 s vs 3.9 s, PublishContainer 3.6 s. The self-contained trimmed image (59.7 MB) published with no trim warnings but crashed at startup with a `TypeLoadException` (`X509Certificate2Collection.GetEnumerator` trimmed away, with the 10.0.16 runtime packs from both SDK 10.0.116 and 10.0.405); keeping `System.Security.Cryptography` whole with `TrimmerRootAssembly` gave a working 63.9 MB image that answered in 650 ms. Step 5 now teaches that.
 
 ### Fixes after group 4
 
