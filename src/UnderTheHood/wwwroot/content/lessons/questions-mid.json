@@ -1,0 +1,1004 @@
+{
+  "id": "questions-mid",
+  "title": "Mid-level questions",
+  "intro": "Mid-level interviews move from the language to **building services**: async code that scales, ASP.NET Core's pipeline and dependency injection, EF Core queries that don't hammer the database, code you can test, and the security basics every API needs. This lesson answers the common questions by running them in one .NET 10 process: thread-pool behaviour, a real deadlock, DI lifetimes on an in-memory test server, EF Core on SQLite with every SQL command counted, a fake clock, and JWT and password-hashing checks.",
+  "caseStudy": {
+    "title": "The API that fell over at 200 users",
+    "question": "An API handles 20 requests at once fine but takes over 20 seconds per request at 200. Each request calls a slow downstream service with `.Result`. The same service also shows one database query per customer on the dashboard. What's wrong, and how do you explain it in an interview?",
+    "answer": "Two classics. **Blocking threads**: 200 waits of 500 ms finished in **511 ms** with `await Task.Delay`, but took **21 seconds** with `Thread.Sleep`. Each blocked request holds a pool thread, and the pool only grew from 4 to **18** threads, adding them gradually. With a single-threaded synchronization context, `.Result` on an awaited call didn't just block: it **deadlocked**. `ConfigureAwait(false)` avoided it, but the real fix is async all the way.\n\n**N+1 queries**: totals for 51 customers took **52 SQL commands** in a loop, and **1** with a projection that EF Core translated into a correlated subquery. Explain the cause, show the measurement, then give the fix."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "requests and data"
+      },
+      {
+        "tone": "violet",
+        "label": "pipeline"
+      },
+      {
+        "tone": "green",
+        "label": "good practice"
+      },
+      {
+        "tone": "amber",
+        "label": "surprise, cost"
+      },
+      {
+        "tone": "red",
+        "label": "bug or attack"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Async and threading",
+      "kind": "setup",
+      "text": "**Q: Why use async for I/O?** An awaited operation releases the thread while it waits. 200 concurrent 500 ms waits took **511 ms** with `await Task.Delay`. With `Thread.Sleep` they took **21 seconds**: every wait held a thread, and the pool injected threads gradually, from a minimum of 4 to **18**. That's **thread-pool starvation**, the same thing `.Result` and `.Wait()` cause under load.\n\n**Q: Why can `.Result` deadlock?** On a single-threaded `SynchronizationContext`, as in classic ASP.NET or UI apps, the awaited code needs that thread to resume, but `.Result` is blocking it: **deadlock**, still waiting after 2 s. `ConfigureAwait(false)` in library code avoided it. ASP.NET Core has no such context, but blocking still starves the pool.\n\n**Q: Is `count++` thread-safe?** No. 8 threads × 1,000,000 increments gave about **3.3 million**: millions of updates lost. `Interlocked.Increment` and `lock` both gave exactly **8,000,000**.",
+      "metrics": [
+        {
+          "label": "await",
+          "value": "511 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "Thread.Sleep",
+          "value": "21 s",
+          "tone": "risk"
+        },
+        {
+          "label": "count++",
+          "value": "~4.7 M lost",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "await Task.Delay(500)   vs   Thread.Sleep(500)   // both \"wait\", only one releases the thread",
+        "nodes": [
+          {
+            "id": "tp",
+            "title": "200 concurrent waits of 500 ms",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "await Task.Delay(500) ×200",
+                "value": "511 ms",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.03,
+                "id": "t0"
+              },
+              {
+                "text": "Thread.Sleep(500) ×200",
+                "value": "21 s, pool 4 → 18 threads",
+                "tone": "red",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "t1"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "dl",
+            "title": ".Result on a single-threaded context",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "plain await",
+                "value": "DEADLOCK after 2 s",
+                "tone": "red",
+                "state": "hot",
+                "id": "a"
+              },
+              {
+                "text": "ConfigureAwait(false)",
+                "value": "completed",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 220,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 220,
+              "w": 576
+            }
+          },
+          {
+            "id": "rc",
+            "title": "8 threads × 1,000,000 increments",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "count++",
+                "value": "~3.3 M (updates lost)",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "Interlocked.Increment",
+                "value": "8,000,000",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "lock",
+                "value": "8,000,000",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 220,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 350,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Cancellation and DI lifetimes",
+      "kind": "insight",
+      "text": "**Q: How do you stop work nobody is waiting for?** Pass a `CancellationToken` down every async call. A 5-second operation with a 200 ms timeout threw **OperationCanceledException after 203 ms**. In ASP.NET Core, `HttpContext.RequestAborted` cancels when the client disconnects.\n\n**Q: Singleton, scoped or transient?** On an in-memory test server, the **singleton** was the same instance across requests. **Scoped** was the same within a request but new for the next one. **Transient** was new every time it was injected, even twice in one request. Use scoped for per-request state such as a DbContext.\n\n**Q: What's a captive dependency?** A singleton holding a scoped service. With validation on, as in the Development environment, building the container failed: *Cannot consume scoped service 'ScopedDep' from singleton 'CaptiveSingleton'.* Without validation, the singleton kept **one scoped instance forever**, shared across scopes: with a DbContext, that's a thread-safety bug.",
+      "metrics": [
+        {
+          "label": "Cancelled after",
+          "value": "203 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "Scoped",
+          "value": "one per request"
+        },
+        {
+          "label": "Captive",
+          "value": "caught by validation",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "Which lifetime gave the same instance within one request but a new one for the next request?",
+        "options": [
+          "Singleton",
+          "Scoped",
+          "Transient",
+          "Static"
+        ],
+        "answer": 1,
+        "explanation": "Two ScopedDep parameters in one request matched; the next request got a new one."
+      },
+      "scene": {
+        "code": "builder.Services.AddSingleton<SingletonDep>().AddScoped<ScopedDep>().AddTransient<TransientDep>();",
+        "nodes": [
+          {
+            "id": "lt",
+            "title": "Instances seen by the endpoint",
+            "kind": "grid",
+            "columns": [
+              "Lifetime",
+              "Within a request",
+              "Across requests"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Singleton",
+                  "same",
+                  "same"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "Scoped",
+                  "same",
+                  "new"
+                ],
+                "id": "b",
+                "tone": "green",
+                "state": "new"
+              },
+              {
+                "cells": [
+                  "Transient",
+                  "new per injection",
+                  "new"
+                ],
+                "id": "c",
+                "tone": "violet"
+              }
+            ],
+            "widths": [
+              1,
+              1,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "cp",
+            "title": "Captive dependency: singleton(ScopedDep)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "ValidateOnBuild",
+                "value": "\"Cannot consume scoped service 'ScopedDep' from singleton\"",
+                "tone": "green",
+                "state": "new",
+                "id": "a"
+              },
+              {
+                "text": "no validation",
+                "value": "one ScopedDep forever, shared by every scope",
+                "tone": "red",
+                "state": "hot",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 282,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 282,
+              "w": 576
+            }
+          },
+          {
+            "id": "cn",
+            "title": "CancellationToken",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "5 s operation, 200 ms timeout",
+                "value": "OperationCanceledException after 203 ms",
+                "tone": "green",
+                "id": "a"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 412,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 412,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "The middleware pipeline",
+      "kind": "insight",
+      "text": "**Q: How does the ASP.NET Core pipeline work?** Middleware run in the order they're registered, each wrapping the next. The request went *A in > B in > endpoint > B out > A out*: like nested function calls. A middleware that doesn't call `next()` **short-circuits**: *A in > B in > B short-circuits > A out*, returning **418** without reaching the endpoint.\n\nOrder matters in real apps. Exception handling goes first, so it wraps everything. Then HTTPS redirection, static files, routing, CORS, then `UseAuthentication` before `UseAuthorization`, then the endpoints. Authorization placed before authentication sees an anonymous user every time. **Q: Filters or middleware?** Middleware see every request; MVC filters run only for controllers or Razor Pages and know the action and its model.",
+      "metrics": [
+        {
+          "label": "Order",
+          "value": "A > B > endpoint > B > A"
+        },
+        {
+          "label": "Short-circuit",
+          "value": "418",
+          "tone": "warn"
+        }
+      ],
+      "scene": {
+        "code": "app.Use(async (c, next) => { …; await next(); … });   // UseAuthentication() before UseAuthorization()",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "c",
+              "title": "Client",
+              "tone": "blue"
+            },
+            {
+              "id": "a",
+              "title": "Middleware A",
+              "tone": "violet"
+            },
+            {
+              "id": "b",
+              "title": "Middleware B",
+              "tone": "violet"
+            },
+            {
+              "id": "e",
+              "title": "Endpoint",
+              "tone": "green"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "c",
+              "to": "a",
+              "label": "GET /ids",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "a",
+              "to": "b",
+              "label": "next()",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "b",
+              "to": "e",
+              "label": "next()",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "e",
+              "to": "b",
+              "label": "response",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "b",
+              "to": "a",
+              "label": "B out",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "c",
+              "to": "b",
+              "label": "GET /short",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "7",
+              "from": "b",
+              "to": "c",
+              "label": "418 without calling next()",
+              "note": "short-circuit",
+              "tone": "amber",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "EF Core and SQL",
+      "kind": "insight",
+      "text": "**Q: What's the N+1 problem?** One query for the list, then one per item. Totals for 51 customers took **52 commands** in a loop; a projection took **1**, translated to a correlated `SELECT COALESCE(SUM(...))` subquery, and `Include` also took 1. Check with logging or `ToQueryString()`.\n\n**Q: What does tracking cost?** Loading 200 orders created **200** change-tracker entries, and one edit was detected as **Modified** for `SaveChanges`. `AsNoTracking()` tracked **0**: use it for read-only queries.\n\n**Q: Is raw SQL in EF Core safe?** Only when parameterized. With the input `x' OR '1'='1`, concatenated `FromSqlRaw` returned all **51 rows**. `FromSql` with an interpolated string made a parameter and returned **0**. A stored name containing `'); DROP TABLE` matched 1 row, and the table survived. A LINQ predicate calling your own C# method threw: EF Core can't translate it to SQL.",
+      "metrics": [
+        {
+          "label": "Loop",
+          "value": "52 commands",
+          "tone": "risk"
+        },
+        {
+          "label": "Projection",
+          "value": "1 command",
+          "tone": "ok"
+        },
+        {
+          "label": "Injection",
+          "value": "51 rows vs 0",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Why did FromSql with an interpolated string return 0 rows for x' OR '1'='1?",
+        "options": [
+          "SQLite ignores OR",
+          "The value was sent as a parameter, so it was compared as text, not run as SQL",
+          "EF Core escapes quotes by doubling them",
+          "The query was cached"
+        ],
+        "answer": 1,
+        "explanation": "Concatenated into FromSqlRaw, the same input returned all 51 rows."
+      },
+      "scene": {
+        "code": "db.Customers.Select(...).ToQueryString()   // SELECT \"c\".\"Name\", (SELECT COALESCE(SUM(\"o\".\"Total\"), 0.0) …)",
+        "nodes": [
+          {
+            "id": "np",
+            "title": "Totals for 51 customers",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "foreach customer: query its orders",
+                "value": "52 commands",
+                "tone": "red",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "n0"
+              },
+              {
+                "text": "Select(c => new { c.Name, Total = c.Orders.Sum(...) })",
+                "value": "1 command",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.02,
+                "id": "n1"
+              },
+              {
+                "text": "Include(c => c.Orders)",
+                "value": "1 command",
+                "tone": "green",
+                "fill": 0.02,
+                "id": "n2"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "tr",
+            "title": "Change tracking",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "ToList()",
+                "value": "200 entries tracked",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "AsNoTracking()",
+                "value": "0 tracked",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 254,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 254,
+              "w": 576
+            }
+          },
+          {
+            "id": "sq",
+            "title": "Input x' OR '1'='1",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "FromSqlRaw(\"…'\" + input + \"'\")",
+                "value": "51 rows",
+                "tone": "red",
+                "state": "hot",
+                "id": "a"
+              },
+              {
+                "text": "FromSql($\"… {input}\")",
+                "value": "0 rows (parameter)",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 254,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 384,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Testing",
+      "kind": "insight",
+      "text": "**Q: How do you test code that depends on time?** Inject `TimeProvider` instead of calling `DateTime.UtcNow`. With `FakeTimeProvider`, a cart wasn't expired at the start and was after `Advance(31 minutes)`, with **0 ms** of real waiting.\n\n**Q: Unit or integration tests?** Both. Unit tests cover logic with fakes for time, HTTP and storage. Integration tests run the real pipeline: routing, middleware, DI, authentication and serialization. `UseTestServer()`, which `WebApplicationFactory` uses under the hood, served **100 requests in 16 ms** in memory, with no network or ports. Use a real database engine in a container, such as SQL Server or PostgreSQL via Testcontainers, rather than EF Core's in-memory provider, which doesn't behave like SQL.\n\nNames like *Method_scenario_expected*, and the Arrange, Act, Assert layout, show you write readable tests.",
+      "metrics": [
+        {
+          "label": "Fake clock",
+          "value": "0 ms waiting",
+          "tone": "ok"
+        },
+        {
+          "label": "TestServer",
+          "value": "100 requests, 16 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "class Cart(TimeProvider time) { … time.GetUtcNow() … }   |   builder.WebHost.UseTestServer(); app.GetTestClient()",
+        "nodes": [
+          {
+            "id": "ft",
+            "title": "FakeTimeProvider",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "new Cart(fakeTime)",
+                "value": "expired: False",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "fakeTime.Advance(31 min)",
+                "value": "expired: True",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "real waiting",
+                "value": "0 ms",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "ts",
+            "title": "TestServer (WebApplicationFactory)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "100 requests",
+                "value": "16 ms",
+                "tone": "green",
+                "state": "new",
+                "id": "a"
+              },
+              {
+                "text": "pipeline",
+                "value": "routing, DI, auth, JSON",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "database",
+                "value": "a real engine in a container",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 254,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Security basics",
+      "kind": "insight",
+      "text": "**Q: Authentication or authorization?** Authentication asks *who are you?*; authorization asks *are you allowed?* Without a token, `/orders` returned **401**; with a valid JWT **200**; with a tampered signature **401**. A customer token on `/admin` got **403**: known, but not allowed. An admin token got **200**.\n\n**Q: When does an expired JWT stop working?** Later than you might think. A token that expired **2 minutes** ago still got **200**, because the default `ClockSkew` is **5 minutes**; 6 minutes ago got 401. Keep access tokens short-lived and use refresh tokens.\n\n**Q: How do you store passwords?** Never plain or with a fast hash. ASP.NET Core Identity's `PasswordHasher` (v3) uses PBKDF2 with **100,000** iterations and a **16-byte** random salt, taking **53 ms**. The same password hashed twice gave **different** hashes, and both verified. Encode output too: `<script>` became `&lt;script&gt;`.",
+      "metrics": [
+        {
+          "label": "No token",
+          "value": "401"
+        },
+        {
+          "label": "Wrong role",
+          "value": "403",
+          "tone": "warn"
+        },
+        {
+          "label": "ClockSkew",
+          "value": "5 min",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "A logged-in customer calls an admin-only endpoint. Which status code should they get?",
+        "options": [
+          "401 Unauthorized",
+          "403 Forbidden",
+          "404 Not Found",
+          "500"
+        ],
+        "answer": 1,
+        "explanation": "401 means not authenticated; the customer was authenticated but not allowed: 403."
+      },
+      "scene": {
+        "code": "AddJwtBearer(o => o.TokenValidationParameters = new() { ValidIssuer = \"shop\", ValidAudience = \"shop-api\", IssuerSigningKey = key })",
+        "nodes": [
+          {
+            "id": "au",
+            "title": "JWT bearer authentication",
+            "kind": "grid",
+            "columns": [
+              "Request",
+              "Status"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "/orders, no token",
+                  "401"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "/orders, valid token",
+                  "200"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "/orders, tampered signature",
+                  "401"
+                ],
+                "id": "c",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "/admin, customer token",
+                  "403"
+                ],
+                "id": "d",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "/admin, admin token",
+                  "200"
+                ],
+                "id": "e",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "expired 2 min ago",
+                  "200 (ClockSkew 5 min)"
+                ],
+                "id": "f",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "expired 6 min ago",
+                  "401"
+                ],
+                "id": "g",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1.4,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "ph",
+            "title": "PasswordHasher v3",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "PBKDF2",
+                "tone": "green",
+                "id": "p0"
+              },
+              {
+                "text": "100,000 iterations",
+                "tone": "green",
+                "id": "p1"
+              },
+              {
+                "text": "16-byte salt",
+                "tone": "green",
+                "id": "p2"
+              },
+              {
+                "text": "53 ms",
+                "tone": "green",
+                "id": "p3"
+              },
+              {
+                "text": "same password: different hash",
+                "tone": "green",
+                "id": "p4"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 418,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 418,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "**Async** frees threads while waiting (511 ms against 21 s), and blocking with `.Result` starves the pool or deadlocks. Shared counters need `Interlocked` or a lock. Pass **cancellation tokens**. **DI lifetimes**: singleton, scoped per request, transient per injection, and never a scoped service inside a singleton. **Middleware** wrap each other in order. **EF Core**: watch for N+1 (52 commands against 1), use `AsNoTracking` for reads, and parameterize SQL. **Testing**: inject `TimeProvider`, and run the real pipeline in memory. **Security**: 401 against 403, short-lived tokens with a 5-minute skew, and slow, salted password hashes.",
+      "metrics": [
+        {
+          "label": "Questions",
+          "value": "16"
+        },
+        {
+          "label": "Runtime",
+          "value": ".NET 10"
+        }
+      ],
+      "scene": {
+        "code": "explain the mechanism, show the measurement, give the fix",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Mid-level questions",
+            "kind": "grid",
+            "columns": [
+              "Question",
+              "Answer with"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "async vs blocking",
+                  "511 ms vs 21 s; deadlock on .Result"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "thread safety",
+                  "count++ lost ~4.7 M updates"
+                ],
+                "id": "b",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "DI lifetimes",
+                  "scoped per request; no captives"
+                ],
+                "id": "c",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "middleware",
+                  "ordered, nested, can short-circuit"
+                ],
+                "id": "d",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "EF Core",
+                  "N+1: 52 vs 1; parameterize SQL"
+                ],
+                "id": "e",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "testing",
+                  "TimeProvider; TestServer 16 ms"
+                ],
+                "id": "f",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "security",
+                  "401 vs 403; 5 min skew; PBKDF2"
+                ],
+                "id": "g",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "For async, I explain that await releases the thread while I/O is pending, so a few threads can serve thousands of requests. Blocking with .Result or .Wait holds a thread, starves the thread pool under load because it adds threads slowly, and can deadlock where there's a single-threaded synchronization context. So I go async all the way, pass cancellation tokens down, use ConfigureAwait(false) in libraries, and protect shared state with Interlocked, locks or concurrent collections.\n\nIn ASP.NET Core, I register services by lifetime: singletons for stateless or thread-safe shared services, scoped for per-request state like a DbContext, and transient for lightweight stateless services. I avoid captive dependencies, which scope validation catches in Development. Middleware order matters: exception handling first, authentication before authorization.\n\nWith EF Core I watch the generated SQL, avoid N+1 with projections or Include, use AsNoTracking for reads, and only use raw SQL with parameters. I test logic with fakes such as FakeTimeProvider, and the whole pipeline with WebApplicationFactory and a real database in a container. For security: 401 versus 403, short-lived JWTs validated for issuer, audience, lifetime and signature, and passwords hashed with a slow, salted algorithm.",
+    "codeCaption": "Every mid-level question in this lesson, run in one .NET 10 process with an in-memory test server and SQLite.",
+    "code": "// mid.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk.Web\">\n//     <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><NoWarn>ASP0000</NoWarn></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Microsoft.EntityFrameworkCore.Sqlite\" Version=\"10.0.16\" />\n//       <PackageReference Include=\"Microsoft.AspNetCore.TestHost\" Version=\"10.0.16\" />\n//       <PackageReference Include=\"Microsoft.AspNetCore.Authentication.JwtBearer\" Version=\"10.0.16\" />\n//       <PackageReference Include=\"Microsoft.Extensions.Identity.Core\" Version=\"10.0.16\" />\n//       <PackageReference Include=\"Microsoft.Extensions.TimeProvider.Testing\" Version=\"10.11.1\" />\n//     </ItemGroup>\n//   </Project>\n\n// Mid-level interview questions, each answered by running it (.NET 10): async and threading, DI lifetimes,\n// EF Core with SQLite, testing seams, and security basics, in one process with an in-memory test server.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.IdentityModel.Tokens.Jwt;\nusing System.Security.Claims;\nusing System.Text;\nusing System.Text.Encodings.Web;\nusing Microsoft.AspNetCore.Authentication.JwtBearer;\nusing Microsoft.AspNetCore.Identity;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Data.Sqlite;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.EntityFrameworkCore.Diagnostics;\nusing Microsoft.Extensions.Time.Testing;\nusing Microsoft.IdentityModel.Tokens;\n\n// 1. Async and threading\nThreadPool.GetMinThreads(out var minWorkers, out _);\nasync Task<(long Ms, int Threads)> Run(Func<Task> body, int n)\n{\n    var ids = new ConcurrentDictionary<int, bool>(); var sw = Stopwatch.StartNew();\n    await Task.WhenAll(Enumerable.Range(0, n).Select(_ => Task.Run(async () => { ids[Environment.CurrentManagedThreadId] = true; await body(); })));\n    return (sw.ElapsedMilliseconds, ThreadPool.ThreadCount);\n}\nvar asyncRun = await Run(() => Task.Delay(500), 200);\nvar blockRun = await Run(() => { Thread.Sleep(500); return Task.CompletedTask; }, 200);\nConsole.WriteLine($\"1) 200 waits of 500 ms (min worker threads {minWorkers}): await Task.Delay {asyncRun.Ms} ms; Thread.Sleep {blockRun.Ms} ms, pool grew to {blockRun.Threads} threads\");\n\nvar ctx = new SingleThreadContext();\nstring Deadlock(bool configureAwait)\n{\n    var done = new ManualResetEventSlim(); string result = \"\";\n    ctx.Post(_ => { var t = LibraryCallAsync(configureAwait); if (t.Wait(TimeSpan.FromSeconds(2))) result = \"completed: \" + t.Result; else result = \"DEADLOCK (still waiting after 2 s)\"; done.Set(); }, null);\n    done.Wait(); return result;\n}\nstatic async Task<string> LibraryCallAsync(bool configureAwait) { await Task.Delay(50).ConfigureAwait(!configureAwait ? true : false); return \"ok\"; }\nConsole.WriteLine($\"1) .Result on a single-threaded SynchronizationContext: plain await {Deadlock(false)}; ConfigureAwait(false) {Deadlock(true)}\");\n\nint unsafeCount = 0, interlocked = 0, locked = 0; var gate = new object();\nParallel.For(0, 8, _ => { for (var i = 0; i < 1_000_000; i++) { unsafeCount++; Interlocked.Increment(ref interlocked); } });\nvar lockMs = Stopwatch.StartNew(); Parallel.For(0, 8, _ => { for (var i = 0; i < 1_000_000; i++) lock (gate) locked++; }); lockMs.Stop();\nConsole.WriteLine($\"1) 8 threads × 1,000,000 increments: count++ {unsafeCount:N0} (lost {8_000_000 - unsafeCount:N0}); Interlocked {interlocked:N0}; lock {locked:N0} in {lockMs.ElapsedMilliseconds} ms\");\nusing var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));\nvar csw = Stopwatch.StartNew(); string cancelled;\ntry { await Task.Delay(5000, cts.Token); cancelled = \"not cancelled\"; } catch (OperationCanceledException) { cancelled = $\"OperationCanceledException after {csw.ElapsedMilliseconds} ms\"; }\nConsole.WriteLine($\"1) CancellationToken with a 200 ms timeout on a 5 s operation: {cancelled}\");\n\n// 2. ASP.NET Core: DI lifetimes, middleware order, captive dependencies\nvar builder = WebApplication.CreateBuilder();\nbuilder.WebHost.UseTestServer();\nbuilder.Logging.ClearProviders();\nbuilder.Services.AddSingleton<SingletonDep>().AddScoped<ScopedDep>().AddTransient<TransientDep>();\nvar key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(\"a-demo-signing-key-of-at-least-32-bytes!\"));\nbuilder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o => o.TokenValidationParameters = new()\n{ ValidIssuer = \"shop\", ValidAudience = \"shop-api\", IssuerSigningKey = key });\nbuilder.Services.AddAuthorization(o => o.AddPolicy(\"admin\", p => p.RequireRole(\"admin\")));\nvar app = builder.Build();\nvar order = new List<string>();\napp.Use(async (c, next) => { order.Add(\"A in\"); await next(); order.Add(\"A out\"); });\napp.Use(async (c, next) => { order.Add(\"B in\"); if (c.Request.Path == \"/short\") { order.Add(\"B short-circuits\"); c.Response.StatusCode = 418; return; } await next(); order.Add(\"B out\"); });\napp.UseAuthentication(); app.UseAuthorization();\napp.MapGet(\"/ids\", (SingletonDep s, ScopedDep a, ScopedDep b, TransientDep t1, TransientDep t2) => { order.Add(\"endpoint\"); return $\"{s.Id}|{a.Id}|{b.Id}|{t1.Id}|{t2.Id}\"; });\napp.MapGet(\"/short\", () => \"never\");\napp.MapGet(\"/orders\", () => \"orders\").RequireAuthorization();\napp.MapGet(\"/admin\", () => \"admin\").RequireAuthorization(\"admin\");\nawait app.StartAsync();\nvar client = app.GetTestClient();\nvar r1 = (await client.GetStringAsync(\"/ids\")).Split('|'); var flow = string.Join(\" > \", order); order.Clear();\nvar r2 = (await client.GetStringAsync(\"/ids\")).Split('|');\nConsole.WriteLine($\"2) singleton same across requests: {r1[0] == r2[0]}; scoped same within a request: {r1[1] == r1[2]}, across requests: {r1[1] == r2[1]}; transient same within a request: {r1[3] == r1[4]}\");\nConsole.WriteLine($\"2) middleware order: {flow}\");\norder.Clear();\nvar shortStatus = (int)(await client.GetAsync(\"/short\")).StatusCode;\nConsole.WriteLine($\"2) short-circuit: {string.Join(\" > \", order)} -> {shortStatus}\");\nvar captive = new ServiceCollection().AddScoped<ScopedDep>().AddSingleton<CaptiveSingleton>();\ntry { captive.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true }); Console.WriteLine(\"2) captive: no error\"); }\ncatch (AggregateException e) { Console.WriteLine($\"2) captive dependency with ValidateOnBuild: {e.InnerException!.InnerException?.Message ?? e.InnerException.Message}\"); }\nusing (var sp = captive.BuildServiceProvider()) { var c1 = sp.GetRequiredService<CaptiveSingleton>(); using var scope = sp.CreateScope(); var c2 = scope.ServiceProvider.GetRequiredService<CaptiveSingleton>(); Console.WriteLine($\"2) without validation the singleton keeps one scoped instance forever: same ScopedDep in a new scope: {c1.Dep.Id == c2.Dep.Id}\"); }\n\n// 3. EF Core and SQL (SQLite in memory)\nvar conn = new SqliteConnection(\"Data Source=:memory:\"); conn.Open();\nvar counter = new CommandCounter();\nvar opts = new DbContextOptionsBuilder<ShopDb>().UseSqlite(conn).AddInterceptors(counter).Options;\nusing (var db = new ShopDb(opts))\n{\n    db.Database.EnsureCreated();\n    for (var c = 1; c <= 50; c++) { var cu = new Customer { Name = $\"Customer {c}\" }; for (var o = 0; o < 4; o++) cu.Orders.Add(new Order { Total = c * 10 + o }); db.Customers.Add(cu); }\n    db.Customers.Add(new Customer { Name = \"Robert'); DROP TABLE Customers;--\" });\n    db.SaveChanges();\n}\nusing (var db = new ShopDb(opts))\n{\n    counter.Count = 0;\n    var customers = db.Customers.ToList(); var sum = 0m;\n    foreach (var c in customers) sum += db.Orders.Where(o => o.CustomerId == c.Id).Sum(o => o.Total);\n    var nPlus1 = counter.Count; counter.Count = 0;\n    var joined = db.Customers.Select(c => new { c.Name, Total = c.Orders.Sum(o => o.Total) }).ToList();\n    var oneQuery = counter.Count; counter.Count = 0;\n    var included = db.Customers.Include(c => c.Orders).ToList(); var include = counter.Count;\n    Console.WriteLine($\"3) totals for 51 customers: loop of queries {nPlus1} commands (N+1); projection {oneQuery} command; Include {include} command; same sum: {sum == joined.Sum(j => j.Total)}\");\n    Console.WriteLine($\"3) projection SQL: {db.Customers.Select(c => new { c.Name, Total = c.Orders.Sum(o => o.Total) }).ToQueryString().Replace(\"\\n\", \" \")}\");\n}\nusing (var db = new ShopDb(opts))\n{\n    var tracked = Stopwatch.StartNew(); var t = db.Orders.ToList(); tracked.Stop();\n    var entries = db.ChangeTracker.Entries().Count();\n    using var db2 = new ShopDb(opts); var untracked = Stopwatch.StartNew(); var u = db2.Orders.AsNoTracking().ToList(); untracked.Stop();\n    t[0].Total += 1; var changes = db.ChangeTracker.Entries().Count(e => e.State == EntityState.Modified);\n    Console.WriteLine($\"3) tracking: {entries} entries tracked, 1 edit detected as {changes} Modified; AsNoTracking tracked {db2.ChangeTracker.Entries().Count()}\");\n    var evil = \"x' OR '1'='1\";\n    var injected = db.Customers.FromSqlRaw(\"SELECT * FROM Customers WHERE Name = '\" + evil + \"'\").Count();\n    var safe = db.Customers.FromSql($\"SELECT * FROM Customers WHERE Name = {evil}\").Count();\n    var bobby = db.Customers.FromSql($\"SELECT * FROM Customers WHERE Name = {\"Robert'); DROP TABLE Customers;--\"}\").Count();\n    Console.WriteLine($\"3) SQL injection with input \\\"{evil}\\\": concatenated FromSqlRaw returned {injected} rows; parameterized FromSql returned {safe}; the stored \\\"Robert'); DROP…\\\" name matched {bobby} row and the table survived\");\n    try { db.Customers.Where(c => Helpers.Fancy(c.Name)).ToList(); } catch (InvalidOperationException e) { Console.WriteLine($\"3) untranslatable LINQ: InvalidOperationException ({e.Message[..60]}…)\"); }\n}\n\n// 4. Testing: seams for time and HTTP\nvar fakeTime = new FakeTimeProvider(new DateTimeOffset(2026, 12, 19, 9, 0, 0, TimeSpan.Zero));\nvar cart = new Cart(fakeTime);\nvar fresh = cart.IsExpired(); fakeTime.Advance(TimeSpan.FromMinutes(31)); var later = cart.IsExpired();\nConsole.WriteLine($\"4) FakeTimeProvider: expired at start {fresh}, after Advance(31 min) {later}; test took 0 ms of waiting\");\nvar isw = Stopwatch.StartNew(); var codes = new List<int>(); for (var i = 0; i < 100; i++) codes.Add((int)(await client.GetAsync(\"/ids\")).StatusCode);\nConsole.WriteLine($\"4) 100 in-memory requests through the full pipeline (TestServer): {isw.ElapsedMilliseconds} ms, all 200: {codes.All(c => c == 200)}\");\n\n// 5. Security basics: authentication vs authorization, tokens, password hashing, encoding\nstring Token(string? role, DateTime expires) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(\"shop\", \"shop-api\",\n    role is null ? [new Claim(\"sub\", \"ada\")] : [new Claim(\"sub\", \"ada\"), new Claim(ClaimTypes.Role, role)], expires: expires, notBefore: expires.AddHours(-2),\n    signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256)));\nasync Task<int> Call(string path, string? token) { var req = new HttpRequestMessage(HttpMethod.Get, path); if (token is not null) req.Headers.Authorization = new(\"Bearer\", token); return (int)(await client.SendAsync(req)).StatusCode; }\nvar now = DateTime.UtcNow;\nvar tampered = Token(\"customer\", now.AddHours(1)); tampered = tampered[..^4] + (tampered[^4] == 'A' ? \"B\" : \"A\") + tampered[^3..];\nConsole.WriteLine($\"5) /orders: no token {await Call(\"/orders\", null)}, valid token {await Call(\"/orders\", Token(\"customer\", now.AddHours(1)))}, tampered signature {await Call(\"/orders\", tampered)}\");\nConsole.WriteLine($\"5) /admin: customer token {await Call(\"/admin\", Token(\"customer\", now.AddHours(1)))}, admin token {await Call(\"/admin\", Token(\"admin\", now.AddHours(1)))}\");\nConsole.WriteLine($\"5) expired 2 minutes ago: {await Call(\"/orders\", Token(\"customer\", now.AddMinutes(-2)))} (default ClockSkew {new TokenValidationParameters().ClockSkew.TotalMinutes} min); expired 6 minutes ago: {await Call(\"/orders\", Token(\"customer\", now.AddMinutes(-6)))}\");\nvar hasher = new PasswordHasher<object>(); var hsw = Stopwatch.StartNew(); var h1 = hasher.HashPassword(null!, \"correct horse\"); var hashMs = hsw.ElapsedMilliseconds; var h2 = hasher.HashPassword(null!, \"correct horse\");\nvar raw = Convert.FromBase64String(h1);\nConsole.WriteLine($\"5) PasswordHasher: format byte 0x{raw[0]:X2} (v3), PBKDF2 iterations {(raw[5] << 24) | (raw[6] << 16) | (raw[7] << 8) | raw[8]:N0}, salt {(raw[9] << 24) | (raw[10] << 16) | (raw[11] << 8) | raw[12]} bytes, {hashMs} ms per hash; same password twice gives the same hash: {h1 == h2}; verify: {hasher.VerifyHashedPassword(null!, h1, \"correct horse\")}, wrong: {hasher.VerifyHashedPassword(null!, h1, \"Correct horse\")}\");\nConsole.WriteLine($\"5) HTML encoding: {HtmlEncoder.Default.Encode(\"<script>alert('x')</script>\")}\");\nawait app.StopAsync();\n\nstatic class Helpers { public static bool Fancy(string s) => s.GetHashCode() % 2 == 0; }\n\nsealed class SingleThreadContext : SynchronizationContext\n{\n    readonly BlockingCollection<(SendOrPostCallback, object?)> queue = new();\n    public SingleThreadContext() { var t = new Thread(() => { SetSynchronizationContext(this); foreach (var (cb, s) in queue.GetConsumingEnumerable()) cb(s); }) { IsBackground = true }; t.Start(); }\n    public override void Post(SendOrPostCallback d, object? state) => queue.Add((d, state));\n}\nclass SingletonDep { public Guid Id { get; } = Guid.NewGuid(); }\nclass ScopedDep { public Guid Id { get; } = Guid.NewGuid(); }\nclass TransientDep { public Guid Id { get; } = Guid.NewGuid(); }\nclass CaptiveSingleton(ScopedDep dep) { public ScopedDep Dep { get; } = dep; }\nclass Cart(TimeProvider time) { readonly DateTimeOffset created = time.GetUtcNow(); public bool IsExpired() => time.GetUtcNow() - created > TimeSpan.FromMinutes(30); }\nclass Customer { public int Id { get; set; } public string Name { get; set; } = \"\"; public List<Order> Orders { get; } = []; }\nclass Order { public int Id { get; set; } public int CustomerId { get; set; } public decimal Total { get; set; } }\nclass ShopDb(DbContextOptions<ShopDb> o) : DbContext(o)\n{\n    public DbSet<Customer> Customers => Set<Customer>(); public DbSet<Order> Orders => Set<Order>();\n    protected override void OnModelCreating(ModelBuilder b) => b.Entity<Order>().Property(x => x.Total).HasConversion<double>();\n}\nclass CommandCounter : DbCommandInterceptor\n{\n    public int Count;\n    public override InterceptionResult<System.Data.Common.DbDataReader> ReaderExecuting(System.Data.Common.DbCommand c, CommandEventData e, InterceptionResult<System.Data.Common.DbDataReader> r) { Count++; return r; }\n    public override InterceptionResult<object> ScalarExecuting(System.Data.Common.DbCommand c, CommandEventData e, InterceptionResult<object> r) { Count++; return r; }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Calling .Result or .Wait() on async code in a request path.",
+      "Using async void outside event handlers, so exceptions can't be caught by the caller.",
+      "Sharing counters or collections across threads without Interlocked, locks or concurrent collections.",
+      "Injecting a scoped service such as a DbContext into a singleton.",
+      "Placing UseAuthorization before UseAuthentication, or exception handling late in the pipeline.",
+      "Querying in a loop (N+1), or tracking entities you only read.",
+      "Concatenating user input into FromSqlRaw or any SQL string.",
+      "Assuming a JWT stops working the moment it expires: the default ClockSkew allows 5 more minutes."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why did 200 Thread.Sleep calls take 21 seconds when 200 awaits took about 0.5 s?",
+      "options": [
+        "Thread.Sleep is slow to start",
+        "Each sleep held a pool thread, and the pool added threads gradually",
+        "Task.Delay skips the wait",
+        "The CPU was busy"
+      ],
+      "answer": 1,
+      "explanation": "The pool grew from 4 to 18 threads; await released threads instead."
+    },
+    {
+      "prompt": "What does ConfigureAwait(false) change?",
+      "options": [
+        "It makes the call synchronous",
+        "The continuation doesn't need to resume on the captured synchronization context",
+        "It disables cancellation",
+        "It runs the task on a new thread"
+      ],
+      "answer": 1,
+      "explanation": "It avoided the deadlock on the single-threaded context."
+    },
+    {
+      "prompt": "How many SQL commands did the loop over 51 customers run?",
+      "options": [
+        "1",
+        "2",
+        "52",
+        "51"
+      ],
+      "answer": 2,
+      "explanation": "One for the customers and one per customer: N+1."
+    },
+    {
+      "prompt": "A token expired 2 minutes ago. What did the API return?",
+      "options": [
+        "401",
+        "200, because of the default 5-minute ClockSkew",
+        "403",
+        "500"
+      ],
+      "answer": 1,
+      "explanation": "At 6 minutes it returned 401."
+    }
+  ]
+}
