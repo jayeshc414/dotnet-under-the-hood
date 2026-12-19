@@ -411,6 +411,29 @@ Then, as asked, the Dockerfiles lesson moved from the .NET 9 images to .NET 10 (
 - Distributed tracing: the sample's header comment now says ASP.NET Core 10. A probe (two Kestrel apps, OpenTelemetry tracing, HttpClient) sent `traceparent` flags `01` on .NET 9.0.23 and `03` on .NET 10.0.16, so the recorded `03` came from .NET 10, as step 3 says.
 - Metric cards: a step with no metrics no longer repeats the previous step's.
 
+## Module 24 complete: Docker and Kubernetes
+
+The four remaining lessons are written and measured. Containers ran on Docker Engine 29.9 and Kubernetes on a local three-node kind cluster (Kubernetes 1.37). Every app targets .NET 10. Each lesson has structure scenes from its own run:
+
+- **Orchestrating with Aspire:** Aspire 17.0.2 AppHost with Redis, SQL Server, a catalog and an API. Everything was healthy at 24.9 s, with WaitFor holding the services until shopdb was healthy. It covers the injected `ConnectionStrings:cache` and `services:catalog` values, a 503 retried by the standard resilience handler (2,426 ms request, about 20 ms of work), a 6-span trace in the dashboard, `/health` and `/alive`, `aspire stop`, and `aspire publish` to Compose, where WaitFor became `service_started`.
+- **Kubernetes basics:** a bare Pod is not recreated; a deleted Deployment Pod is replaced in 0.6 s. A rolling update failed 127 requests without a readiness probe and 9 with one. Service spread was 88 / 88 / 123, with DNS across namespaces and no isolation without a NetworkPolicy. Ingress through Traefik routed host names and returned 404 for unknown hosts. A ConfigMap file updated in 62 s, while env vars changed only on restart; Secrets are only base64.
+- **Running .NET on Kubernetes:**
+  - Probes: a startup probe got an 8 s warm-up to Ready in 9.6 s with no restarts. Readiness took a Pod out of the Service in 3.6 s; liveness restarted one after 6.9 s.
+  - CPU: ProcessorCount, GC mode and thread-pool minimum follow the CPU limit. A busy loop at 500m got 516 ms of CPU per second.
+  - Memory: the GC heap limit is 75% of the container limit. Over it, the app threw OutOfMemoryException; with the heap limit set above the container limit, it was OOMKilled (exit 137).
+  - Shutdown: in-flight requests finished on SIGTERM; a 5 s grace period cut one off. A preStop sleep took rollout failures from 8 to 0.
+  - Autoscaling: the HPA went from 3 to 8 replicas in 31 s, and back to 2 after 122 s.
+- **CI/CD pipelines:**
+  - This site's GitHub Actions: median run 111 s over 100 runs, with step timings from the API.
+  - Restore took 8.5 s with a cold cache and 1.4 s with a warm one. A failing test gate exited with code 1.
+  - One image was tagged with the version and the commit SHA. A tag was overwritten while the digest still served the tested image.
+  - Staging smoke test, then releases: blue-green switched in 125 ms with 0 failures (and rolled back in 98 ms); a canary got 22% of traffic, then 100%.
+  - Azure Pipelines is described but was not run.
+
+The glossary gained 37 module 24 terms (431 in all), and modules 1 to 24 are now checked as complete.
+
+Slips found along the way: the Dockerfiles lesson's earlier .NET 9 images (moved to .NET 10), and `aspire publish` dropping health-based waits. The second is taught in the Aspire lesson, not fixed.
+
 ## Next
 
-- Module 24 (Docker and Kubernetes), when asked.
+- Module 25 (Azure for .NET developers), when asked.
