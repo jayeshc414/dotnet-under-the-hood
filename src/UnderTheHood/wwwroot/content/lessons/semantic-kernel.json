@@ -1,0 +1,868 @@
+{
+  "id": "semantic-kernel",
+  "title": "Semantic Kernel",
+  "intro": "**Semantic Kernel** (SK) is Microsoft's open-source SDK for building AI features and agents on top of models. A **kernel** holds AI services and **plugins** (your C# functions); **prompt functions** turn templates into model calls; **filters** wrap every function and prompt. This lesson runs the real Semantic Kernel **1.83** with its OpenAI connector against the course's **scripted stand-in model**, because no real model is available here. The kernel, plugins, templates, filters and function-calling plumbing are real. What the model replies is scripted.",
+  "caseStudy": {
+    "title": "Governing what the assistant can do",
+    "question": "Several teams add functions to a shared assistant. Security wants every function call audited, some functions blocked in certain contexts, and common questions answered without paying for a model call. Where does that go?",
+    "answer": "Into **filters** registered on the kernel. An `IFunctionInvocationFilter` timed every call (`Orders.GetStatus 1.4 ms`) and **blocked** `Orders.Cancel` with *not allowed here*, so **0** cancellations ran. An `IPromptRenderFilter` saw the fully rendered prompt and, for *refund policy*, set the result from an FAQ cache, so **0** model requests were made. An `IAutoFunctionInvocationFilter` saw each tool call the model asked for: *Orders.GetStatus(orderId=1001), request 0, call 0*.\n\nTeams just add plugins. The same `OrdersPlugin` worked when invoked directly, inside a prompt template, through automatic function calling, and as plain `AIFunction`s on an `IChatClient`."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "kernel and abstractions"
+      },
+      {
+        "tone": "green",
+        "label": "plugins and results"
+      },
+      {
+        "tone": "violet",
+        "label": "services and model calls"
+      },
+      {
+        "tone": "amber",
+        "label": "filters and stand-in"
+      },
+      {
+        "tone": "red",
+        "label": "blocked"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "The kernel and its services",
+      "kind": "setup",
+      "text": "`Kernel.CreateBuilder()` is a DI container with an AI focus. `builder.AddOpenAIChatCompletion(\"scripted-chat\", openAiClient)` registered an **IChatCompletionService** (`OpenAIChatCompletionService`); Azure OpenAI, Ollama and other connectors register the same interface. `builder.Services.AddSingleton<OrderStore>()` added an ordinary dependency, and `builder.Plugins.AddFromType<OrdersPlugin>(\"Orders\")` added a plugin whose constructor received it.\n\nThe built `Kernel` is what you pass around: it resolves services, holds the plugin collection and runs the filters. It's cheap to build and meant to be transient, so create one per request or scope rather than mutating a shared one.",
+      "metrics": [
+        {
+          "label": "Chat service",
+          "value": "OpenAIChatCompletionService"
+        },
+        {
+          "label": "Plugins",
+          "value": "Orders (2 functions)"
+        }
+      ],
+      "scene": {
+        "code": "var builder = Kernel.CreateBuilder(); builder.AddOpenAIChatCompletion(\"scripted-chat\", openAiClient);",
+        "nodes": [
+          {
+            "id": "kb",
+            "title": "Kernel",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "IChatCompletionService",
+                "value": "OpenAIChatCompletionService",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "OrderStore",
+                "value": "DI singleton",
+                "tone": "slate",
+                "id": "b"
+              },
+              {
+                "text": "Plugins",
+                "value": "Orders",
+                "tone": "green",
+                "id": "c"
+              },
+              {
+                "text": "Filters",
+                "value": "3 registered",
+                "tone": "amber",
+                "id": "d"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "cn",
+            "title": "Connectors (same interface)",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "OpenAI",
+                "tone": "violet",
+                "id": "c0"
+              },
+              {
+                "text": "Azure OpenAI",
+                "tone": "violet",
+                "id": "c1"
+              },
+              {
+                "text": "Ollama",
+                "tone": "violet",
+                "id": "c2"
+              },
+              {
+                "text": "others",
+                "tone": "violet",
+                "id": "c3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 270,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Plugins and functions",
+      "kind": "insight",
+      "text": "A **plugin** is a named group of **KernelFunction**s. Methods marked `[KernelFunction, Description(...)]` become functions with metadata: `Orders.GetStatus`, *Gets the current status of an order.*, parameter `orderId: Int32` (required). That metadata becomes the tool schema when a model is allowed to call them.\n\nFunctions are useful **without a model** too: `kernel.InvokeAsync(\"Orders\", \"GetStatus\", new() { [\"orderId\"] = 1001 })` returned *order 1001 shipped on Tuesday* in **8.9 ms**, through the same filters. Plugins can also come from OpenAPI specs, from MCP servers, or from prompts. A *native* function is ordinary C#, so test it like ordinary C#.",
+      "metrics": [
+        {
+          "label": "Direct invoke",
+          "value": "8.9 ms, no model"
+        },
+        {
+          "label": "Metadata",
+          "value": "name, description, typed params"
+        }
+      ],
+      "scene": {
+        "code": "[KernelFunction, Description(\"Gets the current status of an order.\")] public string GetStatus(int orderId)",
+        "nodes": [
+          {
+            "id": "pg",
+            "title": "Plugin \"Orders\"",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "GetStatus(orderId: Int32*)",
+                "value": "Gets the current status of an order.",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "Cancel(orderId: Int32*)",
+                "value": "Cancels an order that hasn't shipped.",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "di",
+            "title": "kernel.InvokeAsync(\"Orders\", \"GetStatus\", orderId 1001)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "result",
+                "value": "order 1001 shipped on Tuesday",
+                "tone": "green",
+                "state": "new",
+                "id": "a"
+              },
+              {
+                "text": "time",
+                "value": "8.9 ms, no model",
+                "tone": "blue",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 214,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 214,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Prompt templates",
+      "kind": "insight",
+      "text": "`kernel.CreateFunctionFromPrompt(template)` makes a **prompt function**. The default template syntax uses `{{$variable}}` for arguments and `{{Plugin.Function $arg}}` to **call a function while rendering**. The template *Customer: {{$customer}} / Facts: {{Orders.GetStatus $orderId}} / Write a {{$tone}} reply.* rendered to *Customer: Dana / Facts: order 1001 shipped on Tuesday / Write a friendly reply.*, and that text went to the model as one user message.\n\nThe audit filter saw two calls: `Orders.GetStatus` (0.3 ms, during rendering) and `prompt.DraftReply`. Handlebars and Liquid template engines are available as packages. A chat-style template can use `<message role=\"system\">` blocks to send separate roles. **Variables are inserted as-is**: user-supplied values end up inside the prompt, which matters for prompt injection.",
+      "question": {
+        "prompt": "In {{Orders.GetStatus $orderId}}, when does GetStatus run?",
+        "options": [
+          "After the model answers",
+          "While the template is rendered, before the model call; its result is inserted into the prompt",
+          "Only if the model asks for it",
+          "Never: it's a comment"
+        ],
+        "answer": 1,
+        "explanation": "The rendered prompt already contained 'order 1001 shipped on Tuesday'."
+      },
+      "metrics": [
+        {
+          "label": "Rendered facts",
+          "value": "from a native function"
+        },
+        {
+          "label": "Sent as",
+          "value": "1 user message"
+        }
+      ],
+      "scene": {
+        "code": "var reply = kernel.CreateFunctionFromPrompt(\"... Facts: {{Orders.GetStatus $orderId}} ...\");",
+        "nodes": [
+          {
+            "id": "tp",
+            "title": "Template",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Customer:",
+                "value": "{{$customer}}",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "Facts:",
+                "value": "{{Orders.GetStatus $orderId}}",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "Write a",
+                "value": "{{$tone}} reply.",
+                "tone": "blue",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "rd",
+            "title": "Rendered (one user message)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Customer:",
+                "value": "Dana",
+                "tone": "blue",
+                "state": "new",
+                "id": "a"
+              },
+              {
+                "text": "Facts:",
+                "value": "order 1001 shipped on Tuesday",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "Write a",
+                "value": "friendly reply.",
+                "tone": "blue",
+                "state": "new",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 236,
+              "w": 576
+            }
+          },
+          {
+            "id": "au",
+            "title": "Audit filter saw",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Orders.GetStatus",
+                "value": "0.3 ms, during rendering",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "prompt.DraftReply",
+                "value": "the model call",
+                "tone": "amber",
+                "id": "b"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 260,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 392,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "tp",
+            "to": "rd",
+            "label": "render"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Filters",
+      "kind": "insight",
+      "text": "Filters are SK's middleware, registered in DI. **IFunctionInvocationFilter** wraps every function call, native or prompt. Ours logged timings, and for a blocked name it threw before `next`: *Orders.Cancel is not allowed here.*, so cancellations executed: **0**. **IPromptRenderFilter** runs around rendering: it saw the final prompt text, and for *What is the refund policy?* it set `ctx.Result` from a cache, so **0** requests reached the model.\n\n**IAutoFunctionInvocationFilter** runs when the *model* asks for a function. It sees the arguments and the request and call indexes, and can skip the call or end the loop (`ctx.Terminate = true`). Typical uses: auditing, authorization, PII redaction, caching, approval gates and token accounting.",
+      "metrics": [
+        {
+          "label": "Blocked function",
+          "value": "0 runs",
+          "tone": "ok"
+        },
+        {
+          "label": "Cached prompt",
+          "value": "0 model requests",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "builder.Services.AddSingleton<IFunctionInvocationFilter>(audit);",
+        "nodes": [
+          {
+            "id": "fl",
+            "title": "Filters registered in DI",
+            "kind": "grid",
+            "columns": [
+              "Filter",
+              "Runs around",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "IFunctionInvocationFilter",
+                  "every function call",
+                  "timed calls; blocked Orders.Cancel (0 run)"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "IPromptRenderFilter",
+                  "prompt rendering",
+                  "refund policy from cache: 0 model requests"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "IAutoFunctionInvocationFilter",
+                  "model-requested calls",
+                  "Orders.GetStatus(orderId=1001), request 0"
+                ],
+                "id": "c",
+                "tone": "violet"
+              }
+            ],
+            "widths": [
+              1.3,
+              1,
+              1.8
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Automatic function calling",
+      "kind": "insight",
+      "text": "`new OpenAIPromptExecutionSettings { FunctionChoiceBehavior = FunctionChoiceBehavior.Auto() }` advertises the kernel's functions as tools: on the wire they were named **Orders-GetStatus** and **Orders-Cancel**. The stand-in asked for `Orders.GetStatus(orderId=1001)`. SK ran it through both filters, sent the result back, and returned *Based on the tools: order 1001 shipped on Tuesday*: **2** model requests in 192 ms.\n\n`FunctionChoiceBehavior.Auto(functions: [...])` restricts the offer. With only `Orders.Cancel` offered, the order question got a plain answer, and the model never saw GetStatus. `Required()` forces a call, and `None()` describes functions without allowing calls. Offer per request only what the context allows.",
+      "question": {
+        "prompt": "How do you stop the model from calling Orders.Cancel in a read-only context?",
+        "options": [
+          "Ask it nicely in the prompt",
+          "Don't offer it: FunctionChoiceBehavior.Auto(functions: [...]) with only safe functions, plus a filter as a backstop",
+          "Remove the plugin from the codebase",
+          "Raise the temperature"
+        ],
+        "answer": 1,
+        "explanation": "With only Orders.Cancel offered, only it appeared in tools; with filters, blocked calls ran 0 times."
+      },
+      "metrics": [
+        {
+          "label": "Model requests",
+          "value": "2"
+        },
+        {
+          "label": "Tool names on the wire",
+          "value": "Orders-GetStatus, Orders-Cancel"
+        }
+      ],
+      "scene": {
+        "code": "new OpenAIPromptExecutionSettings { FunctionChoiceBehavior = FunctionChoiceBehavior.Auto() }",
+        "nodes": [
+          {
+            "id": "rs",
+            "title": "Restrict the offer",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Auto(functions: [Cancel])",
+                "value": "only Orders-Cancel sent",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "Required()",
+                "value": "force a call",
+                "id": "b"
+              },
+              {
+                "text": "None()",
+                "value": "describe, no calls",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 684,
+              "y": 80,
+              "w": 292
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "k",
+              "title": "Kernel",
+              "sub": "Auto()",
+              "tone": "blue"
+            },
+            {
+              "id": "m",
+              "title": "Model",
+              "sub": "stand-in",
+              "tone": "amber"
+            },
+            {
+              "id": "f",
+              "title": "Orders.GetStatus",
+              "sub": "native",
+              "tone": "green"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "k",
+              "to": "m",
+              "label": "prompt + tools Orders-GetStatus, Orders-Cancel",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "m",
+              "to": "k",
+              "label": "call Orders-GetStatus {orderId: 1001}",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "k",
+              "to": "f",
+              "label": "run (through both filters)",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "k",
+              "to": "m",
+              "label": "tool result",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "m",
+              "to": "k",
+              "label": "answer (2 requests, 192 ms)",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 640
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Semantic Kernel vs Microsoft.Extensions.AI",
+      "kind": "insight",
+      "text": "They're layers, not rivals. Microsoft.Extensions.AI is the abstraction (`IChatClient`, `AIFunction`, middleware). SK builds on it: `IChatCompletionService.AsChatClient()` gave an `IChatClient`, and a **KernelFunction is an AIFunction**. The plugin's functions went straight into `ChatOptions.Tools` (named `Orders_GetStatus` and `Orders_Cancel`). With the pipeline built on `kernel.Services`, the same question got the same answer in **2** requests.\n\nChoose **Microsoft.Extensions.AI** alone for chat, tools, caching and telemetry in an app. Add **SK** for its plugin model (including OpenAPI and MCP import), prompt templates, filters, vector store connectors and process orchestration. For agents, look at the **Microsoft Agent Framework**, which builds on the same abstractions and succeeds SK's agent features.",
+      "metrics": [
+        {
+          "label": "KernelFunction",
+          "value": "is an AIFunction"
+        },
+        {
+          "label": "Same answer via IChatClient",
+          "value": "2 requests"
+        }
+      ],
+      "scene": {
+        "code": "ChatOptions { Tools = [.. kernel.Plugins.SelectMany(p => p).Cast<AIFunction>()] }",
+        "nodes": [
+          {
+            "id": "me",
+            "title": "Microsoft.Extensions.AI",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "IChatClient",
+                "value": "← chatService.AsChatClient()",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "AIFunction",
+                "value": "← every KernelFunction",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "UseFunctionInvocation",
+                "value": ".Build(kernel.Services)",
+                "tone": "blue",
+                "id": "c"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "skb",
+            "title": "Semantic Kernel adds",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "plugins",
+                "value": "C#, OpenAPI, MCP, prompts",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "templates + filters",
+                "value": "policy and rendering",
+                "tone": "amber",
+                "id": "b"
+              },
+              {
+                "text": "connectors",
+                "value": "vector stores, services",
+                "tone": "violet",
+                "id": "c"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 236,
+              "w": 576
+            }
+          },
+          {
+            "id": "rr",
+            "title": "Same question through IChatClient",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "tools",
+                "value": "Orders_GetStatus, Orders_Cancel",
+                "id": "a"
+              },
+              {
+                "text": "answer",
+                "value": "order 1001 shipped on Tuesday, 2 requests",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 260,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 392,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Semantic Kernel, in one picture",
+      "kind": "recap",
+      "text": "A **kernel** is a DI container with chat services and **plugins**. Native functions came from `[KernelFunction]` methods (invoked directly in 8.9 ms, no model needed). **Prompt templates** insert variables and call functions while rendering. **Filters** wrap function calls, prompt rendering and model-requested calls: they audited, blocked (0 cancellations) and short-circuited (0 model requests).\n\n**Automatic function calling** with `FunctionChoiceBehavior.Auto()` took 2 model requests, and you can restrict what's offered. SK sits on **Microsoft.Extensions.AI**: KernelFunctions are AIFunctions. The model was a scripted stand-in; the kernel was the real library.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "plugins for capabilities, filters for policy, offer only what's allowed",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "plugins for capabilities, filters for policy, offer only what's allowed",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Semantic Kernel",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "kernel",
+                  "DI with chat service + plugins"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "plugins",
+                  "[KernelFunction]; direct call 8.9 ms"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "templates",
+                  "function ran while rendering"
+                ],
+                "id": "c",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "filters",
+                  "audit, block (0 run), cache (0 requests)"
+                ],
+                "id": "d",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "auto calling",
+                  "2 requests; restrict the offer"
+                ],
+                "id": "e",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "layers",
+                  "KernelFunction is an AIFunction"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Semantic Kernel is Microsoft's SDK for building AI applications and agents. The kernel is essentially a DI container holding AI services, such as an IChatCompletionService from the OpenAI or Azure OpenAI connector, and plugins: named groups of KernelFunctions, created from C# methods with KernelFunction and Description attributes, from prompts, from OpenAPI specs or from MCP servers.\n\nPrompt functions use templates with variables and inline function calls that run during rendering. Filters are the governance layer: function invocation filters wrap every call for logging, authorization or blocking; prompt render filters see and can change or short-circuit the rendered prompt; auto function invocation filters intercept calls the model requests and can stop the loop. With FunctionChoiceBehavior.Auto the kernel advertises functions as tools and runs the tool loop, and I restrict which functions are offered per request.\n\nSK is built on Microsoft.Extensions.AI: KernelFunctions are AIFunctions and chat services convert to IChatClient. So I use Microsoft.Extensions.AI directly for simple chat and tools, and SK when I want its plugin model, templates, filters and connectors. For agentic workloads, the Microsoft Agent Framework is the newer layer on the same abstractions.",
+    "codeCaption": "Semantic Kernel 1.83 with its OpenAI connector pointed at the scripted stand-in model: a kernel with DI services and an Orders plugin, direct function invocation, a prompt template that calls a function while rendering, function-invocation, prompt-render and auto-function-invocation filters (audit, block, cache), automatic function calling with restricted function choice, and the same plugin used as AIFunctions through Microsoft.Extensions.AI. The model's replies are scripted; the kernel is real.",
+    "code": "// sk.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><NoWarn>SKEXP0001;SKEXP0010;MEAI001;OPENAI001</NoWarn></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Microsoft.SemanticKernel\" Version=\"1.83.0\" />\n//     </ItemGroup>\n//   </Project>\n// The scripted stand-in model is listed in full in the Microsoft.Extensions.AI lesson.\n\n// Semantic Kernel 1.83 against the SCRIPTED STAND-IN model (fixed rules, OpenAI-compatible API) because no real\n// model is available. The kernel, plugins, prompt templates, filters and the function-calling plumbing are real;\n// the model's choices and wording come from the stand-in's rules.\nusing System.ClientModel;\nusing System.ComponentModel;\nusing System.Diagnostics;\nusing System.Text.Json.Nodes;\nusing Microsoft.Extensions.AI;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.SemanticKernel;\nusing Microsoft.SemanticKernel.ChatCompletion;\nusing Microsoft.SemanticKernel.Connectors.OpenAI;\nusing OpenAI;\n\nvar fake = Process.Start(new ProcessStartInfo(\"dotnet\", \"/tmp/claude-0/s/733195683552/scratchpad/m26/fake/bin/ScriptedModel.dll\") { RedirectStandardOutput = true, RedirectStandardError = true, Environment = { [\"MS_PER_TOKEN\"] = \"2\" } })!;\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5400\") };\nfor (var i = 0; i < 100; i++) { try { await http.GetAsync(\"/log\"); break; } catch { await Task.Delay(100); } }\nasync Task<JsonArray> Log() => JsonNode.Parse(await http.GetStringAsync(\"/log\"))!.AsArray();\nasync Task ClearLog() => await http.DeleteAsync(\"/log\");\nstring Short(string s, int n = 200) => s.Length > n ? s[..n] + \"…\" : s;\nvar openAi = new OpenAIClient(new ApiKeyCredential(\"not-a-real-key\"), new OpenAIClientOptions { Endpoint = new Uri(\"http://127.0.0.1:5400/v1\") });\n\n// 1. The kernel: services + plugins\nvar builder = Kernel.CreateBuilder();\nbuilder.AddOpenAIChatCompletion(\"scripted-chat\", openAi);\nbuilder.Services.AddSingleton<OrderStore>();                 // plugins get their dependencies from DI\nbuilder.Plugins.AddFromType<OrdersPlugin>(\"Orders\");\nvar audit = new AuditFilter(); var render = new RenderFilter(); var autoFilter = new AutoCallFilter();\nbuilder.Services.AddSingleton<IFunctionInvocationFilter>(audit);\nbuilder.Services.AddSingleton<IPromptRenderFilter>(render);\nbuilder.Services.AddSingleton<IAutoFunctionInvocationFilter>(autoFilter);\nvar kernel = builder.Build();\nConsole.WriteLine($\"1) kernel services: IChatCompletionService = {kernel.GetRequiredService<IChatCompletionService>().GetType().Name}\");\nforeach (var f in kernel.Plugins.GetFunctionsMetadata())\n    Console.WriteLine($\"1) plugin function {f.PluginName}.{f.Name}: \\\"{f.Description}\\\" params {string.Join(\", \", f.Parameters.Select(p => $\"{p.Name}:{p.ParameterType?.Name}{(p.IsRequired ? \"*\" : \"\")}\"))}\");\n\n// 2. Calling a plugin function directly: no model involved\nvar sw = Stopwatch.StartNew();\nvar direct = await kernel.InvokeAsync(\"Orders\", \"GetStatus\", new() { [\"orderId\"] = 1001 });\nConsole.WriteLine($\"2) kernel.InvokeAsync(Orders.GetStatus, 1001) = \\\"{direct}\\\" in {sw.Elapsed.TotalMilliseconds:F1} ms; audit filter saw: {string.Join(\" | \", audit.Lines)}\");\naudit.Lines.Clear();\n\n// 3. Prompt templates: variables and function calls inside the template\nawait ClearLog();\nvar reply = kernel.CreateFunctionFromPrompt(\n    \"You write short replies for the shop.\\nCustomer: {{$customer}}\\nFacts: {{Orders.GetStatus $orderId}}\\nWrite a {{$tone}} reply.\",\n    functionName: \"DraftReply\");\nvar drafted = await kernel.InvokeAsync(reply, new() { [\"customer\"] = \"Dana\", [\"orderId\"] = 1001, [\"tone\"] = \"friendly\" });\nConsole.WriteLine($\"3) rendered prompt: {render.Last.Replace(\"\\n\", \" / \")}\");\nConsole.WriteLine($\"3) sent as: {Short((await Log())[0]![\"messages\"]!.ToJsonString(), 220)}\");\nConsole.WriteLine($\"3) result: \\\"{drafted}\\\"; usage {(drafted.Metadata?.TryGetValue(\"Usage\", out var u) == true ? \"reported\" : \"n/a\")}; audit: {string.Join(\" | \", audit.Lines)}\");\naudit.Lines.Clear();\n\n// 4. Filters: block a function, and short-circuit a prompt\naudit.Blocked.Add(\"Cancel\");\ntry { await kernel.InvokeAsync(\"Orders\", \"Cancel\", new() { [\"orderId\"] = 1002 }); }\ncatch (Exception e) { Console.WriteLine($\"4) invocation filter blocked Orders.Cancel: {e.GetType().Name}: {e.Message}\"); }\nConsole.WriteLine($\"4) cancellations actually executed: {kernel.GetRequiredService<OrderStore>().Cancelled}\");\nrender.CannedFor = \"refund policy\";\nawait ClearLog();\nvar faq = await kernel.InvokePromptAsync(\"What is the refund policy?\");\nConsole.WriteLine($\"4) prompt render filter answered from a cache: \\\"{faq}\\\"; requests to the model: {(await Log()).Count}\");\nrender.CannedFor = null;\n\n// 5. Automatic function calling\nawait ClearLog(); audit.Lines.Clear();\nvar settings = new OpenAIPromptExecutionSettings { FunctionChoiceBehavior = FunctionChoiceBehavior.Auto() };\nsw.Restart();\nvar answer = await kernel.InvokePromptAsync(\"What is the status of order 1001?\", new(settings));\nvar log = await Log();\nConsole.WriteLine($\"5) auto function calling: \\\"{answer}\\\" in {sw.ElapsedMilliseconds} ms, {log.Count} model requests\");\nConsole.WriteLine($\"5) tools on the wire: {string.Join(\", \", log[0]![\"tools\"]!.AsArray().Select(t => t![\"function\"]![\"name\"]))}\");\nConsole.WriteLine($\"5) auto-invocation filter saw: {string.Join(\" | \", autoFilter.Lines)}; function filter saw: {string.Join(\" | \", audit.Lines)}\");\nawait ClearLog();\nvar none = await kernel.InvokePromptAsync(\"What is the status of order 1001?\", new(new OpenAIPromptExecutionSettings { FunctionChoiceBehavior = FunctionChoiceBehavior.Auto(functions: [kernel.Plugins.GetFunction(\"Orders\", \"Cancel\")]) }));\nConsole.WriteLine($\"5) offering only Orders.Cancel for the same question: tools {string.Join(\", \", (await Log())[0]![\"tools\"]!.AsArray().Select(t => t![\"function\"]![\"name\"]))}; answer \\\"{Short(none.ToString(), 90)}\\\"\");\n\n// 6. Semantic Kernel and Microsoft.Extensions.AI\nIChatClient chatClient = kernel.GetRequiredService<IChatCompletionService>().AsChatClient();\nvar aiFunctions = kernel.Plugins.SelectMany(p => p).Cast<AIFunction>().ToList();   // a KernelFunction is an AIFunction\nawait ClearLog();\nvar viaMeai = await new ChatClientBuilder(chatClient).UseFunctionInvocation().Build(kernel.Services)   // the functions find the kernel through these services\n    .GetResponseAsync(\"What is the status of order 1001?\", new ChatOptions { Tools = [.. aiFunctions] });\nConsole.WriteLine($\"6) the same plugin as AIFunctions through an IChatClient: \\\"{viaMeai.Text}\\\"; tool names {string.Join(\", \", aiFunctions.Select(f => f.Name))}; requests {(await Log()).Count}\");\nfake.Kill();\n\npublic class OrderStore\n{\n    public int Cancelled;\n    public string Status(int id) => id == 1001 ? \"order 1001 shipped on Tuesday\" : $\"order {id} is being packed\";\n}\n\npublic class OrdersPlugin(OrderStore store)\n{\n    [KernelFunction, Description(\"Gets the current status of an order.\")]\n    public string GetStatus([Description(\"The order number\")] int orderId) => store.Status(orderId);\n\n    [KernelFunction, Description(\"Cancels an order that hasn't shipped.\")]\n    public string Cancel(int orderId) { store.Cancelled++; return $\"order {orderId} cancelled\"; }\n}\n\npublic class AuditFilter : IFunctionInvocationFilter\n{\n    public List<string> Lines = []; public HashSet<string> Blocked = [];\n    public async Task OnFunctionInvocationAsync(Microsoft.SemanticKernel.FunctionInvocationContext ctx, Func<Microsoft.SemanticKernel.FunctionInvocationContext, Task> next)\n    {\n        if (Blocked.Contains(ctx.Function.Name)) throw new UnauthorizedAccessException($\"{ctx.Function.PluginName}.{ctx.Function.Name} is not allowed here.\");\n        var sw = Stopwatch.StartNew();\n        await next(ctx);\n        Lines.Add($\"{ctx.Function.PluginName ?? \"prompt\"}.{ctx.Function.Name} {sw.Elapsed.TotalMilliseconds:F1} ms\");\n    }\n}\n\npublic class RenderFilter : IPromptRenderFilter\n{\n    public string Last = \"\"; public string? CannedFor;\n    public async Task OnPromptRenderAsync(PromptRenderContext ctx, Func<PromptRenderContext, Task> next)\n    {\n        await next(ctx);\n        Last = ctx.RenderedPrompt ?? \"\";\n        if (CannedFor is not null && Last.Contains(CannedFor, StringComparison.OrdinalIgnoreCase))\n            ctx.Result = new FunctionResult(ctx.Function, \"Unused items can be returned within 30 days. (from the FAQ cache)\");\n    }\n}\n\npublic class AutoCallFilter : IAutoFunctionInvocationFilter\n{\n    public List<string> Lines = [];\n    public async Task OnAutoFunctionInvocationAsync(AutoFunctionInvocationContext ctx, Func<AutoFunctionInvocationContext, Task> next)\n    {\n        Lines.Add($\"model asked for {ctx.Function.PluginName}.{ctx.Function.Name}({string.Join(\", \", ctx.Arguments?.Select(a => $\"{a.Key}={a.Value}\") ?? [])}) request {ctx.RequestSequenceIndex}, call {ctx.FunctionSequenceIndex}\");\n        await next(ctx);\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Putting policy in the prompt instead of in filters and in what you offer the model.",
+      "Advertising every plugin function on every request.",
+      "Treating template variables as safe: user input is inserted into the prompt as-is.",
+      "Logging rendered prompts that contain personal data.",
+      "Sharing and mutating one Kernel across requests instead of building one per scope.",
+      "Using SK where IChatClient plus middleware would be simpler.",
+      "Forgetting that functions called inside templates run before the model call, on every render.",
+      "Building new agent features on SK's older agent APIs instead of checking the Microsoft Agent Framework."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What is a Semantic Kernel plugin?",
+      "options": [
+        "A model",
+        "A named group of KernelFunctions (from C# methods, prompts, OpenAPI or MCP)",
+        "A vector store",
+        "A filter"
+      ],
+      "answer": 1,
+      "explanation": "Orders held GetStatus and Cancel, built from [KernelFunction] methods."
+    },
+    {
+      "prompt": "Which filter can answer a prompt without calling the model?",
+      "options": [
+        "IFunctionInvocationFilter only after the model",
+        "IPromptRenderFilter, by setting the result after rendering",
+        "IAutoFunctionInvocationFilter",
+        "None"
+      ],
+      "answer": 1,
+      "explanation": "The refund-policy question came from the FAQ cache with 0 model requests."
+    },
+    {
+      "prompt": "What does FunctionChoiceBehavior.Auto() do?",
+      "options": [
+        "Picks a model",
+        "Advertises kernel functions as tools and runs the calls the model asks for",
+        "Disables functions",
+        "Caches results"
+      ],
+      "answer": 1,
+      "explanation": "Orders-GetStatus and Orders-Cancel went out as tools; the call took 2 model requests."
+    },
+    {
+      "prompt": "How does Semantic Kernel relate to Microsoft.Extensions.AI?",
+      "options": [
+        "They're unrelated",
+        "SK builds on it: KernelFunctions are AIFunctions and chat services convert to IChatClient",
+        "SK replaces it",
+        "Microsoft.Extensions.AI builds on SK"
+      ],
+      "answer": 1,
+      "explanation": "The plugin's functions went straight into ChatOptions.Tools."
+    }
+  ]
+}
