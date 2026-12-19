@@ -1,0 +1,985 @@
+{
+  "id": "key-vault",
+  "title": "Azure Key Vault",
+  "intro": "**Azure Key Vault** stores **secrets** (strings such as connection strings and API keys), **keys** (RSA and EC keys used for crypto operations *inside* the vault) and **certificates**. Access is controlled per identity, and every read can be audited. This lesson runs the real Azure SDK (Secrets 4.12, Keys 4.11, Certificates 4.10 and the configuration provider 1.5.2) on .NET 10 against **Lowkey Vault 4.0**, a local Key Vault emulator. The emulator's token endpoint plays the managed identity.",
+  "caseStudy": {
+    "title": "Rotating a key without a redeploy",
+    "question": "A payment API key sits in appsettings.Production.json on four servers. The provider asks you to rotate it within an hour, and the last rotation needed a release. How would Key Vault and the configuration provider help, and what should you watch for?",
+    "answer": "Store the key as a **secret** named `Payments--ApiKey` (`--` becomes `:` in configuration) and add `AddAzureKeyVault` with a **ReloadInterval**. At startup the provider loaded the vault in **89 ms** with **7** requests: one list and one GET per enabled secret.\n\nTo rotate, write a new **version**: the app saw `pk-live-2` after **3.0 s**, with a reload interval of 5 s, and no redeploy. The old version stays readable until you disable it, so both work while callers switch over.\n\nWatch what gets loaded. The provider loaded **every enabled secret in the vault**, including the PFX behind a certificate, so give each app its own vault or filter by prefix. And a **disabled** secret simply disappeared from configuration."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "app and keys"
+      },
+      {
+        "tone": "violet",
+        "label": "identity and structure"
+      },
+      {
+        "tone": "amber",
+        "label": "secrets"
+      },
+      {
+        "tone": "red",
+        "label": "denied or exposed"
+      },
+      {
+        "tone": "green",
+        "label": "works or safe"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "One vault: secrets, keys and certificates",
+      "kind": "setup",
+      "text": "A vault has an HTTPS endpoint (`https://<name>.vault.azure.net`) and three kinds of object, each **versioned**: **secrets** are values you read back, **keys** are used for crypto operations in the vault, and **certificates** combine a key, a public certificate and a secret holding the PFX. Access is granted to Entra ID identities with RBAC roles such as *Key Vault Secrets User*.\n\nThe SDK clients use **challenge-based authentication**. The first `SetSecret` went out **without a token** and got **401** with a `WWW-Authenticate: Bearer` header naming the resource. The client then got a token from the managed identity endpoint, retried, and got **200**: **767 ms** in all, including first-time setup. The next call took **13 ms** with one request, reusing the cached token.",
+      "metrics": [
+        {
+          "label": "First call",
+          "value": "401, then 200: 767 ms"
+        },
+        {
+          "label": "Next call",
+          "value": "13 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "await secrets.SetSecretAsync(\"ConnectionStrings--Orders\", \"Server=sql1;…\");",
+        "nodes": [
+          {
+            "id": "obj",
+            "title": "A vault holds",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "secrets",
+                "value": "values you read back",
+                "tone": "amber",
+                "id": "s"
+              },
+              {
+                "text": "keys",
+                "value": "crypto inside the vault",
+                "tone": "blue",
+                "id": "k"
+              },
+              {
+                "text": "certificates",
+                "value": "key + cert + PFX secret",
+                "tone": "violet",
+                "id": "c"
+              }
+            ],
+            "sub": "all versioned",
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 452,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 452,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "a",
+              "title": "SecretClient",
+              "tone": "blue"
+            },
+            {
+              "id": "k",
+              "title": "Key Vault",
+              "tone": "amber"
+            },
+            {
+              "id": "m",
+              "title": "Managed identity endpoint",
+              "tone": "violet"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "a",
+              "to": "k",
+              "label": "PUT /secrets/ConnectionStrings--Orders",
+              "note": "no token",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "k",
+              "to": "a",
+              "label": "401 WWW-Authenticate: Bearer resource=…",
+              "tone": "red",
+              "state": "new",
+              "dashed": true
+            },
+            {
+              "id": "3",
+              "from": "a",
+              "to": "m",
+              "label": "token for the vault",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "a",
+              "to": "k",
+              "label": "PUT again with Bearer token",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "k",
+              "to": "a",
+              "label": "200 · 767 ms in all",
+              "tone": "green",
+              "state": "new",
+              "dashed": true
+            },
+            {
+              "id": "6",
+              "from": "a",
+              "to": "k",
+              "label": "GET (token cached)",
+              "note": "13 ms, 1 request",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Secrets: versions, properties, soft delete",
+      "kind": "insight",
+      "text": "Setting a secret again creates a **new version**. `ConnectionStrings--Orders` had **2** versions: `GetSecret(name)` returned the latest (`…v2-N3w`), and `GetSecret(name, version)` still returned the first (`…1-Pa55`). Each version has **properties**: a content type, an expiry date (2027-03-19 here, 90 days out), `Enabled`, and **tags** such as `rotated-by=pipeline`.\n\nDeleting is **soft** by default. After `StartDeleteSecret`, a GET returned **404**, but the secret was listed as deleted with a **90-day** scheduled purge date, and `StartRecoverDeletedSecret` brought back `smtp-secret`. **Purge protection** goes further: nothing can be purged early, not even by an admin. A deleted name stays reserved until it's purged.",
+      "metrics": [
+        {
+          "label": "Versions",
+          "value": "2, both readable"
+        },
+        {
+          "label": "Deleted",
+          "value": "recoverable for 90 days",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "await secrets.GetSecretAsync(\"ConnectionStrings--Orders\", v1.Properties.Version);",
+        "nodes": [
+          {
+            "id": "ver",
+            "title": "ConnectionStrings--Orders",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "version 1",
+                "value": "…1-Pa55",
+                "id": "a"
+              },
+              {
+                "text": "version 2 (latest)",
+                "value": "…v2-N3w",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "expires",
+                "value": "2027-03-19",
+                "id": "c"
+              },
+              {
+                "text": "tag",
+                "value": "rotated-by=pipeline",
+                "id": "d"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "del",
+            "title": "Smtp--Password",
+            "kind": "grid",
+            "columns": [
+              "Action",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "StartDeleteSecret",
+                  "GET → 404"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "GetDeletedSecret",
+                  "purge scheduled in 90 days"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "StartRecoverDeletedSecret",
+                  "smtp-secret is back"
+                ],
+                "id": "c",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.2,
+              1.2
+            ],
+            "state": "new",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 276,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Keys: crypto without the private key",
+      "kind": "insight",
+      "text": "A Key Vault **key** never leaves the vault. `CreateRsaKey` made a 2048-bit key with operations sign, verify, wrapKey and unwrapKey, and `GetKey` returned only the **public** part (private part returned: **False**). `CryptographyClient.Sign` sent the SHA-256 digest to the vault: **one GET** to read the key, then **one POST** to sign, **88 ms** for a 256-byte signature.\n\nAnyone with the public key can verify **locally**: the signature checked out, and the same signature over a tampered order failed. `WrapKey` encrypted a 32-byte data key into 256 bytes. That's **envelope encryption**: encrypt bulk data locally with a data key and store only the wrapped key. `RotateKey` added a second version; signatures made with the old version still verify with the old version's public key.",
+      "metrics": [
+        {
+          "label": "Private key returned",
+          "value": "never",
+          "tone": "ok"
+        },
+        {
+          "label": "Sign in the vault",
+          "value": "88 ms, 2 requests"
+        }
+      ],
+      "scene": {
+        "code": "await crypto.SignAsync(SignatureAlgorithm.RS256, digest);",
+        "nodes": [
+          {
+            "id": "key",
+            "title": "RSA 2048 key",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "private part returned",
+                "value": "never",
+                "tone": "green",
+                "state": "hot",
+                "id": "a"
+              },
+              {
+                "text": "operations",
+                "value": "sign, verify, wrap, unwrap",
+                "id": "b"
+              },
+              {
+                "text": "RotateKey",
+                "value": "2 versions",
+                "tone": "violet",
+                "id": "c"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 656,
+              "y": 80,
+              "w": 320
+            },
+            "tall": {
+              "x": 12,
+              "y": 416,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "a",
+              "title": "CryptographyClient",
+              "tone": "blue"
+            },
+            {
+              "id": "k",
+              "title": "Key Vault",
+              "sub": "orders-signing",
+              "tone": "amber"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "a",
+              "to": "k",
+              "label": "GET key",
+              "note": "public part only",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "a",
+              "to": "k",
+              "label": "POST sign (SHA-256 digest)",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "k",
+              "to": "a",
+              "label": "256-byte signature · 88 ms",
+              "tone": "green",
+              "state": "new",
+              "dashed": true
+            },
+            {
+              "id": "4",
+              "from": "a",
+              "to": "a",
+              "label": "verify with the public key",
+              "note": "true; tampered order: false",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "a",
+              "to": "k",
+              "label": "wrapKey (32-byte data key)",
+              "note": "256 bytes back",
+              "tone": "violet",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 600
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Certificates: three views of one object",
+      "kind": "insight",
+      "text": "`StartCreateCertificate` with a self-signed policy produced `CN=orders.example.test`, valid for 12 months. The certificate object's `.Cer` is the **public certificate only** (has private key: **False**). That suits clients that just need to trust it.\n\nThe same name also exists as a **secret**, content type `application/x-pkcs12`, 3,524 characters: the **PFX with the private key**, which is what a web server loads. And as a **key**, marked *managed*, which the vault can use for signing. In production the policy names an issuer such as DigiCert, and Key Vault can **auto-renew** before expiry. App Service and Application Gateway can then pull the new version without anyone copying files.",
+      "metrics": [
+        {
+          "label": ".Cer",
+          "value": "public only"
+        },
+        {
+          "label": "Secret view",
+          "value": "PFX with private key",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "await certs.StartCreateCertificateAsync(\"orders-tls\", new CertificatePolicy(\"Self\", \"CN=orders.example.test\"));",
+        "nodes": [
+          {
+            "id": "cert",
+            "title": "orders-tls (certificate)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "subject",
+                "value": "CN=orders.example.test",
+                "id": "a"
+              },
+              {
+                "text": "valid until",
+                "value": "2027-12-19",
+                "id": "b"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "v1",
+            "title": "as a certificate",
+            "kind": "rows",
+            "items": [
+              {
+                "text": ".Cer",
+                "value": "public only",
+                "tone": "green",
+                "id": "a"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 236,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 236,
+              "w": 576
+            }
+          },
+          {
+            "id": "v2",
+            "title": "as a secret",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "application/x-pkcs12",
+                "value": "PFX + private key",
+                "tone": "red",
+                "state": "hot",
+                "id": "a"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 370,
+              "y": 236,
+              "w": 290
+            },
+            "tall": {
+              "x": 12,
+              "y": 342,
+              "w": 576
+            }
+          },
+          {
+            "id": "v3",
+            "title": "as a key",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "RSA",
+                "value": "managed: true",
+                "tone": "blue",
+                "id": "a"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 706,
+              "y": 236,
+              "w": 270
+            },
+            "tall": {
+              "x": 12,
+              "y": 448,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "The configuration provider",
+      "kind": "insight",
+      "text": "`AddAzureKeyVault` (package `Azure.Extensions.AspNetCore.Configuration.Secrets`) makes secrets ordinary configuration. Names map `--` to `:`, so `ConnectionStrings--Orders` became `GetConnectionString(\"Orders\")`. Sources added later win: `Payments:ApiKey` read `pk-live-1` from the vault instead of `from-appsettings`, while `Logging:Level` still came from appsettings.\n\nLoading took **89 ms** and **7** requests: **1** list of secret properties, then **1 GET per enabled secret** (6). One of those six was the certificate's **PFX secret**, `orders-tls`, which is now in configuration too. The provider loads **everything it may read**, so use one vault per app and environment, or a `KeyVaultSecretManager` that loads only names with the app's prefix.",
+      "question": {
+        "prompt": "A vault holds 6 enabled secrets. How many requests does AddAzureKeyVault make at startup?",
+        "options": [
+          "1",
+          "7: one list, then one GET per secret",
+          "6",
+          "12"
+        ],
+        "answer": 1,
+        "explanation": "Measured: 1× GET /secrets, then 6× GET /secrets/{name}."
+      },
+      "metrics": [
+        {
+          "label": "Startup load",
+          "value": "89 ms, 7 requests"
+        },
+        {
+          "label": "Loaded",
+          "value": "every enabled secret",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "builder.Configuration.AddAzureKeyVault(secretClient, new AzureKeyVaultConfigurationOptions { ReloadInterval = TimeSpan.FromSeconds(5) });",
+        "nodes": [
+          {
+            "id": "load",
+            "title": "AddAzureKeyVault at startup",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "GET /secrets",
+                "value": "1 list",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "GET /secrets/{name}",
+                "value": "6, one per enabled secret",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "time",
+                "value": "89 ms",
+                "tone": "green",
+                "id": "c"
+              },
+              {
+                "text": "also loaded",
+                "value": "orders-tls (the PFX)",
+                "tone": "red",
+                "state": "hot",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "cfg",
+            "title": "IConfiguration",
+            "kind": "grid",
+            "columns": [
+              "Key",
+              "Value",
+              "From"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "ConnectionStrings:Orders",
+                  "…v2-N3w",
+                  "vault"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "Payments:ApiKey",
+                  "pk-live-1",
+                  "vault (added last)"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "Logging:Level",
+                  "Information",
+                  "appsettings"
+                ],
+                "id": "c"
+              }
+            ],
+            "widths": [
+              1.4,
+              1,
+              1.1
+            ],
+            "at": {
+              "x": 24,
+              "y": 304,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 276,
+              "w": 576
+            }
+          },
+          {
+            "id": "tip",
+            "title": "Load only what the app needs",
+            "kind": "box",
+            "items": [],
+            "sub": "one vault per app and environment, or a KeyVaultSecretManager prefix",
+            "tone": "violet",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 456,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Reloading and rotation",
+      "kind": "insight",
+      "text": "With `ReloadInterval = 5 s`, the provider **lists** the vault every 5 s and fetches only secrets whose properties changed. Idle for 11 s, it made **2** list requests and no GETs. After a new version of `Payments--ApiKey`, configuration returned `pk-live-2` within **3.0 s** and the **reload token fired**, so `IOptionsMonitor` and `IConfiguration` readers see the change. Disabling `Smtp--Host` in the vault removed it: the key read **null**.\n\nThat gives a safe **rotation** pattern: write the new version, let apps pick it up, then disable the old one (`ConnectionStrings--Orders` now had 3 versions). For values that aren't secret, such as settings and **feature flags**, **Azure App Configuration** is the better home. It can hold **Key Vault references**, so one provider serves both while secrets stay in the vault.",
+      "question": {
+        "prompt": "Where should a non-secret feature flag live?",
+        "options": [
+          "Key Vault, as a secret",
+          "Azure App Configuration (which can reference Key Vault for the secrets)",
+          "In a certificate",
+          "In the token cache"
+        ],
+        "answer": 1,
+        "explanation": "Key Vault is for secrets, keys and certificates; App Configuration is for settings and flags."
+      },
+      "metrics": [
+        {
+          "label": "Rotation seen",
+          "value": "3.0 s",
+          "tone": "ok"
+        },
+        {
+          "label": "Idle cost",
+          "value": "1 list every 5 s"
+        }
+      ],
+      "scene": {
+        "code": "await secrets.SetSecretAsync(\"Payments--ApiKey\", \"pk-live-2\");   // no redeploy",
+        "nodes": [
+          {
+            "id": "rl",
+            "title": "ReloadInterval = 5 s",
+            "kind": "grid",
+            "columns": [
+              "Event",
+              "What the app saw"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "idle 11 s",
+                  "2 list requests, no GETs"
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "new version of Payments--ApiKey",
+                  "pk-live-2 after 3.0 s; reload token fired"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "Smtp--Host disabled",
+                  "Smtp:Host = null"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "ConnectionStrings--Orders",
+                  "3 versions: disable old ones later"
+                ],
+                "id": "d",
+                "tone": "violet"
+              }
+            ],
+            "widths": [
+              1.3,
+              1.7
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "ac",
+            "title": "Where things live",
+            "kind": "grid",
+            "columns": [
+              "Value",
+              "Store"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "secrets, keys, certificates",
+                  "Key Vault"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "settings, feature flags",
+                  "App Configuration (+ Key Vault references)"
+                ],
+                "id": "b",
+                "tone": "blue"
+              }
+            ],
+            "widths": [
+              1.3,
+              1.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 316,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 316,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Key Vault, in one picture",
+      "kind": "recap",
+      "text": "A vault holds versioned **secrets**, **keys** and **certificates**, reached with a token after a **401 challenge** (767 ms the first time, 13 ms after). Secrets keep old **versions** and are **soft-deleted** (recoverable for 90 days). Keys **sign and wrap inside the vault** and never return the private part. A certificate is also a secret (the PFX) and a key.\n\n`AddAzureKeyVault` loads **every enabled secret** (7 requests for 6), maps `--` to `:`, and with a **ReloadInterval** picks up rotations without a redeploy (3.0 s). Keep non-secret settings in App Configuration.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "one vault per app, versions for rotation, keys stay inside, reload don't redeploy",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "one vault per app, versions for rotation, keys stay inside, reload don't redeploy",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Azure Key Vault",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "challenge auth",
+                  "401 then 200; 13 ms after"
+                ],
+                "id": "a",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "secret versions",
+                  "v1 and v2 both readable"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "soft delete",
+                  "recovered within 90 days"
+                ],
+                "id": "c",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "keys stay inside",
+                  "signed in 88 ms, no private key"
+                ],
+                "id": "d",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "config provider",
+                  "7 requests for 6 secrets"
+                ],
+                "id": "e",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "rotation",
+                  "seen in 3.0 s, no redeploy"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1,
+              1.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Key Vault is Azure's managed store for secrets, keys and certificates. Secrets are values like connection strings that the app reads back. Keys are RSA or EC keys used for signing, encryption and key wrapping inside the vault, or in an HSM, so the private key never leaves. Certificates combine a key, the public certificate and a secret holding the PFX, and Key Vault can renew them. Everything is versioned, soft-deleted and audited, and access is RBAC with roles like Key Vault Secrets User granted to managed identities.\n\nIn ASP.NET Core I add the Key Vault configuration provider with DefaultAzureCredential, or ManagedIdentityCredential in production. Secret names map double dashes to colons, so ConnectionStrings--Db becomes ConnectionStrings:Db, and with a reload interval the app picks up a new version without redeploying. For rotation I write a new version, wait for apps to pick it up, then disable the old one. Because the provider loads every secret it can read, I use a vault per app and environment, or a secret manager that filters by prefix.\n\nThe SDK also handles the bearer challenge and caches tokens. For non-secret settings and feature flags I'd use App Configuration, with Key Vault references for the secrets.",
+    "codeCaption": "The Azure Key Vault SDKs and configuration provider on .NET 10 against Lowkey Vault 4.0.0, a local emulator, authenticating through its managed-identity-style token endpoint: the bearer challenge, secret versions, properties, soft delete and recovery, RSA signing and key wrapping inside the vault, key rotation, the three views of a certificate, AddAzureKeyVault's startup requests and precedence, and reload after rotation and disabling. The clients are pinned to API version 7.6, which the emulator supports, and trust its self-signed TLS certificate; neither is needed against Azure.",
+    "code": "// kv.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Azure.Identity\" Version=\"1.21.0\" />\n//       <PackageReference Include=\"Azure.Security.KeyVault.Secrets\" Version=\"4.12.0\" />\n//       <PackageReference Include=\"Azure.Security.KeyVault.Keys\" Version=\"4.11.0\" />\n//       <PackageReference Include=\"Azure.Security.KeyVault.Certificates\" Version=\"4.10.0\" />\n//       <PackageReference Include=\"Azure.Extensions.AspNetCore.Configuration.Secrets\" Version=\"1.5.2\" />\n//       <PackageReference Include=\"Microsoft.Extensions.Configuration\" Version=\"10.0.*\" />\n//       <PackageReference Include=\"Microsoft.Extensions.Options.ConfigurationExtensions\" Version=\"10.0.*\" />\n//     </ItemGroup>\n//   </Project>\n// Run the emulator: docker run -d -p 8443:8443 -p 8080:8080 nagyesta/lowkey-vault:4.0.0\n\n// Azure Key Vault from .NET 10 with the real Azure SDK (Secrets 4.12, Keys 4.11, Certificates 4.10,\n// configuration provider 1.5.2) against Lowkey Vault 4.0.0, a local Key Vault emulator in Docker.\n// The emulator speaks Key Vault API version 7.6, so the clients are pinned to it. Its token endpoint plays the managed identity endpoint, so the code authenticates as it would in Azure.\nusing System.Diagnostics;\nusing System.Text;\nusing Azure;\nusing Azure.Core;\nusing Azure.Core.Pipeline;\nusing Azure.Extensions.AspNetCore.Configuration.Secrets;\nusing Azure.Identity;\nusing Azure.Security.KeyVault.Certificates;\nusing Azure.Security.KeyVault.Keys;\nusing Azure.Security.KeyVault.Keys.Cryptography;\nusing Azure.Security.KeyVault.Secrets;\nusing Microsoft.Extensions.Configuration;\n\nEnvironment.SetEnvironmentVariable(\"IDENTITY_ENDPOINT\", \"http://localhost:8080/metadata/identity/oauth2/token\");\nEnvironment.SetEnvironmentVariable(\"IDENTITY_HEADER\", \"local\");\nvar vault = new Uri(\"https://localhost:8443\");\nvar credential = new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned);\nvar log = new RequestLog();\nT Options<T>(T o) where T : ClientOptions\n{\n    // Only for the emulator: its TLS certificate is self-signed and its host isn't *.vault.azure.net.\n    o.Transport = new HttpClientTransport(new HttpClientHandler { ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator });\n    o.AddPolicy(log, HttpPipelinePosition.PerRetry);\n    return o;\n}\nvar secrets = new SecretClient(vault, credential, Options(new SecretClientOptions(SecretClientOptions.ServiceVersion.V7_6) { DisableChallengeResourceVerification = true }));\nvar keys = new KeyClient(vault, credential, Options(new KeyClientOptions(KeyClientOptions.ServiceVersion.V7_6) { DisableChallengeResourceVerification = true }));\nvar certs = new CertificateClient(vault, credential, Options(new CertificateClientOptions(CertificateClientOptions.ServiceVersion.V7_6) { DisableChallengeResourceVerification = true }));\n\n// 1. First call: the bearer challenge, then a token from the managed identity endpoint\nvar sw = Stopwatch.StartNew();\nawait secrets.SetSecretAsync(\"ConnectionStrings--Orders\", \"Server=sql1;Database=orders;Password=v1-Pa55\");\nConsole.WriteLine($\"1) first SetSecret: {sw.ElapsedMilliseconds} ms; requests: {log.Take()}\");\nsw.Restart(); await secrets.GetSecretAsync(\"ConnectionStrings--Orders\");\nConsole.WriteLine($\"1) second call: {sw.ElapsedMilliseconds} ms; requests: {log.Take()}\");\n\n// 2. Secrets: versions, properties, soft delete\nvar v1 = (await secrets.GetSecretAsync(\"ConnectionStrings--Orders\")).Value;\nvar v2 = (await secrets.SetSecretAsync(new KeyVaultSecret(\"ConnectionStrings--Orders\", \"Server=sql1;Database=orders;Password=v2-N3w\") { Properties = { ContentType = \"text/plain\", ExpiresOn = DateTimeOffset.UtcNow.AddDays(90), Tags = { [\"rotated-by\"] = \"pipeline\" } } })).Value;\nvar versions = new List<SecretProperties>(); await foreach (var p in secrets.GetPropertiesOfSecretVersionsAsync(\"ConnectionStrings--Orders\")) versions.Add(p);\nConsole.WriteLine($\"2) versions: {versions.Count}; latest {v2.Properties.Version[..8]}… = …{v2.Value[^6..]}, expires {v2.Properties.ExpiresOn:yyyy-MM-dd}, tags {string.Join(\",\", v2.Properties.Tags.Select(t => $\"{t.Key}={t.Value}\"))}\");\nConsole.WriteLine($\"2) GetSecret(name) -> …{(await secrets.GetSecretAsync(\"ConnectionStrings--Orders\")).Value.Value[^6..]}; GetSecret(name, v1) -> …{(await secrets.GetSecretAsync(\"ConnectionStrings--Orders\", v1.Properties.Version)).Value.Value[^6..]}\");\nawait secrets.SetSecretAsync(\"Smtp--Password\", \"smtp-secret\");\nvar op = await secrets.StartDeleteSecretAsync(\"Smtp--Password\"); await op.WaitForCompletionAsync();\ntry { await secrets.GetSecretAsync(\"Smtp--Password\"); } catch (RequestFailedException ex) { Console.WriteLine($\"2) after delete: GetSecret -> {ex.Status}\"); }\nvar deleted = (await secrets.GetDeletedSecretAsync(\"Smtp--Password\")).Value;\nConsole.WriteLine($\"2) soft-deleted: recovery id set {deleted.RecoveryId != null}, scheduled purge {deleted.ScheduledPurgeDate:yyyy-MM-dd} ({(deleted.ScheduledPurgeDate - deleted.DeletedOn)?.TotalDays:F0} days)\");\nvar rec = await secrets.StartRecoverDeletedSecretAsync(\"Smtp--Password\"); await rec.WaitForCompletionAsync();\nConsole.WriteLine($\"2) recovered: {(await secrets.GetSecretAsync(\"Smtp--Password\")).Value.Value}\");\nlog.Take();\n\n// 3. Keys: the private key never leaves the vault\nvar key = (await keys.CreateRsaKeyAsync(new CreateRsaKeyOptions(\"orders-signing\") { KeySize = 2048, KeyOperations = { KeyOperation.Sign, KeyOperation.Verify, KeyOperation.WrapKey, KeyOperation.UnwrapKey } })).Value;\nConsole.WriteLine($\"3) RSA key {key.Name}: type {key.KeyType}, ops {string.Join(\",\", key.KeyOperations)}; private part returned: {key.Key.D != null}\");\nlog.Take();\nvar crypto = new CryptographyClient(key.Id, credential, Options(new CryptographyClientOptions(CryptographyClientOptions.ServiceVersion.V7_6) { DisableChallengeResourceVerification = true }));\nvar digest = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(\"order 1042: 3 items\"));\nsw.Restart(); var sig = await crypto.SignAsync(SignatureAlgorithm.RS256, digest);\nConsole.WriteLine($\"3) Sign in the vault: {sw.ElapsedMilliseconds} ms, {sig.Signature.Length}-byte signature; requests: {log.Take()}\");\nusing var rsa = key.Key.ToRSA();\nConsole.WriteLine($\"3) verify locally with the public key: {rsa.VerifyHash(digest, sig.Signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1)}; tampered: {rsa.VerifyHash(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(\"order 1042: 30 items\")), sig.Signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1)}\");\nvar wrapped = await crypto.WrapKeyAsync(KeyWrapAlgorithm.RsaOaep256, new byte[32]);\nConsole.WriteLine($\"3) wrap a 32-byte data key: {wrapped.EncryptedKey.Length} bytes out (envelope encryption)\");\nvar rot = (await keys.RotateKeyAsync(\"orders-signing\")).Value;\nvar keyVersions = 0; await foreach (var _ in keys.GetPropertiesOfKeyVersionsAsync(\"orders-signing\")) keyVersions++;\nConsole.WriteLine($\"3) RotateKey: new version {rot.Properties.Version[..8]}…, {keyVersions} versions; old signatures still verify with the old version\");\nlog.Take();\n\n// 4. Certificates: one object, three views\ntry\n{\n    var cop = await certs.StartCreateCertificateAsync(\"orders-tls\", new CertificatePolicy(\"Self\", \"CN=orders.example.test\") { KeyType = CertificateKeyType.Rsa, KeySize = 2048, ValidityInMonths = 12, ContentType = CertificateContentType.Pkcs12 });\n    await cop.WaitForCompletionAsync();\n    var cert = (await certs.GetCertificateAsync(\"orders-tls\")).Value;\n    var asSecret = (await secrets.GetSecretAsync(\"orders-tls\")).Value;\n    var asKey = (await keys.GetKeyAsync(\"orders-tls\")).Value;\n    var x509 = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadCertificate(cert.Cer);\n    Console.WriteLine($\"4) certificate {x509.Subject}, valid until {x509.NotAfter:yyyy-MM-dd}; .Cer has private key: {x509.HasPrivateKey}\");\n    Console.WriteLine($\"4) same name as a secret: content type {asSecret.Properties.ContentType}, {asSecret.Value.Length} chars (PFX with the private key); as a key: {asKey.KeyType}, managed {asKey.Properties.Managed}\");\n}\ncatch (Exception ex) { Console.WriteLine($\"4) certificates: {ex.GetType().Name}: {ex.Message.Split('\\n')[0]}\"); }\nlog.Take();\n\n// 5. The configuration provider\nforeach (var (n, v) in new[] { (\"Payments--ApiKey\", \"pk-live-1\"), (\"FeatureFlags--NewCheckout\", \"true\"), (\"Smtp--Host\", \"smtp.example.test\") }) await secrets.SetSecretAsync(n, v);\nlog.Take();\nsw.Restart();\nvar config = new ConfigurationBuilder()\n    .AddInMemoryCollection(new Dictionary<string, string?> { [\"Payments:ApiKey\"] = \"from-appsettings\", [\"Logging:Level\"] = \"Information\" })\n    .AddAzureKeyVault(secrets, new AzureKeyVaultConfigurationOptions { ReloadInterval = TimeSpan.FromSeconds(5) })\n    .Build();\nvar loadReqs = log.Take();\nConsole.WriteLine($\"5) AddAzureKeyVault loaded in {sw.ElapsedMilliseconds} ms with {loadReqs.Split(',').Length} requests: {Summarize(loadReqs)}\");\nConsole.WriteLine($\"5) ConnectionStrings:Orders = …{config.GetConnectionString(\"Orders\")?[^6..]}; Payments:ApiKey = {config[\"Payments:ApiKey\"]} (vault wins, added last); Logging:Level = {config[\"Logging:Level\"]}\");\n\n// 6. Rotation and reload\nvar changed = false; Microsoft.Extensions.Primitives.ChangeToken.OnChange(config.GetReloadToken, () => changed = true);\nawait Task.Delay(2000);\nawait secrets.SetSecretAsync(\"Payments--ApiKey\", \"pk-live-2\");\nsw.Restart();\nwhile (config[\"Payments:ApiKey\"] != \"pk-live-2\" && sw.Elapsed.TotalSeconds < 30) await Task.Delay(100);\nConsole.WriteLine($\"6) rotated Payments--ApiKey: IConfiguration saw pk-live-2 after {sw.Elapsed.TotalSeconds:F1} s (ReloadInterval 5 s); reload token fired: {changed}\");\nlog.Take(); await Task.Delay(11000);\nConsole.WriteLine($\"6) idle for 11 s with ReloadInterval 5 s: {Summarize(log.Take())}\");\nvar dis = (await secrets.GetSecretAsync(\"Smtp--Host\")).Value; dis.Properties.Enabled = false; await secrets.UpdateSecretPropertiesAsync(dis.Properties);\nawait Task.Delay(6000);\nConsole.WriteLine($\"6) Smtp--Host disabled in the vault: config now {(config[\"Smtp:Host\"] ?? \"null\")}\");\nawait secrets.SetSecretAsync(\"ConnectionStrings--Orders\", \"Server=sql1;Database=orders;Password=v3-Rot\");\nvar all = new List<SecretProperties>(); await foreach (var p in secrets.GetPropertiesOfSecretVersionsAsync(\"ConnectionStrings--Orders\")) all.Add(p);\nConsole.WriteLine($\"6) ConnectionStrings--Orders now has {all.Count} versions; disable the old ones once nothing uses them\");\n\nstatic string Summarize(string reqs) => string.Join(\", \", reqs.Split(\", \", StringSplitOptions.RemoveEmptyEntries).GroupBy(r => System.Text.RegularExpressions.Regex.Replace(r, @\"/secrets/[^/ ]+\", \"/secrets/{name}\")).Select(g => $\"{g.Count()}× {g.Key}\"));\n\nsealed class RequestLog : HttpPipelinePolicy\n{\n    readonly List<string> _items = [];\n    public string Take() { lock (_items) { var s = string.Join(\", \", _items); _items.Clear(); return s; } }\n    public override void Process(HttpMessage m, ReadOnlyMemory<HttpPipelinePolicy> p) { ProcessNext(m, p); Add(m); }\n    public override async ValueTask ProcessAsync(HttpMessage m, ReadOnlyMemory<HttpPipelinePolicy> p) { await ProcessNextAsync(m, p); Add(m); }\n    void Add(HttpMessage m) { var path = m.Request.Uri.Path; lock (_items) _items.Add($\"{m.Request.Method} {(path.Length > 40 ? path[..40] : path)} {m.Response.Status}\"); }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Sharing one vault across apps and environments: the configuration provider loads every secret it can read, certificates' PFX secrets included.",
+      "Calling GetSecret on every request instead of loading through configuration or caching, and hitting Key Vault's throttling limits.",
+      "Rotating by overwriting in place and breaking callers, instead of adding a version and disabling the old one later.",
+      "Exporting keys to do crypto in the app when the vault can sign, wrap and decrypt without the private key leaving it.",
+      "Forgetting soft delete: a deleted secret's name stays reserved until it's purged.",
+      "Storing feature flags and ordinary settings as secrets instead of in App Configuration.",
+      "Giving apps broad management roles when Key Vault Secrets User (read secrets) is enough."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why did the first Key Vault request return 401 before succeeding?",
+      "options": [
+        "The secret didn't exist",
+        "Challenge-based auth: the client sends no token first, then gets one for the resource named in WWW-Authenticate and retries",
+        "The vault was down",
+        "The token expired"
+      ],
+      "answer": 1,
+      "explanation": "Later calls reused the token: 13 ms, one request."
+    },
+    {
+      "prompt": "What does GetKey return for an RSA key in Key Vault?",
+      "options": [
+        "The private and public key",
+        "Only the public key; signing happens inside the vault",
+        "A PFX file",
+        "Nothing"
+      ],
+      "answer": 1,
+      "explanation": "Private part returned: False; Sign was a POST to the vault."
+    },
+    {
+      "prompt": "How does the secret name ConnectionStrings--Orders appear in IConfiguration?",
+      "options": [
+        "ConnectionStrings--Orders",
+        "ConnectionStrings:Orders",
+        "Orders",
+        "It's ignored"
+      ],
+      "answer": 1,
+      "explanation": "The provider maps -- to :."
+    },
+    {
+      "prompt": "With ReloadInterval = 5 s, what did the provider do while nothing changed?",
+      "options": [
+        "Nothing",
+        "Listed the vault's secret properties every 5 s and fetched nothing",
+        "Fetched every secret every 5 s",
+        "Restarted the app"
+      ],
+      "answer": 1,
+      "explanation": "2 list requests in 11 s; a rotation was seen within 3.0 s."
+    }
+  ]
+}
