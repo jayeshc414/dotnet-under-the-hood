@@ -1,0 +1,986 @@
+{
+  "id": "azure-hosting",
+  "title": "Hosting .NET on Azure",
+  "intro": "Azure gives a .NET web app several homes. **App Service** runs your code or container as a managed web app. **Container Apps** runs containers with scale rules, including scale to zero. **AKS** is full Kubernetes. **Functions** is event-driven. They differ in control and in what you run yourself, but they all run your app **behind a front end**, configure it through **environment variables**, **probe** its health and stop it with **SIGTERM**. With no Azure subscription, this lesson measures those shared parts locally on one .NET 10 minimal API: packaged as a publish folder and as three container images, started repeatedly, put behind a forwarded-headers front end, configured the App Service way, and stopped mid-request.",
+  "caseStudy": {
+    "title": "Where should the storefront API run?",
+    "question": "A team has an ASP.NET Core API, a background worker that drains a queue, and a few scheduled jobs. Traffic is busy by day and nearly zero at night. They have no Kubernetes skills. Where would you host it, and what will bite them whatever they choose?",
+    "answer": "**Container Apps** fits: the API and the worker are two container apps in one environment, the worker scales on queue length (KEDA) and both can scale to zero at night, and the jobs run as Container Apps **jobs** or **Functions**. **App Service** is just as reasonable for the API alone, with deployment slots and built-in authentication; **AKS** only pays off when they need Kubernetes itself.\n\nThree things bite on every host. Behind the TLS front end the app saw **http** and the proxy's IP until forwarded headers were turned on; then it saw **https** and the client's **203.0.113.7**. A scale-from-zero request pays the start time: **401 ms** to healthy for the normal image here, **157 ms** with Native AOT, plus the image pull in the cloud. And a stop with a **1 s** grace period killed an in-flight request (exit **137**), where **10 s** let it finish."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "App Service, settings"
+      },
+      {
+        "tone": "violet",
+        "label": "Container Apps, front end"
+      },
+      {
+        "tone": "green",
+        "label": "healthy, small, fast"
+      },
+      {
+        "tone": "amber",
+        "label": "slower or to watch"
+      },
+      {
+        "tone": "red",
+        "label": "AKS, failure"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "The options",
+      "kind": "setup",
+      "text": "**App Service** runs web apps on an **App Service plan** (the VMs you pay for, shared by the apps on it). Deploy code (a zip of your publish folder) or a container. You get deployment **slots** you can warm up and swap, **built-in authentication**, autoscale, and health checks. **Container Apps** runs containers on a managed Kubernetes-based platform. It handles ingress and TLS, scales with **KEDA** rules (HTTP, queue length, CPU) down to **zero**, splits traffic across **revisions**, and runs **jobs**. **AKS** gives you Kubernetes itself: node pools, any controller or operator, and the upgrades and operations that come with them. **Functions** runs event-driven code on its own plans.\n\nRoughly, from least to most control: Functions, App Service, Container Apps, AKS. Pick the least control that meets the need. Blazor WebAssembly sites like this one are static files and suit **Static Web Apps** or any static host.",
+      "metrics": [
+        {
+          "label": "Least to most control",
+          "value": "Functions, App Service, Container Apps, AKS",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "Pick the least control that meets the need",
+        "nodes": [
+          {
+            "id": "op",
+            "title": "Where a .NET app can run",
+            "kind": "grid",
+            "columns": [
+              "Host",
+              "You deploy",
+              "Scaling",
+              "You run"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Functions",
+                  "functions",
+                  "per event, plans",
+                  "least"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "App Service",
+                  "zip or container",
+                  "autoscale rules; slots",
+                  "the app"
+                ],
+                "id": "b",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "Container Apps",
+                  "containers",
+                  "KEDA rules, to zero; revisions",
+                  "the app"
+                ],
+                "id": "c",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "AKS",
+                  "containers + manifests",
+                  "HPA, KEDA, node pools",
+                  "the cluster too"
+                ],
+                "id": "d",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              0.9,
+              1,
+              1.4,
+              0.8
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "st",
+            "title": "Static sites (Blazor WebAssembly)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Static Web Apps",
+                "value": "or any static host",
+                "tone": "green",
+                "id": "a"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 322,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 322,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "What you deploy",
+      "kind": "insight",
+      "text": "The same app was packaged four ways. The **framework-dependent publish folder**, which App Service code deploys take as a zip, was **160 kB** in **7 files**: the .NET runtime is already on the host. Container images carry their own runtime: **342 MB** on `aspnet:10.0`, **182 MB** on the **chiseled** image (no shell, no package manager), and **64 MB** with **Native AOT** on `runtime-deps` chiseled. The SDK built all three with `dotnet publish -t:PublishContainer`, with no Dockerfile.\n\nAll three images run as **non-root** user **1654** (`app`) and listen on **8080** (`ASPNETCORE_HTTP_PORTS=8080`). So the Container Apps **target port**, the AKS `containerPort` and the App Service `WEBSITES_PORT` setting must say 8080, not 80.",
+      "question": {
+        "prompt": "A .NET 10 container deployed to Container Apps with target port 80 never becomes healthy. What's the likely cause?",
+        "options": [
+          "Container Apps doesn't support .NET 10",
+          "The .NET images listen on 8080 by default, so the ingress is pointing at the wrong port",
+          "The image runs as root",
+          "Chiseled images can't serve HTTP"
+        ],
+        "answer": 1,
+        "explanation": "ASPNETCORE_HTTP_PORTS=8080 in all three images."
+      },
+      "metrics": [
+        {
+          "label": "Publish folder",
+          "value": "160 kB"
+        },
+        {
+          "label": "Images",
+          "value": "342 / 182 / 64 MB"
+        }
+      ],
+      "scene": {
+        "code": "dotnet publish -t:PublishContainer -p:ContainerFamily=noble-chiseled -p:PublishAot=true",
+        "nodes": [
+          {
+            "id": "pk",
+            "title": "One app, four packages",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "publish folder (App Service zip)",
+                "value": "160 kB",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.005,
+                "id": "a"
+              },
+              {
+                "text": "image: aspnet:10.0",
+                "value": "342 MB",
+                "tone": "red",
+                "fill": 1.0,
+                "id": "b"
+              },
+              {
+                "text": "image: chiseled",
+                "value": "182 MB",
+                "tone": "amber",
+                "fill": 0.53,
+                "id": "c"
+              },
+              {
+                "text": "image: Native AOT, chiseled",
+                "value": "64 MB",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.19,
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "im",
+            "title": "Every image",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "user",
+                "value": "1654 (app), non-root",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "ASPNETCORE_HTTP_PORTS",
+                "value": "8080",
+                "tone": "amber",
+                "state": "hot",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 290,
+              "w": 576
+            }
+          },
+          {
+            "id": "tp",
+            "title": "So set",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Container Apps",
+                "value": "target port 8080",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "AKS",
+                "value": "containerPort: 8080",
+                "tone": "red",
+                "id": "b"
+              },
+              {
+                "text": "App Service",
+                "value": "WEBSITES_PORT=8080",
+                "tone": "blue",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 290,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 386,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Start time and scale from zero",
+      "kind": "insight",
+      "text": "Each image was started 5 times and timed from `docker run` to the first healthy `/healthz`. The medians were **401 ms** (aspnet), **399 ms** (chiseled) and **157 ms** (AOT). After 50 requests the working set was **64 MB** for JIT and **19 MB** for AOT. The first start of the aspnet image took **4.6 s** while the host warmed its caches. In the cloud, an instance that has never pulled the image also pays the **pull**, which a 64 MB image does faster than a 342 MB one.\n\nThis matters when a platform **adds an instance under load** or **scales from zero**: Container Apps at zero replicas, Functions on Consumption. Then a user's request waits for the start. Keep a minimum of one replica for latency-sensitive APIs. Use ReadyToRun or AOT where your libraries allow it, and keep startup work small.",
+      "metrics": [
+        {
+          "label": "Start, JIT",
+          "value": "401 ms"
+        },
+        {
+          "label": "Start, Native AOT",
+          "value": "157 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "In the cloud, a node that never pulled the image pays the pull as well",
+        "nodes": [
+          {
+            "id": "su",
+            "title": "docker run → first healthy /healthz",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "aspnet (median of 5)",
+                "value": "401 ms",
+                "tone": "amber",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "chiseled",
+                "value": "399 ms",
+                "tone": "amber",
+                "fill": 0.995,
+                "id": "b"
+              },
+              {
+                "text": "Native AOT",
+                "value": "157 ms",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.39,
+                "id": "c"
+              },
+              {
+                "text": "first-ever aspnet start",
+                "value": "4,586 ms",
+                "tone": "red",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "ws",
+            "title": "Working set after 50 requests",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "JIT",
+                "value": "64 MB",
+                "tone": "amber",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "AOT",
+                "value": "19 MB",
+                "tone": "green",
+                "fill": 0.3,
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 290,
+              "w": 576
+            }
+          },
+          {
+            "id": "wh",
+            "title": "Who waits",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "scale from zero",
+                "value": "the first request",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "scale out",
+                "value": "requests to the new replica",
+                "tone": "amber",
+                "id": "b"
+              },
+              {
+                "text": "fix",
+                "value": "min replicas 1, smaller start",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 290,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 386,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Behind the front end: forwarded headers",
+      "kind": "insight",
+      "text": "On every Azure host, TLS ends at a **front end**: the App Service front ends, Container Apps ingress (Envoy), or an AKS ingress controller. Your app gets plain HTTP plus `X-Forwarded-Proto` and `X-Forwarded-For` headers. By default, ASP.NET Core ignores them. Sent `X-Forwarded-Proto: https` and `X-Forwarded-For: 203.0.113.7`, the app reported scheme **http**, remote IP **172.17.0.1** (the proxy) and built the link **http://shop.example.com/orders**. That breaks redirects, OAuth callback URLs, `UseHttpsRedirection` (which can loop) and IP-based rules.\n\nWith `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, the same request gave **https**, **203.0.113.7** and **https://shop.example.com/orders**. That setting trusts the headers from any sender. When the app is reachable other than through the proxy, use `UseForwardedHeaders` with `KnownProxies` or `KnownNetworks` instead.",
+      "question": {
+        "prompt": "Behind Container Apps ingress, the app builds http:// callback URLs. What fixes it?",
+        "options": [
+          "Turn off ingress TLS",
+          "Process X-Forwarded-Proto: set ASPNETCORE_FORWARDEDHEADERS_ENABLED=true or call UseForwardedHeaders",
+          "Hard-code https in every URL",
+          "Listen on port 443 in the container"
+        ],
+        "answer": 1,
+        "explanation": "The scheme went from http to https once forwarded headers were processed."
+      },
+      "metrics": [
+        {
+          "label": "Default",
+          "value": "http, proxy IP",
+          "tone": "risk"
+        },
+        {
+          "label": "Forwarded headers on",
+          "value": "https, client IP",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "ASPNETCORE_FORWARDEDHEADERS_ENABLED=true   // or UseForwardedHeaders with KnownProxies",
+        "nodes": [
+          {
+            "id": "lk",
+            "title": "Link the app built",
+            "kind": "grid",
+            "columns": [
+              "Setting",
+              "Link"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "default",
+                  "http://shop.example.com/orders"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "FORWARDEDHEADERS_ENABLED",
+                  "https://shop.example.com/orders"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1,
+              1.4
+            ],
+            "state": "new",
+            "at": {
+              "x": 644,
+              "y": 80,
+              "w": 332
+            },
+            "tall": {
+              "x": 12,
+              "y": 330,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "c",
+              "title": "Browser",
+              "sub": "203.0.113.7",
+              "tone": "blue"
+            },
+            {
+              "id": "f",
+              "title": "Front end",
+              "sub": "TLS ends here",
+              "tone": "violet"
+            },
+            {
+              "id": "a",
+              "title": "Your app",
+              "sub": "HTTP :8080",
+              "tone": "green"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "c",
+              "to": "f",
+              "label": "https://shop.example.com/",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "f",
+              "to": "a",
+              "label": "http + X-Forwarded-Proto: https",
+              "note": "X-Forwarded-For: 203.0.113.7",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "a",
+              "to": "f",
+              "label": "default: sees http, 172.17.0.1",
+              "tone": "red",
+              "state": "fail"
+            },
+            {
+              "id": "4",
+              "from": "a",
+              "to": "f",
+              "label": "headers on: https, 203.0.113.7",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 600
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Configuration the way the platforms pass it",
+      "kind": "insight",
+      "text": "App Service **app settings**, Container Apps and AKS **environment variables**, and Functions app settings all reach .NET as environment variables, where `__` stands for `:`. `Shop__Region=westeurope` read back as **Shop:Region = westeurope**. App Service **connection strings** arrive with a type prefix, and the default environment variable provider maps the known prefixes: `SQLAZURECONNSTR_Orders` came back from `GetConnectionString(\"Orders\")` unchanged.\n\nThe connection string used `Authentication=Active Directory Default`, so it held no password. That's the pattern from the earlier lessons: a **managed identity** on the app, and **Key Vault** for the secrets that remain. App Service and Container Apps can resolve Key Vault references into settings, and AKS uses workload identity.",
+      "metrics": [
+        {
+          "label": "SQLAZURECONNSTR_Orders",
+          "value": "ConnectionStrings:Orders",
+          "tone": "ok"
+        },
+        {
+          "label": "Secrets in settings",
+          "value": "none: managed identity"
+        }
+      ],
+      "scene": {
+        "code": "App settings and connection strings arrive as environment variables",
+        "nodes": [
+          {
+            "id": "cf",
+            "title": "Platform setting → .NET configuration",
+            "kind": "grid",
+            "columns": [
+              "Environment variable",
+              "Read as",
+              "Value"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Shop__Region",
+                  "Shop:Region",
+                  "westeurope"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "SQLAZURECONNSTR_Orders",
+                  "GetConnectionString(\"Orders\")",
+                  "Server=tcp:orders…; Authentication=Active Directory Default"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.1,
+              1.2,
+              1.7
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "sc",
+            "title": "Secrets",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "identity",
+                "value": "managed identity on the app",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "remaining secrets",
+                "value": "Key Vault references",
+                "tone": "amber",
+                "id": "b"
+              },
+              {
+                "text": "in settings",
+                "value": "no passwords",
+                "tone": "green",
+                "state": "new",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 252,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 252,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Health probes and graceful shutdown",
+      "kind": "insight",
+      "text": "`MapHealthChecks(\"/healthz\")` is the endpoint each host can probe. App Service's **health check** takes unhealthy instances out of rotation. Container Apps and AKS use **startup**, **liveness** and **readiness** probes. Every start in step 3 was timed to this endpoint.\n\nWhen a platform scales in, deploys a new revision or swaps a slot, it sends **SIGTERM** and waits a **grace period** before killing the process. We sent SIGTERM 1 s into a 3 s request. With **10 s** of grace, ASP.NET Core logged *ApplicationStopping*, finished the request (**finished** at 3.0 s), logged *ApplicationStopped* and exited **0**. With **1 s**, the process was killed: the client got an **HttpRequestException** and the exit code was **137**. Keep requests and shutdown work shorter than the platform's grace period, or raise it: `terminationGracePeriodSeconds` in Kubernetes defaults to 30 s.",
+      "question": {
+        "prompt": "After a deploy, a few users see failed requests, and the old containers exit with code 137. What's happening?",
+        "options": [
+          "A memory leak",
+          "The grace period ended before in-flight requests finished, so the process was killed after SIGTERM",
+          "The new image is broken",
+          "Health checks are disabled"
+        ],
+        "answer": 1,
+        "explanation": "Grace 10 s finished the request with exit 0; grace 1 s killed it with exit 137."
+      },
+      "metrics": [
+        {
+          "label": "Grace 10 s",
+          "value": "request finished, exit 0",
+          "tone": "ok"
+        },
+        {
+          "label": "Grace 1 s",
+          "value": "request failed, exit 137",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "app.MapHealthChecks(\"/healthz\");   // and finish in-flight work within the grace period",
+        "nodes": [
+          {
+            "id": "pr",
+            "title": "/healthz probes",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "App Service",
+                "value": "health check",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "Container Apps, AKS",
+                "value": "startup, liveness, readiness",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "K8s grace default",
+                "value": "30 s",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 604,
+              "y": 80,
+              "w": 372
+            },
+            "tall": {
+              "x": 12,
+              "y": 330,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "p",
+              "title": "Platform",
+              "sub": "scale-in / deploy",
+              "tone": "slate"
+            },
+            {
+              "id": "w",
+              "title": "Your app",
+              "sub": "3 s request in flight",
+              "tone": "green"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "p",
+              "to": "w",
+              "label": "SIGTERM at 1.0 s",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "w",
+              "to": "w",
+              "label": "ApplicationStopping",
+              "note": "drain",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "w",
+              "to": "p",
+              "label": "grace 10 s: request finished 3.0 s, exit 0",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "p",
+              "to": "w",
+              "label": "grace 1 s: SIGKILL, exit 137",
+              "note": "client: HttpRequestException",
+              "tone": "red",
+              "state": "fail"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 560
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Hosting .NET on Azure, in one picture",
+      "kind": "recap",
+      "text": "Choose by control and operations. **Functions** for event-driven code, **App Service** for web apps with slots and built-in authentication, **Container Apps** for containers with scale rules and scale to zero, and **AKS** when you need Kubernetes itself.\n\nWhatever you choose, the app needs the same things. The package: 160 kB of code, or images of 342, 182 or 64 MB that run as non-root on port **8080**. The start time: **401 ms** with JIT, **157 ms** with AOT, plus the pull. **Forwarded headers**, without which you get http and the proxy IP. **Environment-variable configuration**, with App Service prefixes mapped and no secrets thanks to managed identity. **Health probes**, and a **graceful shutdown** within the grace period.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "least control that fits; port 8080, forwarded headers, probes, SIGTERM-safe",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "least control that fits; port 8080, forwarded headers, probes, SIGTERM-safe",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Hosting .NET on Azure",
+            "kind": "grid",
+            "columns": [
+              "Concern",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "choose",
+                  "least control that fits"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "package",
+                  "160 kB code or 342 / 182 / 64 MB images"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "port + user",
+                  "8080, non-root 1654"
+                ],
+                "id": "c",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "start",
+                  "401 ms JIT, 157 ms AOT"
+                ],
+                "id": "d",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "front end",
+                  "forwarded headers: http → https"
+                ],
+                "id": "e",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "config",
+                  "env vars; prefixes mapped; no secrets"
+                ],
+                "id": "f",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "shutdown",
+                  "grace 10 s ok, 1 s exit 137"
+                ],
+                "id": "g",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              1,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I choose by how much control the workload needs. Event-driven or scheduled work goes to Azure Functions. A typical web app or API goes to App Service, which gives deployment slots, built-in authentication, autoscale and health checks with almost no operations. For containerized services, especially several services, background workers that scale on queue length, or scale to zero, I use Azure Container Apps, which handles ingress, KEDA scaling, revisions and traffic splitting on managed Kubernetes. AKS is for when I genuinely need Kubernetes: custom controllers, service meshes, or a platform team that runs it.\n\nSome concerns are the same everywhere. TLS terminates at a front end, so I enable forwarded headers to get the right scheme and client IP. Configuration comes from environment variables or app settings, with managed identity and Key Vault instead of secrets. The .NET container images listen on 8080 and run as non-root, so I set target ports to match. I expose health endpoints for probes, and I handle SIGTERM gracefully within the platform's grace period. For cold starts on scale-out or scale-to-zero, I keep a minimum replica for latency-sensitive APIs, and use smaller images, chiseled or Native AOT, where it fits.",
+    "codeCaption": "One .NET 10 minimal API packaged as a framework-dependent publish folder and as aspnet, chiseled and Native AOT images (built with dotnet publish -t:PublishContainer), then measured with Docker the way the Azure hosts would run it: package size, user and port, start time to the first healthy probe and memory, forwarded headers from a TLS front end, App Service-style settings and connection strings as environment variables, and SIGTERM with 10 s and 1 s grace periods during an in-flight request. No Azure resources were used.",
+    "code": "// Storefront/Storefront.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk.Web\">\n//     <PropertyGroup>\n//       <TargetFramework>net10.0</TargetFramework>\n//       <Nullable>enable</Nullable>\n//       <ImplicitUsings>enable</ImplicitUsings>\n//       <InvariantGlobalization>true</InvariantGlobalization>\n//       <ContainerRepository>storefront</ContainerRepository>\n//     </PropertyGroup>\n//   </Project>\n// Storefront/Program.cs:\n//   using System.Diagnostics;\n//\n//   var builder = WebApplication.CreateSlimBuilder(args);\n//   builder.Services.AddHealthChecks();\n//   builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.TypeInfoResolverChain.Insert(0, AppJson.Default));\n//   var app = builder.Build();\n//\n//   app.MapHealthChecks(\"/healthz\");                         // App Service health check, Container Apps and AKS probes\n//   app.MapGet(\"/\", (HttpContext ctx, IConfiguration cfg) => new Info(\n//       ctx.Request.Scheme, ctx.Request.Host.ToString(), ctx.Connection.RemoteIpAddress?.ToString() ?? \"\",\n//       $\"{ctx.Request.Scheme}://{ctx.Request.Host}/orders\",  // the kind of URL a redirect or a link would use\n//       cfg.GetConnectionString(\"Orders\") ?? \"(none)\", cfg[\"Shop:Region\"] ?? \"(none)\",\n//       Environment.UserName, Environment.ProcessId,\n//       (long)(DateTime.Now - Process.GetCurrentProcess().StartTime).TotalMilliseconds,\n//       Environment.WorkingSet / 1024 / 1024));\n//   app.MapGet(\"/slow\", async () => { await Task.Delay(3000); return \"finished\"; });\n//   app.Lifetime.ApplicationStopping.Register(() => Console.WriteLine($\"{DateTime.UtcNow:HH:mm:ss.fff} ApplicationStopping\"));\n//   app.Lifetime.ApplicationStopped.Register(() => Console.WriteLine($\"{DateTime.UtcNow:HH:mm:ss.fff} ApplicationStopped\"));\n//   app.Run();\n//\n//   public record Info(string Scheme, string Host, string RemoteIp, string Link, string OrdersConnection, string Region,\n//                      string User, int Pid, long UptimeMs, long WorkingSetMb);\n//   [System.Text.Json.Serialization.JsonSerializable(typeof(Info))]\n//   partial class AppJson : System.Text.Json.Serialization.JsonSerializerContext;\n// Packaged with:\n//   dotnet publish -c Release -o out-fdd\n//   dotnet publish -c Release -t:PublishContainer -p:ContainerImageTag=aspnet\n//   dotnet publish -c Release -t:PublishContainer -p:ContainerImageTag=chiseled -p:ContainerFamily=noble-chiseled\n//   dotnet publish -c Release -t:PublishContainer -p:ContainerImageTag=aot -p:PublishAot=true -p:ContainerFamily=noble-chiseled\n\n// Hosting .NET on Azure, the parts that can be measured on one machine: the same Storefront minimal API packaged\n// the ways the Azure hosts take it (a folder or zip for App Service code deploys; a container image for App Service\n// containers, Container Apps and AKS), then run the way those platforms run it: behind a TLS-terminating front end,\n// with settings as environment variables, health probes, and SIGTERM on scale-in or deploy.\nusing System.Diagnostics;\nusing System.Text.Json;\n\nstring Sh(string cmd) { var p = Process.Start(new ProcessStartInfo(\"bash\", [\"-c\", cmd]) { RedirectStandardOutput = true, RedirectStandardError = true })!; var o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd(); p.WaitForExit(); return o.Trim(); }\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:8080\"), Timeout = TimeSpan.FromSeconds(10) };\nasync Task<double> Run(string image, string env = \"\")\n{\n    Sh(\"docker rm -f web\");\n    var sw = Stopwatch.StartNew();\n    Sh($\"docker run -d --name web -p 8080:8080 {env} {image}\");\n    while (true) { try { if ((await http.GetAsync(\"/healthz\")).IsSuccessStatusCode) return sw.Elapsed.TotalMilliseconds; } catch { } await Task.Delay(20); }\n}\nasync Task<JsonElement> Info(HttpRequestMessage? req = null) =>\n    JsonDocument.Parse(await (await http.SendAsync(req ?? new HttpRequestMessage(HttpMethod.Get, \"/\"))).Content.ReadAsStringAsync()).RootElement;\n\n// 1. Packages\nvar pub = \"/tmp/claude-0/s/733195683552/scratchpad/m25/host/out-fdd\";\nConsole.WriteLine($\"1) framework-dependent publish folder (App Service code deploy): {Sh($\"du -sk {pub} | cut -f1\")} kB, {Directory.GetFiles(pub).Length} files\");\nforeach (var tag in new[] { \"aspnet\", \"chiseled\", \"aot\" })\n{\n    var mb = long.Parse(Sh($\"docker image inspect storefront:{tag} --format '{{{{.Size}}}}'\")) / 1_000_000.0;\n    var user = Sh($\"docker image inspect storefront:{tag} --format '{{{{.Config.User}}}}'\");\n    var port = Sh($\"docker image inspect storefront:{tag} --format '{{{{range .Config.Env}}}}{{{{println .}}}}{{{{end}}}}' | grep HTTP_PORTS || echo none\");\n    Console.WriteLine($\"1) image storefront:{tag}: {mb:F0} MB, user {user}, {port}\");\n}\n\n// 2. Start time to the first healthy probe, and memory\nforeach (var tag in new[] { \"aspnet\", \"chiseled\", \"aot\" })\n{\n    var times = new List<double>();\n    for (var i = 0; i < 5; i++) times.Add(await Run($\"storefront:{tag}\"));\n    for (var i = 0; i < 50; i++) await http.GetAsync(\"/\");\n    var info = await Info();\n    Console.WriteLine($\"2) {tag}: first healthy /healthz after median {times.Order().ElementAt(2):F0} ms (5 starts: {string.Join(\", \", times.Select(t => t.ToString(\"F0\")))}); \" +\n                      $\"working set after 50 requests {info.GetProperty(\"workingSetMb\")} MB; user {info.GetProperty(\"user\")}\");\n}\n\n// 3. Behind a TLS-terminating front end (App Service, Container Apps ingress, an ingress controller)\nHttpRequestMessage Proxied() { var r = new HttpRequestMessage(HttpMethod.Get, \"/\"); r.Headers.Add(\"X-Forwarded-Proto\", \"https\"); r.Headers.Add(\"X-Forwarded-For\", \"203.0.113.7\"); r.Headers.Host = \"shop.example.com\"; return r; }\nawait Run(\"storefront:aspnet\");\nvar a = await Info(Proxied());\nConsole.WriteLine($\"3) default: scheme {a.GetProperty(\"scheme\")}, remote IP {a.GetProperty(\"remoteIp\")}, link {a.GetProperty(\"link\")}\");\nawait Run(\"storefront:aspnet\", \"-e ASPNETCORE_FORWARDEDHEADERS_ENABLED=true\");\na = await Info(Proxied());\nConsole.WriteLine($\"3) ASPNETCORE_FORWARDEDHEADERS_ENABLED=true: scheme {a.GetProperty(\"scheme\")}, remote IP {a.GetProperty(\"remoteIp\")}, link {a.GetProperty(\"link\")}\");\n\n// 4. Settings as environment variables, the way App Service app settings and connection strings arrive\nawait Run(\"storefront:aspnet\", \"-e Shop__Region=westeurope -e 'SQLAZURECONNSTR_Orders=Server=tcp:orders.database.windows.net;Database=orders;Authentication=Active Directory Default'\");\na = await Info();\nConsole.WriteLine($\"4) Shop__Region -> Shop:Region = {a.GetProperty(\"region\")}\");\nConsole.WriteLine($\"4) SQLAZURECONNSTR_Orders -> GetConnectionString(\\\"Orders\\\") = {a.GetProperty(\"ordersConnection\")}\");\n\n// 5. Graceful shutdown: SIGTERM while a 3 s request is in flight\nforeach (var grace in new[] { 10, 1 })\n{\n    await Run(\"storefront:aspnet\");\n    var sw = Stopwatch.StartNew();\n    var slow = http.GetStringAsync(\"/slow\");\n    await Task.Delay(1000);\n    var stop = Task.Run(() => Sh($\"docker stop -t {grace} web\"));\n    string result; try { result = await slow; } catch (Exception e) { result = e.GetType().Name; }\n    var resultAt = sw.Elapsed.TotalSeconds;\n    await stop;\n    var exit = Sh(\"docker inspect web --format '{{.State.ExitCode}}'\");\n    var logs = string.Join(\" | \", Sh(\"docker logs web 2>&1\").Split('\\n').Where(l => l.Contains(\"Application\")).Select(l => l.Trim()));\n    Console.WriteLine($\"5) SIGTERM at 1.0 s, grace {grace} s: request result '{result}' at {resultAt:F1} s, exit code {exit}; {logs}\");\n}\nSh(\"docker rm -f web\");",
+    "codeStandalone": false,
+    "traps": [
+      "Picking AKS by default when App Service or Container Apps would remove the cluster work.",
+      "Pointing ingress or WEBSITES_PORT at 80 while the .NET images listen on 8080.",
+      "Ignoring forwarded headers behind the front end: http redirect loops, wrong callback URLs, the proxy's IP in logs.",
+      "Setting ASPNETCORE_FORWARDEDHEADERS_ENABLED when the app is reachable without the proxy, so anyone can spoof the headers.",
+      "Scaling a latency-sensitive API to zero and then blaming the platform for slow first requests.",
+      "Shutdown work or requests longer than the grace period, giving exit code 137 and failed requests on every deploy.",
+      "Putting secrets in app settings instead of managed identity and Key Vault references.",
+      "No health endpoint, so the platform can't take a broken instance out of rotation."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Which host scales containers to zero on queue length with KEDA rules, without running a cluster yourself?",
+      "options": [
+        "App Service",
+        "Azure Container Apps",
+        "AKS without add-ons",
+        "Static Web Apps"
+      ],
+      "answer": 1,
+      "explanation": "Container Apps uses KEDA scale rules and manages the cluster for you."
+    },
+    {
+      "prompt": "What port do the official .NET 8+ ASP.NET Core images listen on by default?",
+      "options": [
+        "80",
+        "8080",
+        "5000",
+        "443"
+      ],
+      "answer": 1,
+      "explanation": "ASPNETCORE_HTTP_PORTS=8080, and they run as non-root user 1654."
+    },
+    {
+      "prompt": "Behind App Service, the app sees http and the front end's IP. What's missing?",
+      "options": [
+        "A certificate in the container",
+        "Forwarded headers processing",
+        "A bigger plan",
+        "HTTP/2"
+      ],
+      "answer": 1,
+      "explanation": "With ASPNETCORE_FORWARDEDHEADERS_ENABLED=true it saw https and 203.0.113.7."
+    },
+    {
+      "prompt": "A container exits with code 137 during a deploy. What does it mean?",
+      "options": [
+        "It exited normally",
+        "It was killed (SIGKILL) after the grace period ran out",
+        "Out of disk",
+        "A configuration error"
+      ],
+      "answer": 1,
+      "explanation": "With a 1 s grace period the in-flight request failed and the exit code was 137."
+    }
+  ]
+}
