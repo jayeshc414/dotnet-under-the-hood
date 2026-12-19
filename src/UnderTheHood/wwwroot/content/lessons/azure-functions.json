@@ -1,0 +1,1098 @@
+{
+  "id": "azure-functions",
+  "title": "Azure Functions",
+  "intro": "**Azure Functions** runs your code when something happens: an HTTP request, a queue message, a timer, a blob upload. The platform handles hosting and scaling, and **bindings** read and write other services without client code. This lesson builds a .NET 10 **isolated worker** app (Worker 2.52), publishes it, and runs it in the official Functions host image (host 4.1055) with **Azurite** as its storage account. It measures the two processes, DI lifetimes, keys, bindings, poison messages, cold starts and queue polling.",
+  "caseStudy": {
+    "title": "An API, a queue and a nightly job",
+    "question": "A team needs an endpoint that accepts orders, background processing that writes a receipt per order, and a job that runs on a schedule. They don't want to run servers. How would Functions model this, and what should they expect from cold starts and failures?",
+    "answer": "Four functions in one app. `PlaceOrder` is an **HTTP trigger** with a **queue output binding**, so its return value becomes a queue message. `ProcessOrder` is a **queue trigger** with a **blob output binding** that writes `receipts/{id}.json`. `Heartbeat` is a **timer trigger**. `GetOrder` is a plain HTTP API. An order went from POST to receipt in **921 ms**, with no storage SDK code in the app.\n\nFailures are retried. A malformed order was tried **3** times (`maxDequeueCount`) and then moved to **orders-poison**. A **cold start**, from container start to the first 200, took **2.2 s** here, against **2.4 ms** for a warm request. In Azure a cold start also includes getting an instance, so pick a plan with pre-warmed or always-ready instances if that matters."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "host and triggers"
+      },
+      {
+        "tone": "green",
+        "label": "your worker, success"
+      },
+      {
+        "tone": "violet",
+        "label": "bindings and settings"
+      },
+      {
+        "tone": "amber",
+        "label": "slow or keyed"
+      },
+      {
+        "tone": "red",
+        "label": "cold or failing"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Triggers, bindings and the isolated worker",
+      "kind": "setup",
+      "text": "Each function has exactly one **trigger** (`[HttpTrigger]`, `[QueueTrigger]`, `[TimerTrigger]` and others) and any number of input and output **bindings** (`[QueueOutput]`, `[BlobOutput]`). At build time the Worker SDK wrote a `functions.metadata` file listing **4** functions and their bindings. That's how the host knows what to listen to without loading your code.\n\nThe **isolated worker model** runs your code in **its own process**. Inside the container there were two: the **Functions host** (`Microsoft.Azure.WebJobs.Script.WebHost`, **182 MB** resident), which owns triggers, scaling and HTTP, and **your worker** (`dotnet OrdersFn.dll`, **108 MB**), which talk over gRPC. Your app chooses its own .NET version and packages, independently of the host. The older **in-process** model, which ran inside the host, is retired; new apps use isolated.",
+      "metrics": [
+        {
+          "label": "Functions host",
+          "value": "182 MB"
+        },
+        {
+          "label": "Your worker",
+          "value": "108 MB"
+        }
+      ],
+      "scene": {
+        "code": "var builder = FunctionsApplication.CreateBuilder(args); builder.ConfigureFunctionsWebApplication();",
+        "nodes": [
+          {
+            "id": "h",
+            "title": "Functions host (182 MB)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "triggers",
+                "value": "HTTP, queue, timer listeners",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "scaling",
+                "value": "reports to the scale controller",
+                "id": "b"
+              },
+              {
+                "text": "reads",
+                "value": "functions.metadata: 4 functions",
+                "tone": "violet",
+                "id": "c"
+              }
+            ],
+            "sub": "Microsoft.Azure.WebJobs.Script.WebHost",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 440
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "w",
+            "title": "Your worker (108 MB)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "runtime",
+                "value": ".NET 10, your packages",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "host builder",
+                "value": "DI, configuration, logging",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "functions",
+                "value": "GetOrder, PlaceOrder, ProcessOrder, Heartbeat",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "sub": "dotnet OrdersFn.dll",
+            "tone": "green",
+            "at": {
+              "x": 536,
+              "y": 90,
+              "w": 440
+            },
+            "tall": {
+              "x": 12,
+              "y": 262,
+              "w": 576
+            }
+          },
+          {
+            "id": "fn",
+            "title": "One trigger each, bindings for plumbing",
+            "kind": "grid",
+            "columns": [
+              "Function",
+              "Trigger",
+              "Bindings"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "GetOrder",
+                  "HTTP GET (anonymous)",
+                  ""
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "PlaceOrder",
+                  "HTTP POST (function key)",
+                  "queue out: orders"
+                ],
+                "id": "b",
+                "tone": "violet",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "ProcessOrder",
+                  "queue: orders",
+                  "blob out: receipts/{id}.json"
+                ],
+                "id": "c",
+                "tone": "violet",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "Heartbeat",
+                  "timer */10 s",
+                  ""
+                ],
+                "id": "d"
+              }
+            ],
+            "widths": [
+              0.9,
+              1.2,
+              1.4
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 286,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 440,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "h",
+            "to": "w",
+            "label": "gRPC"
+          }
+        ]
+      }
+    },
+    {
+      "title": "HTTP triggers, DI and keys",
+      "kind": "insight",
+      "text": "`FunctionsApplication.CreateBuilder` is a normal .NET host: `ConfigureFunctionsWebApplication()` adds ASP.NET Core integration, so HTTP functions take `HttpRequest` and return `IActionResult`, and services register as usual. Three GETs showed the **singleton** `PriceService` counting up (2, 3, 4) in one worker process, and the **function class** being **created per invocation** (instances 3, 4, 5, after earlier invocations). So keep state in services, not in fields of the function class. **App settings** are configuration: `Shop__Region=westeurope` showed up as `Shop:Region`.\n\n`AuthorizationLevel.Function` requires a **function key**. The POST without one got **401**; with `?code=<key>` it got **200**. Keys keep endpoints from being anonymous, but they're shared secrets: for real users, put Entra ID authentication (Easy Auth) or API Management in front.",
+      "question": {
+        "prompt": "Three requests reported functionClassInstance 3, 4, 5 but one PriceService. Why?",
+        "options": [
+          "The worker restarted each time",
+          "Function classes are created per invocation, while the singleton service lives for the worker process",
+          "The host load-balanced across three workers",
+          "DI is disabled in Functions"
+        ],
+        "answer": 1,
+        "explanation": "The worker pid stayed the same; only the function class was new each time."
+      },
+      "metrics": [
+        {
+          "label": "No key",
+          "value": "401",
+          "tone": "risk"
+        },
+        {
+          "label": "Function class",
+          "value": "new per invocation"
+        }
+      ],
+      "scene": {
+        "code": "builder.Services.AddSingleton<PriceService>();   // fields on the function class do not survive",
+        "nodes": [
+          {
+            "id": "di",
+            "title": "Three GETs, one worker (pid 83)",
+            "kind": "grid",
+            "columns": [
+              "Request",
+              "priceServiceCalls",
+              "functionClassInstance",
+              "region"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "/orders/1",
+                  "2",
+                  "3",
+                  "westeurope"
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "/orders/2",
+                  "3",
+                  "4",
+                  "westeurope"
+                ],
+                "id": "b"
+              },
+              {
+                "cells": [
+                  "/orders/3",
+                  "4",
+                  "5",
+                  "westeurope"
+                ],
+                "id": "c",
+                "hotCells": [
+                  1,
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              0.8,
+              1,
+              1.1,
+              0.9
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "k",
+            "title": "POST /api/orders",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "no key",
+                "value": "401",
+                "tone": "red",
+                "state": "hot",
+                "id": "a"
+              },
+              {
+                "text": "?code=<function key>",
+                "value": "200",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              }
+            ],
+            "sub": "AuthorizationLevel.Function",
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 270,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 270,
+              "w": 576
+            }
+          },
+          {
+            "id": "lt",
+            "title": "Lifetimes",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "PriceService",
+                "value": "singleton: one per worker",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "function class",
+                "value": "new per invocation",
+                "tone": "amber",
+                "id": "b"
+              },
+              {
+                "text": "Shop__Region",
+                "value": "app setting > Shop:Region",
+                "tone": "blue",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 270,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Bindings and poison messages",
+      "kind": "insight",
+      "text": "`PlaceOrder` returned a string, and the `[QueueOutput(\"orders\")]` binding put it on the **orders** queue. The HTTP response was 200 with an empty body. `ProcessOrder` was triggered by that message: the JSON was bound to an `Order` record, and its return value went through `[BlobOutput(\"receipts/{id}.json\")]`, where `{id}` came from the message. `receipts/42.json` existed **921 ms** after the POST, with dequeue count 1.\n\nWhen a queue-triggered function throws, the message goes back on the queue and is retried. `host.json` set `maxDequeueCount` to 3, so the malformed order 43 was tried with dequeue counts **1, 2, 3** and then moved to **orders-poison** after **6.2 s**. Like a dead-letter queue, a poison queue needs monitoring. Service Bus triggers use the entity's own dead-letter queue instead.",
+      "metrics": [
+        {
+          "label": "POST to receipt",
+          "value": "921 ms"
+        },
+        {
+          "label": "Poison",
+          "value": "3 tries, then orders-poison",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "[QueueTrigger(\"orders\")] Order order  →  [BlobOutput(\"receipts/{id}.json\")]",
+        "nodes": [
+          {
+            "id": "po",
+            "title": "orders-poison",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "order 43",
+                "value": "after 6.2 s",
+                "tone": "red",
+                "state": "new",
+                "id": "a"
+              },
+              {
+                "text": "maxDequeueCount",
+                "value": "3 (host.json)",
+                "id": "b"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 744,
+              "y": 80,
+              "w": 232
+            },
+            "tall": {
+              "x": 12,
+              "y": 452,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "c",
+              "title": "Client",
+              "tone": "slate"
+            },
+            {
+              "id": "p",
+              "title": "PlaceOrder",
+              "sub": "HTTP",
+              "tone": "blue"
+            },
+            {
+              "id": "q",
+              "title": "Queue orders",
+              "tone": "violet"
+            },
+            {
+              "id": "r",
+              "title": "ProcessOrder",
+              "sub": "queue trigger",
+              "tone": "green"
+            },
+            {
+              "id": "b",
+              "title": "Blob receipts",
+              "tone": "amber"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "c",
+              "to": "p",
+              "label": "POST order 42 ?code=…",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "p",
+              "to": "q",
+              "label": "return value",
+              "note": "[QueueOutput]",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "p",
+              "to": "c",
+              "label": "200, empty body",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "q",
+              "to": "r",
+              "label": "Order 42, dequeue 1",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "r",
+              "to": "b",
+              "label": "receipts/42.json",
+              "note": "921 ms after POST",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "q",
+              "to": "r",
+              "label": "order 43: tries 1, 2, 3 throw",
+              "tone": "red",
+              "state": "fail"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 700
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Cold starts",
+      "kind": "insight",
+      "text": "A **cold start** is the time from *no instance* to *serving*. Here `docker run` returned in 185 ms, the host logged *Host started (832ms)*, the worker process initialized, and the first request returned 200 **2.2 s** after start; that request alone took 326 ms. A second cold start took **2.1 s**. Warm requests had a median of **2.4 ms**.\n\nIn Azure a cold start also includes allocating an instance and mounting your package, so expect more than this lab. The **plan** decides how often you pay it. **Consumption** scales to zero, so the first request after idle is cold. **Flex Consumption** scales per function and can keep **always-ready** instances. **Premium** keeps **pre-warmed** instances. **Dedicated** (an App Service plan) is always on. Smaller apps, fewer startup dependencies and ReadyToRun help in every plan.",
+      "metrics": [
+        {
+          "label": "Cold start",
+          "value": "2.2 s",
+          "tone": "risk"
+        },
+        {
+          "label": "Warm request",
+          "value": "2.4 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "In Azure a cold start also allocates an instance and loads your package: expect more than this lab",
+        "nodes": [
+          {
+            "id": "cs",
+            "title": "From no instance to serving",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "docker run returned",
+                "value": "185 ms",
+                "tone": "slate",
+                "fill": 0.084,
+                "id": "a"
+              },
+              {
+                "text": "Host started (logged)",
+                "value": "832 ms",
+                "tone": "blue",
+                "fill": 0.378,
+                "id": "b"
+              },
+              {
+                "text": "first 200 (cold)",
+                "value": "2,200 ms",
+                "tone": "red",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "c"
+              },
+              {
+                "text": "second cold start",
+                "value": "2,134 ms",
+                "tone": "red",
+                "fill": 0.97,
+                "id": "d"
+              },
+              {
+                "text": "warm request (median)",
+                "value": "2.4 ms",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.01,
+                "id": "e"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "pl",
+            "title": "How often you pay it (by plan)",
+            "kind": "grid",
+            "columns": [
+              "Plan",
+              "Idle instances",
+              "Cold starts"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Consumption",
+                  "scales to zero",
+                  "after idle"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "Flex Consumption",
+                  "optional always-ready",
+                  "reduced"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "Premium",
+                  "pre-warmed",
+                  "avoided for warm capacity"
+                ],
+                "id": "c",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "Dedicated (App Service)",
+                  "always on",
+                  "no scale-from-zero"
+                ],
+                "id": "d",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1.1,
+              1.1,
+              1.2
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 330,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 330,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Scaling and queue polling",
+      "kind": "insight",
+      "text": "Within one instance, queue concurrency comes from `host.json`: with `batchSize` 16, 100 messages were processed in **2.0 s**. Settings in host.json can be overridden by **app settings** with the path in the name: `AzureFunctionsJobHost__extensions__queues__batchSize=1` restarted the app with batches of one, and 100 took **2.7 s**. Across instances, the platform's **scale controller** adds instances based on queue length and similar signals.\n\nStorage queues are **polled**, and the interval **backs off** while the queue is empty, up to `maxPollingInterval` (1 minute by default). After the queue sat empty for 45 s, the first new message waited **3.5 s**; in an earlier run with the same idle time it waited **27 s**. If latency matters after quiet periods, lower `maxPollingInterval`, or use Service Bus or Event Grid triggers, which push.",
+      "question": {
+        "prompt": "After a quiet period, a queue-triggered function took 27 s to pick up a message. Why?",
+        "options": [
+          "A cold start of 27 s",
+          "The storage queue polling interval had backed off while the queue was empty",
+          "The message was poison",
+          "batchSize was too small"
+        ],
+        "answer": 1,
+        "explanation": "Polling backs off up to maxPollingInterval (1 minute by default) when there's nothing to read."
+      },
+      "metrics": [
+        {
+          "label": "100 messages, busy queue",
+          "value": "2.0 s",
+          "tone": "ok"
+        },
+        {
+          "label": "First message after idle",
+          "value": "3.5 s and 27 s",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "\"extensions\": { \"queues\": { \"batchSize\": 16, \"maxDequeueCount\": 3 } }",
+        "nodes": [
+          {
+            "id": "pq",
+            "title": "100 messages, until all done",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "batchSize 16, queue busy",
+                "value": "2.0 s",
+                "tone": "green",
+                "fill": 0.43,
+                "id": "a"
+              },
+              {
+                "text": "batchSize 1 (app setting)",
+                "value": "2.7 s",
+                "tone": "amber",
+                "state": "new",
+                "fill": 0.59,
+                "id": "b"
+              },
+              {
+                "text": "after 45 s idle (this run)",
+                "value": "4.6 s",
+                "tone": "red",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "fi",
+            "title": "First message after an idle queue",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "this run",
+                "value": "3.5 s",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "earlier run",
+                "value": "27 s",
+                "tone": "red",
+                "state": "hot",
+                "id": "b"
+              },
+              {
+                "text": "cap",
+                "value": "maxPollingInterval: 1 min by default",
+                "tone": "blue",
+                "id": "c"
+              }
+            ],
+            "sub": "polling backs off while empty",
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 262,
+              "w": 576
+            }
+          },
+          {
+            "id": "fx",
+            "title": "Options",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "lower",
+                "value": "maxPollingInterval",
+                "id": "a"
+              },
+              {
+                "text": "push-based",
+                "value": "Service Bus or Event Grid triggers",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "override",
+                "value": "AzureFunctionsJobHost__…",
+                "tone": "violet",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 262,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 436,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Timers, host.json and app settings",
+      "kind": "insight",
+      "text": "`[TimerTrigger(\"*/10 * * * * *\")]` uses a **six-field** NCRONTAB expression (seconds first). The heartbeat ran at **21:26:10, :20, :29 and :40**, about every 10 s. Timer triggers take a blob **lease**, so with several instances only **one** runs the schedule. A missed run can be caught up once at startup (`RunOnStartup` and `UseMonitor` control that). For long or multi-step scheduled work, start a Durable orchestration from the timer instead of doing it all inline.\n\n`host.json` holds **app-wide runtime settings**: logging levels, extension settings such as queue batch size, dequeue count and visibility timeout, and timeouts. **App settings** hold environment-specific values and connections, `AzureWebJobsStorage` included. With managed identity, a connection becomes settings like `AzureWebJobsStorage__accountName`, with no key at all.",
+      "metrics": [
+        {
+          "label": "Timer",
+          "value": "every ~10 s"
+        },
+        {
+          "label": "Runs on",
+          "value": "one instance (blob lease)"
+        }
+      ],
+      "scene": {
+        "code": "Timer triggers take a blob lease: with many instances only one runs the schedule",
+        "nodes": [
+          {
+            "id": "tm",
+            "title": "Heartbeat: */10 * * * * *",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "21:26:10",
+                "tone": "blue",
+                "id": "c0"
+              },
+              {
+                "text": "21:26:20",
+                "tone": "blue",
+                "id": "c1"
+              },
+              {
+                "text": "21:26:29",
+                "tone": "blue",
+                "id": "c2"
+              },
+              {
+                "text": "21:26:40",
+                "tone": "blue",
+                "id": "c3"
+              }
+            ],
+            "sub": "six fields, seconds first",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "hj",
+            "title": "host.json (app-wide runtime)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "logging",
+                "value": "levels",
+                "id": "a"
+              },
+              {
+                "text": "extensions",
+                "value": "queue batch, retries, visibility",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "timeouts",
+                "value": "functionTimeout",
+                "id": "c"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 220,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 220,
+              "w": 576
+            }
+          },
+          {
+            "id": "ap",
+            "title": "App settings (per environment)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "AzureWebJobsStorage",
+                "value": "connection",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "…__accountName",
+                "value": "identity-based, no key",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "Shop__Region",
+                "value": "your configuration",
+                "tone": "blue",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 220,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 394,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Azure Functions, in one picture",
+      "kind": "recap",
+      "text": "One **trigger** and any **bindings** per function, listed in `functions.metadata`. The **isolated worker** runs your code in its own process next to the host (108 MB and 182 MB here). DI works as usual, but the **function class** is created per invocation. Function keys turned 401 into 200.\n\nBindings moved an order from HTTP to queue to blob in **921 ms**. Failing queue messages went to the **poison** queue after 3 tries. **Cold starts** (2.2 s here, more in Azure) depend on the plan. Queue **polling** backs off when idle, and host.json settings can be overridden by app settings.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "one trigger, bindings for plumbing, idempotent handlers, pick the plan for cold starts",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "one trigger, bindings for plumbing, idempotent handlers, pick the plan for cold starts",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Azure Functions",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "isolated worker",
+                  "host 182 MB + worker 108 MB"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "DI",
+                  "singleton shared; class per invocation"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "keys",
+                  "401 without, 200 with"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "bindings",
+                  "HTTP > queue > blob in 921 ms"
+                ],
+                "id": "d",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "poison",
+                  "3 tries, then orders-poison"
+                ],
+                "id": "e",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "cold start",
+                  "2.2 s vs 2.4 ms warm"
+                ],
+                "id": "f",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "polling",
+                  "backs off when idle"
+                ],
+                "id": "g",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              1,
+              1.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Azure Functions is event-driven compute: each function has one trigger, such as HTTP, a queue or Service Bus message, a timer, a blob or Event Grid event, and can declare input and output bindings so the runtime reads and writes other services for you. For .NET I use the isolated worker model: my code runs in its own process next to the Functions host and talks to it over gRPC, so I control the .NET version and dependencies and use the normal host builder, DI, configuration and ASP.NET Core integration for HTTP.\n\nFor reliability, queue-based triggers retry failed messages and then move them to a poison queue or the Service Bus dead-letter queue, so handlers should be idempotent. Function classes are created per invocation, so shared state belongs in singleton services. host.json holds runtime settings like batch size and retries, while app settings hold connections, ideally identity-based instead of keys.\n\nThe plan decides scaling and cold starts. Consumption scales to zero and has cold starts; Flex Consumption adds per-function scaling, always-ready instances and VNet integration; Premium keeps pre-warmed instances; a Dedicated plan is always on. For long-running or multi-step workflows I'd use Durable Functions instead of chaining functions by hand.",
+    "codeCaption": "A .NET 10 isolated-worker function app (Worker 2.52, SDK 2.1) with HTTP, queue and timer triggers and queue and blob output bindings, run in the official Functions host image with Azurite, driven from C#: cold starts, the host and worker processes, DI lifetimes, configuration, function keys, HTTP to queue to blob, poison messages, queue batch size overridden by an app setting, polling after an idle queue, and the timer. The app's files are at the top as comments; the function key comes from a local secrets file mounted into the container.",
+    "code": "// OrdersFn/OrdersFn.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup>\n//       <TargetFramework>net10.0</TargetFramework>\n//       <AzureFunctionsVersion>v4</AzureFunctionsVersion>\n//       <OutputType>Exe</OutputType>\n//       <ImplicitUsings>enable</ImplicitUsings>\n//       <Nullable>enable</Nullable>\n//     </PropertyGroup>\n//     <ItemGroup>\n//       <FrameworkReference Include=\"Microsoft.AspNetCore.App\" />\n//       <PackageReference Include=\"Microsoft.Azure.Functions.Worker\" Version=\"2.52.0\" />\n//       <PackageReference Include=\"Microsoft.Azure.Functions.Worker.Sdk\" Version=\"2.1.0\" />\n//       <PackageReference Include=\"Microsoft.Azure.Functions.Worker.Extensions.Http.AspNetCore\" Version=\"2.1.1\" />\n//       <PackageReference Include=\"Microsoft.Azure.Functions.Worker.Extensions.Storage.Queues\" Version=\"5.5.6\" />\n//       <PackageReference Include=\"Microsoft.Azure.Functions.Worker.Extensions.Storage.Blobs\" Version=\"6.8.3\" />\n//       <PackageReference Include=\"Microsoft.Azure.Functions.Worker.Extensions.Timer\" Version=\"4.3.1\" />\n//     </ItemGroup>\n//     <ItemGroup>\n//       <None Update=\"host.json\" CopyToOutputDirectory=\"PreserveNewest\" />\n//     </ItemGroup>\n//   </Project>\n// OrdersFn/host.json:\n//   {\n//     \"version\": \"2.0\",\n//     \"logging\": { \"logLevel\": { \"default\": \"Information\", \"Host.Results\": \"Information\" } },\n//     \"extensions\": { \"queues\": { \"batchSize\": 16, \"maxDequeueCount\": 3, \"visibilityTimeout\": \"00:00:02\" } }\n//   }\n// OrdersFn/Program.cs:\n//   using Microsoft.Azure.Functions.Worker.Builder;\n//   using Microsoft.Extensions.DependencyInjection;\n//   using Microsoft.Extensions.Hosting;\n//\n//   var started = DateTime.UtcNow;\n//   var builder = FunctionsApplication.CreateBuilder(args);\n//   builder.ConfigureFunctionsWebApplication();                 // ASP.NET Core integration for HTTP triggers\n//   builder.Services.AddSingleton(new WorkerInfo(started, Environment.ProcessId));\n//   builder.Services.AddSingleton<PriceService>();               // ordinary DI, shared by every invocation\n//   builder.Build().Run();\n//\n//   public record WorkerInfo(DateTime StartedUtc, int ProcessId);\n//   public class PriceService\n//   {\n//       int _calls;\n//       public (decimal Price, int Calls) Quote(int id) => (id * 9.99m, Interlocked.Increment(ref _calls));\n//   }\n// OrdersFn/Functions.cs:\n//   using System.Diagnostics;\n//   using Microsoft.AspNetCore.Http;\n//   using Microsoft.AspNetCore.Mvc;\n//   using Microsoft.Azure.Functions.Worker;\n//   using Microsoft.Extensions.Configuration;\n//   using Microsoft.Extensions.Logging;\n//\n//   public class OrderFunctions(PriceService prices, WorkerInfo worker, IConfiguration config, ILogger<OrderFunctions> log)\n//   {\n//       static int _instances;\n//       readonly int _instance = Interlocked.Increment(ref _instances);\n//\n//       // HTTP trigger: GET /api/orders/{id}\n//       [Function(\"GetOrder\")]\n//       public IActionResult GetOrder([HttpTrigger(AuthorizationLevel.Anonymous, \"get\", Route = \"orders/{id:int}\")] HttpRequest req, int id)\n//       {\n//           var (price, calls) = prices.Quote(id);\n//           return new OkObjectResult(new { id, price, priceServiceCalls = calls, functionClassInstance = _instance, workerPid = worker.ProcessId, workerUptimeMs = (int)(DateTime.UtcNow - worker.StartedUtc).TotalMilliseconds, region = config[\"Shop:Region\"] });\n//       }\n//\n//       // HTTP trigger with a queue output binding: the return value becomes a queue message.\n//       [Function(\"PlaceOrder\")]\n//       [QueueOutput(\"orders\")]\n//       public string PlaceOrder([HttpTrigger(AuthorizationLevel.Function, \"post\", Route = \"orders\")] HttpRequest req)\n//       {\n//           var id = req.Query[\"id\"].ToString();\n//           log.LogInformation(\"Accepted order {Id}\", id);\n//           return $\"{{\\\"id\\\":{id},\\\"poison\\\":{(req.Query[\"poison\"] == \"1\" ? \"true\" : \"false\")}}}\";\n//       }\n//\n//       // Queue trigger with a blob output binding: a receipt per order.\n//       [Function(\"ProcessOrder\")]\n//       [BlobOutput(\"receipts/{id}.json\")]\n//       public string ProcessOrder([QueueTrigger(\"orders\")] Order order, FunctionContext ctx)\n//       {\n//           var dequeue = ctx.BindingContext.BindingData[\"DequeueCount\"];\n//           log.LogInformation(\"Processing order {Id}, dequeue count {Count}\", order.Id, dequeue);\n//           if (order.Poison) throw new InvalidOperationException($\"order {order.Id} is malformed\");\n//           return $\"{{\\\"id\\\":{order.Id},\\\"processedAt\\\":\\\"{DateTime.UtcNow:O}\\\",\\\"dequeueCount\\\":{dequeue}}}\";\n//       }\n//\n//       // Timer trigger: every 10 seconds.\n//       [Function(\"Heartbeat\")]\n//       public void Heartbeat([TimerTrigger(\"*/10 * * * * *\")] TimerInfo timer) =>\n//           log.LogInformation(\"Heartbeat at {Now:HH:mm:ss}, next {Next:HH:mm:ss}\", DateTime.UtcNow, timer.ScheduleStatus?.Next);\n//   }\n//\n//   public record Order(int Id, bool Poison);\n\n// Azure Functions (isolated worker, .NET 10) measured locally: the published OrdersFn app runs in the official\n// Functions host image mcr.microsoft.com/azure-functions/dotnet-isolated:4-dotnet-isolated10.0, with Azurite\n// as its storage account. This runner starts the containers and drives the app over HTTP and storage.\nusing System.Diagnostics;\nusing System.Text.Json;\nusing System.Text.RegularExpressions;\nusing Azure.Storage.Blobs;\nusing Azure.Storage.Queues;\n\nvar pub = \"/tmp/claude-0/s/733195683552/scratchpad/m25/fn/publish\";\nconst string Key = \"Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==\";\nstring Storage(string host, int b, int q, int t) => $\"DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey={Key};BlobEndpoint=http://{host}:{b}/devstoreaccount1;QueueEndpoint=http://{host}:{q}/devstoreaccount1;TableEndpoint=http://{host}:{t}/devstoreaccount1;\";\nvar local = Storage(\"127.0.0.1\", 10000, 10001, 10002);\nstring Sh(string cmd) { var p = Process.Start(new ProcessStartInfo(\"bash\", [\"-c\", cmd]) { RedirectStandardOutput = true, RedirectStandardError = true })!; var o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd(); p.WaitForExit(); return o.Trim(); }\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:7071\"), Timeout = TimeSpan.FromSeconds(5) };\n\nSh(\"docker rm -f fnapp azurite; docker network create fnnet\");\nSh(\"docker run -d --name azurite --network fnnet -p 10000:10000 -p 10001:10001 -p 10002:10002 mcr.microsoft.com/azure-storage/azurite azurite --blobHost 0.0.0.0 --queueHost 0.0.0.0 --tableHost 0.0.0.0 --skipApiVersionCheck\");\nawait Task.Delay(3000);\nasync Task<(double Started, double FirstOk, double FirstMs)> StartApp(string extra = \"\")\n{\n    Sh(\"docker rm -f fnapp\");\n    var sw = Stopwatch.StartNew();\n    Sh($\"docker run -d --name fnapp --network fnnet -p 7071:80 -v {pub}:/home/site/wwwroot:ro -v {pub}/../secrets:/azure-functions-host/Secrets \" +\n       $\"-e AzureWebJobsScriptRoot=/home/site/wwwroot -e AzureFunctionsJobHost__Logging__Console__IsEnabled=true -e FUNCTIONS_WORKER_RUNTIME=dotnet-isolated \" +\n       $\"-e 'AzureWebJobsStorage={Storage(\"azurite\", 10000, 10001, 10002)}' -e Shop__Region=westeurope -e AzureWebJobsSecretStorageType=files {extra} \" +\n       \"mcr.microsoft.com/azure-functions/dotnet-isolated:4-dotnet-isolated10.0\");\n    var started = sw.Elapsed.TotalMilliseconds;\n    while (sw.Elapsed.TotalSeconds < 120)\n    {\n        var t = Stopwatch.StartNew();\n        try { var r = await http.GetAsync(\"/api/orders/1\"); if (r.IsSuccessStatusCode) return (started, sw.Elapsed.TotalMilliseconds, t.Elapsed.TotalMilliseconds); } catch { }\n        await Task.Delay(100);\n    }\n    throw new Exception(\"host did not start: \" + Sh(\"docker logs fnapp 2>&1 | tail -20\"));\n}\nasync Task<(double Ms, string Body)> Get(string path) { var t = Stopwatch.StartNew(); var b = await http.GetStringAsync(path); return (t.Elapsed.TotalMilliseconds, b); }\n\n// 1. Cold start\nvar (st, ok, firstMs) = await StartApp();\nConsole.WriteLine($\"1) docker run returned after {st:F0} ms; first 200 from /api/orders/1 after {ok:F0} ms (that request: {firstMs:F0} ms)\");\nvar lines = Sh(\"docker logs fnapp 2>&1\");\nforeach (var pat in new[] { @\"Starting Host \\(HostId=[^,]+\", @\"Host started \\(\\d+ms\\)\", @\"Worker process started and initialized\", @\"Found the following functions:\" })\n    Console.WriteLine($\"1)   log: {Regex.Match(lines, pat).Value}\");\nvar warm = new List<double>(); for (var i = 0; i < 20; i++) warm.Add((await Get(\"/api/orders/2\")).Ms);\nConsole.WriteLine($\"1) warm requests: median {warm.Order().ElementAt(10):F1} ms\");\nvar (st2, ok2, _) = await StartApp();\nConsole.WriteLine($\"1) second cold start (image and app files cached): first 200 after {ok2:F0} ms\");\n\n// 2. Two processes: the host and the isolated worker\nvar procs = Sh(\"docker exec fnapp sh -c 'for p in /proc/[0-9]*; do c=$(tr \\\"\\\\0\\\" \\\" \\\" < $p/cmdline 2>/dev/null); case \\\"$c\\\" in *dotnet*|*WebHost*|*OrdersFn*) echo \\\"$(basename $p) $(grep VmRSS $p/status | tr -s \\\" \\\" | cut -d\\\" \\\" -f2) kB: ${c%% --*}\\\";; esac; done'\");\nforeach (var l in procs.Split('\\n').Where(l => l.Length > 0 && !l.Contains(\"sh -c\"))) Console.WriteLine($\"2) {(l.Length > 140 ? l[..140] : l)}\");\n\n// 3. HTTP trigger, DI lifetimes and configuration\nfor (var i = 1; i <= 3; i++) Console.WriteLine($\"3) GET /api/orders/{i}: {(await Get($\"/api/orders/{i}\")).Body}\");\n\n// 4. Bindings: HTTP in, queue out, queue trigger, blob out; function keys\nvar blobs = new BlobContainerClient(local, \"receipts\");\nvar noKey = await http.PostAsync(\"/api/orders?id=42\", null);\nConsole.WriteLine($\"4) POST /api/orders without a key (AuthorizationLevel.Function): {(int)noKey.StatusCode}\");\n// Keys come from secrets/host.json, mounted where the host reads file-based secrets (AzureWebJobsSecretStorageType=files).\nvar fkey = JsonDocument.Parse(File.ReadAllText($\"{pub}/../secrets/host.json\")).RootElement.GetProperty(\"functionKeys\")[0].GetProperty(\"value\").GetString();\nvar sw = Stopwatch.StartNew();\nvar withKey = await http.PostAsync($\"/api/orders?id=42&code={fkey}\", null);\nConsole.WriteLine($\"4) with ?code=<function key>: {(int)withKey.StatusCode}, body '{await withKey.Content.ReadAsStringAsync()}' (the return value went to the queue)\");\nwhile (!(await blobs.GetBlobClient(\"42.json\").ExistsAsync() && (await blobs.GetBlobClient(\"42.json\").GetPropertiesAsync()).Value.ContentLength > 0) && sw.Elapsed.TotalSeconds < 60) await Task.Delay(100);\nConsole.WriteLine($\"4) receipts/42.json written after {sw.ElapsedMilliseconds} ms: {(await blobs.GetBlobClient(\"42.json\").DownloadContentAsync()).Value.Content}\");\n\n// 5. Poison messages\nvar poison = new QueueClient(local, \"orders-poison\", new QueueClientOptions { MessageEncoding = QueueMessageEncoding.Base64 });\nsw.Restart();\nawait http.PostAsync($\"/api/orders?id=43&poison=1&code={fkey}\", null);\nwhile (sw.Elapsed.TotalSeconds < 90 && !(await poison.ExistsAsync() && (await poison.PeekMessagesAsync(1)).Value.Length > 0)) await Task.Delay(200);\nvar attempts = Regex.Matches(Sh(\"docker logs fnapp 2>&1\"), @\"Processing order 43, dequeue count (\\d)\").Select(m => m.Groups[1].Value);\nConsole.WriteLine($\"5) poison order 43: attempts with dequeue count {string.Join(\", \", attempts)}; in orders-poison after {sw.Elapsed.TotalSeconds:F1} s: {Regex.Replace((await poison.PeekMessagesAsync(1)).Value[0].Body.ToString(), @\"\\s+\", \"\")}\");\n\n// 6. Queue polling, concurrency (host.json batchSize, overridden by an app setting) and the timer\nasync Task<(double First, double All)> Drain(int n)\n{\n    var q = new QueueClient(local, \"orders\", new QueueClientOptions { MessageEncoding = QueueMessageEncoding.Base64 });\n    int Done() => Regex.Matches(Sh(\"docker logs fnapp 2>&1\"), \"Executed 'Functions.ProcessOrder' \\\\(Succeeded\").Count;\n    var before = Done(); var t = Stopwatch.StartNew(); double first = -1;\n    await Task.WhenAll(Enumerable.Range(1000, n).Select(i => q.SendMessageAsync($\"{{\\\"id\\\":{i},\\\"poison\\\":false}}\")));\n    while (t.Elapsed.TotalSeconds < 120) { var d = Done() - before; if (d > 0 && first < 0) first = t.Elapsed.TotalSeconds; if (d >= n) break; await Task.Delay(100); }\n    return (first, t.Elapsed.TotalSeconds);\n}\nvar (f1, a1) = await Drain(100);\nConsole.WriteLine($\"6) 100 queue messages, batchSize 16, queue busy a moment ago: first done after {f1:F1} s, all after {a1:F1} s\");\nawait Task.Delay(45000);\nvar beats = Regex.Matches(Sh(\"docker logs fnapp 2>&1\"), @\"Heartbeat at (\\d\\d:\\d\\d:\\d\\d)\").Select(m => m.Groups[1].Value).ToList();\nConsole.WriteLine($\"6) timer */10 s: heartbeats {string.Join(\" \", beats.TakeLast(4))}\");\nvar (f2, a2) = await Drain(100);\nConsole.WriteLine($\"6) the same 100 after the queue sat empty for 45 s: first done after {f2:F1} s, all after {a2:F1} s (polling had backed off)\");\nawait StartApp(\"-e AzureFunctionsJobHost__extensions__queues__batchSize=1 -e AzureFunctionsJobHost__extensions__queues__newBatchThreshold=0\");\nvar (f3, a3) = await Drain(100);\nConsole.WriteLine($\"6) restarted with app setting AzureFunctionsJobHost__extensions__queues__batchSize=1: first after {f3:F1} s, all after {a3:F1} s\");\nSh(\"docker rm -f fnapp azurite\");",
+    "codeStandalone": false,
+    "traps": [
+      "Keeping state in fields of the function class: it's created per invocation.",
+      "Assuming exactly-once processing: failed queue messages are retried, so handlers must be idempotent.",
+      "Ignoring the poison queue or dead-letter queue, where failed messages pile up silently.",
+      "Expecting instant pickup from storage queues after a quiet period: polling backs off up to maxPollingInterval.",
+      "Using function keys as user authentication instead of Entra ID or API Management.",
+      "Choosing the Consumption plan for latency-sensitive APIs and then fighting cold starts.",
+      "Doing long multi-step work inside one function instead of using Durable Functions.",
+      "Starting new work on the retired in-process model instead of the isolated worker."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "How many triggers can one function have?",
+      "options": [
+        "Any number",
+        "Exactly one, plus any input and output bindings",
+        "None",
+        "Two: one in, one out"
+      ],
+      "answer": 1,
+      "explanation": "PlaceOrder: an HTTP trigger and a queue output binding."
+    },
+    {
+      "prompt": "What runs in the second process of an isolated-worker app?",
+      "options": [
+        "A database",
+        "Your function code, in its own .NET process, next to the Functions host",
+        "Azurite",
+        "The scale controller"
+      ],
+      "answer": 1,
+      "explanation": "dotnet OrdersFn.dll (108 MB) beside the host (182 MB)."
+    },
+    {
+      "prompt": "A queue-triggered function keeps throwing on one message. With maxDequeueCount 3, what happens?",
+      "options": [
+        "It retries forever",
+        "After 3 attempts the message moves to the poison queue",
+        "It's deleted silently",
+        "The function is disabled"
+      ],
+      "answer": 1,
+      "explanation": "Order 43 reached orders-poison after dequeue counts 1, 2 and 3."
+    },
+    {
+      "prompt": "Which plan keeps pre-warmed instances to avoid cold starts?",
+      "options": [
+        "Consumption",
+        "Premium (and Flex Consumption with always-ready instances)",
+        "None can",
+        "Only Dedicated with zero instances"
+      ],
+      "answer": 1,
+      "explanation": "Consumption scales to zero, so its first request after idle is cold."
+    }
+  ]
+}
