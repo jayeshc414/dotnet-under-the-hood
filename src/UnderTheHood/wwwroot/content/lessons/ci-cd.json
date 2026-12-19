@@ -1,0 +1,1102 @@
+{
+  "id": "ci-cd",
+  "title": "CI/CD pipelines",
+  "intro": "**Continuous integration** builds and tests every change; **continuous delivery** turns a passing build into a deployable artifact and moves it through environments, with **continuous deployment** doing the last step automatically. This lesson looks at the GitHub Actions pipeline that builds this site (100 runs), then runs a container pipeline locally: build and test, an image pushed to a registry, a staging deploy, and **blue-green** and **canary** releases on a Kubernetes cluster.",
+  "caseStudy": {
+    "title": "It worked on the build server",
+    "question": "A team builds on a shared server with a script, copies the output to staging, and later rebuilds from the same branch for production. Production sometimes behaves differently from staging, and a bad release takes an hour to undo. What should the pipeline look like?",
+    "answer": "**Build once, promote the same artifact.** The pipeline restores, builds and tests on every push. A failing test returned **exit code 1** and stopped it. Then it builds one image, tags it with the version and the **commit SHA**, and pushes it. Deployments refer to it by **digest**: when someone pushed a different build under the same tag `1.4.0`, the tag moved, but pulling by the old digest still gave revision a72e6bf.\n\nStaging and production get the same image, with an **approval** or automatic check between them. To undo quickly, the release strategy matters. **Blue-green** kept the old version running and switched the Service in **125 ms** with **0** failed requests, and switched back in **98 ms**. A **canary** sent **22%** of traffic to the new version before promoting it."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "build and release"
+      },
+      {
+        "tone": "violet",
+        "label": "gates and routing"
+      },
+      {
+        "tone": "amber",
+        "label": "slow or partial"
+      },
+      {
+        "tone": "red",
+        "label": "failure or cost"
+      },
+      {
+        "tone": "green",
+        "label": "passed or handled"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "A real pipeline: this site's",
+      "kind": "setup",
+      "text": "This site is built by **GitHub Actions** from `.github/workflows/ci.yml`. A **workflow** runs on **events** (push, pull_request, workflow_dispatch); it has **jobs** that run on fresh **runners** (`ubuntu-latest`), and jobs have **steps**, either shell commands or reusable **actions** such as `actions/checkout@v4`.\n\nThe latest run: install the WebAssembly tools **26 s**, restore **6 s**, build **9 s**, test **7 s**, publish **19 s**, then a second job, `deploy`, with `needs: build`, published to GitHub Pages in **7 s**. Over the last **100** successful runs the median was **111 s** (fastest 92 s, slowest 152 s). `concurrency` with `cancel-in-progress` cancels an older run on the same branch when a new push arrives, and the deploy job runs **only on the default branch**, never for pull requests.",
+      "metrics": [
+        {
+          "label": "Median run",
+          "value": "111 s (100 runs)"
+        },
+        {
+          "label": "Slowest step",
+          "value": "wasm tools, 26 s"
+        }
+      ],
+      "scene": {
+        "code": "on: [push, pull_request, workflow_dispatch]   # concurrency: cancel-in-progress",
+        "nodes": [
+          {
+            "id": "build",
+            "title": "job: build (ubuntu-latest)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Install the WebAssembly build tools",
+                "value": "26 s",
+                "tone": "amber",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "w"
+              },
+              {
+                "text": "Restore",
+                "value": "6 s",
+                "tone": "blue",
+                "fill": 0.231,
+                "id": "r"
+              },
+              {
+                "text": "Build",
+                "value": "9 s",
+                "tone": "blue",
+                "fill": 0.346,
+                "id": "b"
+              },
+              {
+                "text": "Test",
+                "value": "7 s",
+                "tone": "green",
+                "fill": 0.269,
+                "id": "t"
+              },
+              {
+                "text": "Publish",
+                "value": "19 s",
+                "tone": "blue",
+                "fill": 0.731,
+                "id": "p"
+              },
+              {
+                "text": "Upload Pages artifact",
+                "value": "1 s",
+                "tone": "slate",
+                "fill": 0.038,
+                "id": "u"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 600
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "deploy",
+            "title": "job: deploy",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "needs",
+                "value": "build",
+                "id": "n"
+              },
+              {
+                "text": "only on",
+                "value": "default branch",
+                "tone": "violet",
+                "id": "o"
+              },
+              {
+                "text": "environment",
+                "value": "github-pages",
+                "tone": "violet",
+                "id": "e"
+              },
+              {
+                "text": "deploy-pages",
+                "value": "7 s",
+                "tone": "green",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 660,
+              "y": 90,
+              "w": 316
+            },
+            "tall": {
+              "x": 12,
+              "y": 366,
+              "w": 576
+            }
+          },
+          {
+            "id": "runs",
+            "title": "Last 100 successful runs",
+            "kind": "grid",
+            "columns": [
+              "Median",
+              "Fastest",
+              "Slowest"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "111 s",
+                  "92 s",
+                  "152 s"
+                ],
+                "id": "a",
+                "tone": "blue",
+                "hotCells": [
+                  0
+                ]
+              }
+            ],
+            "widths": [
+              1,
+              1,
+              1
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 370,
+              "w": 600
+            },
+            "tall": {
+              "x": 12,
+              "y": 564,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "build",
+            "to": "deploy"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Build and test: fast, and a real gate",
+      "kind": "insight",
+      "text": "Every job starts on a clean machine, so it downloads everything again unless you **cache** it. Restoring the test project with an empty NuGet cache downloaded **52 packages** in **8.5 s**; with the cache it took **1.4 s**. In GitHub Actions that's `actions/cache` keyed on a hash of the project files (or `setup-dotnet`'s `cache: true` with a lock file), and Azure Pipelines has a `Cache@2` task.\n\nThen `dotnet build --no-restore` (**1.7 s**) and `dotnet test --no-build` (**2.1 s**, 5 passed) reuse earlier steps' output. The test step is the **gate**. With `BREAK_BUILD=1`, one test failed and `dotnet test` returned **exit code 1**, and a non-zero exit fails the step, so no image is built and nothing is deployed. Keep pull request checks fast, and make **branch protection** require them before merging.",
+      "question": {
+        "prompt": "How does a failing test stop a pipeline?",
+        "options": [
+          "The pipeline reads the test report",
+          "dotnet test exits with a non-zero code, which fails the step and skips the later ones",
+          "The runner restarts",
+          "It doesn't; tests only produce warnings"
+        ],
+        "answer": 1,
+        "explanation": "BREAK_BUILD=1 gave exit code 1 with 1 of 5 tests failed."
+      },
+      "metrics": [
+        {
+          "label": "Restore, cold cache",
+          "value": "8.5 s, 52 packages"
+        },
+        {
+          "label": "With the cache",
+          "value": "1.4 s",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "dotnet restore && dotnet build --no-restore -c Release && dotnet test --no-build -c Release",
+        "nodes": [
+          {
+            "id": "ci",
+            "title": "The CI steps",
+            "kind": "grid",
+            "columns": [
+              "Step",
+              "Time",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "dotnet restore, empty cache",
+                  "8.5 s",
+                  "52 packages downloaded"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "dotnet restore, cached",
+                  "1.4 s",
+                  "nothing downloaded"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "dotnet build --no-restore",
+                  "1.7 s",
+                  "ok"
+                ],
+                "id": "c"
+              },
+              {
+                "cells": [
+                  "dotnet test --no-build",
+                  "2.1 s",
+                  "5 passed"
+                ],
+                "id": "d",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1.6,
+              0.6,
+              1.2
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "gate",
+            "title": "BREAK_BUILD=1 dotnet test",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "tests",
+                "value": "1 failed, 4 passed",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "exit code",
+                "value": "1",
+                "tone": "red",
+                "state": "hot",
+                "id": "b"
+              },
+              {
+                "text": "image, deploy",
+                "value": "skipped",
+                "state": "gone",
+                "id": "c"
+              }
+            ],
+            "tone": "red",
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 316,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 316,
+              "w": 576
+            }
+          },
+          {
+            "id": "bp",
+            "title": "Branch protection",
+            "kind": "box",
+            "items": [],
+            "sub": "require the checks to pass before merging",
+            "tone": "violet",
+            "at": {
+              "x": 516,
+              "y": 316,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 474,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Build the image once, tag it, push it",
+      "kind": "insight",
+      "text": "The delivery artifact is a **container image**. `docker build` produced it (4.1 s, 0.5 s on a rebuild from cache) with two tags: the release **version** `1.4.0` and **`sha-a72e6bf`** from the commit, plus an `org.opencontainers.image.revision` label. Pushing it to a registry sent **9** layers; pushing the second tag took **0.1 s**, because **7** layers were already there and both tags point at **one digest** (`sha256:1ff8ccaa…`).\n\nTags are **mutable**. A different build pushed as `1.4.0` moved the tag to `sha256:d8c40e53…`, but pulling `@sha256:1ff8ccaa…` still gave revision a72e6bf and APP_VERSION v1. So deploy by **digest** (or an immutable SHA tag), and never rebuild for production: promote the bytes you tested. Real pipelines push to GHCR, ACR, ECR or Docker Hub, signing in with **OIDC** rather than stored passwords. This site's deploy job asks for `id-token: write` for the same reason.",
+      "question": {
+        "prompt": "Why deploy by digest instead of by a tag such as 1.4.0?",
+        "options": [
+          "Digests download faster",
+          "A tag can be moved to a different image; a digest always means the same bytes",
+          "Kubernetes requires digests",
+          "Tags expire"
+        ],
+        "answer": 1,
+        "explanation": "After 1.4.0 was overwritten, the old digest still gave the tested image."
+      },
+      "metrics": [
+        {
+          "label": "Second tag push",
+          "value": "0.1 s, layers reused"
+        },
+        {
+          "label": "Tag overwritten",
+          "value": "digest unchanged",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "docker build -t registry/shop/api:1.4.0 -t registry/shop/api:sha-a72e6bf . && docker push …",
+        "nodes": [
+          {
+            "id": "img",
+            "title": "docker build (once)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "tag",
+                "value": "1.4.0",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "tag",
+                "value": "sha-a72e6bf",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "label",
+                "value": "image.revision=a72e6bf",
+                "id": "c"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "dg",
+            "title": "digest sha256:1ff8ccaa…",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "push 1.4.0",
+                "value": "9 layers",
+                "id": "a"
+              },
+              {
+                "text": "push sha-a72e6bf",
+                "value": "0.1 s, 7 already there",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 370,
+              "y": 90,
+              "w": 290
+            },
+            "tall": {
+              "x": 12,
+              "y": 250,
+              "w": 576
+            }
+          },
+          {
+            "id": "reg",
+            "title": "registry",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "1.4.0",
+                "value": "→ d8c40e53… (moved)",
+                "tone": "red",
+                "state": "hot",
+                "id": "a"
+              },
+              {
+                "text": "sha-a72e6bf",
+                "value": "→ 1ff8ccaa…",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "@sha256:1ff8ccaa…",
+                "value": "a72e6bf, v1",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 270
+            },
+            "tall": {
+              "x": 12,
+              "y": 376,
+              "w": 576
+            }
+          },
+          {
+            "id": "nt",
+            "title": "Deploy by digest",
+            "kind": "box",
+            "items": [],
+            "sub": "a tag can move; a digest always means the same bytes",
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 330,
+              "w": 636
+            },
+            "tall": {
+              "x": 12,
+              "y": 536,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "img",
+            "to": "dg"
+          },
+          {
+            "from": "dg",
+            "to": "reg"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Environments and approvals",
+      "kind": "insight",
+      "text": "The same image moves through **environments**. Here it went into the cluster in **3.3 s**, the staging Deployment was ready in **3.5 s** with `shop/api:sha-a72e6bf`, and a **smoke test** got 200 from `/healthz/ready` and `v1` from `/`. A failed smoke test should stop the promotion, just like a failed unit test.\n\nGitHub Actions models this with `environment:` on a job: this site's deploy job uses `github-pages`. An environment can have **protection rules** (required reviewers, a wait timer, allowed branches) and its own **secrets**, so production credentials are only available to approved jobs. Azure Pipelines has the same idea: a multi-**stage** YAML pipeline whose deployment jobs target an **environment** with **approvals and checks**. Either way, the approval comes **between** stages, after staging has passed.",
+      "metrics": [
+        {
+          "label": "Staging deploy",
+          "value": "3.5 s"
+        },
+        {
+          "label": "Smoke test",
+          "value": "200, v1",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "environment: { name: github-pages }   # permissions: id-token: write",
+        "nodes": [
+          {
+            "id": "pr",
+            "title": "Promotion of one image",
+            "kind": "grid",
+            "columns": [
+              "Stage",
+              "What happened"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Build + test",
+                  "gate: exit code 0"
+                ],
+                "id": "b"
+              },
+              {
+                "cells": [
+                  "Image",
+                  "sha-a72e6bf, pushed once"
+                ],
+                "id": "i",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "Staging",
+                  "ready in 3.5 s · smoke test 200, v1"
+                ],
+                "id": "s",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "Approval",
+                  "reviewers, wait timer, branches"
+                ],
+                "id": "a",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "Production",
+                  "the same digest"
+                ],
+                "id": "p",
+                "tone": "blue"
+              }
+            ],
+            "widths": [
+              0.8,
+              1.6
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "env",
+            "title": "Environments",
+            "kind": "grid",
+            "columns": [
+              "",
+              "GitHub Actions",
+              "Azure Pipelines"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "unit",
+                  "job with environment:",
+                  "deployment job in a stage"
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "protection",
+                  "required reviewers, wait timer, branches",
+                  "approvals and checks"
+                ],
+                "id": "b",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "secrets",
+                  "per environment",
+                  "per environment / library"
+                ],
+                "id": "c"
+              }
+            ],
+            "widths": [
+              0.6,
+              1.4,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 350,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 350,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Blue-green: switch all at once",
+      "kind": "insight",
+      "text": "The previous lessons used **rolling** updates: replace Pods a few at a time, with no extra environment, and both versions serve together for a while. **Blue-green** keeps two complete environments instead. **shop-blue** (v1) and **shop-green** (v2) each ran 3 Pods (**6** in all, double the capacity), and the Service selected `color: blue`.\n\nPatching the selector to `color: green` switched traffic: under a request loop, the first v2 answered **125 ms** later and no v1 answered after that. **812** requests succeeded and **0** failed. Rolling back was the same patch the other way: v1 again after **98 ms**, **0** failed. Green can be tested in place before the switch, but **database changes** must work with both versions, because either may be live.",
+      "metrics": [
+        {
+          "label": "Switch",
+          "value": "125 ms, 0 failed",
+          "tone": "ok"
+        },
+        {
+          "label": "Cost",
+          "value": "6 Pods instead of 3",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "kubectl patch svc shop -p '{\"spec\":{\"selector\":{\"app\":\"shop\",\"color\":\"green\"}}}'",
+        "nodes": [
+          {
+            "id": "svc",
+            "title": "Service shop",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "selector",
+                "value": "color: blue → green",
+                "tone": "violet",
+                "state": "new",
+                "id": "a"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "blue",
+            "title": "shop-blue (v1)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Pods",
+                "value": "3",
+                "id": "a"
+              },
+              {
+                "text": "traffic",
+                "value": "until the switch",
+                "id": "b"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 370,
+              "y": 90,
+              "w": 290
+            },
+            "tall": {
+              "x": 12,
+              "y": 196,
+              "w": 282
+            }
+          },
+          {
+            "id": "green",
+            "title": "shop-green (v2)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Pods",
+                "value": "3",
+                "id": "a"
+              },
+              {
+                "text": "traffic",
+                "value": "after 125 ms",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 270
+            },
+            "tall": {
+              "x": 306,
+              "y": 196,
+              "w": 282
+            }
+          },
+          {
+            "id": "bg",
+            "title": "Under a request loop",
+            "kind": "grid",
+            "columns": [
+              "Change",
+              "First new version",
+              "Failed"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "switch to green",
+                  "125 ms",
+                  "0 of 812"
+                ],
+                "id": "a",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "roll back to blue",
+                  "98 ms",
+                  "0"
+                ],
+                "id": "b",
+                "tone": "blue",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "cost",
+                  "6 Pods instead of 3",
+                  ""
+                ],
+                "id": "c",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1,
+              1,
+              0.8
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 250,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "svc",
+            "to": "blue",
+            "dashed": true
+          },
+          {
+            "from": "svc",
+            "to": "green"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Canary: a little traffic first",
+      "kind": "insight",
+      "text": "A **canary** sends a small share of real traffic to the new version and watches error rates and latency before going further. With one Service over **4** stable Pods (v1) and **1** canary Pod (v2), 1,000 requests split **78% / 22%**. At 2 and 2 they split **50% / 50%**. After promotion (4 canary, 0 stable) it was **100%** v2.\n\nSplitting by **Pod count** is coarse: 1% needs 99 stable Pods. Ingress controllers and service meshes can split by **weight** instead, and tools such as **Argo Rollouts** and **Flagger** automate the steps: send 5%, check the metrics, go on or roll back. Feature flags go further and separate **deploying** code from **releasing** a feature.",
+      "metrics": [
+        {
+          "label": "1 canary of 5 Pods",
+          "value": "22% of requests"
+        },
+        {
+          "label": "Promoted",
+          "value": "100% v2",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "kubectl scale deploy/shop-canary --replicas=4 && kubectl scale deploy/shop-stable --replicas=0",
+        "nodes": [
+          {
+            "id": "can",
+            "title": "1,000 requests through one Service",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "4 stable + 1 canary",
+                "value": "22% v2",
+                "tone": "amber",
+                "state": "new",
+                "fill": 0.22,
+                "id": "a"
+              },
+              {
+                "text": "2 + 2",
+                "value": "50% v2",
+                "tone": "amber",
+                "fill": 0.5,
+                "id": "b"
+              },
+              {
+                "text": "promoted: 0 + 4",
+                "value": "100% v2",
+                "tone": "green",
+                "state": "new",
+                "fill": 1.0,
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 600
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "w",
+            "title": "Finer splits",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "by Pod count",
+                "value": "1% needs 99 stable Pods",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "by weight",
+                "value": "ingress or service mesh",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "automated",
+                "value": "Argo Rollouts, Flagger",
+                "tone": "violet",
+                "id": "c"
+              },
+              {
+                "text": "feature flags",
+                "value": "deploy ≠ release",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 656,
+              "y": 90,
+              "w": 320
+            },
+            "tall": {
+              "x": 12,
+              "y": 248,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "CI/CD, in one picture",
+      "kind": "recap",
+      "text": "A pipeline **builds and tests** every change (this site: a median of **111 s**), with **caches** (restore 8.5 s → 1.4 s) and tests as a real **gate** (exit code 1 stops it). It builds **one image**, tags it with the version and commit, and deploys it by **digest**, because tags can move.\n\nThe same image goes to **staging**, passes a smoke test, and reaches production through an **environment** with approvals. **Rolling** updates are the default; **blue-green** switched in 125 ms with 0 errors at double the capacity; a **canary** tried v2 on 22% of traffic first.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "test every change, build once, deploy by digest, release gradually",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "test every change, build once, deploy by digest, release gradually",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "CI/CD",
+            "kind": "grid",
+            "columns": [
+              "Practice",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "test every change",
+                  "median 111 s; exit code 1 stops it"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "cache",
+                  "restore 8.5 s → 1.4 s"
+                ],
+                "id": "b",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "build once, by digest",
+                  "tag moved, digest didn't"
+                ],
+                "id": "c",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "environments",
+                  "staging smoke test, then approval"
+                ],
+                "id": "d",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "blue-green",
+                  "125 ms switch, 0 failed, 2× Pods"
+                ],
+                "id": "e",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "canary",
+                  "22% first, then 100%"
+                ],
+                "id": "f",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              1,
+              1.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "CI means every push is built and tested automatically, so problems show up within minutes. CD means a passing build produces a deployable artifact that moves through environments, either with an approval before production (continuous delivery) or automatically (continuous deployment).\n\nFor a containerized .NET service, the pipeline restores with a package cache, builds, runs the tests as a gate (a non-zero exit fails the job), then builds one image, tags it with the version and the commit SHA, and pushes it to a registry using OIDC instead of stored credentials. Every later stage deploys that same image, referenced by digest, because tags can be overwritten. Staging gets a smoke test, and production sits behind an environment with protection rules such as required reviewers and its own secrets. In GitHub Actions that's jobs with needs and environment; in Azure DevOps, multi-stage YAML with environments, approvals and checks.\n\nFor the release itself, rolling updates are the default. Blue-green runs a full second environment and switches traffic at once, which gives instant rollback at double the cost and needs backward-compatible database changes. A canary sends a small share of traffic to the new version, checks the metrics, then promotes, often automated with Argo Rollouts or Flagger, or with feature flags to separate deploying from releasing.",
+    "codeCaption": "This site's own GitHub Actions workflow (its run timings came from the GitHub API), and a local container pipeline driven from C#: restore with a cold and a warm NuGet cache, build, test and a failing gate; an image built once, tagged with the version and commit and pushed to a local registry (registry:3), with a tag overwritten and the digest still pointing at the tested image; a staging deploy with a smoke test; and blue-green and canary releases on the kind cluster. Azure Pipelines is described but wasn't run here.",
+    "code": "// .github/workflows/ci.yml (this site's own pipeline):\n//   name: CI and Pages\n//\n//   on:\n//     push:\n//     pull_request:\n//     workflow_dispatch:\n//\n//   concurrency:\n//     group: ${{ github.workflow }}-${{ github.ref }}\n//     cancel-in-progress: true\n//\n//   env:\n//     DOTNET_NOLOGO: true\n//     DOTNET_CLI_TELEMETRY_OPTOUT: true\n//\n//   jobs:\n//     build:\n//       name: Build, test, publish\n//       runs-on: ubuntu-latest\n//       steps:\n//         - uses: actions/checkout@v4\n//\n//         - uses: actions/setup-dotnet@v4\n//           with:\n//             dotnet-version: 9.0.x\n//\n//         - name: Install the WebAssembly build tools\n//           # Lets publish relink dotnet.native.wasm and trim the app fully, which roughly halves the download.\n//           run: dotnet workload install wasm-tools\n//\n//         - name: Restore\n//           run: dotnet restore\n//\n//         - name: Build\n//           run: dotnet build --no-restore -c Release\n//\n//         - name: Test\n//           run: dotnet test --no-build -c Release --logger \"console;verbosity=normal\"\n//\n//         - name: Publish\n//           run: dotnet publish src/UnderTheHood -c Release -o publish\n//\n//         - name: Prepare for GitHub Pages\n//           run: |\n//             # Served from https://<owner>.github.io/<repo>/, so the base href must be /<repo>/.\n//             sed -i 's|<base href=\"/\" />|<base href=\"/${{ github.event.repository.name }}/\" />|' publish/wwwroot/index.html\n//             # Hash routing means every URL is index.html, but serve it for stray paths too.\n//             cp publish/wwwroot/index.html publish/wwwroot/404.html\n//             # Stop Jekyll from hiding the _framework folder.\n//             touch publish/wwwroot/.nojekyll\n//\n//         - name: Upload Pages artifact\n//           if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)\n//           uses: actions/upload-pages-artifact@v3\n//           with:\n//             path: publish/wwwroot\n//\n//     deploy:\n//       name: Deploy to GitHub Pages\n//       needs: build\n//       if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)\n//       runs-on: ubuntu-latest\n//       permissions:\n//         pages: write\n//         id-token: write\n//         contents: read\n//       environment:\n//         name: github-pages\n//         url: ${{ steps.deployment.outputs.page_url }}\n//       steps:\n//         - name: Check that GitHub Pages is enabled\n//           id: pages\n//           env:\n//             GH_TOKEN: ${{ github.token }}\n//           run: |\n//             if gh api \"repos/${{ github.repository }}/pages\" --jq .build_type > /dev/null 2>&1; then\n//               echo \"enabled=true\" >> \"$GITHUB_OUTPUT\"\n//             else\n//               echo \"enabled=false\" >> \"$GITHUB_OUTPUT\"\n//               echo \"::warning::GitHub Pages is not enabled. Set Settings > Pages > Source to 'GitHub Actions', then re-run this workflow.\"\n//             fi\n//\n//         - id: deployment\n//           if: steps.pages.outputs.enabled == 'true'\n//           uses: actions/deploy-pages@v4\n// ShopApi.Tests/ApiTests.cs:\n//   using Xunit;\n//   using System.Net;\n//   using Microsoft.AspNetCore.Mvc.Testing;\n//\n//   public class ApiTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>\n//   {\n//       [Fact]\n//       public async Task Root_returns_the_version()\n//       {\n//           var body = await factory.CreateClient().GetStringAsync(\"/\", TestContext.Current.CancellationToken);\n//           Assert.EndsWith(\" dev\", body);\n//       }\n//\n//       [Theory]\n//       [InlineData(\"/healthz/startup\")]\n//       [InlineData(\"/healthz/ready\")]\n//       [InlineData(\"/healthz/live\")]\n//       public async Task Health_endpoints_are_healthy(string path)\n//       {\n//           var res = await factory.CreateClient().GetAsync(path, TestContext.Current.CancellationToken);\n//           Assert.Equal(HttpStatusCode.OK, res.StatusCode);\n//       }\n//   }\n//\n//   public class GateTests\n//   {\n//       // Lets the pipeline demo break the build on purpose: BREAK_BUILD=1 dotnet test\n//       [Fact]\n//       public void Build_is_not_broken_on_purpose() => Assert.NotEqual(\"1\", Environment.GetEnvironmentVariable(\"BREAK_BUILD\"));\n//   }\n// k8s/staging.yaml:\n//   apiVersion: v1\n//   kind: Namespace\n//   metadata: { name: staging }\n//   ---\n//   apiVersion: apps/v1\n//   kind: Deployment\n//   metadata: { name: shop, namespace: staging }\n//   spec:\n//     replicas: 2\n//     selector: { matchLabels: { app: shop } }\n//     template:\n//       metadata: { labels: { app: shop } }\n//       spec:\n//         containers:\n//         - name: api\n//           image: IMAGE\n//           readinessProbe: { httpGet: { path: /healthz/ready, port: 8080 }, periodSeconds: 2 }\n//   ---\n//   apiVersion: v1\n//   kind: Service\n//   metadata: { name: shop, namespace: staging }\n//   spec:\n//     selector: { app: shop }\n//     ports: [{ port: 80, targetPort: 8080 }]\n// k8s/bluegreen.yaml:\n//   apiVersion: apps/v1\n//   kind: Deployment\n//   metadata: { name: shop-blue }\n//   spec:\n//     replicas: 3\n//     selector: { matchLabels: { app: shop, color: blue } }\n//     template:\n//       metadata: { labels: { app: shop, color: blue } }\n//       spec:\n//         containers:\n//         - name: api\n//           image: shop/api:v1\n//           readinessProbe: { httpGet: { path: /healthz/ready, port: 8080 }, periodSeconds: 2 }\n//           lifecycle: { preStop: { sleep: { seconds: 5 } } }\n//   ---\n//   apiVersion: apps/v1\n//   kind: Deployment\n//   metadata: { name: shop-green }\n//   spec:\n//     replicas: 3\n//     selector: { matchLabels: { app: shop, color: green } }\n//     template:\n//       metadata: { labels: { app: shop, color: green } }\n//       spec:\n//         containers:\n//         - name: api\n//           image: shop/api:v2\n//           readinessProbe: { httpGet: { path: /healthz/ready, port: 8080 }, periodSeconds: 2 }\n//           lifecycle: { preStop: { sleep: { seconds: 5 } } }\n//   ---\n//   apiVersion: v1\n//   kind: Service\n//   metadata: { name: shop }\n//   spec:\n//     type: NodePort\n//     selector: { app: shop, color: blue }\n//     ports: [{ port: 80, targetPort: 8080, nodePort: 30080 }]\n// k8s/canary.yaml:\n//   apiVersion: apps/v1\n//   kind: Deployment\n//   metadata: { name: shop-stable }\n//   spec:\n//     replicas: 4\n//     selector: { matchLabels: { app: shop, track: stable } }\n//     template:\n//       metadata: { labels: { app: shop, track: stable } }\n//       spec:\n//         containers:\n//         - name: api\n//           image: shop/api:v1\n//           readinessProbe: { httpGet: { path: /healthz/ready, port: 8080 }, periodSeconds: 2 }\n//   ---\n//   apiVersion: apps/v1\n//   kind: Deployment\n//   metadata: { name: shop-canary }\n//   spec:\n//     replicas: 1\n//     selector: { matchLabels: { app: shop, track: canary } }\n//     template:\n//       metadata: { labels: { app: shop, track: canary } }\n//       spec:\n//         containers:\n//         - name: api\n//           image: shop/api:v2\n//           readinessProbe: { httpGet: { path: /healthz/ready, port: 8080 }, periodSeconds: 2 }\n//   ---\n//   apiVersion: v1\n//   kind: Service\n//   metadata: { name: shop }\n//   spec:\n//     type: NodePort\n//     selector: { app: shop }\n//     ports: [{ port: 80, targetPort: 8080, nodePort: 30080 }]\n\nusing System.Diagnostics;\nusing System.Text.RegularExpressions;\n\nvar dir = \"/tmp/claude-0/s/733195683552/scratchpad/m24c/k8s\";\nstatic (string Out, int Code, double Ms) Run(string file, string args, string dir)\n{\n    var sw = Stopwatch.StartNew();\n    var psi = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = dir };\n    foreach (var a in Split(args)) psi.ArgumentList.Add(a);\n    using var p = Process.Start(psi)!;\n    var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();\n    p.WaitForExit();\n    return ((p.ExitCode == 0 ? o.Result : o.Result + e.Result).Trim(), p.ExitCode, sw.Elapsed.TotalMilliseconds);\n}\nstatic IEnumerable<string> Split(string s)\n{\n    // split on spaces, keeping '...' and \"...\" together (quotes removed), like a shell would\n    var cur = new System.Text.StringBuilder(); char q = '\\0'; bool any = false;\n    foreach (var c in s)\n    {\n        if (q != '\\0') { if (c == q) q = '\\0'; else cur.Append(c); }\n        else if (c is '\\'' or '\"') { q = c; any = true; }\n        else if (c == ' ') { if (cur.Length > 0 || any) yield return cur.ToString(); cur.Clear(); any = false; }\n        else cur.Append(c);\n    }\n    if (cur.Length > 0 || any) yield return cur.ToString();\n}\n(string Out, int Code, double Ms) K(string args) => Run(\"kubectl\", args, dir);\nstring[] Lines(string s) => s.Split('\\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);\nstring Pods(string sel = \"app=shop-api\", string ns = \"default\") =>\n    K($\"get pods -n {ns} -l {sel} -o 'jsonpath={{range .items[*]}}{{.metadata.name}}@{{.spec.nodeName}}:{{.status.phase}}{{\\\"\\\\n\\\"}}{{end}}'\").Out;\nstring InCluster(string cmd, string ns = \"default\") => K($\"exec -n {ns} client -- sh -c \\\"{cmd}\\\"\").Out;\nusing var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };\nhttp.DefaultRequestHeaders.ConnectionClose = true;\nvar app = \"/tmp/claude-0/s/733195683552/scratchpad/m24k/app\"; var tests = \"/tmp/claude-0/s/733195683552/scratchpad/m24c/ShopApi.Tests\";\n(string Out, int Code, double Ms) Sh(string cmd, string cwd, params (string, string)[] env)\n{\n    var sw = Stopwatch.StartNew();\n    var psi = new ProcessStartInfo(\"bash\") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = cwd };\n    psi.ArgumentList.Add(\"-c\"); psi.ArgumentList.Add(cmd);\n    foreach (var (k, v) in env) psi.Environment[k] = v;\n    using var p = Process.Start(psi)!;\n    var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync(); p.WaitForExit();\n    return ((o.Result + e.Result).Trim(), p.ExitCode, sw.Elapsed.TotalMilliseconds);\n}\nstring Jp(string obj, string path, string ns = \"default\") => K($\"get {obj} -n {ns} -o 'jsonpath={path}'\").Out;\nasync Task<double> Until(Func<bool> cond, double maxSeconds = 120) { var sw = Stopwatch.StartNew(); while (!cond() && sw.Elapsed.TotalSeconds < maxSeconds) await Task.Delay(100); return sw.Elapsed.TotalSeconds; }\n\n// 0. This repository's own pipeline, from the GitHub API\nvar R = \"repos/jayeshc414/dotnet-under-the-hood\";\nvar runs = Sh($\"gh api '{R}/actions/runs?per_page=100&status=success' --jq '.workflow_runs[] | \\\"\\\\(.run_started_at) \\\\(.updated_at)\\\"'\", \".\").Out;\nvar secs = Lines(runs).Select(l => l.Split(' ')).Select(p => (DateTime.Parse(p[1]) - DateTime.Parse(p[0])).TotalSeconds).OrderBy(x => x).ToList();\nConsole.WriteLine($\"0) this repo: {secs.Count} successful runs, median {secs[secs.Count / 2]:F0} s, fastest {secs[0]:F0} s, slowest {secs[^1]:F0} s\");\nvar last = Sh($\"gh api '{R}/actions/runs?per_page=1&status=success' --jq '.workflow_runs[0].id'\", \".\").Out;\nConsole.WriteLine($\"0) latest run's steps: {string.Join(\" | \", Lines(Sh($\"gh api '{R}/actions/runs/{last}/jobs' --jq '.jobs[] | .steps[] | select(.completed_at != null) | \\\"\\\\(.name) \\\\(((.completed_at | fromdate) - (.started_at | fromdate)))s\\\"'\", \".\").Out))}\");\n\n// 1. CI: restore (cold and warm package cache), build, test, and a failing gate\nvar pk = \"/tmp/claude-0/s/733195683552/scratchpad/m24c/nuget-cold\";\nSh($\"rm -rf {pk} bin obj ../../m24k/app/bin ../../m24k/app/obj\", tests);\nvar cold = Sh(\"dotnet restore\", tests, (\"NUGET_PACKAGES\", pk));\nSh(\"rm -rf obj ../../m24k/app/obj\", tests);\nvar warm = Sh(\"dotnet restore\", tests, (\"NUGET_PACKAGES\", pk));\nvar build = Sh(\"dotnet build -c Release --no-restore\", tests, (\"NUGET_PACKAGES\", pk));\nvar test = Sh(\"dotnet test -c Release --no-build\", tests, (\"NUGET_PACKAGES\", pk));\nConsole.WriteLine($\"1) restore with an empty package cache {cold.Ms / 1000:F1} s ({Directory.GetDirectories(pk).Length} packages downloaded), with the cache {warm.Ms / 1000:F1} s\");\nConsole.WriteLine($\"1) build {build.Ms / 1000:F1} s; test {test.Ms / 1000:F1} s: {Lines(test.Out).FirstOrDefault(l => l.Contains(\"Passed!\") || l.Contains(\"Failed!\"))}\");\nvar broken = Sh(\"dotnet test -c Release --no-build\", tests, (\"NUGET_PACKAGES\", pk), (\"BREAK_BUILD\", \"1\"));\nConsole.WriteLine($\"1) BREAK_BUILD=1: exit code {broken.Code}: {Lines(broken.Out).FirstOrDefault(l => l.Contains(\"Failed!\"))} -> later stages don't run\");\n\n// 2. Build the image once, tag it, push it to a registry\nSh(\"docker rm -f reg; docker run -d -p 5001:5000 --name reg registry:3\", \".\");\nawait Task.Delay(1500);\nvar sha = Sh(\"git rev-parse --short HEAD\", app).Out;\nvar img = Sh($\"docker build -q --build-arg APP_VERSION=v1 --label org.opencontainers.image.revision={sha} -t localhost:5001/shop/api:1.4.0 -t localhost:5001/shop/api:sha-{sha} .\", app);\nConsole.WriteLine($\"2) docker build: {img.Ms / 1000:F1} s, tags 1.4.0 and sha-{sha}\");\nvar push1 = Sh(\"docker push localhost:5001/shop/api:1.4.0\", \".\");\nvar push2 = Sh($\"docker push localhost:5001/shop/api:sha-{sha}\", \".\");\nstring Digest(string tag) => Regex.Match(Sh($\"curl -s -I -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' http://localhost:5001/v2/shop/api/manifests/{tag}\", \".\").Out, @\"Docker-Content-Digest: (\\S+)\").Groups[1].Value;\nvar d1 = Digest(\"1.4.0\");\nConsole.WriteLine($\"2) push 1.4.0: {push1.Ms / 1000:F1} s ({Regex.Matches(push1.Out, \"Pushed\").Count} layers pushed); push sha-{sha}: {push2.Ms / 1000:F1} s ({Regex.Matches(push2.Out, \"Layer already exists\").Count} layers already there)\");\nConsole.WriteLine($\"2) both tags -> one digest: {d1 == Digest($\"sha-{sha}\")}, {d1[..19]}…\");\nConsole.WriteLine($\"2) registry tags: {Sh(\"curl -s http://localhost:5001/v2/shop/api/tags/list\", \".\").Out}\");\nSh(\"docker build -q --build-arg APP_VERSION=v2 -t localhost:5001/shop/api:1.4.0 . && docker push -q localhost:5001/shop/api:1.4.0\", app);\nvar d2 = Digest(\"1.4.0\");\nSh($\"docker rmi localhost:5001/shop/api:1.4.0 localhost:5001/shop/api:sha-{sha}\", \".\");\nvar byDigest = Sh($\"docker pull -q localhost:5001/shop/api@{d1} >/dev/null; docker inspect -f '{{{{index .Config.Labels \\\"org.opencontainers.image.revision\\\"}}}} {{{{range .Config.Env}}}}{{{{.}}}} {{{{end}}}}' localhost:5001/shop/api@{d1}\", \".\");\nConsole.WriteLine($\"2) someone pushes a different build as 1.4.0: digest now {d2[..19]}… (changed: {d1 != d2}); pulling @{d1[..19]}… still gives revision {Regex.Match(byDigest.Out, @\"^(\\w+)\").Groups[1].Value}, {Regex.Match(byDigest.Out, @\"APP_VERSION=\\w+\").Value}\");\n\n// 3. Deploy the same image to staging, smoke test it\nvar lt = Sh($\"docker pull -q localhost:5001/shop/api@{d1} && docker tag localhost:5001/shop/api@{d1} shop/api:sha-{sha} && docker save -o /tmp/claude-0/s/733195683552/scratchpad/sha.tar shop/api:sha-{sha} && kind load image-archive /tmp/claude-0/s/733195683552/scratchpad/sha.tar --name shop\", \".\");\nConsole.WriteLine($\"3) image into the cluster: {lt.Ms / 1000:F1} s (exit {lt.Code})\");\nK(\"delete ns staging --ignore-not-found --wait\");\nvar swd = Stopwatch.StartNew();\nSh($\"sed 's|IMAGE|shop/api:sha-{sha}|' staging.yaml | kubectl apply -f -\", dir);\nK(\"rollout status deploy/shop -n staging --timeout=120s\");\nif (K(\"get pod client\").Code != 0) { K(\"run client --image=curlimages/curl:8.17.0 --restart=Never --command -- sleep 36000\"); K(\"wait --for=condition=Ready pod/client --timeout=60s\"); }\nvar smoke = K(\"exec client -- sh -c \\\"curl -s -o /dev/null -w '%{http_code} ' http://shop.staging/healthz/ready; curl -s http://shop.staging/\\\"\").Out;\nConsole.WriteLine($\"3) staging deploy {swd.Elapsed.TotalSeconds:F1} s; smoke test: {smoke}; image {Jp(\"deploy/shop\", \"{.spec.template.spec.containers[0].image}\", \"staging\")}\");\n\n// 4. Blue-green: two full environments, switch the Service\nforeach (var o in new[] { \"deploy/shop-net\", \"svc/shop-net\", \"hpa/shop-net\", \"deploy/shop-blue\", \"deploy/shop-green\", \"deploy/shop-stable\", \"deploy/shop-canary\", \"svc/shop\" }) K($\"delete {o} --ignore-not-found --wait\");\nK(\"apply -f bluegreen.yaml\"); K(\"rollout status deploy/shop-blue --timeout=120s\"); K(\"rollout status deploy/shop-green --timeout=120s\");\nawait Task.Delay(3000);\nasync Task<(List<(double T, string V)> Seen, int Errors)> Load(Func<Task> action, int afterMs)\n{\n    var seen = new List<(double, string)>(); int errors = 0; var cts = new CancellationTokenSource(); var sw = Stopwatch.StartNew();\n    var t = Task.Run(async () => { while (!cts.IsCancellationRequested) { try { var b = await http.GetStringAsync(\"http://localhost:30080/\"); lock (seen) seen.Add((sw.Elapsed.TotalSeconds, b.Split(' ')[^1])); } catch { Interlocked.Increment(ref errors); } await Task.Delay(5); } });\n    await Task.Delay(1000); var t0 = sw.Elapsed.TotalSeconds; await action(); var dt = sw.Elapsed.TotalSeconds;\n    await Task.Delay(afterMs); cts.Cancel(); await t;\n    return (seen.Select(s => (s.Item1 - t0, s.Item2)).ToList(), errors);\n}\nConsole.WriteLine($\"4) blue (v1) and green (v2) both running: {Lines(K(\"get pods -l app=shop -o name\").Out).Length} Pods; Service selects color=blue\");\nvar (bg, bgErr) = await Load(async () => { K(\"patch svc shop -p '{\\\"spec\\\":{\\\"selector\\\":{\\\"app\\\":\\\"shop\\\",\\\"color\\\":\\\"green\\\"}}}'\"); await Task.CompletedTask; }, 6000);\nvar firstV2 = bg.FirstOrDefault(s => s.T >= 0 && s.V == \"v2\").T; var lastV1 = bg.LastOrDefault(s => s.T >= 0 && s.V == \"v1\").T;\nConsole.WriteLine($\"4) switch to green: first v2 after {firstV2 * 1000:F0} ms, last v1 at {Math.Max(0, lastV1) * 1000:F0} ms; {bg.Count} ok, {bgErr} failed\");\nvar (rb, rbErr) = await Load(async () => { K(\"patch svc shop -p '{\\\"spec\\\":{\\\"selector\\\":{\\\"app\\\":\\\"shop\\\",\\\"color\\\":\\\"blue\\\"}}}'\"); await Task.CompletedTask; }, 6000);\nConsole.WriteLine($\"4) roll back to blue: first v1 after {rb.FirstOrDefault(s => s.T >= 0 && s.V == \"v1\").T * 1000:F0} ms, last v2 at {Math.Max(0, rb.LastOrDefault(s => s.T >= 0 && s.V == \"v2\").T) * 1000:F0} ms; {rbErr} failed\");\nK(\"delete -f bluegreen.yaml --wait\");\n\n// 5. Canary: a small share of traffic to the new version\nK(\"apply -f canary.yaml\"); K(\"rollout status deploy/shop-stable --timeout=120s\"); K(\"rollout status deploy/shop-canary --timeout=120s\");\nawait Task.Delay(3000);\nasync Task<string> Share(int n)\n{\n    var c = new Dictionary<string, int>();\n    for (var i = 0; i < n; i++) { try { var v = (await http.GetStringAsync(\"http://localhost:30080/\")).Split(' ')[^1]; c[v] = c.GetValueOrDefault(v) + 1; } catch { c[\"error\"] = c.GetValueOrDefault(\"error\") + 1; } }\n    return string.Join(\", \", c.OrderBy(k => k.Key).Select(k => $\"{k.Key} {k.Value} ({100.0 * k.Value / n:F0}%)\"));\n}\nConsole.WriteLine($\"5) stable 4 x v1 + canary 1 x v2, 1,000 requests: {await Share(1000)}\");\nK(\"scale deploy/shop-canary --replicas=2\"); K(\"scale deploy/shop-stable --replicas=2\"); K(\"rollout status deploy/shop-canary\"); await Task.Delay(3000);\nConsole.WriteLine($\"5) 2 + 2: {await Share(1000)}\");\nK(\"scale deploy/shop-canary --replicas=4\"); K(\"rollout status deploy/shop-canary\"); K(\"scale deploy/shop-stable --replicas=0\"); await Task.Delay(8000);\nConsole.WriteLine($\"5) promoted (canary 4, stable 0): {await Share(1000)}\");\nK(\"delete -f canary.yaml --wait\");",
+    "codeStandalone": false,
+    "traps": [
+      "Rebuilding the app for each environment instead of promoting the one image that was tested.",
+      "Deploying by a mutable tag such as latest or 1.4.0, so what runs can change without a deploy.",
+      "Storing long-lived cloud keys as pipeline secrets when OIDC federation is available.",
+      "Letting tests fail without failing the pipeline (continue-on-error, swallowed exit codes).",
+      "Putting the approval before staging instead of after staging has passed its checks.",
+      "Using blue-green with a database migration only the new version understands, so rolling back breaks.",
+      "Splitting canary traffic by Pod count and expecting fine-grained percentages.",
+      "Skipping caches, so every run downloads all packages again."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What's the difference between continuous delivery and continuous deployment?",
+      "options": [
+        "None",
+        "Delivery keeps every change ready to release with a manual step before production; deployment releases automatically",
+        "Deployment skips tests",
+        "Delivery is only for libraries"
+      ],
+      "answer": 1,
+      "explanation": "Both build, test and promote the same artifact; the difference is the last step."
+    },
+    {
+      "prompt": "Restore took 8.5 s with an empty package cache and 1.4 s with it. What keeps that cache between CI runs?",
+      "options": [
+        "The runner keeps it automatically",
+        "A cache step such as actions/cache, keyed on the project or lock files",
+        "Docker layers",
+        "Nothing can"
+      ],
+      "answer": 1,
+      "explanation": "Runners start clean, so the cache has to be saved and restored explicitly."
+    },
+    {
+      "prompt": "Blue-green switched in 125 ms with no errors. What's the main cost?",
+      "options": [
+        "Slower requests",
+        "Running two full environments (6 Pods instead of 3)",
+        "No rollback",
+        "It needs a service mesh"
+      ],
+      "answer": 1,
+      "explanation": "It also needs database changes that work with both versions."
+    },
+    {
+      "prompt": "With 4 stable Pods and 1 canary Pod behind one Service, about how much traffic reaches the canary?",
+      "options": [
+        "1%",
+        "About 20% (22% measured)",
+        "50%",
+        "None until promoted"
+      ],
+      "answer": 1,
+      "explanation": "The Service spreads connections across all 5 Ready Pods."
+    }
+  ]
+}
