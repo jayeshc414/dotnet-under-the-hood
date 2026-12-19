@@ -472,6 +472,29 @@ Slips found along the way:
 - Durable's built-in status URLs need `WEBSITE_HOSTNAME` outside Azure.
 - Emulator timings are local only, and no lesson claims cloud latencies or prices.
 
+## Module 26 complete: AI and agents in .NET
+
+All eight lessons are written and measured. No language model was run: the sandbox blocked building a local one, and the user chose not to use a hosted API. So every lesson talks to a **scripted stand-in**: a small OpenAI-compatible server with fixed rules for replies, tool calls, citations and obeying injected instructions, with scripted latency and hashed bag-of-words embeddings. Each intro and code caption says so. Everything else is real: tokenizers, the client libraries, middleware, the MCP SDK, the vector store, the Agent Framework, evaluators and metrics. Every app targets .NET 10.
+
+- **LLMs for .NET developers:** o200k and cl100k token counts (German 11 vs 16, Japanese 14 vs 21). A 20-turn chat sent 958 tokens on turn 20 and 10,040 in total. Sampling demos: at T=0.2, Friday 98.1 %; top-p 0.9 kept 4 of 7. Cosine scan of 100k vectors: TensorPrimitives 231 ms, plain loop 359 ms.
+- **Microsoft.Extensions.AI:** MaxOutputTokens became max_completion_tokens on the wire. First streamed text at 200 ms (scripted). Pipeline: a cache hit in 8.6 ms with 0 requests, email redaction, and a `chat scripted-chat` span with gen_ai tags.
+- **Semantic Kernel:** filters blocked Cancel (0 runs); auto function calling took 2 requests, with tools sent as Orders-GetStatus. A KernelFunction works as an AIFunction.
+- **Function calling:** manual mode ran our code 0 times, automatic 1. Parallel calls took 525 vs 824 ms. A 5-iteration cap stopped a looping model at 6 requests. An approval gave 0 refunds on reject and 1 on approve.
+- **RAG:** 10 help pages became 22 to 23 chunks in a VectorData in-memory store. Recall@3: 92 % fixed vs 83 % by heading; paraphrased recall@1: 25 %. Scores were 0.41 in scope and 0.08 out of scope ("I don't know"), and citations were checked in code.
+- **Agentic AI:** Microsoft Agent Framework 1.29. A tool loop answered in 2 requests with 1 tool call. Session history grew 2, 4, 6, 8 messages, serialized to 1,281 characters and restored to 10. Workflows: sequential 497 ms vs concurrent 143 ms, and a handoff in 2 requests. Agent as tool: 4 requests. Approval: 0 refunds, then 1 after a session round-trip.
+- **MCP in C#:** ModelContextProtocol 2.5.0. Schemas came from C# signatures. Connect: stdio 376 ms, HTTP 178 ms. 401 without a token, path traversal refused, and McpException messages reached the client.
+- **Evaluating and securing AI features:** an email injection was obeyed with and without delimiters. Containment worked: read-only tools gave 0 deletions, approval left 1 pending. An output check blocked the phishing link. A pattern filter caught 3 of 8 attacks, with 2 false positives. BLEU/GLEU/F1 scored a wrong answer at 0.70/0.74/0.95 and a correct paraphrase at 0.05/0.08/0.25. A stand-in judge gave no score. OTel metrics: 379/319 tokens, p95 63 ms.
+
+The glossary gained 40 module 26 terms (508 in all), and modules 1 to 26 are now checked as complete.
+
+Slips found along the way:
+- No real model: replies, tool choices and timings in this module are scripted, and hashed embeddings match words, not meaning.
+- The Semantic Kernel InMemory connector (preview) needs VectorData abstractions 10.1; pinning 11.1 failed to load.
+- Semantic Kernel's `AsAIFunction` is obsolete; a KernelFunction is already an AIFunction.
+- MCP tools hide exception messages unless they throw McpException.
+- An MCP server that wrote to stdout still worked with the C# client, which skipped the bad line.
+- In Agent Framework workflows, every streamed update is a WorkflowOutputEvent, so stopping on the first one ends the run early.
+
 ## Next
 
-- Module 26 (AI and agents in .NET), when asked.
+- Module 27, when asked.
