@@ -1,0 +1,1080 @@
+{
+  "id": "service-bus",
+  "title": "Azure Service Bus",
+  "intro": "**Azure Service Bus** is a managed message broker: **queues** for work that one consumer should do, and **topics with subscriptions** for events that several consumers want. It adds the features that make messaging safe: **peek-lock**, **dead-letter queues**, **duplicate detection**, **sessions** for ordering, and **filters**. This lesson runs **Azure.Messaging.ServiceBus 7.21** on .NET 10 against the official **Service Bus emulator** in Docker. Timings are local, not Azure's.",
+  "caseStudy": {
+    "title": "Orders processed twice, or not at all",
+    "question": "An order service takes messages from a queue. Sometimes an order is charged twice after a deploy, a malformed message keeps the consumer crashing in a loop, and an order's events arrive out of order. Which Service Bus features address each problem?",
+    "answer": "**Peek-lock** means a message is only removed when the handler **completes** it. A handler that crashed, or held the message longer than the **lock** (5 s here), saw it **redelivered** after **5.0 s**, and a late `Complete` failed with *MessageLockLost*. So handlers must be **idempotent**. **Duplicate detection** drops resends with the same `MessageId`: 3 sent, **2** received.\n\nThe poison message was delivered **3** times (`MaxDeliveryCount`) and then moved to the **dead-letter queue** with reason *MaxDeliveryCountExceeded*, where it waits for inspection instead of blocking the queue.\n\nFor order, **sessions** keyed by order id kept each order's events as created > paid > packed > shipped, while **3** orders were processed in parallel."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "queues and consumers"
+      },
+      {
+        "tone": "violet",
+        "label": "locks, topics, sessions"
+      },
+      {
+        "tone": "amber",
+        "label": "retry or slow"
+      },
+      {
+        "tone": "red",
+        "label": "failure or dead-letter"
+      },
+      {
+        "tone": "green",
+        "label": "delivered or completed"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Queues, topics, and sending",
+      "kind": "setup",
+      "text": "A **queue** delivers each message to **one** receiver: competing consumers share the work. A **topic** keeps a copy for each **subscription**, and each subscription is read like a queue, so billing, shipping and fraud each get their own copy of *order placed*. Entities have settings such as lock duration, max delivery count, TTL, duplicate detection and sessions. Here they come from the emulator's config file; in Azure, from Bicep, Terraform or the portal.\n\n`ServiceBusClient` holds **one AMQP connection**: create it once and reuse it. Senders and receivers are cheap links on it. Sending **200** messages one at a time took **855 ms** (234/s), each a round trip. A `ServiceBusMessageBatch` sent **2,000** in one batch in **82 ms**. Batch when you can: a batch is limited by size (256 KB on the Standard tier), so `TryAddMessage` tells you when it's full.",
+      "metrics": [
+        {
+          "label": "One at a time",
+          "value": "234/s"
+        },
+        {
+          "label": "Batched",
+          "value": "2,000 in 82 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "await using var client = new ServiceBusClient(connection);   // one per app: one AMQP connection",
+        "nodes": [
+          {
+            "id": "q",
+            "title": "Queue: orders",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "consumer 1",
+                "value": "gets a message",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "consumer 2",
+                "value": "gets a different one",
+                "tone": "blue",
+                "id": "b"
+              }
+            ],
+            "sub": "competing consumers",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "t",
+            "title": "Topic: order-placed",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "billing",
+                "value": "own copy",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "shipping-eu",
+                "value": "own copy, filtered",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "fraud",
+                "value": "own copy, filtered",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "sub": "fan-out",
+            "tone": "violet",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 216,
+              "w": 576
+            }
+          },
+          {
+            "id": "send",
+            "title": "Sending to the emulator",
+            "kind": "grid",
+            "columns": [
+              "How",
+              "Messages",
+              "Time",
+              "Rate"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "SendMessageAsync, one by one",
+                  "200",
+                  "855 ms",
+                  "234/s"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "ServiceBusMessageBatch",
+                  "2,000",
+                  "82 ms",
+                  "≈24,000/s"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.8,
+              0.8,
+              0.7,
+              0.8
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 270,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 376,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Peek-lock: complete, abandon, expire",
+      "kind": "insight",
+      "text": "In **peek-lock** mode, receiving **locks** the message (5 s here) and hides it from others: a second receive got **nothing**. The handler then settles it. **Complete** removes it. **Abandon** releases it at once: it came back with delivery count **2**. Doing nothing let the lock **expire**, and it was redelivered after **5.0 s** with delivery count **3**. Completing with the old lock then failed with **MessageLockLost**, because someone else may have the message now. That's **at-least-once** delivery.\n\n**ReceiveAndDelete** removes a message as it's handed over, which is faster but loses it if the handler crashes. **Duplicate detection** on the queue remembered `MessageId`s for a window (1 minute here). Sending `order-1002` twice and `order-1003` once delivered **2** messages. It catches sender retries, but handlers should still be idempotent.",
+      "question": {
+        "prompt": "A handler takes longer than the lock duration and then calls Complete. What happens?",
+        "options": [
+          "The message is completed",
+          "Complete fails with MessageLockLost; the message was already redelivered",
+          "The lock extends automatically, always",
+          "The message is deleted twice"
+        ],
+        "answer": 1,
+        "explanation": "Here it came back after 5.0 s with delivery count 3, and the late Complete failed."
+      },
+      "metrics": [
+        {
+          "label": "Lock expired",
+          "value": "redelivered after 5.0 s",
+          "tone": "risk"
+        },
+        {
+          "label": "Duplicates",
+          "value": "3 sent, 2 received",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "var m = await receiver.ReceiveMessageAsync();   await receiver.CompleteMessageAsync(m);",
+        "nodes": [
+          {
+            "id": "dd",
+            "title": "Duplicate detection (1 min)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "sent",
+                "value": "order-1002, order-1002, order-1003",
+                "id": "a"
+              },
+              {
+                "text": "received",
+                "value": "2",
+                "tone": "green",
+                "state": "hot",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 660,
+              "y": 80,
+              "w": 316
+            },
+            "tall": {
+              "x": 12,
+              "y": 546,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "s",
+              "title": "Sender",
+              "tone": "slate"
+            },
+            {
+              "id": "q",
+              "title": "Queue orders",
+              "sub": "lock 5 s",
+              "tone": "blue"
+            },
+            {
+              "id": "r",
+              "title": "Receiver",
+              "sub": "peek-lock",
+              "tone": "violet"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "s",
+              "to": "q",
+              "label": "order 1001",
+              "note": "MessageId order-1001",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "q",
+              "to": "r",
+              "label": "delivery 1, locked",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "r",
+              "to": "q",
+              "label": "Abandon",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "q",
+              "to": "r",
+              "label": "delivery 2 at once",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "r",
+              "to": "r",
+              "label": "no settle for 5 s",
+              "note": "lock expires",
+              "tone": "red",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "q",
+              "to": "r",
+              "label": "delivery 3 after 5.0 s",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "7",
+              "from": "r",
+              "to": "q",
+              "label": "Complete with the old lock",
+              "note": "MessageLockLost",
+              "tone": "red",
+              "state": "fail"
+            },
+            {
+              "id": "8",
+              "from": "r",
+              "to": "q",
+              "label": "Complete with the current lock",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 620
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Dead-letter queues",
+      "kind": "insight",
+      "text": "Every queue and subscription has a **dead-letter queue** (DLQ) sub-queue. A **poison message** (`{not json`) was received and abandoned **3** times. On the next attempt Service Bus moved it to the DLQ with reason **MaxDeliveryCountExceeded** instead of delivering it a fourth time, so it stopped blocking the queue.\n\nA handler can also dead-letter **on purpose** with a reason: *UnknownCustomer — customer 77 does not exist*. A message with a **2 s TTL** that nobody read in time went to the DLQ with **TTLExpiredException**, because the queue dead-letters on expiry. Nothing reads a DLQ automatically: **monitor its count**, inspect messages with a receiver on `SubQueue.DeadLetter`, and **resubmit** after fixing the cause. Here order 1004 went back to the queue once the customer existed.",
+      "metrics": [
+        {
+          "label": "Poison message",
+          "value": "DLQ after 3 deliveries",
+          "tone": "ok"
+        },
+        {
+          "label": "DLQ reasons",
+          "value": "max deliveries, explicit, TTL"
+        }
+      ],
+      "scene": {
+        "code": "await receiver.DeadLetterMessageAsync(m, \"UnknownCustomer\", \"customer 77 does not exist\");",
+        "nodes": [
+          {
+            "id": "q",
+            "title": "Queue orders",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "poison: {not json",
+                "value": "delivery 1, 2, 3: abandoned",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "order 1004",
+                "value": "handler dead-letters it",
+                "tone": "amber",
+                "id": "b"
+              },
+              {
+                "text": "order 1005",
+                "value": "TTL 2 s, nobody read it",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "sub": "MaxDeliveryCount 3",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "dlq",
+            "title": "orders/$DeadLetterQueue",
+            "kind": "grid",
+            "columns": [
+              "Message",
+              "DeadLetterReason"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "poison",
+                  "MaxDeliveryCountExceeded"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "order 1004",
+                  "UnknownCustomer: customer 77 does not exist"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "order 1005",
+                  "TTLExpiredException"
+                ],
+                "id": "c",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              0.7,
+              1.8
+            ],
+            "state": "new",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 250,
+              "w": 576
+            }
+          },
+          {
+            "id": "rs",
+            "title": "Then",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "monitor",
+                "value": "the DLQ count",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "fix the cause",
+                "value": "customer 77 created",
+                "id": "b"
+              },
+              {
+                "text": "resubmit",
+                "value": "order 1004 processed",
+                "tone": "green",
+                "state": "new",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 300,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 436,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "q",
+            "to": "dlq"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Topics, subscriptions and filters",
+      "kind": "insight",
+      "text": "Ten orders went to the topic `order-placed`, with application properties `region` and `total` and a `Subject`. Each **subscription** has **rules**. **billing** has the default *match everything* rule and got all **10**. **shipping-eu** has a **SQL filter**, `region = 'EU' AND total > 100`, and got **4** (2000, 2004, 2006 and 2009), each stamped `priority = high` by the rule's **action**. **fraud** has a **correlation filter** on `Subject = flagged` and got **2** (2003 and 2009).\n\nThe publisher doesn't know who subscribes, so adding a consumer means adding a subscription, with no change to the sender. Correlation filters match exact property values and are cheaper for the broker than SQL filters. Filters only see **properties**, not the body, so put routing data in application properties.",
+      "metrics": [
+        {
+          "label": "billing",
+          "value": "10 of 10"
+        },
+        {
+          "label": "shipping-eu (SQL filter)",
+          "value": "4 of 10"
+        }
+      ],
+      "scene": {
+        "code": "msg.ApplicationProperties[\"region\"] = \"EU\"; msg.ApplicationProperties[\"total\"] = 250;",
+        "nodes": [
+          {
+            "id": "topic",
+            "title": "Topic order-placed: 10 orders",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "properties",
+                "value": "region, total, Subject",
+                "id": "a"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "billing",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "rule",
+                "value": "match all",
+                "id": "a"
+              },
+              {
+                "text": "received",
+                "value": "10",
+                "tone": "green",
+                "fill": 1.0,
+                "id": "b"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 210,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 196,
+              "w": 576
+            }
+          },
+          {
+            "id": "s",
+            "title": "shipping-eu",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "SQL",
+                "value": "region='EU' AND total>100",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "action",
+                "value": "SET priority='high'",
+                "tone": "violet",
+                "id": "c"
+              },
+              {
+                "text": "received",
+                "value": "4: 2000, 2004, 2006, 2009",
+                "tone": "green",
+                "fill": 0.4,
+                "id": "b"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 370,
+              "y": 210,
+              "w": 290
+            },
+            "tall": {
+              "x": 12,
+              "y": 336,
+              "w": 576
+            }
+          },
+          {
+            "id": "f",
+            "title": "fraud",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "correlation",
+                "value": "Subject = flagged",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "received",
+                "value": "2: 2003, 2009",
+                "tone": "green",
+                "fill": 0.2,
+                "id": "b"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 706,
+              "y": 210,
+              "w": 270
+            },
+            "tall": {
+              "x": 12,
+              "y": 510,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Sessions for ordering",
+      "kind": "insight",
+      "text": "A plain queue with several consumers doesn't keep order. A **session-enabled** queue groups messages by `SessionId`, and a receiver **locks a whole session**, so one consumer handles a session's messages **in order**. Twelve events for orders A, B and C were sent **interleaved**. A `ServiceBusSessionProcessor` with `MaxConcurrentSessions = 3` and one call per session handled each order as **created > paid > packed > shipped**, with up to **3** sessions in flight at once.\n\nSessions also have **state** stored by the broker: each handler appended its step, and order-B's state read `created>paid>packed>shipped` afterwards. That's useful for workflows and de-duplication without a database. The key choice matters: order within a session, parallelism **across** sessions.",
+      "metrics": [
+        {
+          "label": "Per-order sequence",
+          "value": "kept for A, B, C",
+          "tone": "ok"
+        },
+        {
+          "label": "Sessions in parallel",
+          "value": "3"
+        }
+      ],
+      "scene": {
+        "code": "new ServiceBusMessage(\"A:paid\") { SessionId = \"order-A\" }",
+        "nodes": [
+          {
+            "id": "in",
+            "title": "Sent interleaved",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "A:created",
+                "tone": "blue",
+                "id": "c0"
+              },
+              {
+                "text": "B:created",
+                "tone": "violet",
+                "id": "c1"
+              },
+              {
+                "text": "C:created",
+                "tone": "amber",
+                "id": "c2"
+              },
+              {
+                "text": "A:paid",
+                "tone": "blue",
+                "id": "c3"
+              },
+              {
+                "text": "B:paid",
+                "tone": "violet",
+                "id": "c4"
+              },
+              {
+                "text": "C:paid",
+                "tone": "amber",
+                "id": "c5"
+              },
+              {
+                "text": "A:packed",
+                "tone": "blue",
+                "id": "c6"
+              },
+              {
+                "text": "B:packed",
+                "tone": "violet",
+                "id": "c7"
+              },
+              {
+                "text": "C:packed",
+                "tone": "amber",
+                "id": "c8"
+              },
+              {
+                "text": "A:shipped",
+                "tone": "blue",
+                "id": "c9"
+              },
+              {
+                "text": "B:shipped",
+                "tone": "violet",
+                "id": "c10"
+              },
+              {
+                "text": "C:shipped",
+                "tone": "amber",
+                "id": "c11"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "out",
+            "title": "Session processor (3 sessions at once, 1 call each)",
+            "kind": "grid",
+            "columns": [
+              "SessionId",
+              "Processed in order",
+              "Session state"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "order-A",
+                  "created > paid > packed > shipped",
+                  ""
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "order-B",
+                  "created > paid > packed > shipped",
+                  "created>paid>packed>shipped"
+                ],
+                "id": "b",
+                "tone": "violet",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "order-C",
+                  "created > paid > packed > shipped",
+                  ""
+                ],
+                "id": "c",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              0.7,
+              1.6,
+              1.4
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 260,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 330,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "ServiceBusProcessor: concurrency and lock renewal",
+      "kind": "insight",
+      "text": "`ServiceBusProcessor` runs the receive loop for you: a handler per message, an error handler, **auto-complete** when the handler returns, and **automatic lock renewal**. With 64 messages taking 100 ms each, `MaxConcurrentCalls = 1` took **7.6 s**, **8** took **0.97 s** and **32** took **0.60 s**. For I/O-bound handlers, concurrency is the main throughput setting; `PrefetchCount` saves round trips.\n\nWith an **8 s** handler on a queue with a **5 s** lock and renewal turned off (`MaxAutoLockRenewalDuration = 0`), the message was delivered **3** times in 20 s and never completed, with *MessageLockLost* in the error handler. With renewal on (5 minutes, the default), it was delivered **once** and completed. Keep renewal comfortably longer than your slowest handler.",
+      "question": {
+        "prompt": "An 8 s handler on a queue with a 5 s lock was delivered 3 times. What fixed it?",
+        "options": [
+          "Increasing MaxConcurrentCalls",
+          "Automatic lock renewal (MaxAutoLockRenewalDuration longer than the handler)",
+          "ReceiveAndDelete mode",
+          "Batching sends"
+        ],
+        "answer": 1,
+        "explanation": "With renewal on, there was 1 delivery and it completed."
+      },
+      "metrics": [
+        {
+          "label": "64 × 100 ms",
+          "value": "7.6 s → 0.60 s"
+        },
+        {
+          "label": "No lock renewal",
+          "value": "3 deliveries, never completed",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "new ServiceBusProcessorOptions { MaxConcurrentCalls = 32, MaxAutoLockRenewalDuration = TimeSpan.FromMinutes(5) }",
+        "nodes": [
+          {
+            "id": "cc",
+            "title": "64 messages × 100 ms of work",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "MaxConcurrentCalls 1",
+                "value": "7.6 s",
+                "tone": "red",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "MaxConcurrentCalls 8",
+                "value": "0.97 s",
+                "tone": "amber",
+                "fill": 0.127,
+                "id": "b"
+              },
+              {
+                "text": "MaxConcurrentCalls 32",
+                "value": "0.60 s",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.079,
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "lr",
+            "title": "8 s handler, 5 s lock, 20 s",
+            "kind": "grid",
+            "columns": [
+              "Lock renewal",
+              "Deliveries",
+              "Completed",
+              "Error handler"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "off (0)",
+                  "3",
+                  "no",
+                  "MessageLockLost"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "5 min (default)",
+                  "1",
+                  "yes",
+                  "none"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1,
+              0.7,
+              0.7,
+              1.2
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 252,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 252,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Service Bus, in one picture",
+      "kind": "recap",
+      "text": "**Queues** share work and **topics** fan out to **subscriptions** filtered by properties (10, 4 and 2 here). **Peek-lock** gives at-least-once delivery: abandon or an expired lock (5.0 s) redelivers, and a late complete fails with MessageLockLost. **Duplicate detection** drops resent `MessageId`s, and the **DLQ** catches poison messages after `MaxDeliveryCount` (3), explicit rejections and expired TTLs.\n\n**Sessions** keep order per key with parallelism across keys. `ServiceBusProcessor` with **concurrency** (7.6 s → 0.60 s) and **lock renewal** (3 deliveries → 1) is the default way to consume.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "peek-lock, idempotent handlers, watch the DLQ, sessions for order",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "peek-lock, idempotent handlers, watch the DLQ, sessions for order",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Azure Service Bus",
+            "kind": "grid",
+            "columns": [
+              "Feature",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "batching",
+                  "2,000 in 82 ms vs 234/s"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "peek-lock",
+                  "redelivered after 5.0 s; late Complete fails"
+                ],
+                "id": "b",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "duplicate detection",
+                  "3 sent, 2 received"
+                ],
+                "id": "c",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "dead-letter queue",
+                  "poison after 3; explicit; TTL"
+                ],
+                "id": "d",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "filters",
+                  "10 / 4 / 2 per subscription"
+                ],
+                "id": "e",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "sessions + processor",
+                  "order per key; 7.6 s → 0.60 s"
+                ],
+                "id": "f",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              1,
+              1.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Service Bus is Azure's enterprise message broker. Queues give point-to-point delivery to competing consumers; topics deliver a copy to each subscription, and subscriptions filter with SQL or correlation rules on message properties. In .NET I use Azure.Messaging.ServiceBus with one ServiceBusClient per app, ideally authenticated with a managed identity, and ServiceBusProcessor for receiving.\n\nThe default receive mode is peek-lock. A received message is locked; the handler completes it on success, abandons it to retry, or dead-letters it with a reason. If the lock expires the message is redelivered, so delivery is at-least-once and handlers must be idempotent; duplicate detection on MessageId helps with sender retries. After MaxDeliveryCount attempts, or when its TTL expires with dead-lettering on, a message moves to the dead-letter queue, which I monitor and resubmit from after fixing the cause.\n\nFor ordering I use sessions: messages with the same SessionId are locked to one consumer and processed in order, with parallelism across sessions and broker-side session state. For throughput I tune MaxConcurrentCalls and prefetch, batch sends, and keep MaxAutoLockRenewalDuration longer than the slowest handler.",
+    "codeCaption": "Azure.Messaging.ServiceBus 7.21 on .NET 10 against the official Service Bus emulator (with SQL Server 2022): single vs batched sends, peek-lock with abandon, lock expiry and MessageLockLost, duplicate detection, dead-lettering by max deliveries, by the handler and by TTL, resubmitting, topic subscriptions with SQL and correlation filters and a rule action, sessions with ordering and session state, and ServiceBusProcessor concurrency and lock renewal. The emulator's entities are defined in its Config.json; timings are local.",
+    "code": "// sb.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//     <ItemGroup><PackageReference Include=\"Azure.Messaging.ServiceBus\" Version=\"7.21.0\" /></ItemGroup>\n//   </Project>\n// Emulator: mcr.microsoft.com/azure-messaging/servicebus-emulator with mcr.microsoft.com/mssql/server:2022-latest;\n// entities from its Config.json (queues orders, work, bench, slow, order-events; topic order-placed with 3 subscriptions).\n\n// Azure Service Bus from .NET 10 with Azure.Messaging.ServiceBus 7.21, against the official Service Bus\n// emulator in Docker (with SQL Server 2022 beside it). Entities come from the emulator's Config.json:\n// queue orders (lock 5 s, max delivery 3, duplicate detection), queues work, bench and slow (lock 5 s), session queue\n// order-events, and topic order-placed with subscriptions billing, shipping-eu (SQL filter) and fraud (correlation filter).\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing Azure.Messaging.ServiceBus;\n\nvar cs = \"Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;\";\nawait using var client = new ServiceBusClient(cs);\nasync Task Drain(string queue, string? sub = null, SubQueue sq = SubQueue.None)\n{\n    await using var r = sub is null ? client.CreateReceiver(queue, new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete, SubQueue = sq })\n                                    : client.CreateReceiver(queue, sub, new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete, SubQueue = sq });\n    while ((await r.ReceiveMessagesAsync(500, TimeSpan.FromSeconds(3))).Count > 0) { }\n}\nforeach (var q in new[] { \"orders\", \"work\" }) { await Drain(q); await Drain(q, sq: SubQueue.DeadLetter); }\nforeach (var s in new[] { \"billing\", \"shipping-eu\", \"fraud\" }) await Drain(\"order-placed\", s);\n\nawait using var work = client.CreateSender(\"work\");\nawait using var bench = client.CreateSender(\"bench\");\nawait using var slow = client.CreateSender(\"slow\");\n// (Run first; printed as part 6.)\nasync Task<(double Ms, int Count)> Process(int n, int concurrency, int workMs)\n{\n    var tag = $\"run{concurrency}\";\n    var batch = Enumerable.Range(0, n).Select(i => new ServiceBusMessage($\"{tag}:{i}\")).ToList();\n    await bench.SendMessagesAsync(batch);\n    var count = 0; var s = Stopwatch.StartNew();\n    await using var p = client.CreateProcessor(\"bench\", new ServiceBusProcessorOptions { MaxConcurrentCalls = concurrency, PrefetchCount = 20 });\n    p.ProcessMessageAsync += async a => { if (!a.Message.Body.ToString().StartsWith(tag + \":\")) return; await Task.Delay(workMs); Interlocked.Increment(ref count); };\n    p.ProcessErrorAsync += _ => Task.CompletedTask;\n    await p.StartProcessingAsync();\n    while (count < n && s.Elapsed.TotalSeconds < 60) await Task.Delay(20);\n    var ms = s.Elapsed.TotalMilliseconds; await p.StopProcessingAsync(); await Drain(\"bench\");\n    return (ms, count);\n}\nforeach (var c in new[] { 1, 8, 32 })\n{\n    var (ms, cnt) = await Process(64, c, 100);\n    Console.WriteLine($\"6) 64 messages x 100 ms of work, MaxConcurrentCalls {c}: {ms:F0} ms ({cnt / ms * 1000:F0}/s)\");\n}\n// 1. Sending: one at a time vs batches\nvar sw = Stopwatch.StartNew();\nfor (var i = 0; i < 200; i++) await work.SendMessageAsync(new ServiceBusMessage($\"job {i}\"));\nvar single = sw.Elapsed.TotalMilliseconds;\nsw.Restart(); var batches = 0;\nfor (var sent = 0; sent < 2000;)\n{\n    using var batch = await work.CreateMessageBatchAsync();\n    while (sent < 2000 && batch.TryAddMessage(new ServiceBusMessage($\"job {sent}\"))) sent++;\n    await work.SendMessagesAsync(batch); batches++;\n}\nvar batched = sw.Elapsed.TotalMilliseconds;\nConsole.WriteLine($\"1) 200 sends one by one: {single:F0} ms ({200 / single * 1000:F0}/s); 2,000 in {batches} batch(es): {batched:F0} ms ({2000 / batched * 1000:F0}/s)\");\nawait Drain(\"work\");\n\n// 2. Peek-lock: complete, abandon, let the lock expire; receive-and-delete\nawait using var orders = client.CreateSender(\"orders\");\nawait using var rx = client.CreateReceiver(\"orders\");\nawait orders.SendMessageAsync(new ServiceBusMessage(\"order 1001\") { MessageId = \"order-1001\" });\nvar m = await rx.ReceiveMessageAsync();\nConsole.WriteLine($\"2) received '{m.Body}' delivery {m.DeliveryCount}, locked until +{(m.LockedUntil - DateTimeOffset.UtcNow).TotalSeconds:F1} s\");\nawait rx.AbandonMessageAsync(m);\nm = await rx.ReceiveMessageAsync(TimeSpan.FromSeconds(5));\nConsole.WriteLine($\"2) after Abandon: back at once, delivery {m.DeliveryCount}\");\nsw.Restart(); var again = await rx.ReceiveMessageAsync(TimeSpan.FromSeconds(2));\nConsole.WriteLine($\"2) while locked, another receive: {(again is null ? \"nothing\" : again.Body.ToString())}\");\nagain = await rx.ReceiveMessageAsync(TimeSpan.FromSeconds(15));\nConsole.WriteLine($\"2) not completed, lock (5 s) expired: redelivered after {sw.Elapsed.TotalSeconds:F1} s, delivery {again?.DeliveryCount}\");\ntry { await rx.CompleteMessageAsync(m); } catch (ServiceBusException ex) { Console.WriteLine($\"2) completing with the expired lock: {ex.Reason}\"); }\nawait rx.CompleteMessageAsync(again!);\nConsole.WriteLine($\"2) completed with the current lock; queue now: {(await rx.PeekMessageAsync()) is null}\");\nawait orders.SendMessageAsync(new ServiceBusMessage(\"order 1002\") { MessageId = \"order-1002\" });\nawait orders.SendMessageAsync(new ServiceBusMessage(\"order 1002 (retry)\") { MessageId = \"order-1002\" });\nawait orders.SendMessageAsync(new ServiceBusMessage(\"order 1003\") { MessageId = \"order-1003\" });\nvar got = await rx.ReceiveMessagesAsync(10, TimeSpan.FromSeconds(3));\nConsole.WriteLine($\"2) duplicate detection: sent 3 (two with MessageId order-1002), received {got.Count}: {string.Join(\", \", got.Select(x => x.Body))}\");\nforeach (var g in got) await rx.CompleteMessageAsync(g);\n\n// 3. Dead-lettering\nawait orders.SendMessageAsync(new ServiceBusMessage(\"poison: {not json\") { MessageId = \"poison-1\" });\nfor (var i = 1; i <= 4; i++)\n{\n    var p = await rx.ReceiveMessageAsync(TimeSpan.FromSeconds(3));\n    if (p is null) { Console.WriteLine($\"3) receive {i}: nothing left in the queue\"); break; }\n    Console.WriteLine($\"3) receive {i}: delivery {p.DeliveryCount}, handler throws, Abandon\");\n    await rx.AbandonMessageAsync(p);\n}\nawait orders.SendMessageAsync(new ServiceBusMessage(\"order 1004 for an unknown customer\") { MessageId = \"order-1004\" });\nvar bad = await rx.ReceiveMessageAsync();\nawait rx.DeadLetterMessageAsync(bad, \"UnknownCustomer\", \"customer 77 does not exist\");\nawait orders.SendMessageAsync(new ServiceBusMessage(\"order 1005, short-lived\") { MessageId = \"order-1005\", TimeToLive = TimeSpan.FromSeconds(2) });\nawait Task.Delay(4000);\nvar expired = await rx.ReceiveMessageAsync(TimeSpan.FromSeconds(3));\nConsole.WriteLine($\"3) receive after its 2 s TTL: {(expired is null ? \"nothing (expired)\" : $\"'{expired.Body}'\")}\");\nif (expired != null) await rx.CompleteMessageAsync(expired);\nawait using var dlq = client.CreateReceiver(\"orders\", new ServiceBusReceiverOptions { SubQueue = SubQueue.DeadLetter });\nvar dead = await dlq.ReceiveMessagesAsync(10, TimeSpan.FromSeconds(5));\nforeach (var d in dead) Console.WriteLine($\"3) DLQ: '{d.Body}' reason {d.DeadLetterReason}{(d.DeadLetterErrorDescription is { Length: > 0 } e ? $\" ({e})\" : \"\")}, delivery {d.DeliveryCount}\");\nvar fix = dead.First(d => d.MessageId == \"order-1004\");\nawait orders.SendMessageAsync(new ServiceBusMessage(fix) { MessageId = \"order-1004-resubmitted\" });\nforeach (var d in dead) await dlq.CompleteMessageAsync(d);\nvar res = await rx.ReceiveMessageAsync(TimeSpan.FromSeconds(3));\nConsole.WriteLine($\"3) resubmitted from the DLQ after fixing the customer: '{res?.Body}'\"); if (res != null) await rx.CompleteMessageAsync(res);\n\n// 4. Topics and subscriptions with filters\nawait using var topic = client.CreateSender(\"order-placed\");\nvar regions = new[] { \"EU\", \"US\", \"EU\", \"APAC\", \"EU\", \"US\", \"EU\", \"EU\", \"US\", \"EU\" };\nvar totals = new[] { 250, 80, 40, 500, 120, 900, 300, 99, 60, 1500 };\nfor (var i = 0; i < 10; i++)\n{\n    var msg = new ServiceBusMessage($\"order {2000 + i}\") { Subject = i is 3 or 9 ? \"flagged\" : \"normal\" };\n    msg.ApplicationProperties[\"region\"] = regions[i]; msg.ApplicationProperties[\"total\"] = totals[i];\n    await topic.SendMessageAsync(msg);\n}\nforeach (var s in new[] { \"billing\", \"shipping-eu\", \"fraud\" })\n{\n    await using var sr = client.CreateReceiver(\"order-placed\", s, new ServiceBusReceiverOptions { ReceiveMode = ServiceBusReceiveMode.ReceiveAndDelete });\n    var list = new List<ServiceBusReceivedMessage>(); IReadOnlyList<ServiceBusReceivedMessage> b;\n    while ((b = await sr.ReceiveMessagesAsync(50, TimeSpan.FromSeconds(2))).Count > 0) list.AddRange(b);\n    Console.WriteLine($\"4) {s}: {list.Count} messages: {string.Join(\", \", list.Select(x => $\"{x.Body.ToString()[6..]}{(x.ApplicationProperties.TryGetValue(\"priority\", out var pr) ? $\"[{pr}]\" : \"\")}\"))}\");\n}\n\n// 5. Sessions: order per key, parallel across keys\nawait using var ev = client.CreateSender(\"order-events\");\nvar steps = new[] { \"created\", \"paid\", \"packed\", \"shipped\" };\nvar evBatch = new List<ServiceBusMessage>();\nfor (var s = 0; s < 4; s++) foreach (var o in new[] { \"A\", \"B\", \"C\" }) evBatch.Add(new ServiceBusMessage($\"{o}:{steps[s]}\") { SessionId = $\"order-{o}\" });\nawait ev.SendMessagesAsync(evBatch);\nConsole.WriteLine($\"5) sent interleaved: {string.Join(\" \", evBatch.Select(x => x.Body))}\");\nvar seen = new ConcurrentDictionary<string, List<string>>(); var active = 0; var maxActive = 0; var done = 0;\nawait using (var sp = client.CreateSessionProcessor(\"order-events\", new ServiceBusSessionProcessorOptions { MaxConcurrentSessions = 3, MaxConcurrentCallsPerSession = 1, SessionIdleTimeout = TimeSpan.FromSeconds(1) }))\n{\n    sp.ProcessMessageAsync += async a =>\n    {\n        var n = Interlocked.Increment(ref active); lock (seen) maxActive = Math.Max(maxActive, n);\n        await Task.Delay(Random.Shared.Next(50, 200));\n        seen.GetOrAdd(a.SessionId, _ => []).Add(a.Message.Body.ToString().Split(':')[1]);\n        var state = await a.GetSessionStateAsync();\n        await a.SetSessionStateAsync(BinaryData.FromString($\"{(state?.ToString().Length > 0 ? state + \">\" : \"\")}{a.Message.Body.ToString().Split(':')[1]}\"));\n        Interlocked.Decrement(ref active); Interlocked.Increment(ref done);\n    };\n    sp.ProcessErrorAsync += _ => Task.CompletedTask;\n    await sp.StartProcessingAsync();\n    var t0 = Stopwatch.StartNew(); while (done < 12 && t0.Elapsed.TotalSeconds < 30) await Task.Delay(50);\n    await sp.StopProcessingAsync();\n}\nforeach (var kv in seen.OrderBy(k => k.Key)) Console.WriteLine($\"5) {kv.Key}: {string.Join(\" > \", kv.Value)}\");\nConsole.WriteLine($\"5) sessions handled at the same time: up to {maxActive}\");\nawait using (var sr = await client.AcceptSessionAsync(\"order-events\", \"order-B\"))\n    Console.WriteLine($\"5) session state kept by the broker for order-B: {await sr.GetSessionStateAsync()}\");\n\n// 6. ServiceBusProcessor: concurrency, auto-complete and lock renewal\nasync Task Slow(TimeSpan renewal)\n{\n    var id = $\"slow-{renewal.TotalMinutes}\";\n    await slow.SendMessageAsync(new ServiceBusMessage(\"slow job\") { MessageId = id });\n    var deliveries = 0; var completed = false; var errors = new List<string>(); var s = Stopwatch.StartNew();\n    await using var p = client.CreateProcessor(\"slow\", new ServiceBusProcessorOptions { MaxConcurrentCalls = 1, MaxAutoLockRenewalDuration = renewal, AutoCompleteMessages = false });\n    p.ProcessMessageAsync += async a => { if (a.Message.MessageId != id) { await a.CompleteMessageAsync(a.Message); return; } Interlocked.Increment(ref deliveries); await Task.Delay(8000); await a.CompleteMessageAsync(a.Message); completed = true; };\n    p.ProcessErrorAsync += a => { lock (errors) errors.Add($\"{a.ErrorSource}: {(a.Exception as ServiceBusException)?.Reason.ToString() ?? a.Exception.GetType().Name}\"); return Task.CompletedTask; };\n    await p.StartProcessingAsync(); await Task.Delay(20000); await p.StopProcessingAsync();\n    Console.WriteLine($\"6) 8 s handler, lock 5 s, MaxAutoLockRenewalDuration {renewal.TotalMinutes:F0} min: {deliveries} deliveries in 20 s, completed {completed}; errors: {(errors.Count == 0 ? \"none\" : string.Join(\" | \", errors.Distinct()))}\");\n    await Task.Delay(9000); await Drain(\"slow\");\n}\nawait Slow(TimeSpan.Zero);\nawait Slow(TimeSpan.FromMinutes(5));",
+    "codeStandalone": false,
+    "traps": [
+      "Creating a ServiceBusClient per message instead of one per app: each holds a connection.",
+      "Assuming exactly-once delivery: peek-lock is at-least-once, so handlers must be idempotent.",
+      "Handlers that run longer than the lock with renewal off or too short, so messages are redelivered while still being processed.",
+      "Never looking at the dead-letter queue: messages pile up there silently.",
+      "Using ReceiveAndDelete for work that must not be lost.",
+      "Expecting order from a plain queue with several consumers instead of using sessions.",
+      "Putting routing data in the body, where subscription filters can't see it.",
+      "Sending messages one by one in a hot path instead of batching."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What's the difference between a queue and a topic?",
+      "options": [
+        "None",
+        "A queue delivers each message to one consumer; a topic gives every subscription its own copy",
+        "Topics are faster",
+        "Queues support filters, topics don't"
+      ],
+      "answer": 1,
+      "explanation": "billing got all 10 copies while shipping-eu filtered to 4."
+    },
+    {
+      "prompt": "A message is abandoned three times on a queue with MaxDeliveryCount 3. Where does it go?",
+      "options": [
+        "It's deleted",
+        "The dead-letter queue, with reason MaxDeliveryCountExceeded",
+        "Back to the sender",
+        "It stays at the front forever"
+      ],
+      "answer": 1,
+      "explanation": "It then waits in the DLQ for inspection and resubmission."
+    },
+    {
+      "prompt": "How do sessions keep order while still scaling?",
+      "options": [
+        "They use one consumer for the whole queue",
+        "Each SessionId is locked to one consumer and processed in order; different sessions run in parallel",
+        "They sort messages by timestamp",
+        "They disable prefetch"
+      ],
+      "answer": 1,
+      "explanation": "Orders A, B and C each kept their sequence with 3 sessions in parallel."
+    },
+    {
+      "prompt": "64 messages with 100 ms of work: 7.6 s at MaxConcurrentCalls 1. What changed at 32?",
+      "options": [
+        "Nothing",
+        "0.60 s: handlers ran concurrently",
+        "It failed",
+        "It took longer"
+      ],
+      "answer": 1,
+      "explanation": "For I/O-bound handlers, concurrency drives throughput."
+    }
+  ]
+}
