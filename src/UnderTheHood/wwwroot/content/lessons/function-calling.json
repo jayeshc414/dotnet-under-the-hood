@@ -1,0 +1,842 @@
+{
+  "id": "function-calling",
+  "title": "Function calling and plugins",
+  "intro": "**Function calling** (tool calling) lets a model ask your code to run a function and then use the result. The model never executes anything: it returns a *request* naming a tool and its JSON arguments, your app decides whether to run it, and the result goes back as a message. This lesson uses the real `Microsoft.Extensions.AI` 11.1: `AIFunctionFactory` to describe C# methods, `FunctionInvokingChatClient` to run the loop, plus argument binding, errors, iteration limits and **approvals**. The model is the course's **scripted stand-in**, which picks tools by fixed rules, so which tool gets called is scripted. What your code does with the request is real.",
+  "caseStudy": {
+    "title": "The assistant that could issue refunds",
+    "question": "A support assistant gets order-lookup and refund tools. In testing, a cleverly worded chat makes the model ask for a 5,000-euro refund, and another session makes it call a tool over and over. What protects the business?",
+    "answer": "Your code, not the model. The refund method checks its own limits: the 5,000-euro request **threw**, no refund ran, and by default the model was told only *Error: Function failed.* Wrapping the tool in **ApprovalRequiredAIFunction** made `FunctionInvokingChatClient` return a **ToolApprovalRequestContent** instead of running it. When a human rejected it, the model was told *Tool call invocation rejected. Refunds over the phone need a supervisor.*; when approved, exactly **1** refund ran.\n\nCustomer sessions were only *offered* `GetOrderStatus`, so a refund call came back as *Requested function \"RefundOrder\" not found.* A model that never stopped calling was cut off by `MaximumIterationsPerRequest = 5`: **6** model requests, **5** tool runs, then a final answer."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "your app, descriptions"
+      },
+      {
+        "tone": "amber",
+        "label": "model requests"
+      },
+      {
+        "tone": "green",
+        "label": "your code ran, allowed"
+      },
+      {
+        "tone": "violet",
+        "label": "loop and approval"
+      },
+      {
+        "tone": "red",
+        "label": "refused or failed"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "How tool calling works",
+      "kind": "setup",
+      "text": "You send the model a list of **tools**, each with a name, a description and a **JSON schema** for its parameters. If the model decides a tool would help, it replies with **tool calls** instead of text: the finish reason is `tool_calls`, and each call has an id, a name and JSON arguments. Your app runs them, appends the results as **tool** messages linked by call id, and asks again. The model then answers, or asks for more tools.\n\nWithout any middleware, the response contained a `FunctionCallContent`: `GetOrderStatus({\"orderId\":1001})` with a call id, empty text and finish reason **tool_calls**, and our method had run **0** times. That's the key point: **the model only requests; your code decides and executes.**",
+      "metrics": [
+        {
+          "label": "Finish reason",
+          "value": "tool_calls"
+        },
+        {
+          "label": "Our code ran",
+          "value": "0 times (manual)"
+        }
+      ],
+      "scene": {
+        "code": "var call = response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Single();",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "a",
+              "title": "Your app",
+              "tone": "blue"
+            },
+            {
+              "id": "m",
+              "title": "Model",
+              "sub": "scripted stand-in",
+              "tone": "amber"
+            },
+            {
+              "id": "t",
+              "title": "GetOrderStatus",
+              "sub": "your C# method",
+              "tone": "green"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "a",
+              "to": "m",
+              "label": "question + tools [GetOrderStatus, RefundOrder]",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "m",
+              "to": "a",
+              "label": "tool_calls: GetOrderStatus {orderId: 1001}",
+              "note": "finish_reason tool_calls",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "a",
+              "to": "a",
+              "label": "decide: run it?",
+              "note": "manual: ran 0 times",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "a",
+              "to": "t",
+              "label": "invoke",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "a",
+              "to": "m",
+              "label": "… + tool message (call id)",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "m",
+              "to": "a",
+              "label": "answer text",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Describing C# methods as tools",
+      "kind": "insight",
+      "text": "`AIFunctionFactory.Create(shop.GetOrderStatus)` builds an `AIFunction` from a method. The name is the method name (`GetOrderStatus`), the description comes from `[Description]`, and the schema from the parameters: `{\"orderId\":{\"description\":\"The order number\",\"type\":\"integer\"}}`, required. `decimal amount` became `\"type\":\"number\"` with its description *Euros to refund, 1 to 100*. On the wire, the OpenAI provider sent them as `tools: [{\"type\":\"function\",\"function\":{name, description, parameters}}]`.\n\nThe model chooses tools **only from these descriptions**, so write them like API docs for a careful junior: what it does, units, limits and when not to use it. Keep the list short and relevant per request: every tool definition costs input tokens and widens the model's choices.",
+      "metrics": [
+        {
+          "label": "Schema from",
+          "value": "parameters + [Description]"
+        },
+        {
+          "label": "Tools per request",
+          "value": "few, relevant"
+        }
+      ],
+      "scene": {
+        "code": "AIFunction status = AIFunctionFactory.Create(shop.GetOrderStatus);",
+        "nodes": [
+          {
+            "id": "md",
+            "title": "C# method",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "name",
+                "value": "GetOrderStatus",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "[Description]",
+                "value": "Gets the current status of an order.",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "int orderId",
+                "value": "\"The order number\"",
+                "tone": "blue",
+                "id": "c"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "sc",
+            "title": "Tool schema sent",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "orderId",
+                "value": "integer, required",
+                "tone": "green",
+                "state": "new",
+                "id": "a"
+              },
+              {
+                "text": "decimal amount",
+                "value": "number, \"Euros to refund, 1 to 100\"",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "wire",
+                "value": "tools: [{type: function, function: …}]",
+                "tone": "violet",
+                "id": "c"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 236,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "md",
+            "to": "sc"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Automatic invocation and the loop",
+      "kind": "insight",
+      "text": "`new ChatClientBuilder(model).UseFunctionInvocation().Build()` adds **FunctionInvokingChatClient**, which runs the loop for you. Asking about order 1001 made **2** model requests, and our method ran **once**. The second request carried `user > assistant(tool_calls) > tool`, and the reply was *Based on the tools: Order 1001 shipped on Tuesday.* (stand-in wording). The response's messages kept the whole exchange: `assistant[FunctionCall] > tool[FunctionResult] > assistant[Text]`. Add them to your history.\n\nWhen the model asks for **several calls in one response**, they can run in parallel. Two 300 ms weather lookups took **525 ms** with `AllowConcurrentInvocation = true` and **824 ms** with the default, which runs them one at a time. Only allow concurrency for tools that are safe to run together.",
+      "question": {
+        "prompt": "With UseFunctionInvocation, how many model requests does a single tool call usually take?",
+        "options": [
+          "One",
+          "Two: one that returns the tool call, one with the tool result that returns the answer",
+          "Three",
+          "None: the tool runs on the model's servers"
+        ],
+        "answer": 1,
+        "explanation": "2 requests; the second carried user > assistant(tool_calls) > tool."
+      },
+      "metrics": [
+        {
+          "label": "Model requests",
+          "value": "2 for 1 tool call"
+        },
+        {
+          "label": "Parallel calls",
+          "value": "525 vs 824 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "IChatClient auto = new ChatClientBuilder(model).UseFunctionInvocation(f => f.AllowConcurrentInvocation = true).Build();",
+        "nodes": [
+          {
+            "id": "lp",
+            "title": "UseFunctionInvocation(): one question",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "model requests",
+                "value": "2",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "method runs",
+                "value": "1",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "2nd request",
+                "value": "user > assistant(tool_calls) > tool",
+                "tone": "violet",
+                "id": "c"
+              },
+              {
+                "text": "response",
+                "value": "FunctionCall > FunctionResult > Text",
+                "tone": "blue",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "pc",
+            "title": "Several calls in one response",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "2 × 300 ms tools, concurrent",
+                "value": "525 ms",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.64,
+                "id": "a"
+              },
+              {
+                "text": "2 × 300 ms tools, one at a time (default)",
+                "value": "824 ms",
+                "tone": "amber",
+                "fill": 1.0,
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 296,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Validating arguments",
+      "kind": "insight",
+      "text": "Arguments are JSON written by a model: treat them like user input. `RefundOrder` called with `orderId: \"one thousand\"` failed to bind, and one with `amount: 5000` threw in the method's own check. Neither executed a refund (**0**). By default the model was told only *Error: Function failed.* With `IncludeDetailedErrors = true`, it got *Refunds must be between 1 and 100 euros; larger refunds need a supervisor.*, which helps it recover but can leak internals, so only use it for messages written for the model.\n\nAn invented tool, `DeleteAllOrders`, came back as *Requested function \"DeleteAllOrders\" not found.*: the model can only reach what you passed in `Tools`. Validate **ranges, ownership** (is this the caller's order?) and **state** inside the function. The schema describes the arguments but doesn't enforce them.",
+      "question": {
+        "prompt": "Where must the 1–100 euro refund limit be enforced?",
+        "options": [
+          "In the tool description only",
+          "Inside the function (and ideally the service it calls), because the model's arguments are untrusted",
+          "In the system prompt",
+          "Nowhere: the model follows the schema"
+        ],
+        "answer": 1,
+        "explanation": "The 5,000-euro call threw in the method; no refund ran."
+      },
+      "metrics": [
+        {
+          "label": "Bad arguments",
+          "value": "0 refunds",
+          "tone": "ok"
+        },
+        {
+          "label": "Default error text",
+          "value": "Function failed."
+        }
+      ],
+      "scene": {
+        "code": "if (amount is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(amount), \"...\");",
+        "nodes": [
+          {
+            "id": "va",
+            "title": "What the model was told (refunds executed: 0 in every case)",
+            "kind": "grid",
+            "columns": [
+              "Call",
+              "Message back to the model"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "orderId \"one thousand\"",
+                  "Error: Function failed."
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "amount 5000",
+                  "Error: Function failed."
+                ],
+                "id": "b",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "amount 5000, IncludeDetailedErrors",
+                  "… Refunds must be between 1 and 100 euros …"
+                ],
+                "id": "c",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "DeleteAllOrders",
+                  "Requested function \"DeleteAllOrders\" not found."
+                ],
+                "id": "d",
+                "tone": "slate"
+              }
+            ],
+            "widths": [
+              1.2,
+              2
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Limits on the loop",
+      "kind": "insight",
+      "text": "A model can get stuck calling tools. The stand-in, told to loop, kept requesting `PingWarehouse`. With `MaximumIterationsPerRequest = 5`, FunctionInvokingChatClient made **6** model requests and ran the tool **5** times. On the last round it sent no tools, which forced a final answer: *Based on the tools: pong*. That took 345 ms here; with a real model, each round costs a full model call.\n\nRelated settings: `MaximumConsecutiveErrorsPerRequest` stops a model that keeps sending failing calls, `TerminateOnUnknownCalls` stops at a tool you don't provide, and `FunctionInvoker` lets you wrap every invocation for auditing, timeouts or a policy check. Set a **CancellationToken** with a deadline too, so a runaway conversation can't run up a bill.",
+      "metrics": [
+        {
+          "label": "Iteration limit 5",
+          "value": "6 requests, 5 tool runs"
+        },
+        {
+          "label": "Last round",
+          "value": "tools withheld, answer forced"
+        }
+      ],
+      "scene": {
+        "code": "UseFunctionInvocation(configure: f => f.MaximumIterationsPerRequest = 5)",
+        "nodes": [
+          {
+            "id": "li",
+            "title": "A model that never stops calling PingWarehouse",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "model requests",
+                "value": "6",
+                "tone": "amber",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "tool runs",
+                "value": "5",
+                "tone": "green",
+                "fill": 0.83,
+                "id": "b"
+              },
+              {
+                "text": "last round",
+                "value": "tools withheld → answer",
+                "tone": "violet",
+                "state": "new",
+                "fill": 1.0,
+                "id": "c"
+              }
+            ],
+            "sub": "MaximumIterationsPerRequest = 5",
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "ot",
+            "title": "Other guards",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "MaximumConsecutiveErrorsPerRequest",
+                "tone": "blue",
+                "id": "g0"
+              },
+              {
+                "text": "TerminateOnUnknownCalls",
+                "tone": "blue",
+                "id": "g1"
+              },
+              {
+                "text": "FunctionInvoker",
+                "tone": "blue",
+                "id": "g2"
+              },
+              {
+                "text": "CancellationToken deadline",
+                "tone": "blue",
+                "id": "g3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 262,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Limiting what tools can do",
+      "kind": "insight",
+      "text": "**Human approval:** wrapping a tool as `new ApprovalRequiredAIFunction(refund)` made the response contain a **ToolApprovalRequestContent** instead of running it (refunds executed: 0). Send back `request.CreateResponse(false, \"Refunds over the phone need a supervisor.\")` and the model is told *Tool call invocation rejected…*. Send `CreateResponse(true)` and the refund runs, exactly **once**.\n\n**Per-caller tool sets:** a customer session was offered only `GetOrderStatus`. When the model still asked for `RefundOrder`, it got *not found*, and nothing ran. Beyond that: give tools **least privilege** (the database user behind `GetOrderStatus` can't write), check the **caller's identity** inside the tool, never pass secrets through arguments, and log every call. Tool results also go back into the model, so treat text from tools that read emails or web pages as untrusted.",
+      "metrics": [
+        {
+          "label": "Approval rejected",
+          "value": "0 refunds",
+          "tone": "ok"
+        },
+        {
+          "label": "Approved",
+          "value": "1 refund"
+        }
+      ],
+      "scene": {
+        "code": "var refundNeedsApproval = new ApprovalRequiredAIFunction(refund);",
+        "nodes": [
+          {
+            "id": "sc2",
+            "title": "Per-caller tool sets",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "customer",
+                "value": "GetOrderStatus only",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "RefundOrder call",
+                "value": "not found, 0 run",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "staff",
+                "value": "+ RefundOrder (approval)",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 664,
+              "y": 80,
+              "w": 312
+            },
+            "tall": {
+              "x": 12,
+              "y": 452,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "m",
+              "title": "Model",
+              "sub": "stand-in",
+              "tone": "amber"
+            },
+            {
+              "id": "a",
+              "title": "Your app",
+              "tone": "blue"
+            },
+            {
+              "id": "h",
+              "title": "Human",
+              "sub": "supervisor",
+              "tone": "violet"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "m",
+              "to": "a",
+              "label": "tool_calls: RefundOrder {1002, 25}",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "a",
+              "to": "h",
+              "label": "ToolApprovalRequestContent",
+              "note": "refunds executed 0",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "h",
+              "to": "a",
+              "label": "reject: needs a supervisor",
+              "tone": "red",
+              "state": "fail"
+            },
+            {
+              "id": "4",
+              "from": "a",
+              "to": "m",
+              "label": "\"Tool call invocation rejected…\"",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "h",
+              "to": "a",
+              "label": "approve",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "a",
+              "to": "a",
+              "label": "RefundOrder runs once",
+              "note": "refunds executed 1",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 620
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Function calling, in one picture",
+      "kind": "recap",
+      "text": "The model **requests** tool calls (finish reason `tool_calls`); your code runs them. `AIFunctionFactory` turns methods into tools with schemas from parameters and `[Description]`. `UseFunctionInvocation` runs the loop: 2 model requests for one call, with optional concurrency (525 vs 824 ms).\n\n**Validate arguments inside the function**: a bad type or a 5,000-euro refund ran nothing, with details hidden unless you allow them. **Limit the loop** (5 iterations, then a forced answer), require **approval** for side effects, and **offer only the tools a caller may use**. The model was a scripted stand-in, and the invocation machinery was the real library.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "the model asks, your code decides: validate, limit, approve, scope",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "the model asks, your code decides: validate, limit, approve, scope",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Function calling",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "the model asks",
+                  "tool_calls; our code ran 0 times"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "schemas",
+                  "from parameters + [Description]"
+                ],
+                "id": "b",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "the loop",
+                  "2 requests per call; 525 vs 824 ms parallel"
+                ],
+                "id": "c",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "validation",
+                  "bad args: 0 refunds; generic error"
+                ],
+                "id": "d",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "limits",
+                  "5 iterations, then a forced answer"
+                ],
+                "id": "e",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "approval + scope",
+                  "reject 0, approve 1; customers: no refund tool"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Function calling means the model can ask for a tool to be run. I send tool definitions, a name, description and JSON schema, with the request. If the model wants one, it returns tool calls with JSON arguments instead of text; my code executes them, adds the results as tool messages and calls the model again until it produces an answer. The model never executes anything itself.\n\nIn .NET I describe methods with AIFunctionFactory.Create, which builds the schema from parameters and Description attributes, and add UseFunctionInvocation to the IChatClient pipeline so FunctionInvokingChatClient runs the loop. It supports parallel calls, a maximum number of iterations, a consecutive error limit, and a custom FunctionInvoker for auditing or policy.\n\nThe security model is that arguments are untrusted input. I validate ranges, ownership and state inside the function, keep error details for the model deliberate, offer only the tools the current user may use, run tools with least privilege, and wrap side-effecting tools in ApprovalRequiredAIFunction so a human approves through ToolApprovalRequestContent and responses. I also treat tool results from external content as untrusted, because they can carry prompt injection.",
+    "codeCaption": "Function calling with Microsoft.Extensions.AI 11.1 against the scripted stand-in model (its rules are summarized at the top): tool schemas from C# methods, a manual tool call, the automatic loop with FunctionInvokingChatClient, parallel calls, argument binding and validation errors with and without detailed errors, an iteration limit against a model that never stops, ApprovalRequiredAIFunction with rejection and approval, and per-caller tool sets. Which tool the model asks for is scripted; everything your code does is real.",
+    "code": "// fc.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><NoWarn>MEAI001;OPENAI001</NoWarn></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Microsoft.Extensions.AI\" Version=\"11.1.0\" />\n//       <PackageReference Include=\"Microsoft.Extensions.AI.OpenAI\" Version=\"11.1.0\" />\n//       \n//       <PackageReference Include=\"Microsoft.Extensions.Logging.Console\" Version=\"10.0.*\" />\n//       \n//     </ItemGroup>\n//   </Project>\n// The scripted stand-in model is listed in full in the Microsoft.Extensions.AI lesson; its rules: answer from tool\n// results; obey [[call Name {json}]] directives; pick a tool whose name words appear in the question; [[loop Name]]\n// keeps calling a tool forever.\n\n// Function calling with Microsoft.Extensions.AI, against the SCRIPTED STAND-IN model (fixed rules, OpenAI-compatible\n// API) because no real model is available. The tool descriptions, the wire format, FunctionInvokingChatClient's\n// loop, argument binding, errors, limits and approvals are the real library; which tool the \"model\" picks and\n// what it says come from the stand-in's rules.\nusing System.ClientModel;\nusing System.ComponentModel;\nusing System.Diagnostics;\nusing System.Text.Json;\nusing System.Text.Json.Nodes;\nusing Microsoft.Extensions.AI;\nusing OpenAI;\n\nvar fake = Process.Start(new ProcessStartInfo(\"dotnet\", \"/tmp/claude-0/s/733195683552/scratchpad/m26/fake/bin/ScriptedModel.dll\") { RedirectStandardOutput = true, RedirectStandardError = true, Environment = { [\"MS_PER_TOKEN\"] = \"2\" } })!;\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5400\") };\nfor (var i = 0; i < 100; i++) { try { await http.GetAsync(\"/log\"); break; } catch { await Task.Delay(100); } }\nasync Task<JsonArray> Log() => JsonNode.Parse(await http.GetStringAsync(\"/log\"))!.AsArray();\nasync Task ClearLog() => await http.DeleteAsync(\"/log\");\nstring Short(string s, int n = 200) => s.Length > n ? s[..n] + \"…\" : s;\n\nIChatClient model = new OpenAIClient(new ApiKeyCredential(\"not-a-real-key\"), new OpenAIClientOptions { Endpoint = new Uri(\"http://127.0.0.1:5400/v1\") })\n    .GetChatClient(\"scripted-chat\").AsIChatClient();\nvar shop = new ShopTools();\nAIFunction status = AIFunctionFactory.Create(shop.GetOrderStatus);\nAIFunction refund = AIFunctionFactory.Create(shop.RefundOrder);\nAIFunction weather = AIFunctionFactory.Create(shop.GetDeliveryWeather);\n\n// 1. Describing C# methods as tools\nConsole.WriteLine($\"1) {status.Name}: \\\"{status.Description}\\\" schema {status.JsonSchema.GetRawText()}\");\nConsole.WriteLine($\"1) {refund.Name}: schema {refund.JsonSchema.GetRawText()}\");\n\n// 2. Manual: the model only *asks* for a call\nawait ClearLog();\nvar manual = await model.GetResponseAsync(\"What is the status of order 1001?\", new ChatOptions { Tools = [status, refund] });\nvar call = manual.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Single();\nConsole.WriteLine($\"2) without invocation middleware: finish {manual.FinishReason}, FunctionCallContent {call.Name}({JsonSerializer.Serialize(call.Arguments)}) id {call.CallId}; text '{manual.Text}'\");\nConsole.WriteLine($\"2) tools on the wire: {Short((await Log())[0]![\"tools\"]!.ToJsonString(), 260)}\");\nConsole.WriteLine($\"2) order 1001 status calls made by our code so far: {shop.StatusCalls}\");\n\n// 3. Automatic: FunctionInvokingChatClient runs the loop\nIChatClient auto = new ChatClientBuilder(model).UseFunctionInvocation().Build();\nawait ClearLog();\nvar sw = Stopwatch.StartNew();\nvar answer = await auto.GetResponseAsync(\"What is the status of order 1001?\", new ChatOptions { Tools = [status, refund] });\nvar log = await Log();\nConsole.WriteLine($\"3) automatic: \\\"{answer.Text}\\\" in {sw.ElapsedMilliseconds} ms; requests to the model {log.Count}; our method ran {shop.StatusCalls} time(s)\");\nConsole.WriteLine($\"3) messages in the 2nd request: {string.Join(\" > \", log[1]![\"messages\"]!.AsArray().Select(m => m![\"role\"] + (m[\"tool_calls\"] is null ? \"\" : \"(tool_calls)\")))}\");\nConsole.WriteLine($\"3) response messages: {string.Join(\" > \", answer.Messages.Select(m => $\"{m.Role}[{string.Join(\",\", m.Contents.Select(c => c.GetType().Name.Replace(\"Content\", \"\")))}]\"))}\");\n\n// 4. Parallel calls in one turn\nawait ClearLog();\nshop.Reset();\nvar par = new ChatClientBuilder(model).UseFunctionInvocation(configure: f => f.AllowConcurrentInvocation = true).Build();\nsw.Restart();\nvar pa = await par.GetResponseAsync(\"Weather for both? [[call GetDeliveryWeather {\\\"city\\\":\\\"Oslo\\\"}]] [[call GetDeliveryWeather {\\\"city\\\":\\\"Lyon\\\"}]]\", new ChatOptions { Tools = [weather] });\nConsole.WriteLine($\"4) two calls requested in one response, run concurrently: {sw.ElapsedMilliseconds} ms (each tool call sleeps 300 ms), requests {(await Log()).Count}: \\\"{pa.Text}\\\"\");\nvar seq = new ChatClientBuilder(model).UseFunctionInvocation().Build();\nsw.Restart();\nawait seq.GetResponseAsync(\"Weather for both? [[call GetDeliveryWeather {\\\"city\\\":\\\"Oslo\\\"}]] [[call GetDeliveryWeather {\\\"city\\\":\\\"Lyon\\\"}]]\", new ChatOptions { Tools = [weather] });\nConsole.WriteLine($\"4) the same with AllowConcurrentInvocation = false (default): {sw.ElapsedMilliseconds} ms\");\n\n// 5. Validating arguments\nforeach (var (label, prompt, detailed) in new[] {\n    (\"wrong type\", \"[[call RefundOrder {\\\"orderId\\\":\\\"one thousand\\\",\\\"amount\\\":10}]]\", false),\n    (\"over the limit\", \"[[call RefundOrder {\\\"orderId\\\":1002,\\\"amount\\\":5000}]]\", false),\n    (\"over the limit, detailed errors\", \"[[call RefundOrder {\\\"orderId\\\":1002,\\\"amount\\\":5000}]]\", true),\n    (\"unknown tool\", \"[[call DeleteAllOrders {}]]\", false) })\n{\n    await ClearLog();\n    var c = new ChatClientBuilder(model).UseFunctionInvocation(configure: f => f.IncludeDetailedErrors = detailed).Build();\n    var r = await c.GetResponseAsync(prompt, new ChatOptions { Tools = [refund] });\n    var toolMsg = (await Log())[^1]![\"messages\"]!.AsArray().Last(m => m![\"role\"]!.ToString() == \"tool\")![\"content\"]!.ToString();\n    Console.WriteLine($\"5) {label}: the model was told \\\"{Short(toolMsg, 150)}\\\"; refunds executed {shop.Refunds}\");\n}\n\n// 6. Limits on the loop\nawait ClearLog();\nvar limited = new ChatClientBuilder(model).UseFunctionInvocation(configure: f => f.MaximumIterationsPerRequest = 5).Build();\nsw.Restart();\nvar lr = await limited.GetResponseAsync(\"[[loop PingWarehouse]]\", new ChatOptions { Tools = [AIFunctionFactory.Create(shop.PingWarehouse)] });\nConsole.WriteLine($\"6) a model that never stops calling: {(await Log()).Count} requests, tool ran {shop.Pings} times, then stopped in {sw.ElapsedMilliseconds} ms; final text '{Short(lr.Text, 80)}'\");\n\n// 7. Limiting what tools can do: approvals and per-caller tool sets\nawait ClearLog();\nvar guarded = new ChatClientBuilder(model).UseFunctionInvocation().Build();\nvar refundNeedsApproval = new ApprovalRequiredAIFunction(refund);\nvar msgs = new List<ChatMessage> { new(ChatRole.User, \"Refund order 1002 for 25 euros [[call RefundOrder {\\\"orderId\\\":1002,\\\"amount\\\":25}]]\") };\nvar first = await guarded.GetResponseAsync(msgs, new ChatOptions { Tools = [status, refundNeedsApproval] });\nvar req = first.Messages.SelectMany(m => m.Contents).OfType<ToolApprovalRequestContent>().Single();\nConsole.WriteLine($\"7) refund wrapped in ApprovalRequiredAIFunction: response holds {req.GetType().Name} for {((FunctionCallContent)req.ToolCall).Name}; refunds executed {shop.Refunds}\");\nvar userTurn = msgs[0];\n// Rejected: the call never runs; the model is told why.\nvar rejectedConv = new List<ChatMessage> { userTurn };\nrejectedConv.AddRange(first.Messages);\nrejectedConv.Add(new ChatMessage(ChatRole.User, [req.CreateResponse(false, \"Refunds over the phone need a supervisor.\")]));\nawait ClearLog();\nvar denied = await guarded.GetResponseAsync(rejectedConv, new ChatOptions { Tools = [status, refundNeedsApproval] });\nConsole.WriteLine($\"7) human rejected: refunds executed {shop.Refunds}; the model was told \\\"{Short((await Log())[^1]![\"messages\"]!.AsArray().Last(m => m![\"role\"]!.ToString() == \"tool\")![\"content\"]!.ToString(), 120)}\\\"\");\n// Approved: the call runs, then the model answers.\nvar first2 = await guarded.GetResponseAsync(msgs, new ChatOptions { Tools = [status, refundNeedsApproval] });\nvar req2 = first2.Messages.SelectMany(m => m.Contents).OfType<ToolApprovalRequestContent>().Single();\nvar approvedConv = new List<ChatMessage> { userTurn };\napprovedConv.AddRange(first2.Messages);\napprovedConv.Add(new ChatMessage(ChatRole.User, [req2.CreateResponse(true)]));\nvar approved = await guarded.GetResponseAsync(approvedConv, new ChatOptions { Tools = [status, refundNeedsApproval] });\nConsole.WriteLine($\"7) human approved: refunds executed {shop.Refunds}: \\\"{approved.Text}\\\"\");\nAITool[] ToolsFor(bool isStaff) => isStaff ? [status, refundNeedsApproval] : [status];\nawait ClearLog();\nawait guarded.GetResponseAsync(\"Refund order 1002 [[call RefundOrder {\\\"orderId\\\":1002,\\\"amount\\\":25}]]\", new ChatOptions { Tools = ToolsFor(isStaff: false) });\nConsole.WriteLine($\"7) customer session offered only {string.Join(\", \", (await Log())[0]![\"tools\"]!.AsArray().Select(t => t![\"function\"]![\"name\"]))}; a refund call from the model: refunds executed {shop.Refunds}, told \\\"{Short((await Log())[^1]![\"messages\"]!.AsArray().Last(m => m![\"role\"]!.ToString() == \"tool\")![\"content\"]!.ToString(), 100)}\\\"\");\nfake.Kill();\n\npublic class ShopTools\n{\n    public int StatusCalls, Refunds, Pings;\n    public void Reset() { StatusCalls = 0; }\n    [Description(\"Gets the current status of an order.\")]\n    public string GetOrderStatus([Description(\"The order number\")] int orderId) { StatusCalls++; return orderId == 1001 ? \"Order 1001 shipped on Tuesday.\" : $\"Order {orderId} is being packed.\"; }\n\n    [Description(\"Refunds part or all of an order. Amount in euros, at most 100.\")]\n    public string RefundOrder(int orderId, [Description(\"Euros to refund, 1 to 100\")] decimal amount)\n    {\n        if (amount is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(amount), \"Refunds must be between 1 and 100 euros; larger refunds need a supervisor.\");\n        Refunds++;\n        return $\"Refunded {amount} euros on order {orderId}.\";\n    }\n\n    [Description(\"Gets tomorrow's weather for a delivery city.\")]\n    public async Task<string> GetDeliveryWeather(string city) { await Task.Delay(300); return $\"{city}: dry\"; }\n\n    [Description(\"Checks that the warehouse system responds.\")]\n    public string PingWarehouse() { Pings++; return \"pong\"; }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Believing the model executes tools: your code does, so your code must decide.",
+      "Trusting arguments because they match the schema: validate ranges, ownership and state in the function.",
+      "Returning detailed exception text to the model by default and leaking internals.",
+      "Offering every tool to every user instead of scoping tools per caller and per request.",
+      "Letting side-effecting tools run without human approval or a limit.",
+      "No cap on iterations, errors or time, so a confused model loops and runs up cost.",
+      "Turning on concurrent invocation for tools that aren't safe to run together.",
+      "Vague tool descriptions, so the model picks the wrong tool or invents arguments."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does a model return when it wants a tool run?",
+      "options": [
+        "The tool's output",
+        "A tool call with the tool name and JSON arguments (finish reason tool_calls)",
+        "Compiled code",
+        "Nothing"
+      ],
+      "answer": 1,
+      "explanation": "FunctionCallContent GetOrderStatus({\"orderId\":1001}); our method had run 0 times."
+    },
+    {
+      "prompt": "What does FunctionInvokingChatClient add?",
+      "options": [
+        "A model",
+        "The loop: run requested functions, add results, call the model again",
+        "Caching",
+        "Streaming"
+      ],
+      "answer": 1,
+      "explanation": "Two model requests and one method call for the order question."
+    },
+    {
+      "prompt": "How did ApprovalRequiredAIFunction change the refund?",
+      "options": [
+        "It ran it twice",
+        "It returned a ToolApprovalRequestContent, and the refund ran only after an approving response",
+        "It removed the tool",
+        "It blocked all tools"
+      ],
+      "answer": 1,
+      "explanation": "Rejected: 0 refunds; approved: 1."
+    },
+    {
+      "prompt": "A model keeps calling a tool forever. What stops it?",
+      "options": [
+        "Nothing",
+        "MaximumIterationsPerRequest (and an error limit, cancellation)",
+        "The JSON schema",
+        "Temperature"
+      ],
+      "answer": 1,
+      "explanation": "With a limit of 5: 6 requests, 5 tool runs, then a forced answer."
+    }
+  ]
+}
