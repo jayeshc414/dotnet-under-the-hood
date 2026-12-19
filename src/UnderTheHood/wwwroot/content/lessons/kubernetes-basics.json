@@ -1,0 +1,1304 @@
+{
+  "id": "kubernetes-basics",
+  "title": "Kubernetes basics",
+  "intro": "Kubernetes runs containers across a group of machines and keeps them in the state you declare: you **apply** YAML that says what should exist, and controllers work until it does. This lesson uses a local three-node cluster (kind, Kubernetes 1.37) and a small .NET 10 API to try the core objects with `kubectl`: Pods, Deployments, Services, Ingress, namespaces, ConfigMaps and Secrets. Every number comes from running it.",
+  "caseStudy": {
+    "title": "The VM that someone had to restart",
+    "question": "An API runs as three processes on two VMs behind a load balancer. Deployments are a script that stops each process, copies files and starts it again, and a crashed process stays down until someone notices. How does Kubernetes change this, and what still has to be designed into the app?",
+    "answer": "A **Deployment** declares *three replicas of image shop/api:v1*. Its **ReplicaSet** keeps three Pods running: a deleted Pod was replaced and Ready again in **0.6 s**, and nobody restarted anything. A **Service** gives the Pods one stable name and IP (`http://shop-api`) and spread 300 requests across them (**88 / 88 / 123**).\n\nChanging the image is a **rolling update**: Kubernetes adds a new Pod and removes an old one, one at a time. But the app has to help. With no **readiness probe**, Kubernetes sent traffic to Pods that were still warming up, and **127 requests failed**. With the probe, the same rollout lost **9**, all from Pods shutting down, which the next lesson fixes. Configuration moves into **ConfigMaps** and **Secrets**, and an **Ingress** routes host names to Services."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "the API and its Service"
+      },
+      {
+        "tone": "violet",
+        "label": "controllers and routing"
+      },
+      {
+        "tone": "amber",
+        "label": "config or warm-up"
+      },
+      {
+        "tone": "red",
+        "label": "failure or risk"
+      },
+      {
+        "tone": "green",
+        "label": "healthy or handled"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Nodes, and a Pod on its own",
+      "kind": "setup",
+      "text": "The cluster has **three nodes**: `shop-control-plane`, which runs the API server, scheduler and controllers, and two **workers** that run the app. `kubectl` talks only to the **API server**: every command reads or writes objects there, and the other parts react to them. Out of the box there are already five **namespaces**, and kube-system holds **12** Pods of the cluster's own.\n\nA **Pod** is the smallest unit: one or more containers sharing an IP. `kubectl run lonely --image=shop/api:v1` made one. The scheduler put it on **shop-worker2** with IP 10.244.1.34, it was Ready in **0.5 s** (the image was already on the node), and `kubectl logs lonely` showed `Now listening on: http://0.0.0.0:8080`. Then `kubectl delete pod lonely`: it was **gone for good**. Nothing owns a bare Pod, so nothing brings it back.",
+      "metrics": [
+        {
+          "label": "Nodes",
+          "value": "1 control plane + 2 workers"
+        },
+        {
+          "label": "Bare Pod deleted",
+          "value": "not recreated",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "kubectl run lonely --image=shop/api:v1 --restart=Never",
+        "nodes": [
+          {
+            "id": "cp",
+            "title": "shop-control-plane",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "API server",
+                "value": "kubectl talks only to this",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "scheduler",
+                "value": "picks a node",
+                "id": "b"
+              },
+              {
+                "text": "controllers",
+                "value": "reconcile state",
+                "id": "c"
+              },
+              {
+                "text": "etcd",
+                "value": "stores objects",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "w1",
+            "title": "shop-worker",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "kubelet + container runtime",
+                "id": "k"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 370,
+              "y": 90,
+              "w": 290
+            },
+            "tall": {
+              "x": 12,
+              "y": 276,
+              "w": 282
+            }
+          },
+          {
+            "id": "w2",
+            "title": "shop-worker2",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "kubelet + container runtime",
+                "id": "k"
+              },
+              {
+                "text": "Pod lonely",
+                "value": "10.244.1.34 · Ready 0.5 s",
+                "tone": "red",
+                "state": "gone",
+                "id": "p"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 270
+            },
+            "tall": {
+              "x": 306,
+              "y": 276,
+              "w": 282
+            }
+          },
+          {
+            "id": "cmd",
+            "title": "kubectl",
+            "kind": "grid",
+            "columns": [
+              "Command",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "kubectl run lonely --image=shop/api:v1",
+                  "scheduled on shop-worker2"
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "kubectl logs lonely",
+                  "Now listening on: http://0.0.0.0:8080"
+                ],
+                "id": "b"
+              },
+              {
+                "cells": [
+                  "kubectl delete pod lonely",
+                  "gone: no owner recreates it"
+                ],
+                "id": "c",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.3,
+              1.2
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 330,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 420,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Deployments, ReplicaSets and self-healing",
+      "kind": "insight",
+      "text": "A **Deployment** declares the desired state: `replicas: 3`, a **label selector** `app: shop-api`, and a Pod **template**. `kubectl apply -f deployment.yaml` created a **ReplicaSet** (`shop-api-6f66c5dcff`, named after a hash of the template), which created three Pods, spread across **both workers**.\n\nThe ReplicaSet's controller loop compares what exists with what's declared. Deleting a Pod left two; a **replacement** was created and Ready in **0.6 s**. `kubectl scale --replicas=5` added two more in **0.6 s**. If a whole node dies, the same loop recreates its Pods elsewhere. That's **declarative** operation: you edit the desired state, and you don't run steps.",
+      "metrics": [
+        {
+          "label": "Replacement Ready",
+          "value": "0.6 s",
+          "tone": "ok"
+        },
+        {
+          "label": "Scale 3 → 5",
+          "value": "0.6 s"
+        }
+      ],
+      "scene": {
+        "code": "kubectl apply -f deployment.yaml   # replicas: 3, selector app: shop-api",
+        "nodes": [
+          {
+            "id": "dep",
+            "title": "Deployment shop-api",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "replicas",
+                "value": "3",
+                "tone": "blue",
+                "id": "r"
+              },
+              {
+                "text": "selector",
+                "value": "app: shop-api",
+                "id": "s"
+              },
+              {
+                "text": "template",
+                "value": "shop/api:v1",
+                "id": "t"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "rs",
+            "title": "ReplicaSet shop-api-6f66c5dcff",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "desired",
+                "value": "3",
+                "id": "d"
+              },
+              {
+                "text": "current",
+                "value": "3",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 370,
+              "y": 90,
+              "w": 290
+            },
+            "tall": {
+              "x": 12,
+              "y": 250,
+              "w": 576
+            }
+          },
+          {
+            "id": "pods",
+            "title": "Pods",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "…-h5ztq",
+                "value": "shop-worker2",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "…-twlgs",
+                "value": "shop-worker2",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "…-bv6tr",
+                "value": "deleted",
+                "tone": "red",
+                "state": "gone",
+                "id": "c"
+              },
+              {
+                "text": "…-z62ff",
+                "value": "replacement, Ready in 0.6 s",
+                "tone": "green",
+                "state": "new",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 270
+            },
+            "tall": {
+              "x": 12,
+              "y": 376,
+              "w": 576
+            }
+          },
+          {
+            "id": "ev",
+            "title": "Reconciling",
+            "kind": "grid",
+            "columns": [
+              "Change",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "delete one Pod",
+                  "replacement Ready in 0.6 s"
+                ],
+                "id": "a",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "kubectl scale --replicas=5",
+                  "5 Ready in 0.6 s"
+                ],
+                "id": "b"
+              }
+            ],
+            "widths": [
+              1,
+              1.2
+            ],
+            "at": {
+              "x": 24,
+              "y": 330,
+              "w": 640
+            },
+            "tall": {
+              "x": 12,
+              "y": 566,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "dep",
+            "to": "rs",
+            "label": "owns"
+          },
+          {
+            "from": "rs",
+            "to": "pods",
+            "label": "owns"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Rolling updates need readiness",
+      "kind": "insight",
+      "text": "`kubectl set image deploy/shop-api api=shop/api:v2` changed the template, so the Deployment made a **new ReplicaSet** and moved Pods over one at a time (`maxSurge: 1`, `maxUnavailable: 0`). A loop sent requests through the **NodePort** Service on port 30080 throughout.\n\nThis app spends **3 s warming up** before Kestrel listens. With **no readiness probe**, a Pod counts as Ready as soon as its container starts, so the rollout finished in **2.1 s** and old Pods were removed while the new ones still refused connections: **127 requests failed** (connection reset), 381 succeeded. With a `readinessProbe` on `/healthz/ready` every 2 s, each new Pod got traffic only after its check passed. The rollout took **15.0 s** and **9** requests failed, all at old Pods shutting down. `kubectl rollout history` listed 4 revisions, and `rollout undo` went back to v2 in **15.0 s**, because the old ReplicaSets are kept.",
+      "question": {
+        "prompt": "Without a readiness probe, when does Kubernetes start sending a new Pod traffic?",
+        "options": [
+          "When the app answers its first request",
+          "As soon as the container has started, even if the app isn't listening yet",
+          "After a fixed 30 s",
+          "Only after the old Pod is gone"
+        ],
+        "answer": 1,
+        "explanation": "That's why 127 requests failed during the 3 s warm-up of each new Pod."
+      },
+      "metrics": [
+        {
+          "label": "No probe",
+          "value": "127 failed, 2.1 s",
+          "tone": "risk"
+        },
+        {
+          "label": "Readiness probe",
+          "value": "9 failed, 15.0 s",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "kubectl set image deploy/shop-api api=shop/api:v2",
+        "nodes": [
+          {
+            "id": "old",
+            "title": "old ReplicaSet (v1)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Pods",
+                "value": "3 → 0",
+                "id": "a"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 282
+            }
+          },
+          {
+            "id": "new",
+            "title": "new ReplicaSet (v2)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Pods",
+                "value": "0 → 3, one at a time",
+                "tone": "green",
+                "state": "new",
+                "id": "a"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 370,
+              "y": 90,
+              "w": 290
+            },
+            "tall": {
+              "x": 306,
+              "y": 90,
+              "w": 282
+            }
+          },
+          {
+            "id": "strat",
+            "title": "strategy",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "maxSurge",
+                "value": "1",
+                "id": "a"
+              },
+              {
+                "text": "maxUnavailable",
+                "value": "0",
+                "id": "b"
+              },
+              {
+                "text": "warm-up",
+                "value": "3 s before listening",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 270
+            },
+            "tall": {
+              "x": 12,
+              "y": 216,
+              "w": 576
+            }
+          },
+          {
+            "id": "ro",
+            "title": "Requests through NodePort 30080 during the rollout",
+            "kind": "grid",
+            "columns": [
+              "Rollout",
+              "Took",
+              "Succeeded",
+              "Failed"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "no readiness probe",
+                  "2.1 s",
+                  "381",
+                  "127"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  3
+                ]
+              },
+              {
+                "cells": [
+                  "readinessProbe /healthz/ready",
+                  "15.0 s",
+                  "1,299",
+                  "9"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  3
+                ]
+              }
+            ],
+            "widths": [
+              1.6,
+              0.6,
+              0.8,
+              0.6
+            ],
+            "sub": "the 9: old Pods shutting down",
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 300,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          },
+          {
+            "id": "hist",
+            "title": "kubectl rollout history",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "revisions",
+                "value": "4",
+                "id": "a"
+              },
+              {
+                "text": "rollout undo",
+                "value": "back to v2 in 15.0 s",
+                "tone": "violet",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 476,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 594,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "old",
+            "to": "new"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Services and DNS",
+      "kind": "insight",
+      "text": "Pods come and go with new IPs, so clients use a **Service**: a stable **ClusterIP** (10.96.247.175) and DNS name that forwards to whichever Pods match its selector and are **Ready**. Its **EndpointSlice** listed the **3** Pod IPs. From a curl Pod in the cluster, 300 requests to `http://shop-api` reached the three Pods **88 / 88 / 123** times: kube-proxy picks a backend at random for each new connection, so the split is roughly even, not round-robin.\n\nDNS gives every Service the name `shop-api.default.svc.cluster.local`. A Pod in the **staging** namespace asking for `http://shop-api` got staging's own v2 Service, and `http://shop-api.default` reached the default namespace. Namespaces separate **names** (and quotas and permissions), **not traffic**: the staging Pod reached default's readiness endpoint with a 200. Blocking that takes a **NetworkPolicy**.",
+      "metrics": [
+        {
+          "label": "300 requests",
+          "value": "88 / 88 / 123"
+        },
+        {
+          "label": "Across namespaces",
+          "value": "reachable, 200",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "kubectl get endpointslices -l kubernetes.io/service-name=shop-api",
+        "nodes": [
+          {
+            "id": "client",
+            "title": "Pod client",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "curl http://shop-api",
+                "value": "300 times",
+                "id": "a"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 240
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "svc",
+            "title": "Service shop-api",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "ClusterIP",
+                "value": "10.96.247.175",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "EndpointSlice",
+                "value": "3 Ready Pods",
+                "id": "b"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 300,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 196,
+              "w": 576
+            }
+          },
+          {
+            "id": "pods",
+            "title": "Pods that answered",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Pod 1",
+                "value": "88",
+                "fill": 0.715,
+                "id": "a"
+              },
+              {
+                "text": "Pod 2",
+                "value": "88",
+                "fill": 0.715,
+                "id": "b"
+              },
+              {
+                "text": "Pod 3",
+                "value": "123",
+                "fill": 1,
+                "id": "c"
+              }
+            ],
+            "sub": "a backend per connection, at random",
+            "tone": "green",
+            "at": {
+              "x": 636,
+              "y": 90,
+              "w": 340
+            },
+            "tall": {
+              "x": 12,
+              "y": 336,
+              "w": 576
+            }
+          },
+          {
+            "id": "dns",
+            "title": "DNS",
+            "kind": "grid",
+            "columns": [
+              "Asked from",
+              "Name",
+              "Reached"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "default",
+                  "shop-api.default.svc.cluster.local",
+                  "default"
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "staging",
+                  "shop-api",
+                  "staging v2"
+                ],
+                "id": "b",
+                "tone": "violet",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "staging",
+                  "shop-api.default",
+                  "default"
+                ],
+                "id": "c"
+              },
+              {
+                "cells": [
+                  "staging",
+                  "…/healthz/ready in default",
+                  "200: no NetworkPolicy"
+                ],
+                "id": "d",
+                "tone": "red",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              0.6,
+              1.4,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 318,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 516,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "client",
+            "to": "svc"
+          },
+          {
+            "from": "svc",
+            "to": "pods"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Ingress: routing by host name",
+      "kind": "insight",
+      "text": "A NodePort opens one port on every node for each Service. For HTTP, an **Ingress** describes routing rules once, and an **ingress controller** (here **Traefik**, one Deployment behind its own Service) carries them out. The rules sent `shop.example.test` to the `shop-api` Service and `beta.shop.example.test` to `shop-beta`.\n\nRequests to the controller with different `Host` headers returned **200** from a shop-api Pod, **200** from the shop-beta Pod, and **404 page not found** for `other.example.test`, which matched no rule. The Ingress object only declares the routes; without a controller installed it does nothing. Clouds supply one with a load balancer, and the newer **Gateway API** offers the same routing with richer rules.",
+      "metrics": [
+        {
+          "label": "Known hosts",
+          "value": "200, 200",
+          "tone": "ok"
+        },
+        {
+          "label": "Unknown host",
+          "value": "404"
+        }
+      ],
+      "scene": {
+        "code": "kubectl apply -f ingress.yaml   # ingressClassName: traefik",
+        "nodes": [
+          {
+            "id": "tr",
+            "title": "Traefik (ingress controller)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "class",
+                "value": "traefik",
+                "id": "a"
+              },
+              {
+                "text": "reads",
+                "value": "Ingress objects",
+                "id": "b"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "ing",
+            "title": "Ingress shop",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "shop.example.test",
+                "value": "shop-api",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "beta.shop.example.test",
+                "value": "shop-beta",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 370,
+              "y": 90,
+              "w": 290
+            },
+            "tall": {
+              "x": 12,
+              "y": 222,
+              "w": 576
+            }
+          },
+          {
+            "id": "svcs",
+            "title": "Services",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "shop-api",
+                "value": "3 Pods",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "shop-beta",
+                "value": "1 Pod",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 270
+            },
+            "tall": {
+              "x": 12,
+              "y": 354,
+              "w": 576
+            }
+          },
+          {
+            "id": "h",
+            "title": "curl -H \"Host: …\" http://traefik.traefik/",
+            "kind": "grid",
+            "columns": [
+              "Host",
+              "Answer"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "shop.example.test",
+                  "200 · shop-api Pod"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "beta.shop.example.test",
+                  "200 · shop-beta Pod"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "other.example.test",
+                  "404 page not found"
+                ],
+                "id": "c",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1,
+              1.2
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 300,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 486,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "tr",
+            "to": "ing",
+            "label": "watches"
+          },
+          {
+            "from": "ing",
+            "to": "svcs",
+            "label": "routes"
+          }
+        ]
+      }
+    },
+    {
+      "title": "ConfigMaps and Secrets",
+      "kind": "insight",
+      "text": "A **ConfigMap** held `Greeting` and a file `greeting.txt`; a **Secret** held `Db__Password`. The Deployment read `Greeting` and the password as **environment variables** (ASP.NET Core maps `Db__Password` to the key `Db:Password`) and mounted the file at `/config`. `/whoami` showed `greeting: hello`, the file's text, and a password of length 9.\n\nAfter editing the ConfigMap to *bonjour*, the **mounted file** changed after **62 s** (the kubelet syncs it periodically), but the **environment variable stayed `hello`**: environment variables are set when a container starts. Only `kubectl rollout restart` picked up `bonjour`. And `kubectl get secret` showed `UGE1NXcwcmQh`, which is just **base64** for `Pa55w0rd!`: Secrets aren't encrypted by default, so limit who can read them (RBAC), turn on encryption at rest, or use an external secret store.",
+      "question": {
+        "prompt": "You edit a ConfigMap used as an environment variable. When does the app see the new value?",
+        "options": [
+          "Within a second",
+          "After the kubelet syncs, about a minute",
+          "Only when the container restarts, for example with kubectl rollout restart",
+          "Never"
+        ],
+        "answer": 2,
+        "explanation": "The mounted file updated after 62 s, but the environment variable kept hello until the restart."
+      },
+      "metrics": [
+        {
+          "label": "Mounted file",
+          "value": "updated after 62 s"
+        },
+        {
+          "label": "Env var",
+          "value": "only after restart",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "kubectl patch configmap shop-config -p '{\"data\":{\"Greeting\":\"bonjour\",…}}'",
+        "nodes": [
+          {
+            "id": "cm",
+            "title": "ConfigMap shop-config",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Greeting",
+                "value": "hello → bonjour",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "greeting.txt",
+                "value": "hello from a file",
+                "id": "b"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "sec",
+            "title": "Secret shop-secret",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Db__Password",
+                "value": "UGE1NXcwcmQh",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "base64 of",
+                "value": "Pa55w0rd!",
+                "tone": "red",
+                "state": "hot",
+                "id": "b"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 226,
+              "w": 300
+            },
+            "tall": {
+              "x": 12,
+              "y": 222,
+              "w": 576
+            }
+          },
+          {
+            "id": "pod",
+            "title": "Pod: /whoami",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "env Greeting",
+                "value": "hello",
+                "id": "a"
+              },
+              {
+                "text": "file /config/greeting.txt",
+                "value": "hello from a file",
+                "id": "b"
+              },
+              {
+                "text": "Db:Password",
+                "value": "length 9",
+                "id": "c"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 430,
+              "y": 90,
+              "w": 340
+            },
+            "tall": {
+              "x": 12,
+              "y": 354,
+              "w": 576
+            }
+          },
+          {
+            "id": "t",
+            "title": "After editing the ConfigMap",
+            "kind": "grid",
+            "columns": [
+              "Time",
+              "File",
+              "Env var"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "0 s",
+                  "hello",
+                  "hello"
+                ],
+                "id": "a"
+              },
+              {
+                "cells": [
+                  "62 s",
+                  "bonjour",
+                  "hello"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "rollout restart",
+                  "bonjour",
+                  "bonjour"
+                ],
+                "id": "c",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1,
+              1,
+              1
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 370,
+              "w": 746
+            },
+            "tall": {
+              "x": 12,
+              "y": 520,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "cm",
+            "to": "pod"
+          },
+          {
+            "from": "sec",
+            "to": "pod"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Kubernetes, in one picture",
+      "kind": "recap",
+      "text": "You **declare** objects and controllers make it so. A **Deployment** owns **ReplicaSets**, which keep the Pod count: a deleted Pod was back in **0.6 s**. Rolling updates need a **readiness probe**: 127 failures without one, 9 with. A **Service** gives Pods a stable name and spreads connections across Ready Pods, **namespaces** scope names, and an **Ingress** routes hosts through a controller.\n\n**ConfigMaps** and **Secrets** keep configuration out of the image: files update in about a minute, environment variables only on restart, and Secrets are only base64 unless you protect them.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "declare state, probe readiness, use Services, keep config out of images",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "declare state, probe readiness, use Services, keep config out of images",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Kubernetes basics",
+            "kind": "grid",
+            "columns": [
+              "Object",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Pod",
+                  "bare Pod deleted for good"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "Deployment + ReplicaSet",
+                  "replacement Ready in 0.6 s"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "readiness probe",
+                  "127 failed without, 9 with"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "Service + DNS",
+                  "88 / 88 / 123; names per namespace"
+                ],
+                "id": "d",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "Ingress",
+                  "hosts routed by Traefik, 404 otherwise"
+                ],
+                "id": "e",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "ConfigMap, Secret",
+                  "file in 62 s, env on restart; base64"
+                ],
+                "id": "f",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1,
+              1.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Kubernetes is a container orchestrator: I declare the desired state in YAML, apply it to the API server, and controllers keep reconciling until the cluster matches. A Pod is one or more containers sharing a network identity, but I rarely create Pods directly, because nothing recreates a bare Pod. A Deployment declares a Pod template and a replica count; it manages ReplicaSets, which replace failed Pods, and rolling updates create a new ReplicaSet and shift Pods across gradually, with rollout undo to go back.\n\nPods are ephemeral, so clients use a Service, which gives a stable virtual IP and DNS name and load-balances connections across the Pods that match its selector and are Ready. That's why readiness probes matter: in my test a rollout without one failed 127 requests while new Pods warmed up. An Ingress, implemented by a controller such as NGINX or Traefik, routes HTTP by host and path to Services. Namespaces scope names, quotas and permissions, but they don't isolate traffic without NetworkPolicies.\n\nConfiguration goes in ConfigMaps and Secrets, exposed as environment variables or mounted files. Mounted files update after a short delay, while environment variables need a restart. Secrets are only base64-encoded by default, so I'd restrict access with RBAC and use encryption at rest or an external secret store.",
+    "codeCaption": "Kubernetes basics on a local kind cluster (Kubernetes 1.37, three nodes) with a .NET 10 API, driven from C# through kubectl: a bare Pod, a Deployment healing and scaling, rolling updates with and without a readiness probe while requests flow through a NodePort Service, Service load balancing and DNS across namespaces, Ingress through Traefik, and ConfigMap and Secret updates. The manifests are at the top as comments.",
+    "code": "// k8s/deployment.yaml:\n//   apiVersion: apps/v1\n//   kind: Deployment\n//   metadata:\n//     name: shop-api\n//   spec:\n//     replicas: 3\n//     selector:\n//       matchLabels: { app: shop-api }\n//     strategy:\n//       rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }\n//     template:\n//       metadata:\n//         labels: { app: shop-api }\n//       spec:\n//         containers:\n//         - name: api\n//           image: shop/api:v1\n//           ports: [{ containerPort: 8080 }]\n//           env: [{ name: WARMUP_SECONDS, value: \"3\" }]\n// k8s/readiness-patch.yaml:\n//   spec:\n//     template:\n//       spec:\n//         containers:\n//         - name: api\n//           readinessProbe:\n//             httpGet: { path: /healthz/ready, port: 8080 }\n//             periodSeconds: 2\n// k8s/service.yaml:\n//   apiVersion: v1\n//   kind: Service\n//   metadata:\n//     name: shop-api\n//   spec:\n//     type: NodePort\n//     selector: { app: shop-api }\n//     ports: [{ port: 80, targetPort: 8080, nodePort: 30080 }]\n// k8s/ingress.yaml:\n//   apiVersion: networking.k8s.io/v1\n//   kind: Ingress\n//   metadata: { name: shop }\n//   spec:\n//     ingressClassName: traefik\n//     rules:\n//     - host: shop.example.test\n//       http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: shop-api, port: { number: 80 } } } }] }\n//     - host: beta.shop.example.test\n//       http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: shop-beta, port: { number: 80 } } } }] }\n// k8s/config.yaml:\n//   apiVersion: v1\n//   kind: ConfigMap\n//   metadata: { name: shop-config }\n//   data:\n//     Greeting: \"hello\"\n//     greeting.txt: \"hello from a file\"\n//   ---\n//   apiVersion: v1\n//   kind: Secret\n//   metadata: { name: shop-secret }\n//   stringData:\n//     Db__Password: \"Pa55w0rd!\"\n// k8s/config-patch.yaml:\n//   spec:\n//     template:\n//       spec:\n//         containers:\n//         - name: api\n//           env:\n//           - name: Greeting\n//             valueFrom: { configMapKeyRef: { name: shop-config, key: Greeting } }\n//           - name: Db__Password\n//             valueFrom: { secretKeyRef: { name: shop-secret, key: Db__Password } }\n//           volumeMounts: [{ name: config, mountPath: /config }]\n//         volumes:\n//         - name: config\n//           configMap: { name: shop-config, items: [{ key: greeting.txt, path: greeting.txt }] }\n\n// Kubernetes basics, driven from C#: every step runs the real kubectl against a local kind cluster\n// (Kubernetes 1.37, one control-plane node and two workers) with the ShopApi image (.NET 10) loaded into it.\nusing System.Diagnostics;\nusing System.Text.RegularExpressions;\n\nvar dir = \"/tmp/claude-0/s/733195683552/scratchpad/m24k/k8s\";\nstatic (string Out, int Code, double Ms) Run(string file, string args, string dir)\n{\n    var sw = Stopwatch.StartNew();\n    var psi = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = dir };\n    foreach (var a in Split(args)) psi.ArgumentList.Add(a);\n    using var p = Process.Start(psi)!;\n    var o = p.StandardOutput.ReadToEndAsync(); var e = p.StandardError.ReadToEndAsync();\n    p.WaitForExit();\n    return ((o.Result + e.Result).Trim(), p.ExitCode, sw.Elapsed.TotalMilliseconds);\n}\nstatic IEnumerable<string> Split(string s)\n{\n    // split on spaces, keeping '...' and \"...\" together (quotes removed), like a shell would\n    var cur = new System.Text.StringBuilder(); char q = '\\0'; bool any = false;\n    foreach (var c in s)\n    {\n        if (q != '\\0') { if (c == q) q = '\\0'; else cur.Append(c); }\n        else if (c is '\\'' or '\"') { q = c; any = true; }\n        else if (c == ' ') { if (cur.Length > 0 || any) yield return cur.ToString(); cur.Clear(); any = false; }\n        else cur.Append(c);\n    }\n    if (cur.Length > 0 || any) yield return cur.ToString();\n}\n(string Out, int Code, double Ms) K(string args) => Run(\"kubectl\", args, dir);\nstring[] Lines(string s) => s.Split('\\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);\nstring Pods(string sel = \"app=shop-api\", string ns = \"default\") =>\n    K($\"get pods -n {ns} -l {sel} -o 'jsonpath={{range .items[*]}}{{.metadata.name}}@{{.spec.nodeName}}:{{.status.phase}}{{\\\"\\\\n\\\"}}{{end}}'\").Out;\nstring InCluster(string cmd, string ns = \"default\") => K($\"exec -n {ns} client -- sh -c \\\"{cmd}\\\"\").Out;\n// a new TCP connection per request, so every request is balanced afresh (keep-alive would pin one pod)\nusing var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };\nhttp.DefaultRequestHeaders.ConnectionClose = true;\n\nK(\"delete ns staging --ignore-not-found --wait\"); K(\"delete deploy,svc,ingress,configmap,secret,pod -l demo=basics --ignore-not-found\");\nforeach (var f in new[] { \"deployment.yaml\", \"service.yaml\", \"beta.yaml\", \"ingress.yaml\", \"config.yaml\" }) K($\"delete -f {f} --ignore-not-found --wait\");\nK(\"delete pod lonely client --ignore-not-found --wait\");\n\n// 1. The cluster, and a bare Pod\nConsole.WriteLine($\"1) nodes: {string.Join(\", \", Lines(K(\"get nodes -o 'jsonpath={range .items[*]}{.metadata.name}({.status.nodeInfo.kubeletVersion}){\\\"\\\\n\\\"}{end}'\").Out))}\");\nConsole.WriteLine($\"1) namespaces: {string.Join(\", \", Lines(K(\"get ns -o 'jsonpath={range .items[*]}{.metadata.name}{\\\"\\\\n\\\"}{end}'\").Out))}; kube-system pods: {Lines(K(\"get pods -n kube-system -o name\").Out).Length}\");\nvar sw1 = Stopwatch.StartNew();\nK(\"run lonely --image=shop/api:v1 --restart=Never\");\nK(\"wait --for=condition=Ready pod/lonely --timeout=60s\");\nConsole.WriteLine($\"1) kubectl run lonely: Ready after {sw1.Elapsed.TotalSeconds:F1} s on {K(\"get pod lonely -o 'jsonpath={.spec.nodeName}'\").Out}, IP {K(\"get pod lonely -o 'jsonpath={.status.podIP}'\").Out}\");\nawait Task.Delay(1500);\nConsole.WriteLine($\"1) kubectl logs lonely: {Lines(K(\"logs lonely\").Out).FirstOrDefault(l => l.Contains(\"listening\", StringComparison.OrdinalIgnoreCase)) ?? \"?\"}\");\nK(\"delete pod lonely --wait\");\nawait Task.Delay(3000);\nConsole.WriteLine($\"1) after kubectl delete pod lonely: {(K(\"get pod lonely\").Code != 0 ? \"gone, nothing recreated it\" : \"still there\")}\");\n\n// 2. A Deployment: ReplicaSet, Pods across nodes, self-healing, scaling\nvar sw2 = Stopwatch.StartNew();\nK(\"apply -f deployment.yaml\"); K(\"annotate deploy/shop-api kubernetes.io/change-cause='first deploy: shop/api:v1' --overwrite\"); K(\"rollout status deploy/shop-api --timeout=120s\");\nConsole.WriteLine($\"2) apply deployment.yaml (replicas: 3): available after {sw2.Elapsed.TotalSeconds:F1} s; ReplicaSet {K(\"get rs -l app=shop-api -o 'jsonpath={.items[0].metadata.name}'\").Out}\");\nvar pods = Lines(Pods());\nConsole.WriteLine($\"2) pods: {string.Join(\", \", pods)}\");\nvar victim = pods[0].Split('@')[0];\nvar sw2b = Stopwatch.StartNew();\nK($\"delete pod {victim} --wait=false\");\nstring replacement = \"\";\nwhile (sw2b.Elapsed.TotalSeconds < 60)\n{\n    var now = Lines(K(\"get pods -l app=shop-api -o 'jsonpath={range .items[*]}{.metadata.name} {.status.containerStatuses[0].ready}{\\\"\\\\n\\\"}{end}'\").Out);\n    var ready = now.Where(l => l.EndsWith(\"true\") && !l.StartsWith(victim)).ToList();\n    if (ready.Count == 3) { replacement = ready.Select(l => l.Split(' ')[0]).Except(pods.Select(p => p.Split('@')[0])).FirstOrDefault() ?? \"\"; break; }\n    await Task.Delay(200);\n}\nConsole.WriteLine($\"2) deleted {victim}: 3 ready again after {sw2b.Elapsed.TotalSeconds:F1} s, replacement {replacement}\");\nvar sw2c = Stopwatch.StartNew();\nK(\"scale deploy/shop-api --replicas=5\"); K(\"rollout status deploy/shop-api --timeout=120s\");\nConsole.WriteLine($\"2) scale to 5: available after {sw2c.Elapsed.TotalSeconds:F1} s; per node: {string.Join(\", \", Lines(Pods()).GroupBy(p => p.Split('@')[1].Split(':')[0]).Select(g => $\"{g.Key} {g.Count()}\"))}\");\nK(\"scale deploy/shop-api --replicas=3\"); K(\"rollout status deploy/shop-api --timeout=120s\");\nawait Task.Delay(3000);\n\n// 3. Rolling updates through a NodePort Service, without and with a readiness probe\nK(\"apply -f service.yaml\");\nawait Task.Delay(2000);\nasync Task<string> Rollout(string image, string label)\n{\n    var counts = new Dictionary<string, int>(); int errors = 0; var kinds = new Dictionary<string, int>(); var cts = new CancellationTokenSource();\n    var load = Task.Run(async () =>\n    {\n        while (!cts.IsCancelled())\n        {\n            try { var body = await http.GetStringAsync(\"http://localhost:30080/\"); var v = body.Split(' ')[^1]; lock (counts) counts[v] = counts.GetValueOrDefault(v) + 1; }\n            catch (Exception ex) { Interlocked.Increment(ref errors); var k = ex is TaskCanceledException ? \"timeout\" : (ex.InnerException?.Message ?? ex.Message); lock (kinds) kinds[k] = kinds.GetValueOrDefault(k) + 1; }\n            await Task.Delay(10);\n        }\n    });\n    await Task.Delay(1000);\n    var sw = Stopwatch.StartNew();\n    K($\"set image deploy/shop-api api={image}\"); K($\"annotate deploy/shop-api kubernetes.io/change-cause='{label}: {image}' --overwrite\");\n    K(\"rollout status deploy/shop-api --timeout=180s\");\n    var ms = sw.Elapsed.TotalSeconds;\n    await Task.Delay(6000); cts.Cancel(); await load;\n    return $\"{label}: rollout to {image} took {ms:F1} s; responses {string.Join(\", \", counts.OrderBy(k => k.Key).Select(k => $\"{k.Key} {k.Value}\"))}, failed {errors} ({string.Join(\", \", kinds.Select(k => $\"{k.Key} x{k.Value}\"))})\";\n}\nConsole.WriteLine($\"3) NodePort service: GET localhost:30080 -> {await http.GetStringAsync(\"http://localhost:30080/\")}\");\nConsole.WriteLine($\"3) {await Rollout(\"shop/api:v2\", \"no readiness probe\")}\");\nK($\"patch deploy/shop-api --patch-file readiness-patch.yaml\"); K(\"annotate deploy/shop-api kubernetes.io/change-cause='add readiness probe' --overwrite\"); K(\"rollout status deploy/shop-api --timeout=180s\");\nConsole.WriteLine($\"3) {await Rollout(\"shop/api:v1\", \"with a readiness probe\")}\");\nConsole.WriteLine($\"3) rollout history: {string.Join(\" | \", Lines(K(\"rollout history deploy/shop-api\").Out).Skip(1).Select(l => Regex.Replace(l, @\"\\s+\", \" \")))}\");\nvar undo = Stopwatch.StartNew(); K(\"rollout undo deploy/shop-api\"); K(\"rollout status deploy/shop-api --timeout=180s\");\nConsole.WriteLine($\"3) rollout undo: back to {K(\"get deploy shop-api -o 'jsonpath={.spec.template.spec.containers[0].image}'\").Out} in {undo.Elapsed.TotalSeconds:F1} s; ReplicaSets kept: {Lines(K(\"get rs -l app=shop-api -o name\").Out).Length}\");\n\n// 4. Services, DNS and namespaces, seen from a client pod\nK(\"run client --image=curlimages/curl:8.17.0 --restart=Never --command -- sleep 3600\"); K(\"wait --for=condition=Ready pod/client --timeout=60s\");\nvar hits = Lines(InCluster(\"for i in $(seq 300); do curl -s http://shop-api/; echo; done\")).GroupBy(l => l.Split(' ')[0]).Select(g => g.Count()).OrderBy(c => c).ToList();\nConsole.WriteLine($\"4) 300 requests to http://shop-api from a pod: {hits.Count} pods answered {string.Join(\" / \", hits)}; ClusterIP {K(\"get svc shop-api -o 'jsonpath={.spec.clusterIP}'\").Out}; endpoints {Lines(K(\"get endpointslices -l kubernetes.io/service-name=shop-api -o 'jsonpath={range .items[*].endpoints[*]}{.addresses[0]}{\\\"\\\\n\\\"}{end}'\").Out).Length}\");\nConsole.WriteLine($\"4) nslookup shop-api: {Regex.Match(InCluster(\"nslookup shop-api.default.svc.cluster.local 2>&1 || true\"), @\"Name:\\s+(\\S+)\").Groups[1].Value}\");\nK(\"apply -f staging.yaml\"); K(\"rollout status deploy/shop-api -n staging --timeout=120s\");\nK(\"run client -n staging --image=curlimages/curl:8.17.0 --restart=Never --command -- sleep 3600\"); K(\"wait -n staging --for=condition=Ready pod/client --timeout=60s\");\nConsole.WriteLine($\"4) from staging: http://shop-api -> {InCluster(\"curl -s http://shop-api/\", \"staging\")}; http://shop-api.default -> {InCluster(\"curl -s http://shop-api.default/\", \"staging\")}\");\nvar labelSel = InCluster(\"curl -s -o /dev/null -w %{http_code} --max-time 2 http://shop-api.default.svc.cluster.local/healthz/ready\", \"staging\");\nConsole.WriteLine($\"4) namespaces separate names, not traffic: staging -> default readiness {labelSel} (no NetworkPolicy)\");\n\n// 5. Ingress: one entry point, routing by host name\nK(\"apply -f traefik.yaml\"); K(\"rollout status deploy/traefik -n traefik --timeout=120s\");\nK(\"apply -f beta.yaml\"); K(\"rollout status deploy/shop-beta --timeout=120s\");\nK(\"apply -f ingress.yaml\");\nawait Task.Delay(4000);\nstring ViaIngress(string host) => InCluster($\"curl -s -w ' [%{{http_code}}]' -H 'Host: {host}' http://traefik.traefik/\").Replace(\"\\n\", \" \");\nConsole.WriteLine($\"5) Ingress via traefik: shop.example.test -> {ViaIngress(\"shop.example.test\")}; beta.shop.example.test -> {ViaIngress(\"beta.shop.example.test\")}; other.example.test -> {ViaIngress(\"other.example.test\")}\");\nConsole.WriteLine($\"5) ingress: {K(\"get ingress shop -o 'jsonpath={.spec.ingressClassName} {.spec.rules[*].host}'\").Out}\");\n\n// 6. ConfigMaps and Secrets\nK(\"apply -f config.yaml\"); K(\"patch deploy/shop-api --patch-file config-patch.yaml\"); K(\"rollout status deploy/shop-api --timeout=180s\");\nstring Who()\n{\n    for (var i = 0; ; i++) { var r = InCluster(\"curl -s -m 3 http://shop-api/whoami\"); if (r.StartsWith(\"{\") || i == 5) return r; Thread.Sleep(1000); }\n}\nConsole.WriteLine($\"6) /whoami: {Who()}\");\nvar b64 = K(\"get secret shop-secret -o 'jsonpath={.data.Db__Password}'\").Out;\nConsole.WriteLine($\"6) kubectl get secret: Db__Password={b64}, base64-decoded: {System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(b64))}\");\nK(\"patch configmap shop-config --type merge -p '{\\\"data\\\":{\\\"Greeting\\\":\\\"bonjour\\\",\\\"greeting.txt\\\":\\\"bonjour from a file\\\"}}'\");\nvar sw6 = Stopwatch.StartNew(); string w = \"\";\nwhile (sw6.Elapsed.TotalSeconds < 180) { w = Who(); if (w.Contains(\"bonjour from a file\")) break; await Task.Delay(1000); }\nConsole.WriteLine($\"6) ConfigMap edited: mounted file updated after {sw6.Elapsed.TotalSeconds:F0} s; env var still: {Regex.Match(w, \"\\\"greeting\\\":\\\"([^\\\"]*)\\\"\").Groups[1].Value}\");\nK(\"rollout restart deploy/shop-api\"); K(\"rollout status deploy/shop-api --timeout=180s\");\nConsole.WriteLine($\"6) after rollout restart: env var {Regex.Match(Who(), \"\\\"greeting\\\":\\\"([^\\\"]*)\\\"\").Groups[1].Value}\");\n\nstatic class Ext { public static bool IsCancelled(this CancellationTokenSource c) => c.IsCancellationRequested; }",
+    "codeStandalone": false,
+    "traps": [
+      "Creating bare Pods: nothing recreates them when they die or their node goes away.",
+      "Rolling out without a readiness probe, so traffic reaches Pods that aren't listening yet.",
+      "Thinking a Service balances requests round-robin: it picks a backend per connection, so keep-alive connections stick to one Pod.",
+      "Treating namespaces as a security boundary: traffic crosses them unless a NetworkPolicy blocks it.",
+      "Expecting environment variables from a ConfigMap to change without a restart.",
+      "Believing Secrets are encrypted: by default they're base64, readable by anyone who can get them.",
+      "Creating an Ingress without an ingress controller installed, then wondering why nothing routes.",
+      "Relying on a selector that matches Pods from another Deployment, so a Service sends traffic to the wrong app."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "You delete one of a Deployment's three Pods. What happens?",
+      "options": [
+        "Nothing until you reapply the YAML",
+        "The ReplicaSet creates a replacement to get back to three",
+        "The Deployment scales down to two",
+        "The node restarts"
+      ],
+      "answer": 1,
+      "explanation": "Here the replacement was Ready in 0.6 s."
+    },
+    {
+      "prompt": "What does a Service's ClusterIP send traffic to?",
+      "options": [
+        "Every Pod in the namespace",
+        "The Pods matching its selector that are Ready",
+        "Only the oldest Pod",
+        "The node with the most memory"
+      ],
+      "answer": 1,
+      "explanation": "Its EndpointSlice listed the 3 Ready Pods."
+    },
+    {
+      "prompt": "From the staging namespace, which name reaches the shop-api Service in default?",
+      "options": [
+        "shop-api",
+        "shop-api.default (or shop-api.default.svc.cluster.local)",
+        "default/shop-api",
+        "It can't be reached across namespaces"
+      ],
+      "answer": 1,
+      "explanation": "A plain shop-api resolved to staging's own Service."
+    },
+    {
+      "prompt": "kubectl get secret shows Db__Password=UGE1NXcwcmQh. What is that?",
+      "options": [
+        "An encrypted value",
+        "A hash of the password",
+        "The password in base64, easy to decode",
+        "A reference to a key vault"
+      ],
+      "answer": 2,
+      "explanation": "It decodes to Pa55w0rd!."
+    }
+  ]
+}
