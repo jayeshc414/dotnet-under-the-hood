@@ -175,6 +175,7 @@ public class LessonPageTests : BunitTestBase
     [Fact]
     public void Planned_lesson_says_coming_later()
     {
+        UsePlannedModule("interview-drills");
         var cut = RenderLesson("questions-junior");
         Assert.Contains("planned but not written yet", cut.Markup);
     }
@@ -276,6 +277,7 @@ public class LessonPageTests : BunitTestBase
     [Fact]
     public void Below_the_lesson_comes_the_curriculum_and_faq()
     {
+        UsePlannedModule("interview-drills");
         var cut = RenderLesson("boxing", 1);
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("section#curriculum")));
         var cur = cut.Find("section#curriculum");

@@ -265,6 +265,7 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void HomePage_lists_all_modules_and_marks_planned_ones()
     {
+        UsePlannedModule("interview-drills");
         var cut = RenderComponent<HomePage>();
         cut.WaitForState(() => cut.FindAll(".module-card").Count > 0);
 
@@ -302,6 +303,7 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void ModulePage_planned_lessons_are_not_links()
     {
+        UsePlannedModule("interview-drills");
         var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "interview-drills"));
         cut.WaitForState(() => cut.FindAll(".lesson-row").Count > 0);
         Assert.Empty(cut.FindAll("a.lesson-row"));

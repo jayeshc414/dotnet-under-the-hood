@@ -20,5 +20,9 @@ public abstract class BunitTestBase : TestContext
         Services.AddSingleton<INavigator, NavigationManagerNavigator>();
     }
 
+    /// <summary>Serves the content with every lesson of one module marked as planned. Call before rendering.</summary>
+    protected void UsePlannedModule(string moduleId) =>
+        Services.AddSingleton<IContentSource>(new PlannedContentSource(new FileContentSource(TestContent.WwwRoot), moduleId));
+
     protected ProgressService Progress => Services.GetRequiredService<ProgressService>();
 }
