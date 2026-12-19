@@ -392,6 +392,16 @@ Eleven lessons now use structure scenes, with values from each lesson's recorded
 
 Structure scenes gain a **sequence chart** (actors with lifelines and numbered messages that draw in order, self messages, failed messages marked ✗); the description and the "what changed" line list its messages, and the content test checks actors, message ends, states and that the chart fits both canvases.
 
+## Concept scenes, group 5: containers and gRPC
+
+The last three shortlisted lessons now use structure scenes, with values from their recorded runs:
+
+- **Dockerfiles for .NET:** the build stage handing only the publish output to the aspnet stage (1.25 GB → 331 MB), two layer stacks showing which steps rerun after a source edit, the build context with bin/, obj/ and .git/ ignored (233 KB → 360 bytes), who the app runs as, image sizes down to 58.7 MB trimmed and the trade-offs, and `/t:PublishContainer` as a sequence.
+- **Docker Compose:** a request through api, redis and sql on shop_default (miss, then hit), what `down` and `down -v` do to the volume, the API crashing before SQL accepts logins against healthchecks with service_healthy, `up --wait` returning before the API listens, env vars visible in `docker inspect` against a mounted secret, and two isolated test stacks on random ports.
+- **gRPC:** the .proto, the generated types and the bytes on the wire (182 vs 583), unary calls and 2,000 multiplexed calls, server, client and bidirectional streams, a deadline cancelling the server at 125 ms, NotFound with a trailer and field-number evolution, and HTTP/1.1 rejected against JSON transcoding.
+
+All 33 shortlisted lessons now have concept scenes.
+
 ### Fixes after group 4
 
 - Sagas, step 5: stock 819 is 999 (after order A) minus 180 kept reservations, not 1,000 minus 180.
