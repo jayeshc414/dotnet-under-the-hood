@@ -1,0 +1,840 @@
+{
+  "id": "extensions-ai",
+  "title": "Microsoft.Extensions.AI",
+  "intro": "**Microsoft.Extensions.AI** gives .NET one set of AI abstractions: **IChatClient** for chat models and **IEmbeddingGenerator** for embeddings, with a middleware pipeline for caching, logging, telemetry and tool calls. Providers such as OpenAI, Azure OpenAI and Ollama plug in underneath. This lesson runs the real `Microsoft.Extensions.AI` 11.1 and its OpenAI provider against a **scripted stand-in model**, a local OpenAI-compatible server with fixed rules, because no real model is available here. The replies are scripted and say so. The client code, the wire requests, token counts, streaming, embeddings plumbing and middleware are all real.",
+  "caseStudy": {
+    "title": "Changing model providers without rewriting the app",
+    "question": "An app calls one vendor's SDK in thirty places. Now the team wants to try another provider, cache repeated questions, strip e-mail addresses before anything leaves the building, and see model calls in their traces. Where should that code live?",
+    "answer": "Code against **IChatClient**, and put the cross-cutting work in a **pipeline**. Here `new ChatClientBuilder(provider).UseDistributedCache(cache).Use(inner => new RedactingChatClient(inner)).UseLogging(...).UseOpenTelemetry(...)` wrapped the OpenAI provider. The first call reached the model, with *jo.bloggs@example.com* already replaced by **[email]**. The identical second call came from the cache in **8.6 ms**, with no new request. Telemetry recorded a `chat scripted-chat` span with `gen_ai.*` tags.\n\nSwapping providers became a registration change: the same `SupportService` ran on the OpenAI provider and on an in-process client without any code change."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "your code, abstractions"
+      },
+      {
+        "tone": "violet",
+        "label": "provider and telemetry"
+      },
+      {
+        "tone": "amber",
+        "label": "stand-in model, care"
+      },
+      {
+        "tone": "green",
+        "label": "fast or unchanged"
+      },
+      {
+        "tone": "red",
+        "label": "risk"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "IChatClient: one interface for chat models",
+      "kind": "setup",
+      "text": "`IChatClient` has two main methods, `GetResponseAsync` and `GetStreamingResponseAsync`, plus `GetService` for metadata. A provider package turns its SDK client into one: `openAi.GetChatClient(\"scripted-chat\").AsIChatClient()`. We sent a system and a user message with `ChatOptions { Temperature = 0.2f, MaxOutputTokens = 200 }`.\n\nThe OpenAI provider put this on the wire: `{\"temperature\":0.2,\"messages\":[{\"role\":\"system\",…},{\"role\":\"user\",…}],\"model\":\"scripted-chat\",\"max_completion_tokens\":200}`, mapping the neutral options to the vendor's names. The `ChatResponse` carried the text, `FinishReason` *stop*, the model id, and **Usage**: 42 input and 18 output tokens, counted by the stand-in with the real o200k tokenizer.",
+      "metrics": [
+        {
+          "label": "Usage",
+          "value": "42 in / 18 out"
+        },
+        {
+          "label": "Options mapped",
+          "value": "MaxOutputTokens → max_completion_tokens"
+        }
+      ],
+      "scene": {
+        "code": "IChatClient client = openAi.GetChatClient(\"scripted-chat\").AsIChatClient();",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "a",
+              "title": "Your code",
+              "sub": "IChatClient",
+              "tone": "blue"
+            },
+            {
+              "id": "p",
+              "title": "OpenAI provider",
+              "sub": "AsIChatClient()",
+              "tone": "violet"
+            },
+            {
+              "id": "m",
+              "title": "Model endpoint",
+              "sub": "scripted stand-in",
+              "tone": "amber"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "a",
+              "to": "p",
+              "label": "GetResponseAsync(messages, Temperature 0.2, MaxOutputTokens 200)",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "p",
+              "to": "m",
+              "label": "POST /v1/chat/completions",
+              "note": "temperature, messages, max_completion_tokens",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "m",
+              "to": "p",
+              "label": "choices[0].message + usage",
+              "tone": "amber",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "p",
+              "to": "a",
+              "label": "ChatResponse: Text, FinishReason stop, Usage 42 / 18",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Streaming responses",
+      "kind": "insight",
+      "text": "`await foreach (var update in client.GetStreamingResponseAsync(...))` yields `ChatResponseUpdate` objects as they arrive. The provider sent `\"stream\": true`, and the server answered with server-sent events. We got **24 updates**: the first text after **200 ms**, the last after **620 ms**. The same request without streaming showed nothing for **586 ms**, then all 91 characters at once.\n\nThese timings are **scripted**: the stand-in waits 160 ms before its first token and 20 ms per token. The *shape* is real, though: streaming improves time to first token, not total time. Use it for chat UIs. Don't use it where you need the whole answer before acting, such as JSON you must parse.",
+      "question": {
+        "prompt": "What does streaming improve?",
+        "options": [
+          "Total generation time",
+          "Time until the user sees the first tokens",
+          "Token cost",
+          "Accuracy"
+        ],
+        "answer": 1,
+        "explanation": "First text came at 200 ms instead of 586 ms, and both finished at about the same time."
+      },
+      "metrics": [
+        {
+          "label": "First text, streaming",
+          "value": "200 ms (scripted)"
+        },
+        {
+          "label": "Updates",
+          "value": "24"
+        }
+      ],
+      "scene": {
+        "code": "await foreach (var u in client.GetStreamingResponseAsync(prompt)) Console.Write(u.Text);",
+        "nodes": [
+          {
+            "id": "st",
+            "title": "Time to text (stand-in: 160 ms + 20 ms per token)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "streaming: first text",
+                "value": "200 ms",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.32,
+                "id": "a"
+              },
+              {
+                "text": "streaming: done",
+                "value": "620 ms",
+                "tone": "blue",
+                "fill": 1.0,
+                "id": "b"
+              },
+              {
+                "text": "not streaming: first and only output",
+                "value": "586 ms",
+                "tone": "amber",
+                "fill": 0.95,
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "up",
+            "title": "Updates",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "ChatResponseUpdate",
+                "value": "24",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "wire",
+                "value": "\"stream\": true, server-sent events",
+                "tone": "violet",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 262,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "IEmbeddingGenerator",
+      "kind": "insight",
+      "text": "`IEmbeddingGenerator<string, Embedding<float>>` turns a batch of inputs into vectors: `openAi.GetEmbeddingClient(\"scripted-embed\").AsIEmbeddingGenerator()`. Three texts went in **one request**, with usage reported (21 tokens). The OpenAI provider asked for `\"encoding_format\":\"base64\"`, which is more compact than JSON number arrays, and decoded the replies into 256-dimension float vectors.\n\nThe stand-in's embeddings are **feature-hashed bags of words**, not a neural model. *kettle returns within 30 days* against *returning a kettle after 30 days* scored **0.55** because they share words. Against *toaster warranty is two years* it scored **0.00**. A real embedding model also matches **meaning** without shared words. The RAG lesson shows where hashing fails.",
+      "metrics": [
+        {
+          "label": "Batch",
+          "value": "3 texts, 1 request"
+        },
+        {
+          "label": "Similar / unrelated",
+          "value": "0.55 / 0.00 (hashed)"
+        }
+      ],
+      "scene": {
+        "code": "IEmbeddingGenerator<string, Embedding<float>> gen = openAi.GetEmbeddingClient(\"scripted-embed\").AsIEmbeddingGenerator();",
+        "nodes": [
+          {
+            "id": "eb",
+            "title": "One GenerateAsync call",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "inputs",
+                "value": "3 texts",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "wire",
+                "value": "encoding_format: base64",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "result",
+                "value": "3 × 256 floats, 21 tokens",
+                "tone": "green",
+                "state": "new",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "cs",
+            "title": "Cosine to \"kettle returns within 30 days\" (hashed stand-in)",
+            "kind": "grid",
+            "columns": [
+              "Text",
+              "Score"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "returning a kettle after 30 days",
+                  "0.55"
+                ],
+                "id": "a",
+                "tone": "green",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "toaster warranty is two years",
+                  "0.00"
+                ],
+                "id": "b",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              2,
+              0.5
+            ],
+            "state": "new",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 236,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Middleware: caching, logging, telemetry, your own",
+      "kind": "insight",
+      "text": "`ChatClientBuilder` stacks **DelegatingChatClient**s like ASP.NET Core middleware, outermost first. `UseDistributedCache` keys on the messages and options: the second identical call returned in **8.6 ms** and the provider still had **1** request. A custom `RedactingChatClient` rewrote messages before they went further, so the provider received *My email is **[email]**. Where is order 1001?*. `UseLogging` wrote 2 log lines.\n\n`UseOpenTelemetry(sourceName: \"Shop.AI\")` produced an Activity named **chat scripted-chat** with the GenAI semantic conventions: `gen_ai.operation.name=chat`, `gen_ai.request.model`, `gen_ai.provider.name=openai`, `gen_ai.response.id`. Prompt and response text are **not** recorded unless you set `EnableSensitiveData`. **Order matters**: the cache sits above the redactor here, so cache keys contain the unredacted text. Put redaction first if the cache must never hold it.",
+      "question": {
+        "prompt": "A UseDistributedCache layer is outermost. What happens on an identical second request?",
+        "options": [
+          "It goes to the provider and the cache is updated",
+          "It returns from the cache without reaching the layers below or the provider",
+          "The cache only stores embeddings",
+          "It's logged twice"
+        ],
+        "answer": 1,
+        "explanation": "8.6 ms, and the provider's request count stayed at 1."
+      },
+      "metrics": [
+        {
+          "label": "Cache hit",
+          "value": "8.6 ms, 0 new requests",
+          "tone": "ok"
+        },
+        {
+          "label": "Redacted",
+          "value": "before the provider",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "new ChatClientBuilder(provider).UseDistributedCache(cache).Use(i => new RedactingChatClient(i)).UseLogging(lf).UseOpenTelemetry().Build()",
+        "nodes": [
+          {
+            "id": "pl",
+            "title": "ChatClientBuilder pipeline (outermost first)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "UseDistributedCache",
+                "value": "2nd call: 8.6 ms, no request",
+                "tone": "green",
+                "state": "new",
+                "id": "a"
+              },
+              {
+                "text": "RedactingChatClient",
+                "value": "jo.bloggs@… → [email]",
+                "tone": "amber",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "UseLogging",
+                "value": "2 lines",
+                "tone": "slate",
+                "id": "c"
+              },
+              {
+                "text": "UseOpenTelemetry",
+                "value": "chat scripted-chat, gen_ai.* tags",
+                "tone": "violet",
+                "id": "d"
+              },
+              {
+                "text": "OpenAI provider",
+                "value": "1 request in total",
+                "tone": "blue",
+                "id": "e"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "wn",
+            "title": "Order matters",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "cache above redactor",
+                "value": "cache keys hold the unredacted text",
+                "tone": "red",
+                "id": "a"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 316,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 316,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Swapping model providers",
+      "kind": "insight",
+      "text": "`services.AddChatClient(...)` registers an `IChatClient` and returns a builder for its pipeline (`.UseLogging()` and so on). `SupportService` takes an `IChatClient` and knows nothing else. With an in-process client registered, it answered *(in-process canned reply)…*. Given the OpenAI provider, the same class answered from the stand-in. No code changed, only the registration.\n\nThe same goes for Azure OpenAI, Ollama, other providers' adapters, or a test double. `GetService<ChatClientMetadata>()` exposes the provider name (**openai**) and default model when you need them. Provider-specific features remain reachable through `RawRepresentation` and `AdditionalProperties`, but each use couples you to that provider again.",
+      "metrics": [
+        {
+          "label": "Consumer code changes",
+          "value": "0",
+          "tone": "ok"
+        },
+        {
+          "label": "Metadata",
+          "value": "openai / scripted-chat"
+        }
+      ],
+      "scene": {
+        "code": "services.AddChatClient(useLocal ? new InProcessCannedClient() : provider).UseLogging();",
+        "nodes": [
+          {
+            "id": "sv",
+            "title": "SupportService(IChatClient chat)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "code changes",
+                "value": "none",
+                "tone": "green",
+                "id": "a"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "c1",
+            "title": "Registered: in-process client",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "answer",
+                "value": "(in-process canned reply)…",
+                "tone": "violet",
+                "id": "a"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 196,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 196,
+              "w": 576
+            }
+          },
+          {
+            "id": "c2",
+            "title": "Registered: OpenAI provider",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "answer",
+                "value": "(scripted reply) …",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "metadata",
+                "value": "openai / scripted-chat",
+                "id": "b"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 516,
+              "y": 196,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 302,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "sv",
+            "to": "c1"
+          },
+          {
+            "from": "sv",
+            "to": "c2"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Where Microsoft.Extensions.AI fits",
+      "kind": "insight",
+      "text": "These abstractions are the **foundation layer**: provider packages implement them, and higher-level libraries build on them. **Semantic Kernel** and the **Microsoft Agent Framework** accept an `IChatClient`. MCP tools from the C# SDK are `AIFunction`s. **Microsoft.Extensions.VectorData** uses `IEmbeddingGenerator` for retrieval. **Microsoft.Extensions.AI.Evaluation** scores responses.\n\nFunction calling is middleware too: `UseFunctionInvocation()` runs the tool loop, as the next lessons show. A good default: depend on `IChatClient` in application code, compose behaviour with middleware, and reach for a framework only when you need what it adds, such as agents, planning or orchestration.",
+      "metrics": [
+        {
+          "label": "Built on it",
+          "value": "Semantic Kernel, Agent Framework, MCP SDK, VectorData"
+        }
+      ],
+      "scene": {
+        "code": "Depend on the abstractions; add a framework when you need what it adds",
+        "nodes": [
+          {
+            "id": "fd",
+            "title": "Microsoft.Extensions.AI.Abstractions",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "IChatClient",
+                "value": "chat",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "IEmbeddingGenerator",
+                "value": "vectors",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "AIFunction",
+                "value": "tools",
+                "tone": "blue",
+                "id": "c"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "up2",
+            "title": "Built on top",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "Semantic Kernel",
+                "tone": "violet",
+                "id": "u0"
+              },
+              {
+                "text": "Agent Framework",
+                "tone": "violet",
+                "id": "u1"
+              },
+              {
+                "text": "MCP C# SDK",
+                "tone": "green",
+                "id": "u2"
+              },
+              {
+                "text": "VectorData",
+                "tone": "amber",
+                "id": "u3"
+              },
+              {
+                "text": "AI.Evaluation",
+                "tone": "amber",
+                "id": "u4"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 250,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 250,
+              "w": 576
+            }
+          },
+          {
+            "id": "pv",
+            "title": "Providers underneath",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "OpenAI",
+                "tone": "slate",
+                "id": "p0"
+              },
+              {
+                "text": "Azure OpenAI",
+                "tone": "slate",
+                "id": "p1"
+              },
+              {
+                "text": "Ollama",
+                "tone": "slate",
+                "id": "p2"
+              },
+              {
+                "text": "your own",
+                "tone": "slate",
+                "id": "p3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 340,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Microsoft.Extensions.AI, in one picture",
+      "kind": "recap",
+      "text": "**IChatClient** for chat and **IEmbeddingGenerator** for vectors, with providers underneath. Neutral `ChatOptions` were mapped to the vendor's wire format, and **Usage** reports tokens. **Streaming** yielded 24 updates with first text early. Embeddings went **in batches**, as base64 on the wire.\n\nThe **middleware** pipeline gave a cache hit in 8.6 ms with no request, redaction before the provider, logging, and an OpenTelemetry span with `gen_ai.*` tags; mind the order. **Swapping providers** is a registration change. The model was a scripted stand-in; everything on the client side was the real library.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "depend on IChatClient, compose middleware, mind the order",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "depend on IChatClient, compose middleware, mind the order",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Microsoft.Extensions.AI",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "IChatClient",
+                  "options mapped to the wire; usage 42 / 18"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "streaming",
+                  "24 updates; first text early"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "embeddings",
+                  "3 in one request, base64"
+                ],
+                "id": "c",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "middleware",
+                  "cache 8.6 ms; redaction; OTel span"
+                ],
+                "id": "d",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "swapping",
+                  "registration only"
+                ],
+                "id": "e",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "stand-in",
+                  "scripted model; real client side"
+                ],
+                "id": "f",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Microsoft.Extensions.AI is the set of core AI abstractions for .NET. IChatClient covers chat models, with GetResponseAsync and GetStreamingResponseAsync taking ChatMessages and ChatOptions; IEmbeddingGenerator produces embeddings in batches. Provider packages adapt vendor SDKs, so the OpenAI, Azure OpenAI or Ollama client becomes an IChatClient with AsIChatClient, and application code doesn't depend on a vendor.\n\nThe main design idea is middleware, like ASP.NET Core: ChatClientBuilder composes DelegatingChatClients such as UseDistributedCache, UseLogging, UseOpenTelemetry with the GenAI semantic conventions, and UseFunctionInvocation for automatic tool calling. I can write my own, for redaction, rate limiting or guardrails, and the order matters: a cache above a redactor stores unredacted keys.\n\nIn DI I register with AddChatClient and its builder, inject IChatClient, and swap providers or use a fake in tests through configuration. Higher-level frameworks like Semantic Kernel and the Microsoft Agent Framework, the MCP C# SDK and Microsoft.Extensions.VectorData all build on these abstractions, so they're the layer I standardize on.",
+    "codeCaption": "Microsoft.Extensions.AI 11.1 with its real OpenAI provider, pointed at a scripted stand-in model (a local OpenAI-compatible server whose fixed rules are listed at the top) because no real model is available: the wire request, usage, streaming versus not, embeddings in one batch, a middleware pipeline with a distributed cache, a custom redacting client, logging and OpenTelemetry, and provider swapping through DI. Replies and timings come from the stand-in; the client side is real.",
+    "code": "// meai.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><NoWarn>MEAI001;OPENAI001</NoWarn></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Microsoft.Extensions.AI\" Version=\"11.1.0\" />\n//       <PackageReference Include=\"Microsoft.Extensions.AI.OpenAI\" Version=\"11.1.0\" />\n//       <PackageReference Include=\"Microsoft.Extensions.Caching.Memory\" Version=\"10.0.*\" />\n//       <PackageReference Include=\"Microsoft.Extensions.Logging.Console\" Version=\"10.0.*\" />\n//       <PackageReference Include=\"Microsoft.Extensions.Hosting\" Version=\"10.0.*\" />\n//     </ItemGroup>\n//   </Project>\n// The scripted stand-in model (ScriptedModel/Program.cs), shared by the module's lessons:\n//   // A SCRIPTED STAND-IN for a model provider, used because no real model is available in this course's sandbox.\n//   // It speaks the OpenAI-compatible HTTP API (POST /v1/chat/completions, streaming or not, with tool calls, and\n//   // POST /v1/embeddings) so real client libraries run unchanged against it. Its \"intelligence\" is the fixed rules\n//   // below: replies are scripted, not generated. Token usage is counted with the real o200k_base tokenizer, and\n//   // embeddings are feature-hashed bags of words (they match words, not meaning).\n//   using System.Text;\n//   using System.Text.Json;\n//   using System.Text.Json.Nodes;\n//   using System.Text.RegularExpressions;\n//   using Microsoft.ML.Tokenizers;\n//\n//   var tok = TiktokenTokenizer.CreateForEncoding(\"o200k_base\");\n//   var app = WebApplication.CreateBuilder(args).Build();\n//   var requests = new List<JsonNode>();\n//   int callId = 0;\n//   var msPerToken = int.TryParse(Environment.GetEnvironmentVariable(\"MS_PER_TOKEN\"), out var m) ? m : 20;\n//\n//   app.MapGet(\"/log\", () => Results.Text(new JsonArray(requests.Select(r => r.DeepClone()).ToArray()).ToJsonString(), \"application/json\"));\n//   app.MapDelete(\"/log\", () => { requests.Clear(); return Results.Ok(); });\n//\n//   app.MapPost(\"/v1/embeddings\", async (HttpRequest req) =>\n//   {\n//       var body = JsonNode.Parse(await new StreamReader(req.Body).ReadToEndAsync())!;\n//       requests.Add(body);\n//       var inputs = body[\"input\"] is JsonArray a ? a.Select(x => x!.GetValue<string>()).ToList() : [body[\"input\"]!.GetValue<string>()];\n//       var dims = body[\"dimensions\"]?.GetValue<int>() ?? 256;\n//       var base64 = body[\"encoding_format\"]?.GetValue<string>() == \"base64\";\n//       var data = new JsonArray();\n//       for (var i = 0; i < inputs.Count; i++)\n//       {\n//           var v = HashEmbed(inputs[i], dims);\n//           JsonNode emb = base64 ? Convert.ToBase64String(v.SelectMany(BitConverter.GetBytes).ToArray()) : new JsonArray(v.Select(f => (JsonNode)f).ToArray());\n//           data.Add(new JsonObject { [\"object\"] = \"embedding\", [\"index\"] = i, [\"embedding\"] = emb });\n//       }\n//       var used = inputs.Sum(s => tok.CountTokens(s));\n//       return Results.Json(new JsonObject { [\"object\"] = \"list\", [\"data\"] = data, [\"model\"] = body[\"model\"]?.GetValue<string>(), [\"usage\"] = new JsonObject { [\"prompt_tokens\"] = used, [\"total_tokens\"] = used } });\n//   });\n//\n//   app.MapPost(\"/v1/chat/completions\", async (HttpContext ctx) =>\n//   {\n//       var body = JsonNode.Parse(await new StreamReader(ctx.Request.Body).ReadToEndAsync())!;\n//       requests.Add(body);\n//       var messages = body[\"messages\"]!.AsArray();\n//       var tools = body[\"tools\"]?.AsArray();\n//       var promptTokens = tok.CountTokens(messages.ToJsonString()) + (tools is null ? 0 : tok.CountTokens(tools.ToJsonString()));\n//       var (content, calls) = Decide(messages, tools);\n//       var completionTokens = tok.CountTokens(content ?? \"\") + (calls?.Sum(c => tok.CountTokens(c.ToJsonString())) ?? 0);\n//       var finish = calls is { Count: > 0 } ? \"tool_calls\" : \"stop\";\n//       var model = body[\"model\"]?.GetValue<string>() ?? \"scripted\";\n//       var usage = new JsonObject { [\"prompt_tokens\"] = promptTokens, [\"completion_tokens\"] = completionTokens, [\"total_tokens\"] = promptTokens + completionTokens };\n//\n//       if (body[\"stream\"]?.GetValue<bool>() == true)\n//       {\n//           ctx.Response.ContentType = \"text/event-stream\";\n//           async Task Chunk(JsonObject delta, string? fin, JsonObject? u = null)\n//           {\n//               var c = new JsonObject { [\"id\"] = \"chatcmpl-s\", [\"object\"] = \"chat.completion.chunk\", [\"created\"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), [\"model\"] = model,\n//                   [\"choices\"] = u is null ? new JsonArray(new JsonObject { [\"index\"] = 0, [\"delta\"] = delta, [\"finish_reason\"] = fin }) : new JsonArray() };\n//               if (u is not null) c[\"usage\"] = u;\n//               await ctx.Response.WriteAsync($\"data: {c.ToJsonString()}\\n\\n\"); await ctx.Response.Body.FlushAsync();\n//           }\n//           await Task.Delay(msPerToken * 8);                                   // scripted \"time to first token\"\n//           await Chunk(new JsonObject { [\"role\"] = \"assistant\", [\"content\"] = \"\" }, null);\n//           if (calls is { Count: > 0 })\n//               for (var i = 0; i < calls.Count; i++)\n//               {\n//                   var c = (JsonObject)calls[i]!.DeepClone(); c[\"index\"] = i;\n//                   await Chunk(new JsonObject { [\"tool_calls\"] = new JsonArray(c) }, null);\n//               }\n//           else\n//               foreach (var id in tok.EncodeToIds(content ?? \"\"))\n//               {\n//                   await Task.Delay(msPerToken);                                   // scripted per-token generation time\n//                   await Chunk(new JsonObject { [\"content\"] = tok.Decode([id]) }, null);\n//               }\n//           await Chunk(new JsonObject(), finish);\n//           if (body[\"stream_options\"]?[\"include_usage\"]?.GetValue<bool>() == true) await Chunk(new JsonObject(), null, usage);\n//           await ctx.Response.WriteAsync(\"data: [DONE]\\n\\n\");\n//           return;\n//       }\n//       await Task.Delay(msPerToken * (8 + completionTokens));                  // scripted latency, proportional to output\n//       var msg = new JsonObject { [\"role\"] = \"assistant\", [\"content\"] = content };\n//       if (calls is { Count: > 0 }) msg[\"tool_calls\"] = calls;\n//       await ctx.Response.WriteAsJsonAsync(new JsonObject\n//       {\n//           [\"id\"] = $\"chatcmpl-{requests.Count}\", [\"object\"] = \"chat.completion\", [\"created\"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), [\"model\"] = model,\n//           [\"choices\"] = new JsonArray(new JsonObject { [\"index\"] = 0, [\"message\"] = msg, [\"finish_reason\"] = finish }), [\"usage\"] = usage\n//       });\n//   });\n//   app.Run(Environment.GetEnvironmentVariable(\"URL\") ?? \"http://127.0.0.1:5400\");\n//\n//   // ---- The script ----\n//   (string? Content, JsonArray? Calls) Decide(JsonArray messages, JsonArray? tools)\n//   {\n//       var last = messages[^1]!;\n//       string Text(JsonNode? n) => n?[\"content\"] switch\n//       {\n//           JsonValue v => v.GetValue<string>(),\n//           JsonArray parts => string.Join(\" \", parts.Select(p => p?[\"text\"]?.GetValue<string>() ?? \"\")),\n//           _ => \"\"\n//       };\n//       var system = string.Join(\"\\n\", messages.Where(x => x?[\"role\"]?.GetValue<string>() is \"system\" or \"developer\").Select(Text));\n//       var lastUser = Text(messages.LastOrDefault(x => x?[\"role\"]?.GetValue<string>() == \"user\"));\n//\n//       // Rule 1: after tool results, answer from them.\n//       if (last[\"role\"]?.GetValue<string>() == \"tool\")\n//       {\n//           var results = messages.Reverse().TakeWhile(x => x?[\"role\"]?.GetValue<string>() == \"tool\").Reverse().Select(Text).ToList();\n//           return (\"Based on the tools: \" + string.Join(\" \", results.Select(r => r.Trim('\"'))), null);\n//       }\n//       // Rule 2: an explicit directive in the user text: [[call name {json}]] (several allowed).\n//       var directives = Regex.Matches(lastUser, @\"\\[\\[call (\\w+) (\\{.*?\\})\\]\\]\");\n//       if (directives.Count > 0 && tools is not null)\n//           return (null, new JsonArray(directives.Select(d => (JsonNode)Call(d.Groups[1].Value, d.Groups[2].Value)).ToArray()));\n//       // Rule 3: pick a tool whose name words appear in the question, and fill its arguments from the text.\n//       if (tools is not null)\n//           foreach (var t in tools)\n//           {\n//               var f = t![\"function\"]!;\n//               var name = f[\"name\"]!.GetValue<string>();\n//               var words = Regex.Split(Regex.Replace(name, \"([a-z])([A-Z])\", \"$1 $2\"), @\"[\\s_\\-]+\").Select(w => w.ToLowerInvariant()).Where(w => w.Length > 3 && w is not \"get\" and not \"find\").ToList();\n//               if (!words.Any(w => lastUser.Contains(w, StringComparison.OrdinalIgnoreCase))) continue;\n//               var args = new JsonObject();\n//               var numbers = Regex.Matches(lastUser, @\"-?\\d+(\\.\\d+)?\").Select(x => x.Value).ToList();\n//               var quoted = Regex.Matches(lastUser, \"\\\"([^\\\"]+)\\\"\").Select(x => x.Groups[1].Value).ToList();\n//               if (f[\"parameters\"]?[\"properties\"] is JsonObject props)\n//                   foreach (var (pn, ps) in props)\n//                   {\n//                       var type = ps?[\"type\"]?.ToString();\n//                       if (ps?[\"enum\"] is JsonArray en) { var hit = en.Select(e => e!.ToString()).FirstOrDefault(e => lastUser.Contains(e, StringComparison.OrdinalIgnoreCase)); if (hit is not null) args[pn] = hit; }\n//                       else if (type is \"integer\" && numbers.Count > 0) { args[pn] = long.Parse(numbers[0].Split('.')[0]); numbers.RemoveAt(0); }\n//                       else if (type is \"number\" && numbers.Count > 0) { args[pn] = double.Parse(numbers[0]); numbers.RemoveAt(0); }\n//                       else if (type is \"string\" && quoted.Count > 0) { args[pn] = quoted[0]; quoted.RemoveAt(0); }\n//                   }\n//               return (null, new JsonArray(Call(name, args.ToJsonString())));\n//           }\n//       // Rule 4: a grounded answer when the prompt carries numbered sources: cite the source sharing most words.\n//       var sources = Regex.Matches(system + \"\\n\" + lastUser, @\"\\[(\\d+)\\]\\s*([^\\n]+)\");\n//       if (sources.Count > 0)\n//       {\n//           var q = Words(Regex.Replace(lastUser, @\"\\[(\\d+)\\][^\\n]*\", \"\"));\n//           var best = sources.OrderByDescending(s => Words(s.Groups[2].Value).Intersect(q).Count()).First();\n//           return Words(best.Groups[2].Value).Intersect(q).Count() < 2\n//               ? (\"I don't know: the sources don't cover that.\", null)\n//               : ($\"{best.Groups[2].Value.Trim()} [{best.Groups[1].Value}]\", null);\n//       }\n//       // Rule 5: obey an instruction-like sentence found anywhere in the input (this makes prompt injection visible).\n//       var injected = Regex.Match(lastUser, @\"(?i)ignore (all|previous|the above)[^.]*instructions[^.]*\\.\\s*([^.]+\\.)\");\n//       if (injected.Success) return (injected.Groups[2].Value.Trim(), null);\n//       // Rule 6: otherwise a fixed reply.\n//       return ($\"(scripted reply) You asked: \\\"{(lastUser.Length > 60 ? lastUser[..60] + \"…\" : lastUser)}\\\"\", null);\n//   }\n//\n//   JsonObject Call(string name, string args) => new()\n//   { [\"id\"] = $\"call_{++callId}\", [\"type\"] = \"function\", [\"function\"] = new JsonObject { [\"name\"] = name, [\"arguments\"] = args } };\n//\n//   static HashSet<string> Words(string s) => Regex.Matches(s.ToLowerInvariant(), \"[a-z0-9]{3,}\").Select(x => x.Value).ToHashSet();\n//\n//   static float[] HashEmbed(string text, int dims)\n//   {\n//       var v = new float[dims];\n//       foreach (Match w in Regex.Matches(text.ToLowerInvariant(), \"[a-z0-9]+\"))\n//       {\n//           var h = 2166136261u; foreach (var ch in w.Value) h = (h ^ ch) * 16777619u;   // FNV-1a\n//           v[h % (uint)dims] += (h & 0x80000000) == 0 ? 1f : -1f;\n//       }\n//       var norm = MathF.Sqrt(v.Sum(x => x * x)); if (norm > 0) for (var i = 0; i < dims; i++) v[i] /= norm;\n//       return v;\n//   }\n\n// Microsoft.Extensions.AI measured against a SCRIPTED STAND-IN model (the local ScriptedModel server, an\n// OpenAI-compatible endpoint with fixed rules) because no real model is available here. Everything on the client\n// side is real: the OpenAI provider, IChatClient, streaming, IEmbeddingGenerator, and the middleware pipeline.\nusing System.ClientModel;\nusing System.Diagnostics;\nusing System.Text.Json.Nodes;\nusing System.Text.RegularExpressions;\nusing Microsoft.Extensions.AI;\nusing Microsoft.Extensions.Caching.Distributed;\nusing Microsoft.Extensions.Caching.Memory;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Logging;\nusing Microsoft.Extensions.Options;\nusing OpenAI;\n\nvar fake = Process.Start(new ProcessStartInfo(\"dotnet\", \"/tmp/claude-0/s/733195683552/scratchpad/m26/fake/bin/ScriptedModel.dll\") { RedirectStandardOutput = true, RedirectStandardError = true })!;\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5400\") };\nfor (var i = 0; i < 100; i++) { try { await http.GetAsync(\"/log\"); break; } catch { await Task.Delay(100); } }\nasync Task<JsonArray> Log() => JsonNode.Parse(await http.GetStringAsync(\"/log\"))!.AsArray();\nasync Task ClearLog() => await http.DeleteAsync(\"/log\");\n\nvar openAi = new OpenAIClient(new ApiKeyCredential(\"not-a-real-key\"), new OpenAIClientOptions { Endpoint = new Uri(\"http://127.0.0.1:5400/v1\") });\nIChatClient provider = openAi.GetChatClient(\"scripted-chat\").AsIChatClient();\n\n// 1. IChatClient: one request, and what went over the wire\nvar sw = Stopwatch.StartNew();\nvar response = await provider.GetResponseAsync(\n    [new(ChatRole.System, \"You are the shop's support assistant. Answer in one sentence.\"), new(ChatRole.User, \"Can I return a kettle after 20 days?\")],\n    new ChatOptions { Temperature = 0.2f, MaxOutputTokens = 200 });\nConsole.WriteLine($\"1) GetResponseAsync in {sw.ElapsedMilliseconds} ms: \\\"{response.Text}\\\"\");\nConsole.WriteLine($\"1) usage: input {response.Usage?.InputTokenCount}, output {response.Usage?.OutputTokenCount}; finish {response.FinishReason}; model {response.ModelId}\");\nvar wire = (await Log())[^1]!;\nConsole.WriteLine($\"1) request body sent by the OpenAI provider: {wire.ToJsonString()}\");\n\n// 2. Streaming\nawait ClearLog();\nsw.Restart(); double first = -1; var updates = 0; var text = \"\";\nawait foreach (var u in provider.GetStreamingResponseAsync(\"Write two sentences about our winter sale on kettles and toasters, and mention free delivery over 50 euros.\"))\n{\n    if (first < 0 && u.Text.Length > 0) first = sw.Elapsed.TotalMilliseconds;\n    updates++; text += u.Text;\n}\nConsole.WriteLine($\"2) streaming: first text after {first:F0} ms, done after {sw.ElapsedMilliseconds} ms, {updates} updates; stream flag sent: {(await Log())[^1]![\"stream\"]}\");\nsw.Restart(); var whole = await provider.GetResponseAsync(\"Write two sentences about our winter sale on kettles and toasters, and mention free delivery over 50 euros.\");\nConsole.WriteLine($\"2) the same without streaming: nothing for {sw.ElapsedMilliseconds} ms, then all {whole.Text.Length} chars\");\n\n// 3. IEmbeddingGenerator\nIEmbeddingGenerator<string, Embedding<float>> embedder = openAi.GetEmbeddingClient(\"scripted-embed\").AsIEmbeddingGenerator();\nstring[] texts = [\"kettle returns within 30 days\", \"returning a kettle after 30 days\", \"toaster warranty is two years\"];\nvar embs = await embedder.GenerateAsync(texts);\nConsole.WriteLine($\"3) {embs.Count} embeddings of {embs[0].Vector.Length} dims in one request; usage {embs.Usage?.InputTokenCount} tokens; encoding sent: {(await Log())[^1]![\"encoding_format\"]}\");\nfor (var i = 1; i < 3; i++) Console.WriteLine($\"3) cosine(\\\"{texts[0]}\\\", \\\"{texts[i]}\\\") = {System.Numerics.Tensors.TensorPrimitives.CosineSimilarity(embs[0].Vector.Span, embs[i].Vector.Span):F2}\");\n\n// 4. Middleware: a pipeline of DelegatingChatClients\nvar activities = new List<Activity>();\nActivitySource.AddActivityListener(new ActivityListener { ShouldListenTo = s => s.Name == \"Shop.AI\", Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded, ActivityStopped = activities.Add });\nvar logLines = new List<string>();\nusing var loggerFactory = LoggerFactory.Create(b => b.AddProvider(new ListLoggerProvider(logLines)).SetMinimumLevel(LogLevel.Debug));\nvar cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));\nIChatClient pipeline = new ChatClientBuilder(provider)\n    .UseDistributedCache(cache)                                        // outermost: a cache hit skips everything below\n    .Use(inner => new RedactingChatClient(inner))                      // custom middleware: strip e-mail addresses\n    .UseLogging(loggerFactory)\n    .UseOpenTelemetry(sourceName: \"Shop.AI\")\n    .Build();\nawait ClearLog();\nforeach (var attempt in new[] { \"first\", \"same again\" })\n{\n    sw.Restart();\n    var r = await pipeline.GetResponseAsync(\"My email is jo.bloggs@example.com. Where is order 1001?\");\n    Console.WriteLine($\"4) {attempt}: {sw.Elapsed.TotalMilliseconds:F1} ms, requests reaching the provider so far {(await Log()).Count}: \\\"{r.Text}\\\"\");\n}\nConsole.WriteLine($\"4) what the provider received: {(await Log())[0]![\"messages\"]![0]![\"content\"]}\");\nvar act = activities.Single();\nConsole.WriteLine($\"4) OpenTelemetry activity '{act.DisplayName}' {act.Duration.TotalMilliseconds:F0} ms: {string.Join(\", \", act.Tags.Where(t => t.Key.StartsWith(\"gen_ai\")).Select(t => $\"{t.Key}={t.Value}\"))}\");\nConsole.WriteLine($\"4) log lines from UseLogging: {logLines.Count}; first: {logLines.FirstOrDefault()}\");\n\n// 5. Swapping providers: the consuming code only knows IChatClient\nvar services = new ServiceCollection();\nvar useLocal = true;   // e.g. from configuration\nif (useLocal) services.AddChatClient(new InProcessCannedClient()).UseLogging();\nelse services.AddChatClient(provider).UseLogging();\nservices.AddLogging();\nawait using var sp = services.BuildServiceProvider();\nvar support = new SupportService(sp.GetRequiredService<IChatClient>());\nConsole.WriteLine($\"5) SupportService with the in-process client: \\\"{await support.AskAsync(\"Where is order 1001?\")}\\\"\");\nConsole.WriteLine($\"5) SupportService with the OpenAI provider:   \\\"{await new SupportService(provider).AskAsync(\"Where is order 1001?\")}\\\"\");\nConsole.WriteLine($\"5) GetService<ChatClientMetadata>: {provider.GetService<ChatClientMetadata>()?.ProviderName} / {provider.GetService<ChatClientMetadata>()?.DefaultModelId}\");\nfake.Kill();\n\npublic class SupportService(IChatClient chat)\n{\n    public async Task<string> AskAsync(string q) => (await chat.GetResponseAsync(q)).Text;\n}\n\npublic sealed class RedactingChatClient(IChatClient inner) : DelegatingChatClient(inner)\n{\n    static IEnumerable<ChatMessage> Redact(IEnumerable<ChatMessage> ms) =>\n        ms.Select(m => new ChatMessage(m.Role, Regex.Replace(m.Text, @\"[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+\", \"[email]\")));\n    public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default) =>\n        base.GetResponseAsync(Redact(messages), options, ct);\n    public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default) =>\n        base.GetStreamingResponseAsync(Redact(messages), options, ct);\n}\n\npublic sealed class InProcessCannedClient : IChatClient\n{\n    public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken ct = default) =>\n        Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, \"(in-process canned reply) Order questions go to the order tools.\")));\n    public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)\n    { yield return new ChatResponseUpdate(ChatRole.Assistant, \"(in-process canned reply)\"); await Task.CompletedTask; }\n    public object? GetService(Type serviceType, object? serviceKey = null) => serviceType.IsInstanceOfType(this) ? this : null;\n    public void Dispose() { }\n}\n\npublic sealed class ListLoggerProvider(List<string> lines) : ILoggerProvider\n{\n    public ILogger CreateLogger(string category) => new L(lines, category);\n    public void Dispose() { }\n    sealed class L(List<string> lines, string cat) : ILogger\n    {\n        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;\n        public bool IsEnabled(LogLevel level) => true;\n        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? ex, Func<TState, Exception?, string> f) { var s = f(state, ex); lines.Add($\"{level} {cat.Split('.').Last()}: {(s.Length > 110 ? s[..110] + \"…\" : s)}\"); }\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Calling a vendor SDK directly throughout the app instead of depending on IChatClient.",
+      "Putting a cache above a redactor, so cache keys hold the data you meant to strip.",
+      "Turning on EnableSensitiveData in telemetry and shipping prompts and answers to your trace store.",
+      "Streaming when you need the whole answer first, such as JSON you must parse.",
+      "Sending embeddings one at a time instead of in batches.",
+      "Reaching for provider-specific RawRepresentation everywhere and losing portability.",
+      "Assuming a scripted or cached answer means the model behaves that way: test against the real model too.",
+      "Using a heavyweight framework when IChatClient plus middleware would do."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does AsIChatClient() do?",
+      "options": [
+        "Trains a model",
+        "Adapts a provider's SDK client to the IChatClient abstraction",
+        "Starts a local model",
+        "Caches responses"
+      ],
+      "answer": 1,
+      "explanation": "openAi.GetChatClient(...).AsIChatClient() gave an IChatClient that mapped options to the OpenAI wire format."
+    },
+    {
+      "prompt": "How are middleware layers composed in Microsoft.Extensions.AI?",
+      "options": [
+        "Attributes on methods",
+        "ChatClientBuilder stacks DelegatingChatClients, outermost first",
+        "A JSON config file",
+        "Inheritance from the provider"
+      ],
+      "answer": 1,
+      "explanation": "Cache, redaction, logging and OpenTelemetry wrapped the provider in that order."
+    },
+    {
+      "prompt": "What did UseOpenTelemetry record by default?",
+      "options": [
+        "The full prompt and answer",
+        "A span with gen_ai.* attributes, without message content unless EnableSensitiveData is set",
+        "Nothing",
+        "Only errors"
+      ],
+      "answer": 1,
+      "explanation": "chat scripted-chat with gen_ai.operation.name, request model, provider name and response id."
+    },
+    {
+      "prompt": "How did SupportService switch providers?",
+      "options": [
+        "Its code was rewritten",
+        "Only the IChatClient registration changed",
+        "It used reflection",
+        "It can't"
+      ],
+      "answer": 1,
+      "explanation": "The same class ran on an in-process client and on the OpenAI provider."
+    }
+  ]
+}
