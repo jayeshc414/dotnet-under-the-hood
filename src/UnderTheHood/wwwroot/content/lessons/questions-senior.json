@@ -1,0 +1,929 @@
+{
+  "id": "questions-senior",
+  "title": "Senior-level questions",
+  "intro": "Senior interviews are about **trade-offs and failure**. How does the GC behave under load, and which knob would you turn? What does splitting a service cost? What happens when a message arrives twice, or a process dies halfway? How do you find the slow part of a request that crosses services? How do you get a team to a decision? This lesson answers with measurements on .NET 10: GC modes in separate processes, an in-process call against a localhost HTTP hop, deterministic simulations of messaging failures, and a real W3C trace across two services. The simulations are labelled as such.",
+  "caseStudy": {
+    "title": "The microservice split that made things slower",
+    "question": "A team split pricing out of a monolith into its own service. Afterwards p99 latency doubled, a deploy of pricing took checkout down, and payments were occasionally charged twice. As the senior engineer, how do you explain what happened and what to do?",
+    "answer": "Every split turns a function call into a **network call**. Here an in-process call took about **0.25 µs**, and HTTP with JSON on localhost **201 µs** at p50 and **863 µs** at p99: about **800 times** slower before any real network. Availability multiplies too: a request needing 10 services at 99.9 % each succeeds **99.0 %** of the time, about **430 minutes** of failures a month.\n\nDouble charges come from **at-least-once delivery**. In a simulation of 1,000 payments, 31 messages were redelivered, and a naive handler charged **10,310** instead of 10,000. An idempotent handler, keyed by payment id, charged exactly **10,000**.\n\nThe answer is a trade-off, not a rule. Split only where independent deployment or scaling is worth the cost. Then add timeouts, retries with jitter, circuit breakers, idempotent consumers and an outbox, and trace every hop."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "requests and context"
+      },
+      {
+        "tone": "violet",
+        "label": "services and options"
+      },
+      {
+        "tone": "green",
+        "label": "good choice"
+      },
+      {
+        "tone": "amber",
+        "label": "cost, trade-off"
+      },
+      {
+        "tone": "red",
+        "label": "failure"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Memory and the GC",
+      "kind": "setup",
+      "text": "**Q: How does the .NET GC work?** It's generational: new objects go in gen 0, which is collected often and cheaply; survivors are promoted to gen 1 and gen 2. Objects of **85,000 bytes** or more go to the **large object heap**: `new byte[84,000]` started in gen **0**, `new byte[85,000]` in gen **2**.\n\n**Q: What does allocation cost?** 200,000 short-lived 4 kB buffers (819 MB in all) caused **314** gen 0 collections and **17 ms** of pauses. Renting them from `ArrayPool<byte>.Shared` caused **0** collections and allocated **5,344 bytes**. 20,000 buffers of 100 kB, on the LOH, triggered **625** gen 2 collections. Pool large buffers.\n\n**Q: What's a memory leak in a managed language?** Something still referenced. A listener subscribed to a long-lived event was still **alive** after a full GC; unsubscribed, it was collected. Static caches and timers are the other usual suspects.",
+      "metrics": [
+        {
+          "label": "4 kB × 200,000",
+          "value": "314 gen0 GCs",
+          "tone": "warn"
+        },
+        {
+          "label": "ArrayPool",
+          "value": "0 GCs",
+          "tone": "ok"
+        },
+        {
+          "label": "LOH buffers",
+          "value": "625 gen2 GCs",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "GC.GetGeneration(obj)   GC.CollectionCount(0)   GC.GetTotalPauseDuration()",
+        "nodes": [
+          {
+            "id": "gn",
+            "title": "Where objects start",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "new byte[84,000]",
+                "value": "gen 0",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "new byte[85,000]",
+                "value": "gen 2 (LOH)",
+                "tone": "amber",
+                "state": "hot",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "al",
+            "title": "Allocation cost",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "200,000 × new byte[4096]",
+                "value": "314 gen0 GCs, 17 ms pauses",
+                "tone": "amber",
+                "fill": 0.7,
+                "id": "r0"
+              },
+              {
+                "text": "ArrayPool<byte>.Shared.Rent",
+                "value": "0 GCs, 5,344 bytes",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.02,
+                "id": "r1"
+              },
+              {
+                "text": "20,000 × new byte[100,000]",
+                "value": "625 gen2 GCs",
+                "tone": "red",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "r2"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 220,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 220,
+              "w": 576
+            }
+          },
+          {
+            "id": "lk",
+            "title": "Leak: listener after a full GC",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "still subscribed to a long-lived event",
+                "value": "alive",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "unsubscribed",
+                "value": "collected",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 384,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 384,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "GC modes: workstation, server and DATAS",
+      "kind": "insight",
+      "text": "**Q: Workstation or server GC?** The same 4-thread allocation burst ran in three processes:\n\n- **Workstation**: 1 heap, 16 gen 0 collections, 366 ms, peak working set **305 MB**\n- **Server, DATAS on** (the default since .NET 9): 4 heaps, 1,625 collections, 525 ms, peak **44 MB**\n- **Server, DATAS off**: 4 heaps, 2 collections, **289 ms**, peak **1,332 MB**\n\nClassic server GC gives each core a heap and large budgets: the fastest here, but with 30 times the memory. **DATAS** (dynamic adaptation to application sizes) adapts the heap count and budgets to the workload, trading some throughput for a much smaller footprint, which suits containers. A senior answer names the trade-off and how to measure it: `dotnet-counters` for GC rate and pause time, then settings like `DOTNET_GCDynamicAdaptationMode` or `GCHeapHardLimit`, and allocation reduction first.",
+      "metrics": [
+        {
+          "label": "Workstation",
+          "value": "305 MB"
+        },
+        {
+          "label": "Server + DATAS",
+          "value": "44 MB",
+          "tone": "ok"
+        },
+        {
+          "label": "Server, no DATAS",
+          "value": "289 ms, 1.3 GB",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "Why did server GC with DATAS use 44 MB where classic server GC used 1.3 GB?",
+        "options": [
+          "DATAS compresses objects",
+          "DATAS adapts heap count and budgets to the workload, collecting more often to keep the footprint small",
+          "DATAS disables the large object heap",
+          "It used workstation GC"
+        ],
+        "answer": 1,
+        "explanation": "1,625 gen 0 collections instead of 2, for a much smaller working set."
+      },
+      "scene": {
+        "code": "DOTNET_gcServer=1   DOTNET_GCDynamicAdaptationMode=0   // separate processes, same workload",
+        "nodes": [
+          {
+            "id": "gm",
+            "title": "4 threads × 400,000 allocations of 2 kB, one process each",
+            "kind": "grid",
+            "columns": [
+              "Mode",
+              "Heaps",
+              "Gen0 GCs",
+              "Time",
+              "Peak memory"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Workstation",
+                  "1",
+                  "16",
+                  "366 ms",
+                  "305 MB"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "Server, DATAS on (default)",
+                  "4",
+                  "1,625",
+                  "525 ms",
+                  "44 MB"
+                ],
+                "id": "b",
+                "tone": "green",
+                "state": "new",
+                "hotCells": [
+                  4
+                ]
+              },
+              {
+                "cells": [
+                  "Server, DATAS off",
+                  "4",
+                  "2",
+                  "289 ms",
+                  "1,332 MB"
+                ],
+                "id": "c",
+                "tone": "amber",
+                "hotCells": [
+                  3,
+                  4
+                ]
+              }
+            ],
+            "widths": [
+              1.4,
+              0.5,
+              0.7,
+              0.7,
+              0.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "kn",
+            "title": "Measure, then tune",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "dotnet-counters",
+                "tone": "violet",
+                "id": "k0"
+              },
+              {
+                "text": "cut allocations first",
+                "tone": "violet",
+                "id": "k1"
+              },
+              {
+                "text": "DOTNET_gcServer",
+                "tone": "violet",
+                "id": "k2"
+              },
+              {
+                "text": "DOTNET_GCDynamicAdaptationMode",
+                "tone": "violet",
+                "id": "k3"
+              },
+              {
+                "text": "GCHeapHardLimit",
+                "tone": "violet",
+                "id": "k4"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 282,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 282,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Architecture trade-offs",
+      "kind": "insight",
+      "text": "**Q: Monolith or microservices?** Answer with costs. Calling `Price()` in process took about **0.25 µs**. The same call over HTTP with JSON on localhost took **201 µs** at p50 and **863 µs** at p99, about **800 times** slower, before any real network, TLS or retries.\n\nAvailability compounds: with every service at 99.9 %, a request touching **1, 5 or 10** services succeeds **99.90 %, 99.50 % and 99.00 %** of the time. Microservices buy independent deployment, scaling and team ownership, at the cost of latency, partial failure, distributed data and operational load. A **modular monolith**, with clear module boundaries in one deployable, is often the right first step, and makes a later split cheaper. Use the same reasoning for SQL against NoSQL, sync against async, and build against buy: state the goal, the options, the costs and what would change your mind.",
+      "metrics": [
+        {
+          "label": "In-process",
+          "value": "~0.25 µs",
+          "tone": "ok"
+        },
+        {
+          "label": "HTTP p99",
+          "value": "863 µs",
+          "tone": "warn"
+        },
+        {
+          "label": "10 services",
+          "value": "99.0 %",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "monolith → modular monolith → services: split where independent deploy or scale pays for the hop",
+        "nodes": [
+          {
+            "id": "hp",
+            "title": "One call, two architectures",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "in-process Price()",
+                "value": "~0.25 µs",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.01,
+                "id": "h0"
+              },
+              {
+                "text": "HTTP + JSON, localhost p50",
+                "value": "201 µs",
+                "tone": "amber",
+                "fill": 0.25,
+                "id": "h1"
+              },
+              {
+                "text": "HTTP + JSON, localhost p99",
+                "value": "863 µs",
+                "tone": "red",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "h2"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "av",
+            "title": "Each service at 99.9 %",
+            "kind": "grid",
+            "columns": [
+              "Services per request",
+              "Request succeeds"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "1",
+                  "99.90 %"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "5",
+                  "99.50 %"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "10",
+                  "99.00 % (~430 min/month failing)"
+                ],
+                "id": "c",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 254,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 254,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Distributed systems and messaging",
+      "kind": "insight",
+      "text": "These numbers come from deterministic **simulations** with fixed seeds.\n\n**Q: Exactly-once delivery?** Brokers like Service Bus, RabbitMQ and Kafka deliver **at least once**. With 31 of 1,000 payments redelivered, a naive handler charged **10,310**; an **idempotent** handler that records processed ids charged **10,000**.\n\n**Q: How do you publish an event when you save data?** Not with two separate writes. With 1 % of processes crashing between *save* and *publish*, dual writes lost **108** of 10,000 events. The **outbox** pattern saves the event in the same transaction and a relay publishes it, losing **0**. Assuming half the crashes hit the relay after publishing, 59 events went out **twice**, which is why consumers must be idempotent anyway.\n\n**Q: How should clients retry?** With backoff and **jitter**. 1,000 clients retrying after an outage sent up to **1,000** retries in the same 10 ms with plain exponential backoff, and at most **155** with full jitter.",
+      "metrics": [
+        {
+          "label": "Naive handler",
+          "value": "10,310",
+          "tone": "risk"
+        },
+        {
+          "label": "Dual write",
+          "value": "108 lost",
+          "tone": "risk"
+        },
+        {
+          "label": "Jitter peak",
+          "value": "155 vs 1,000",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why do outbox consumers still need to be idempotent?",
+        "options": [
+          "They don't",
+          "The relay can publish an event, crash before marking it sent, and publish it again",
+          "Brokers reorder messages",
+          "Transactions are slow"
+        ],
+        "answer": 1,
+        "explanation": "0 events were lost, but 59 were delivered twice."
+      },
+      "scene": {
+        "code": "if (seen.Add(message.Id)) Handle(message);   // at-least-once delivery needs idempotent consumers",
+        "nodes": [
+          {
+            "id": "ms",
+            "title": "Simulations with fixed seeds",
+            "kind": "grid",
+            "columns": [
+              "Failure",
+              "Naive",
+              "Fix"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "31 of 1,000 payments redelivered",
+                  "charged 10,310",
+                  "idempotent: 10,000"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "1 % crash between save and publish",
+                  "dual write: 108 lost",
+                  "outbox: 0 lost, 59 twice"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "1,000 clients retry after an outage",
+                  "1,000 retries in 10 ms",
+                  "full jitter: 155"
+                ],
+                "id": "c",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.3,
+              1,
+              1.1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Observability and incidents",
+      "kind": "insight",
+      "text": "**Q: How do you follow a request across services?** With distributed tracing. `POST /orders` started a trace; HttpClient sent `traceparent: 00-<trace id>-<span id>-01`, the W3C format, and ASP.NET Core in the stock service continued it. All five spans shared **one trace id**: POST /orders 27 ms, the database insert 3 ms, the GET stock call 22 ms, the incoming request 14 ms and the stock check 5 ms. The gap between 22 ms and 14 ms is network and serialization.\n\n**Q: Why not alert on average latency?** With 2 % slow requests, the mean was **61 ms**, p50 **35 ms**, p95 **49 ms**, but p99 **1,341 ms**. The average describes almost nobody. Alert on percentiles and error rates against an SLO.\n\n**Q: How do you run an incident?** Mitigate first, with a rollback, a feature flag or scaling out. Communicate on a schedule, then find the root cause from traces, metrics and logs, and write a blameless postmortem with owned actions.",
+      "metrics": [
+        {
+          "label": "Spans",
+          "value": "5, one trace",
+          "tone": "ok"
+        },
+        {
+          "label": "Mean",
+          "value": "61 ms",
+          "tone": "warn"
+        },
+        {
+          "label": "p99",
+          "value": "1,341 ms",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "using var span = source.StartActivity(\"stock.check\");   // W3C trace context propagates through HttpClient",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "o",
+              "title": "Orders API",
+              "tone": "blue"
+            },
+            {
+              "id": "d",
+              "title": "Database",
+              "tone": "slate"
+            },
+            {
+              "id": "s",
+              "title": "Stock API",
+              "tone": "violet"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "o",
+              "to": "o",
+              "label": "span POST /orders",
+              "note": "27 ms",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "o",
+              "to": "d",
+              "label": "span db.insert order",
+              "note": "3 ms",
+              "tone": "slate",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "o",
+              "to": "s",
+              "label": "GET /stock  traceparent: 00-<trace>-<span>-01",
+              "note": "22 ms",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "s",
+              "to": "s",
+              "label": "HttpRequestIn continues the trace",
+              "note": "14 ms",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "s",
+              "to": "s",
+              "label": "span stock.check",
+              "note": "5 ms",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "s",
+              "to": "o",
+              "label": "7 in stock",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "7",
+              "from": "o",
+              "to": "o",
+              "label": "5 spans, one trace id; mean 61 ms vs p99 1,341 ms",
+              "tone": "amber",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Leading design decisions",
+      "kind": "insight",
+      "text": "**Q: How do you lead a technical decision?** Make the problem and constraints explicit first: goals, scale, deadlines, team skills and what's hard to reverse. Compare at least two real options with their costs, using numbers like the ones in this lesson, and prototype the riskiest assumption. Then record the decision in an **architecture decision record** (ADR): context, decision, alternatives and consequences, so the team can revisit it when the context changes.\n\n**Q: What if the team disagrees?** Separate facts from preferences, timebox the discussion, and *disagree and commit* once a decision is made. Revisit it when evidence changes, not when the loudest voice returns. Distinguish **one-way doors**, such as data models, public APIs and vendors, which deserve care, from **two-way doors**, such as libraries behind an interface, which deserve speed. Seniors are also judged on mentoring, code review that teaches, and making others effective.",
+      "metrics": [
+        {
+          "label": "Record",
+          "value": "ADR"
+        },
+        {
+          "label": "Reversible?",
+          "value": "one-way vs two-way",
+          "tone": "warn"
+        }
+      ],
+      "question": {
+        "prompt": "Which decision deserves the most up-front analysis?",
+        "options": [
+          "Choosing a JSON library behind an interface",
+          "The public API contract and data model",
+          "A log message format",
+          "A test naming style"
+        ],
+        "answer": 1,
+        "explanation": "They're one-way doors: expensive to reverse once clients and data depend on them."
+      },
+      "scene": {
+        "code": "timebox, prototype the riskiest assumption, disagree and commit",
+        "nodes": [
+          {
+            "id": "ad",
+            "title": "Architecture decision record",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "context",
+                "value": "goals, constraints, scale",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "options",
+                "value": "at least two, with costs",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "decision",
+                "value": "and who owns it",
+                "tone": "green",
+                "state": "new",
+                "id": "c"
+              },
+              {
+                "text": "consequences",
+                "value": "what would make us revisit",
+                "tone": "amber",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "dr",
+            "title": "Doors",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "one-way",
+                "value": "data model, public API, vendor",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "two-way",
+                "value": "library behind an interface",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 288,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "**GC**: allocations drive gen 0 collections (314 for 819 MB, 0 with ArrayPool); objects of 85,000 bytes or more go to the LOH; leaks are forgotten references. **GC modes** trade throughput for memory: classic server GC 1.3 GB, DATAS 44 MB. **Splitting** services costs about 800 times per call and compounds failure (10 services at 99.9 % give 99.0 %). **Messaging** is at-least-once: use idempotent consumers, the outbox, and retries with jitter (155 instead of 1,000 at once). **Observability** means traces with one id across services, and percentiles, not means (61 ms mean, 1,341 ms p99). **Lead** with options, costs and ADRs.",
+      "metrics": [
+        {
+          "label": "Questions",
+          "value": "13"
+        },
+        {
+          "label": "Runtime",
+          "value": ".NET 10"
+        }
+      ],
+      "scene": {
+        "code": "every answer is a trade-off: name it, measure it, decide",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Senior questions",
+            "kind": "grid",
+            "columns": [
+              "Question",
+              "Answer with"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "GC and memory",
+                  "314 GCs vs 0 pooled; LOH at 85,000 B"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "GC modes",
+                  "DATAS 44 MB vs classic 1.3 GB"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "microservices",
+                  "~800× per call; 99.0 % for 10"
+                ],
+                "id": "c",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "messaging",
+                  "idempotency, outbox, jitter"
+                ],
+                "id": "d",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "observability",
+                  "one trace id; p99 not mean"
+                ],
+                "id": "e",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "decisions",
+                  "options, costs, ADRs"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "At senior level I answer with trade-offs backed by measurements. For performance, I start with data from dotnet-counters, traces or a profiler, not guesses. Most GC problems are allocation problems: I cut allocation rates with pooling, spans and fewer temporary objects, keep large buffers off the large object heap or pool them, and look for leaks through long-lived references like events and static caches. Then I pick the GC mode for the environment: server GC with DATAS adapts to keep containers small, classic server GC maximizes throughput with much more memory, and workstation GC suits small or client apps.\n\nFor architecture, a network hop costs orders of magnitude more than a call and adds partial failure, so I split services only where independent deployment, scaling or ownership pays for that. A modular monolith is often the best start. In distributed systems I assume at-least-once delivery and failures between steps: idempotent consumers, the transactional outbox, timeouts, retries with exponential backoff and jitter, and circuit breakers.\n\nI make systems observable with OpenTelemetry traces propagated by W3C trace context, metrics on percentiles and error rates tied to SLOs, and structured logs correlated by trace id. In incidents I mitigate first and learn afterwards with blameless postmortems. And I lead decisions by framing options and costs, prototyping risks, and recording ADRs.",
+    "codeCaption": "GC experiments, an HTTP hop, deterministic messaging simulations and a W3C trace across two services, on .NET 10.",
+    "code": "// senior.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk.Web\">\n//     <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//   </Project>\n\n// Senior interview questions, answered by measuring (.NET 10): GC behaviour, the cost of a network hop,\n// failure modes of messaging (simulated deterministically), and distributed tracing with W3C trace context.\nusing System.Buffers;\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.Runtime;\n\nif (args.Length > 0 && args[0] == \"gcwork\") { GcWork(); return; }\n\n// 1. Memory and GC\nstatic long Gen(object o) => GC.GetGeneration(o);\nvar small = new byte[84_000]; var large = new byte[85_000];\nConsole.WriteLine($\"1) new byte[84,000] starts in gen {Gen(small)}; new byte[85,000] starts in gen {Gen(large)} (the large object heap, collected with gen 2)\");\nint g0 = GC.CollectionCount(0), g2 = GC.CollectionCount(2); var sw = Stopwatch.StartNew(); long pauseBefore = GC.GetTotalPauseDuration().Ticks;\nfor (var i = 0; i < 200_000; i++) { var buf = new byte[4096]; buf[0] = 1; }\nConsole.WriteLine($\"1) 200,000 × new byte[4096] ({200_000 * 4096L / 1e6:0} MB): {sw.ElapsedMilliseconds} ms, gen0 GCs {GC.CollectionCount(0) - g0}, gen2 {GC.CollectionCount(2) - g2}, pauses {TimeSpan.FromTicks(GC.GetTotalPauseDuration().Ticks - pauseBefore).TotalMilliseconds:0.0} ms\");\ng0 = GC.CollectionCount(0); sw.Restart(); var before = GC.GetAllocatedBytesForCurrentThread();\nfor (var i = 0; i < 200_000; i++) { var buf = ArrayPool<byte>.Shared.Rent(4096); buf[0] = 1; ArrayPool<byte>.Shared.Return(buf); }\nConsole.WriteLine($\"1) same with ArrayPool<byte>.Shared: {sw.ElapsedMilliseconds} ms, gen0 GCs {GC.CollectionCount(0) - g0}, allocated {GC.GetAllocatedBytesForCurrentThread() - before:N0} bytes\");\ng0 = GC.CollectionCount(0); sw.Restart();\nfor (var i = 0; i < 20_000; i++) { var buf = new byte[100_000]; buf[0] = 1; }\nConsole.WriteLine($\"1) 20,000 × new byte[100,000] (LOH): {sw.ElapsedMilliseconds} ms, gen2 GCs {GC.CollectionCount(2) - g2}\");\n\nforeach (var (label, gcServer, datas) in new[] { (\"Workstation GC         \", \"0\", \"\"), (\"Server GC (DATAS on)   \", \"1\", \"\"), (\"Server GC (DATAS off)  \", \"1\", \"0\") })\n{\n    var psi = new ProcessStartInfo(Environment.ProcessPath!, \"gcwork\") { RedirectStandardOutput = true };\n    psi.Environment[\"DOTNET_gcServer\"] = gcServer;\n    if (datas != \"\") psi.Environment[\"DOTNET_GCDynamicAdaptationMode\"] = datas;\n    using var p = Process.Start(psi)!; Console.WriteLine($\"1) {label}: {p.StandardOutput.ReadToEnd().Trim()}\"); p.WaitForExit();\n}\n\nvar publisher = new Publisher(); WeakReference Leak(bool unsubscribe) { var l = new Listener(new byte[1_000_000]); publisher.Changed += l.OnChanged; if (unsubscribe) publisher.Changed -= l.OnChanged; return new WeakReference(l); }\nvar leaked = Leak(false); var freed = Leak(true); GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();\nConsole.WriteLine($\"1) event subscriber after a full GC: still subscribed -> alive {leaked.IsAlive}; unsubscribed -> alive {freed.IsAlive}\");\n\n// 2. Architecture trade-offs: an in-process call vs a network hop\nvar builder = WebApplication.CreateSlimBuilder(); builder.Logging.ClearProviders(); builder.WebHost.UseUrls(\"http://127.0.0.1:5431\");\nvar app = builder.Build(); var pricing = new Pricing();\napp.MapGet(\"/price/{sku}\", (string sku) => new PriceDto(sku, pricing.Price(sku)));\nawait app.StartAsync();\nvar http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5431\") };\nfor (var i = 0; i < 200; i++) await http.GetFromJsonAsync<PriceDto>(\"/price/K200\");\nvar inproc = Stopwatch.StartNew(); decimal total = 0; for (var i = 0; i < 100_000; i++) total += pricing.Price(\"K200\"); inproc.Stop();\nvar lat = new List<double>(); for (var i = 0; i < 2000; i++) { var t = Stopwatch.GetTimestamp(); await http.GetFromJsonAsync<PriceDto>(\"/price/K200\"); lat.Add(Stopwatch.GetElapsedTime(t).TotalMicroseconds); }\nlat.Sort();\nConsole.WriteLine($\"2) in-process call: {inproc.Elapsed.TotalMicroseconds * 1000 / 100_000:0} ns each; HTTP + JSON on localhost: p50 {lat[1000]:0} µs, p99 {lat[1980]:0} µs ({lat[1000] * 1000 / (inproc.Elapsed.TotalMicroseconds * 1000 / 100_000):N0}× slower, before any real network)\");\ndouble Avail(int n) => Math.Pow(0.999, n);\nConsole.WriteLine($\"2) a request that needs 1, 5 and 10 services each at 99.9 % availability: {Avail(1) * 100:0.00} %, {Avail(5) * 100:0.00} %, {Avail(10) * 100:0.00} % (≈{(1 - Avail(10)) * 30 * 24 * 60:0} min of failures a month)\");\n\n// 3. Messaging failure modes (simulated deterministically)\nvar rng = new Random(42);\nvar deliveries = new List<(string Id, decimal Amount)>();\nfor (var i = 0; i < 1000; i++) { var m = ($\"pay-{i}\", 10m); deliveries.Add(m); if (rng.NextDouble() < 0.03) deliveries.Add(m); } // at-least-once: ~3 % redelivered\ndecimal naiveBalance = 0, idemBalance = 0; var seen = new HashSet<string>();\nforeach (var (id, amount) in deliveries) { naiveBalance += amount; if (seen.Add(id)) idemBalance += amount; }\nConsole.WriteLine($\"3) 1,000 payments with at-least-once delivery ({deliveries.Count - 1000} redelivered): naive handler charged {naiveBalance:N0}, idempotent handler {idemBalance:N0} (expected 10,000)\");\nint lostDual = 0, lostOutbox = 0, dupOutbox = 0; rng = new Random(7);\nfor (var i = 0; i < 10_000; i++)\n{\n    if (rng.NextDouble() >= 0.01) continue;  // 1 % of orders: the process dies between \"save\" and \"publish\"\n    lostDual++;                              // dual write: the order is saved, the event is never published\n    // outbox: the event row was committed with the order, so a relay publishes it after the restart (nothing lost).\n    // Assume half of these crashes hit the relay after it published but before it marked the row sent: published twice.\n    if (rng.NextDouble() < 0.5) dupOutbox++;\n}\nConsole.WriteLine($\"3) 10,000 orders with 1 % crashes between \\\"save\\\" and \\\"publish\\\": dual write lost {lostDual} events; outbox lost {lostOutbox}, delivered {dupOutbox} twice (so consumers must be idempotent)\");\nint Peak(bool jitter)\n{\n    var buckets = new int[2000]; var r = new Random(1);\n    for (var c = 0; c < 1000; c++)\n    {\n        double t = 0;\n        for (var attempt = 0; attempt < 6; attempt++)\n        {\n            if (attempt > 0) buckets[Math.Min(1999, (int)(t / 10))]++; // retries only; the first attempts all failed together\n            var backoff = 100 * Math.Pow(2, attempt);\n            t += jitter ? r.NextDouble() * backoff : backoff;\n        }\n    }\n    return buckets.Max();\n}\nConsole.WriteLine($\"3) 1,000 clients retrying 5 times (backoff 100 ms doubling) after an outage, peak retries in any 10 ms: exponential backoff {Peak(false)}, with full jitter {Peak(true)}\");\n\n// 4. Observability: one trace across two services\nvar spans = new ConcurrentQueue<Activity>();\nusing var listener = new ActivityListener { ShouldListenTo = s => s.Name is \"Shop\" or \"Microsoft.AspNetCore\", Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded, ActivityStopped = a => spans.Enqueue(a) };\nActivitySource.AddActivityListener(listener);\nvar source = new ActivitySource(\"Shop\");\nvar b2 = WebApplication.CreateSlimBuilder(); b2.Logging.ClearProviders(); b2.WebHost.UseUrls(\"http://127.0.0.1:5432\");\nvar stock = b2.Build();\nstring? seenTraceparent = null;\nstock.MapGet(\"/stock\", (HttpContext c) => { seenTraceparent = c.Request.Headers[\"traceparent\"]; using var a = source.StartActivity(\"stock.check\"); a?.SetTag(\"sku\", \"K200\"); Thread.Sleep(5); return 7; });\nawait stock.StartAsync();\nusing (var root = source.StartActivity(\"POST /orders\", ActivityKind.Server))\n{\n    using (var db = source.StartActivity(\"db.insert order\")) Thread.Sleep(3);\n    using var call = source.StartActivity(\"GET stock\", ActivityKind.Client);\n    await new HttpClient().GetStringAsync(\"http://127.0.0.1:5432/stock\");\n}\nawait Task.Delay(100); var all = spans.ToArray();\nConsole.WriteLine($\"4) traceparent sent: {seenTraceparent}\");\nConsole.WriteLine($\"4) spans: {string.Join(\" | \", all.Select(a => $\"{a.DisplayName} trace {a.TraceId.ToString()[..8]}… parent {(a.ParentSpanId == default ? \"none\" : a.ParentSpanId.ToString()[..6])} {a.Duration.TotalMilliseconds:0} ms\"))}; one trace id: {all.Select(a => a.TraceId).Distinct().Count() == 1}\");\nvar r2 = new Random(3); var latencies = Enumerable.Range(0, 10_000).Select(_ => r2.NextDouble() < 0.02 ? 800 + r2.NextDouble() * 1200 : 20 + r2.NextDouble() * 30).OrderBy(x => x).ToArray();\nConsole.WriteLine($\"4) 10,000 requests, 2 % slow: mean {latencies.Average():0} ms, p50 {latencies[5000]:0} ms, p95 {latencies[9500]:0} ms, p99 {latencies[9900]:0} ms, max {latencies[^1]:0} ms\");\nawait app.StopAsync(); await stock.StopAsync();\n\nstatic void GcWork()\n{\n    var sw = Stopwatch.StartNew(); var keep = new byte[64][];\n    Parallel.For(0, 4, w => { for (var i = 0; i < 400_000; i++) { var b = new byte[2048]; if (i % 10_000 == 0) keep[w * 16 + i / 25_000 % 16] = b; } });\n    Console.WriteLine($\"4 threads × 400,000 allocations of 2 kB: {sw.ElapsedMilliseconds} ms, gen0 GCs {GC.CollectionCount(0)}, heaps {GCSettings.IsServerGC switch { true => Environment.ProcessorCount, false => 1 }}, peak working set {Process.GetCurrentProcess().PeakWorkingSet64 / 1_000_000} MB\");\n}\n\nclass Publisher { public event EventHandler? Changed; public void Raise() => Changed?.Invoke(this, EventArgs.Empty); }\nclass Listener(byte[] payload) { public byte[] Payload = payload; public void OnChanged(object? s, EventArgs e) { } }\nclass Pricing { public decimal Price(string sku) => sku.Length * 9.99m; }\nrecord PriceDto(string Sku, decimal Price);",
+    "codeStandalone": false,
+    "traps": [
+      "Tuning GC settings before reducing allocations or measuring with counters and traces.",
+      "Allocating large temporary buffers repeatedly instead of pooling them.",
+      "Assuming server GC always uses more memory: with DATAS it adapts to the workload.",
+      "Splitting into microservices without counting the network, failure and operational costs.",
+      "Expecting exactly-once delivery, or publishing events with a separate write after saving data.",
+      "Retrying without backoff and jitter, so clients hammer a recovering service together.",
+      "Alerting on average latency, which hides the slowest requests.",
+      "Presenting one option as the answer instead of comparing alternatives and recording the decision."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Where does new byte[85,000] go?",
+      "options": [
+        "Gen 0",
+        "The large object heap, collected with gen 2",
+        "The stack",
+        "The pinned object heap"
+      ],
+      "answer": 1,
+      "explanation": "It reported gen 2; 84,000 bytes started in gen 0."
+    },
+    {
+      "prompt": "A request depends on 10 services, each 99.9 % available. About how available is the request?",
+      "options": [
+        "99.9 %",
+        "99.0 %",
+        "90 %",
+        "99.99 %"
+      ],
+      "answer": 1,
+      "explanation": "0.999^10 ≈ 99.0 %, about 430 minutes of failures a month."
+    },
+    {
+      "prompt": "What does the outbox pattern prevent?",
+      "options": [
+        "Duplicate messages",
+        "Losing events when the process dies between saving data and publishing",
+        "Slow queries",
+        "Message reordering"
+      ],
+      "answer": 1,
+      "explanation": "Dual writes lost 108 events; the outbox lost 0."
+    },
+    {
+      "prompt": "Mean latency was 61 ms. What was p99?",
+      "options": [
+        "65 ms",
+        "1,341 ms",
+        "49 ms",
+        "120 ms"
+      ],
+      "answer": 1,
+      "explanation": "2 % of slow requests dominate the tail, which the mean hides."
+    }
+  ]
+}
