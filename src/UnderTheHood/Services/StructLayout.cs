@@ -114,4 +114,21 @@ public static class StructLayout
         var ib = Items(node, nb.W)[index];
         return (new Box(nb.X + ib.X, nb.Y + ib.Y, ib.W, ib.H), node, index);
     }
+
+    public const double SeqHeadH = 52, SeqRowH = 48;
+
+    /// <summary>The box a sequence chart occupies in one layout.</summary>
+    public static Box SeqBox(SeqChart c, bool tall)
+    {
+        var p = tall ? c.Tall : c.At;
+        return new Box(p.X, p.Y, p.W, SeqHeadH + 12 + Math.Max(1, c.Messages.Count) * SeqRowH + 6);
+    }
+
+    /// <summary>The x of each actor's lifeline, in order.</summary>
+    public static List<double> SeqColumns(SeqChart c, bool tall)
+    {
+        var b = SeqBox(c, tall);
+        var n = Math.Max(1, c.Actors.Count);
+        return Enumerable.Range(0, c.Actors.Count).Select(i => b.X + b.W * (i + 0.5) / n).ToList();
+    }
 }

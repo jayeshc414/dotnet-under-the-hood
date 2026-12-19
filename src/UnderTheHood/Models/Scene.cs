@@ -52,6 +52,9 @@ public sealed record SceneFrame
     // structure
     public List<StructNode> Nodes { get; set; } = [];
     public List<StructEdge> Edges { get; set; } = [];
+
+    /// <summary>Structure scene: an optional sequence chart (who sends what to whom, in order) beside the boxes.</summary>
+    public SeqChart? Seq { get; set; }
 }
 
 /// <summary>
@@ -224,4 +227,48 @@ public sealed record JoinResultRow
 
     /// <summary>"" (a match), "outer" (padded with NULLs), "removed" (filtered out) or "dup" (repeated by a join).</summary>
     public string State { get; set; } = "";
+}
+
+/// <summary>
+/// A sequence chart: participants across the top with lifelines down, and messages between them, one row each,
+/// in the order they happen. Messages keep their identity by id, so a step that adds messages draws only those.
+/// </summary>
+public sealed record SeqChart
+{
+    public List<SeqActor> Actors { get; set; } = [];
+    public List<SeqMessage> Messages { get; set; } = [];
+
+    /// <summary>Position in the wide layout; the height follows from the number of messages.</summary>
+    public StructPos At { get; set; } = new();
+
+    /// <summary>Position in the tall phone layout.</summary>
+    public StructPos Tall { get; set; } = new();
+}
+
+public sealed record SeqActor
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Sub { get; set; } = "";
+    public string Tone { get; set; } = "";
+}
+
+public sealed record SeqMessage
+{
+    public string Id { get; set; } = "";
+    public string From { get; set; } = "";
+    public string To { get; set; } = "";
+    public string Label { get; set; } = "";
+
+    /// <summary>A second, smaller line under the arrow (a header, a status, a timing).</summary>
+    public string Note { get; set; } = "";
+    public string Tone { get; set; } = "";
+
+    /// <summary>"", "new", "hot", "dim" or "fail".</summary>
+    public string State { get; set; } = "";
+
+    /// <summary>A reply or a message that isn't a request, drawn dashed.</summary>
+    public bool Dashed { get; set; }
+
+    public static readonly IReadOnlySet<string> States = new HashSet<string>(StringComparer.Ordinal) { "", "new", "hot", "dim", "fail" };
 }

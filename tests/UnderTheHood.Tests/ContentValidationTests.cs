@@ -275,7 +275,25 @@ public class ContentValidationTests
                     }
                     break;
                 case "structure":
-                    Assert.NotEmpty(f!.Nodes);
+                    Assert.True(f!.Nodes.Count > 0 || f.Seq is not null, $"{where}: empty structure frame");
+                    if (f.Seq is { } seq)
+                    {
+                        // Messages run between actors the chart has, and the chart fits both canvases.
+                        Assert.NotEmpty(seq.Actors);
+                        Assert.Equal(seq.Actors.Count, seq.Actors.Select(a => a.Id).Distinct().Count());
+                        Assert.Equal(seq.Messages.Count, seq.Messages.Select(m => m.Id).Distinct().Count());
+                        Assert.All(seq.Messages, m => Assert.True(seq.Actors.Any(a => a.Id == m.From) && seq.Actors.Any(a => a.Id == m.To), $"{where}: message '{m.Id}' ends"));
+                        Assert.All(seq.Messages, m => Assert.Contains(m.State, SeqMessage.States));
+                        Assert.All(seq.Messages, m => Assert.True(m.Tone.Length == 0 || DiagramElement.Tones.Contains(m.Tone), $"{where}: tone {m.Tone}"));
+                        Assert.All(seq.Actors, a => Assert.True(a.Tone.Length == 0 || DiagramElement.Tones.Contains(a.Tone), $"{where}: tone {a.Tone}"));
+                        foreach (var tall in new[] { false, true })
+                        {
+                            var b = UnderTheHood.Services.StructLayout.SeqBox(seq, tall);
+                            var (cw, ch) = tall ? (600.0, 820.0) : (1000.0, 620.0);
+                            Assert.True(b.W > 100 && b.X >= 0 && b.Right <= cw && b.Y >= UnderTheHood.Services.StructLayout.Top && b.Bottom <= ch - 6,
+                                $"{where}: sequence at {b} outside the {(tall ? "tall" : "wide")} canvas");
+                        }
+                    }
                     Assert.Equal(f.Nodes.Count, f.Nodes.Select(n => n.Id).Distinct().Count());
                     foreach (var n in f.Nodes)
                     {

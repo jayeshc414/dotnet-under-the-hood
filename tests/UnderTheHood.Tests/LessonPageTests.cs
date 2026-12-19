@@ -220,6 +220,17 @@ public class LessonPageTests : BunitTestBase
     }
 
     [Fact]
+    public void Sequence_chart_draws_actors_and_messages_and_reports_them()
+    {
+        var cut = RenderLesson("middleware-pipeline", 2);
+        var wide = cut.Find("svg.scene-wide");
+        Assert.Equal(5, wide.QuerySelectorAll(".sq-actor").Length);
+        Assert.Equal(8, wide.QuerySelectorAll(".sq-msg").Length);
+        Assert.Contains(wide.QuerySelectorAll(".sq-note"), t => t.TextContent == "Timing: in");
+        Assert.Contains("Client → A: GET /orders", cut.Find(".what-changed").TextContent);
+    }
+
+    [Fact]
     public void Grid_scene_draws_columns_cells_and_reports_new_result_rows()
     {
         var cut = RenderLesson("sql-grouping", 2);

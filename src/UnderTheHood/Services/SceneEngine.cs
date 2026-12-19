@@ -24,9 +24,16 @@ public static class SceneEngine
             (f.Result is { } r ? $"{r.Title}: {r.Rows.Count} rows: {Join(r.Rows.Select(x => string.Join(" | ", x.Cells) + (x.State == "removed" ? " (removed by WHERE)" : "")))}. {r.Footer}" : "Two input tables."),
         "structure" => Join(f.Nodes.Where(n => n.State != "dim").Select(n =>
             n.Title + (n.Sub.Length > 0 ? $" ({n.Sub})" : "") + (n.Columns.Count > 0 ? $" [{string.Join(", ", n.Columns)}]" : "") + (n.Items.Count == 0 ? "" : ": " + string.Join(", ", n.Items.Where(i => i.State != "gone").Select(i => i.Cells.Count > 0 ? string.Join(" | ", i.Cells) : i.Value.Length > 0 ? $"{i.Text} {i.Value}" : i.Text))))) + "." +
-            (f.Edges.Count == 0 ? "" : " Arrows: " + string.Join("; ", f.Edges.Select(e => $"{e.From} to {e.To}{(e.Label.Length > 0 ? $" ({e.Label})" : "")}")) + "."),
+            (f.Edges.Count == 0 ? "" : " Arrows: " + string.Join("; ", f.Edges.Select(e => $"{e.From} to {e.To}{(e.Label.Length > 0 ? $" ({e.Label})" : "")}")) + ".") +
+            (f.Seq is { } q ? " Sequence: " + Join(q.Messages.Where(m => m.State != "dim").Select(m => Message(q, m))) + "." : ""),
         _ => "",
     };
+
+    private static string Message(SeqChart c, SeqMessage m)
+    {
+        string Name(string id) => c.Actors.FirstOrDefault(a => a.Id == id)?.Title ?? id;
+        return $"{Name(m.From)} → {Name(m.To)}: {m.Label}{(m.Note.Length > 0 ? $" ({m.Note})" : "")}{(m.State == "fail" ? " (fails)" : "")}";
+    }
 
     private static string Slots(List<Slot> slots) =>
         slots.Count == 0 ? "" : " (" + string.Join(", ", slots.Select(s => s.Ref.Length > 0 ? $"{s.Name} → reference{(s.Value.Length > 0 ? " (" + s.Value + ")" : "")}" : $"{s.Name} = {s.Value}")) + ")";
@@ -92,6 +99,16 @@ public static class SceneEngine
     /// <summary>What a structure step did: boxes that appeared or went, and items added, changed or removed.</summary>
     public static IEnumerable<string> StructureChanges(SceneFrame before, SceneFrame after)
     {
+        if (after.Seq is { } seq)
+        {
+            var seen = before.Seq?.Messages.ToDictionary(m => m.Id) ?? [];
+            foreach (var m in seq.Messages)
+            {
+                if (m.State == "dim") continue;
+                if (!seen.TryGetValue(m.Id, out var was) || (m.State == "fail" && was.State != "fail") || was.Label != m.Label || was.Note != m.Note)
+                    yield return Message(seq, m);
+            }
+        }
         var old = before.Nodes.ToDictionary(n => n.Id);
         static string Item(StructItem i) => i.Cells.Count > 0 ? string.Join(" | ", i.Cells) : i.Value.Length > 0 ? $"{i.Text}: {i.Value}" : i.Text;
         foreach (var n in after.Nodes)
