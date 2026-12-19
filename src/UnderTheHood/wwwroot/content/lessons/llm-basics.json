@@ -1,0 +1,985 @@
+{
+  "id": "llm-basics",
+  "title": "LLMs for .NET developers",
+  "intro": "A large language model reads **tokens**, predicts the next one, and repeats. Everything a .NET developer pays for or tunes follows from that: the **context window** is counted in tokens, **cost** is per token, **latency** grows with each generated token, and **temperature** reshapes the next-token probabilities. This lesson measures those mechanics without calling a model. It uses the real **o200k_base** and **cl100k_base** tokenizers (the encodings OpenAI models use, via `Microsoft.ML.Tokenizers` 3.0), the token arithmetic of a 20-turn chat, sampling maths on an illustrative set of next-token scores, and vector similarity with `System.Numerics.Tensors`.",
+  "caseStudy": {
+    "title": "Why did the support bot's bill grow faster than its traffic?",
+    "question": "A support chatbot's conversations got longer after launch, and the token bill grew much faster than the number of messages. Japanese customers also seem to cost more per message. Why, and what would you change?",
+    "answer": "A chat API is **stateless**: each turn resends the system prompt and the whole history. With a 24-token system prompt and turns of about 22 and 26 tokens, turn 1 sent **46** input tokens and turn 20 sent **958**. The 20 turns together sent **10,040**, about 11 times the size of the final turn, because the total grows roughly with the *square* of the conversation length. Fix it by trimming or summarizing old turns, keeping the stable prefix cacheable, and moving large documents into retrieval.\n\nTokens aren't words. The same message took **10** tokens in English, **11** in German and **14** in Japanese with o200k_base. With the older cl100k_base, the German and Japanese took **16** and **21**. Budget by measured tokens per language, not by characters."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "tokens and input"
+      },
+      {
+        "tone": "violet",
+        "label": "model behaviour"
+      },
+      {
+        "tone": "green",
+        "label": "cheap or fast"
+      },
+      {
+        "tone": "amber",
+        "label": "costs to watch"
+      },
+      {
+        "tone": "red",
+        "label": "expensive or risky"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Tokens: what the model actually reads",
+      "kind": "setup",
+      "text": "A tokenizer splits text into **tokens**, pieces from a fixed vocabulary, each with an integer id. *The order shipped yesterday and arrives on Friday.* became **9** tokens: `The`, ` order`, ` shipped`, ` yesterday`, ` and`, ` arrives`, ` on`, ` Friday`, `.`, with ids 976, 2569, 29853 and so on. Common words, including their leading space, are single tokens. Rare ones are split: *antidisestablishmentarianism* became ` ant`, `idis`, `est`, `ablishment`, `arian`, `ism`.\n\nThe model only ever sees ids. It produces a probability for **every** vocabulary entry as the next token, picks one, appends it and runs again. Each **model family has its own tokenizer**, so count with the right one. `Microsoft.ML.Tokenizers` gives you `TiktokenTokenizer.CreateForEncoding(\"o200k_base\")` and `CountTokens` in .NET.",
+      "metrics": [
+        {
+          "label": "Sentence",
+          "value": "9 tokens"
+        },
+        {
+          "label": "Rare word",
+          "value": "6 tokens"
+        }
+      ],
+      "scene": {
+        "code": "var o200k = TiktokenTokenizer.CreateForEncoding(\"o200k_base\"); o200k.CountTokens(text);",
+        "nodes": [
+          {
+            "id": "tk",
+            "title": "\"The order shipped yesterday and arrives on Friday.\"",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "The 976",
+                "tone": "blue",
+                "id": "t0"
+              },
+              {
+                "text": "·order 2569",
+                "tone": "blue",
+                "id": "t1"
+              },
+              {
+                "text": "·shipped 29853",
+                "tone": "blue",
+                "id": "t2"
+              },
+              {
+                "text": "·yesterday 18809",
+                "tone": "blue",
+                "id": "t3"
+              },
+              {
+                "text": "·and 326",
+                "tone": "blue",
+                "id": "t4"
+              },
+              {
+                "text": "·arrives 39650",
+                "tone": "blue",
+                "id": "t5"
+              },
+              {
+                "text": "·on 402",
+                "tone": "blue",
+                "id": "t6"
+              },
+              {
+                "text": "·Friday 9377",
+                "tone": "blue",
+                "id": "t7"
+              },
+              {
+                "text": ". 13",
+                "tone": "blue",
+                "id": "t8"
+              }
+            ],
+            "sub": "9 tokens (o200k_base)",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "rw",
+            "title": "Rare word: 6 tokens",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "·ant",
+                "tone": "amber",
+                "id": "r0"
+              },
+              {
+                "text": "idis",
+                "tone": "amber",
+                "id": "r1"
+              },
+              {
+                "text": "est",
+                "tone": "amber",
+                "id": "r2"
+              },
+              {
+                "text": "ablishment",
+                "tone": "amber",
+                "id": "r3"
+              },
+              {
+                "text": "arian",
+                "tone": "amber",
+                "id": "r4"
+              },
+              {
+                "text": "ism",
+                "tone": "amber",
+                "id": "r5"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 230,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 290,
+              "w": 576
+            }
+          },
+          {
+            "id": "lp",
+            "title": "Generation loop",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "read",
+                "value": "token ids",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "predict",
+                "value": "a probability for every vocabulary entry",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "pick, append, repeat",
+                "value": "one token at a time",
+                "tone": "green",
+                "state": "new",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 350,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 420,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Languages, code and formats cost differently",
+      "kind": "insight",
+      "text": "The same support message took **10** tokens in English (49 characters), **11** in German and **14** in Japanese (21 characters) with o200k_base. With the older **cl100k_base** it took 10, **16** and **21**: newer vocabularies cover more languages. A line of C# took 19 and 17 tokens, and a small JSON object 21 and 20, because punctuation and quotes are often their own tokens. A **GUID** took **35** tokens for 36 characters: random strings are the most expensive text there is.\n\nRepetitive English prose ran at **5.1 characters per token**. The old rule of thumb of about 4 characters per English token is only a rough guide. For limits and bills, count with the real tokenizer, and keep IDs, hashes and base64 out of prompts unless the model needs them.",
+      "metrics": [
+        {
+          "label": "English / German / Japanese",
+          "value": "10 / 11 / 14 tokens"
+        },
+        {
+          "label": "GUID",
+          "value": "35 tokens for 36 chars",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "Budget with measured tokens per language and format, not characters",
+        "nodes": [
+          {
+            "id": "lang",
+            "title": "The same kind of message, two encodings",
+            "kind": "grid",
+            "columns": [
+              "Text",
+              "Chars",
+              "o200k",
+              "cl100k"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "English",
+                  "49",
+                  "10",
+                  "10"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "German",
+                  "55",
+                  "11",
+                  "16"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  3
+                ]
+              },
+              {
+                "cells": [
+                  "Japanese",
+                  "21",
+                  "14",
+                  "21"
+                ],
+                "id": "c",
+                "tone": "red",
+                "hotCells": [
+                  2,
+                  3
+                ]
+              },
+              {
+                "cells": [
+                  "C# line",
+                  "76",
+                  "19",
+                  "17"
+                ],
+                "id": "d"
+              },
+              {
+                "cells": [
+                  "JSON object",
+                  "54",
+                  "21",
+                  "20"
+                ],
+                "id": "e"
+              },
+              {
+                "cells": [
+                  "GUID",
+                  "36",
+                  "35",
+                  "35"
+                ],
+                "id": "f",
+                "tone": "red",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.1,
+              0.6,
+              0.6,
+              0.6
+            ],
+            "state": "new",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "cp",
+            "title": "English prose",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "policy text",
+                "value": "5.1 chars per token",
+                "tone": "green",
+                "id": "a"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 384,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 384,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "The context window and the chat history",
+      "kind": "insight",
+      "text": "The **context window** is the most tokens a model handles in one request: input plus output. Current models range from tens of thousands of tokens to around a million. The **chat API is stateless**, so your app sends the system prompt and the whole history every time. Here turn 1 sent **46** tokens, turn 5 **238**, turn 10 **478** and turn 20 **958**. The 20 requests together sent **10,040** input tokens.\n\nThat growth drives cost and latency long before the window is full. Common fixes: keep only the last N turns, **summarize** older ones, retrieve relevant documents instead of pasting them (an 801-token policy, pasted, is paid for on every turn), and reserve room for the answer with a **max output tokens** setting. A long context also isn't read equally well everywhere: put what matters near the start or the end.",
+      "question": {
+        "prompt": "A chat resends its whole history each turn. Roughly how does total input grow with the number of turns?",
+        "options": [
+          "Linearly",
+          "Roughly with the square of the number of turns",
+          "It stays constant",
+          "Logarithmically"
+        ],
+        "answer": 1,
+        "explanation": "Turn 20 sent 958 tokens, but the 20 turns together sent 10,040."
+      },
+      "metrics": [
+        {
+          "label": "Turn 20 input",
+          "value": "958 tokens"
+        },
+        {
+          "label": "20 turns in total",
+          "value": "10,040 tokens",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "messages = [system, ...history, newUser]   // stateless: everything, every time",
+        "nodes": [
+          {
+            "id": "ch",
+            "title": "Input tokens per request (history resent)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "turn 1",
+                "value": "46",
+                "tone": "green",
+                "fill": 0.048,
+                "id": "a"
+              },
+              {
+                "text": "turn 5",
+                "value": "238",
+                "tone": "amber",
+                "fill": 0.25,
+                "id": "b"
+              },
+              {
+                "text": "turn 10",
+                "value": "478",
+                "tone": "amber",
+                "fill": 0.5,
+                "id": "c"
+              },
+              {
+                "text": "turn 20",
+                "value": "958",
+                "tone": "red",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "tot",
+            "title": "20 turns in total",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "input sent",
+                "value": "10,040 tokens",
+                "tone": "red",
+                "state": "new",
+                "id": "a"
+              },
+              {
+                "text": "pasted 801-token policy",
+                "value": "+801 every turn",
+                "tone": "amber",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 290,
+              "w": 576
+            }
+          },
+          {
+            "id": "fx",
+            "title": "Fixes",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "trim",
+                "value": "last N turns",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "summarize",
+                "value": "older turns",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "retrieve",
+                "value": "not paste",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 516,
+              "y": 290,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 396,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Prompts, system messages, cost and latency",
+      "kind": "insight",
+      "text": "A request is a list of **messages** with roles. The **system** message sets behaviour (*Answer briefly, use the order tools, never promise delivery dates*), **user** messages carry the input, and **assistant** messages hold earlier replies and tool calls. The 24-token system prompt is sent on **every** turn, 480 tokens over 20 turns, so keep it tight. Keep instructions and untrusted data clearly apart: text inside a document or email can try to act like an instruction (prompt injection).\n\n**Cost** is input tokens × input price plus output tokens × output price, per model. Output tokens usually cost more, and many providers discount a repeated, **cached** prompt prefix. **Latency** is mostly output: tokens are generated one after another, so a 600-token answer takes about twice as long as a 300-token one. **Streaming** shows the first tokens early without making the whole answer faster. **Rate limits** count requests and tokens per minute, and the answer when you exceed them is **429** with a retry delay.",
+      "metrics": [
+        {
+          "label": "System prompt, 20 turns",
+          "value": "480 tokens"
+        },
+        {
+          "label": "Latency",
+          "value": "grows with output tokens"
+        }
+      ],
+      "scene": {
+        "code": "Output tokens are generated one at a time: streaming shows them early, not faster",
+        "nodes": [
+          {
+            "id": "ms",
+            "title": "One request",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "system",
+                "value": "24 tokens, every turn",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "user",
+                "value": "the input (untrusted)",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "assistant",
+                "value": "earlier replies, tool calls",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "co",
+            "title": "Cost and latency",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "cost",
+                "value": "in × price_in + out × price_out",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "cached prefix",
+                "value": "often discounted",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "latency",
+                "value": "grows with output tokens",
+                "tone": "red",
+                "id": "c"
+              },
+              {
+                "text": "limits",
+                "value": "429 + retry delay",
+                "tone": "red",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 236,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Temperature and sampling",
+      "kind": "insight",
+      "text": "For *Your order will arrive on …* we took **illustrative** scores (logits) for 7 candidate tokens and applied the real maths: probabilities are `softmax(logit / T)`. At **T = 0.2**, *Friday* had **98.1 %** (9,801 of 10,000 seeded samples). At **0.7**, 65.1 %. At **1.0**, 52.0 %, and the absurd *Mars* appeared **4** times. At **1.5**, 39.9 %, with *Mars* **36** times. **T = 0** is greedy: always the top token.\n\n**Top-p** (nucleus) sampling keeps the smallest set of tokens whose probabilities add up to p. At T = 1.0, p = 0.9 kept **4 of 7** (*Friday, Monday, time, the*, 94.5 %) and cut *Mars* entirely. Use low temperature for extraction, classification and tool calls, and higher for brainstorming. Even at T = 0, hosted models aren't guaranteed to repeat themselves exactly, so test behaviour, not exact strings.",
+      "question": {
+        "prompt": "You want a model to extract an invoice total reliably. Which setting fits?",
+        "options": [
+          "Temperature 1.5 for variety",
+          "Low temperature (near 0), with output validation",
+          "Top-p 1.0 and temperature 2",
+          "Temperature doesn't matter"
+        ],
+        "answer": 1,
+        "explanation": "At T = 0.2 the top token had 98.1 %; at 1.5 even Mars got 36 of 10,000 samples."
+      },
+      "metrics": [
+        {
+          "label": "T = 0.2",
+          "value": "Friday 98.1 %",
+          "tone": "ok"
+        },
+        {
+          "label": "T = 1.5",
+          "value": "Mars 36 / 10,000",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "new ChatOptions { Temperature = 0.1f, TopP = 0.9f }",
+        "nodes": [
+          {
+            "id": "tp",
+            "title": "softmax(logit / T), 10,000 samples",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "T = 0.2",
+                "value": "Friday 98.1 %",
+                "tone": "green",
+                "fill": 0.981,
+                "id": "a"
+              },
+              {
+                "text": "T = 0.7",
+                "value": "Friday 65.1 %",
+                "tone": "green",
+                "fill": 0.651,
+                "id": "b"
+              },
+              {
+                "text": "T = 1.0",
+                "value": "Friday 52.0 %, Mars 4",
+                "tone": "amber",
+                "fill": 0.52,
+                "id": "c"
+              },
+              {
+                "text": "T = 1.5",
+                "value": "Friday 39.9 %, Mars 36",
+                "tone": "red",
+                "state": "hot",
+                "fill": 0.399,
+                "id": "d"
+              }
+            ],
+            "sub": "illustrative logits",
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "nu",
+            "title": "top-p 0.9 at T = 1.0",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "Friday",
+                "tone": "green",
+                "id": "n0"
+              },
+              {
+                "text": "Monday",
+                "tone": "green",
+                "id": "n1"
+              },
+              {
+                "text": "time",
+                "tone": "green",
+                "id": "n2"
+              },
+              {
+                "text": "the",
+                "tone": "green",
+                "id": "n3"
+              },
+              {
+                "text": "Saturday",
+                "tone": "slate",
+                "state": "gone",
+                "id": "n4"
+              },
+              {
+                "text": "schedule",
+                "tone": "slate",
+                "state": "gone",
+                "id": "n5"
+              },
+              {
+                "text": "Mars",
+                "tone": "slate",
+                "state": "gone",
+                "id": "n6"
+              }
+            ],
+            "sub": "4 of 7 kept (94.5 %)",
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 290,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Embeddings: meaning as vectors",
+      "kind": "insight",
+      "text": "An **embedding model** turns text into a vector, often hundreds to a few thousand floats, where similar meanings point in similar directions. You compare vectors with **cosine similarity**. That's the basis of semantic search and RAG, in a later lesson. A 1536-dimension float32 vector is **6,144 bytes**, so a million chunks is **6.1 GB** before any index. float16 halves that, and int8 quarters it.\n\n`TensorPrimitives.CosineSimilarity` uses SIMD: a brute-force scan of **100,000** such vectors took **231 ms**, against **359 ms** for a plain loop, on 4 cores with AVX-512. The scan reads 614 MB, so it's limited by memory bandwidth, and it grows linearly with the data. Beyond small collections, use a vector database with an approximate index such as HNSW.",
+      "metrics": [
+        {
+          "label": "1M vectors × 1536",
+          "value": "6.1 GB"
+        },
+        {
+          "label": "Scan 100k",
+          "value": "231 ms (SIMD)"
+        }
+      ],
+      "scene": {
+        "code": "TensorPrimitives.CosineSimilarity(query, vector)   // at scale: an ANN index such as HNSW",
+        "nodes": [
+          {
+            "id": "em",
+            "title": "An embedding",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "dims",
+                "value": "1536 floats",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "size",
+                "value": "6,144 bytes",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "1M chunks",
+                "value": "6.1 GB (fp16 half, int8 quarter)",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "sc",
+            "title": "Brute-force cosine, 100,000 vectors",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "TensorPrimitives (SIMD)",
+                "value": "231 ms",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.64,
+                "id": "a"
+              },
+              {
+                "text": "plain loop",
+                "value": "359 ms",
+                "tone": "amber",
+                "fill": 1.0,
+                "id": "b"
+              }
+            ],
+            "sub": "memory-bound: 614 MB read",
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 236,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "LLMs, in one picture",
+      "kind": "recap",
+      "text": "Models read **tokens**: 9 for our sentence, 14 for a short Japanese message, 35 for a GUID. Count them with the model family's tokenizer. The **context window** holds input plus output, and a stateless chat resends everything: 958 tokens at turn 20, **10,040** across 20 turns.\n\n**Cost** is per input and output token, **latency** follows output length, and **rate limits** return 429. **Temperature** reshapes next-token probabilities (98.1 % at 0.2, and *Mars* at 1.5), and **top-p** trims the tail. **Embeddings** are vectors compared by cosine similarity: 6 KB each, 231 ms to scan 100k by brute force. No model was called in this lesson: tokenizers and maths only.",
+      "metrics": [
+        {
+          "label": "Rule",
+          "value": "count tokens, trim history, low temperature for facts, measure cost per turn",
+          "icon": "steps"
+        }
+      ],
+      "scene": {
+        "code": "count tokens, trim history, low temperature for facts, measure cost per turn",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "LLMs for .NET developers",
+            "kind": "grid",
+            "columns": [
+              "Idea",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "tokens",
+                  "9 for a sentence; GUID 35"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "languages",
+                  "English 10, Japanese 14 (cl100k 21)"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "context",
+                  "turn 20: 958; 20 turns: 10,040"
+                ],
+                "id": "c",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "cost + latency",
+                  "per token; output dominates time"
+                ],
+                "id": "d",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "temperature",
+                  "98.1 % at 0.2; Mars at 1.5"
+                ],
+                "id": "e",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "embeddings",
+                  "6 KB each; 231 ms per 100k scan"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "An LLM works on tokens, which are sub-word pieces from a fixed vocabulary, and generates text by predicting a probability distribution over the next token, sampling one, appending it and repeating. Everything practical follows from that. The context window is the token limit for input plus output. Cost is billed per input and output token, with output usually more expensive and cached prefixes often discounted. Latency is dominated by the number of output tokens, which is why streaming improves perceived speed.\n\nIn a .NET app I count tokens with the right tokenizer, for example Microsoft.ML.Tokenizers for OpenAI encodings, because the ratio varies a lot by language and content: code, JSON and random IDs are expensive. Chat APIs are stateless, so every turn resends the system prompt and history and total input grows roughly quadratically. I trim or summarize history and use retrieval instead of pasting documents.\n\nTemperature scales the logits before softmax: low values make output near-deterministic, which suits extraction and tool calling, and high values add variety. Top-p limits sampling to the most probable tokens. Embeddings map text to vectors compared with cosine similarity, which underpins semantic search and RAG; at scale they need a vector index, not brute force.",
+    "codeCaption": "Token counts with the real o200k_base and cl100k_base tokenizers (Microsoft.ML.Tokenizers) across languages and formats, the token growth of a 20-turn chat, temperature and top-p applied to illustrative next-token scores with 10,000 seeded samples, and brute-force cosine similarity over 100,000 1536-dimension vectors with TensorPrimitives. No model is called.",
+    "code": "// llm.csproj: Microsoft.ML.Tokenizers 3.0.0 with the O200kBase and Cl100kBase data packages, System.Numerics.Tensors 11.0.1\n\n// LLM basics measured without calling a model: real tokenizers (the o200k_base and cl100k_base encodings that\n// OpenAI models use, via Microsoft.ML.Tokenizers), the token arithmetic of a chat, the sampling maths applied to an\n// illustrative set of next-token scores, and the cost of vector similarity with System.Numerics.Tensors.\nusing System.Diagnostics;\nusing System.Numerics.Tensors;\nusing Microsoft.ML.Tokenizers;\n\nvar o200k = TiktokenTokenizer.CreateForEncoding(\"o200k_base\");\nvar cl100k = TiktokenTokenizer.CreateForEncoding(\"cl100k_base\");\n\n// 1. What a token is\nvar sentence = \"The order shipped yesterday and arrives on Friday.\";\nvar ids = o200k.EncodeToIds(sentence);\nConsole.WriteLine($\"1) \\\"{sentence}\\\": {ids.Count} tokens (o200k): {string.Join(\" | \", ids.Select(i => o200k.Decode([i])))}\");\nConsole.WriteLine($\"1) ids: {string.Join(\", \", ids)}\");\nforeach (var (label, text) in new[] {\n    (\"English\", \"Your order has shipped and will arrive on Friday.\"),\n    (\"German\", \"Ihre Bestellung wurde versandt und kommt am Freitag an.\"),\n    (\"Japanese\", \"ご注文の商品は発送され、金曜日に届きます。\"),\n    (\"C#\", \"public async Task<Order?> GetAsync(int id) => await db.Orders.FindAsync(id);\"),\n    (\"JSON\", \"{\\\"orderId\\\":1001,\\\"status\\\":\\\"shipped\\\",\\\"eta\\\":\\\"2026-12-25\\\"}\"),\n    (\"GUID\", \"3f2b8c1e-9d4a-4e7b-a1c2-5f6e7d8c9b0a\"),\n    (\"number\", \"1234567890.12345\") })\n    Console.WriteLine($\"1) {label,-9} {text.Length,3} chars: o200k {o200k.CountTokens(text),3} tokens, cl100k {cl100k.CountTokens(text),3} tokens\");\nvar rare = \" antidisestablishmentarianism\";\nConsole.WriteLine($\"1) rare word '{rare.Trim()}': {string.Join(\" | \", o200k.EncodeToIds(rare).Select(i => o200k.Decode([i])))}\");\n\n// 2. A chat resends the whole history on every turn\nvar system = \"You are the support assistant for an online shop. Answer briefly, use the order tools, and never promise delivery dates.\";\nvar user = \"Where is my order 1001? I ordered it last week and the tracking page hasn't changed since Tuesday.\";\nvar assistant = \"Order 1001 left our warehouse on Tuesday and is with the carrier. Tracking usually updates within a day of the next scan.\";\nint sys = o200k.CountTokens(system), u = o200k.CountTokens(user), a = o200k.CountTokens(assistant);\nConsole.WriteLine($\"2) system {sys} tokens, user turn {u}, assistant turn {a}\");\nlong cumulative = 0; int history = sys;\nfor (var turn = 1; turn <= 20; turn++)\n{\n    var input = history + u;                      // everything so far plus the new question\n    cumulative += input;\n    if (turn is 1 or 5 or 10 or 20) Console.WriteLine($\"2) turn {turn,2}: input {input,5} tokens; total input so far {cumulative,6}\");\n    history += u + a;\n}\nvar doc = string.Concat(Enumerable.Repeat(\"Returns are accepted within 30 days of delivery when the item is unused and in its original packaging. \", 40));\nConsole.WriteLine($\"2) a 40-sentence policy document: {o200k.CountTokens(doc)} tokens ({doc.Length} chars, {doc.Length / (double)o200k.CountTokens(doc):F1} chars per token)\");\n\n// 3. Temperature and top-p on illustrative next-token scores (logits) for \"Your order will arrive on ...\"\nstring[] cand = [\"Friday\", \"Monday\", \"time\", \"the\", \"Saturday\", \"schedule\", \"Mars\"];\ndouble[] logits = [5.0, 4.2, 3.6, 2.9, 2.5, 1.2, -2.0];\ndouble[] Softmax(double t) { var e = logits.Select(l => Math.Exp(l / t)).ToArray(); var s = e.Sum(); return e.Select(x => x / s).ToArray(); }\nforeach (var t in new[] { 0.2, 0.7, 1.0, 1.5 })\n{\n    var p = Softmax(t);\n    var rng = new Random(42); var counts = new int[cand.Length];\n    for (var i = 0; i < 10_000; i++) { var r = rng.NextDouble(); var acc = 0.0; for (var k = 0; k < p.Length; k++) { acc += p[k]; if (r < acc) { counts[k]++; break; } } }\n    Console.WriteLine($\"3) T={t}: P(Friday)={p[0]:P1} P(Monday)={p[1]:P1} P(Mars)={p[6]:P3}; 10,000 samples: Friday {counts[0]}, Monday {counts[1]}, time {counts[2]}, Mars {counts[6]}\");\n}\nConsole.WriteLine($\"3) T=0 (greedy): always '{cand[Array.IndexOf(logits, logits.Max())]}'\");\n{\n    var p = Softmax(1.0); var order = Enumerable.Range(0, p.Length).OrderByDescending(i => p[i]).ToArray();\n    var acc = 0.0; var kept = new List<string>();\n    foreach (var i in order) { kept.Add(cand[i]); acc += p[i]; if (acc >= 0.9) break; }\n    Console.WriteLine($\"3) top-p 0.9 at T=1.0 keeps {kept.Count} of {cand.Length}: {string.Join(\", \", kept)} (cumulative {acc:P1})\");\n}\n\n// 4. Embeddings are vectors: similarity cost and storage\nvar rnd = new Random(1);\nconst int dims = 1536, n = 100_000;\nvar store = new float[n * dims]; for (var i = 0; i < store.Length; i++) store[i] = (float)(rnd.NextDouble() * 2 - 1);\nvar q = new float[dims]; for (var i = 0; i < dims; i++) q[i] = (float)(rnd.NextDouble() * 2 - 1);\nfloat best = -2; var sw = Stopwatch.StartNew();\nfor (var i = 0; i < n; i++) { var c = TensorPrimitives.CosineSimilarity(q, store.AsSpan(i * dims, dims)); if (c > best) best = c; }\nvar simd = sw.Elapsed.TotalMilliseconds;\nsw.Restart(); best = -2;\nfor (var i = 0; i < n; i++)\n{\n    double dot = 0, nq = 0, nv = 0; var off = i * dims;\n    for (var k = 0; k < dims; k++) { dot += q[k] * store[off + k]; nq += q[k] * q[k]; nv += store[off + k] * store[off + k]; }\n    var c = (float)(dot / Math.Sqrt(nq * nv)); if (c > best) best = c;\n}\nvar naive = sw.Elapsed.TotalMilliseconds;\nConsole.WriteLine($\"4) brute-force cosine over {n:N0} vectors of {dims} dims: TensorPrimitives {simd:F0} ms, plain loop {naive:F0} ms\");\nConsole.WriteLine($\"4) storage: {dims * 4} bytes per float32 vector; 1,000,000 vectors = {dims * 4L * 1_000_000 / 1e9:F1} GB (float16 half that, int8 a quarter)\");\nConsole.WriteLine($\"4) cores: {Environment.ProcessorCount}, Vector512 {System.Runtime.Intrinsics.Vector512.IsHardwareAccelerated}, Vector256 {System.Runtime.Intrinsics.Vector256.IsHardwareAccelerated}\");",
+    "codeStandalone": false,
+    "traps": [
+      "Estimating tokens from characters or words instead of counting with the model's tokenizer.",
+      "Forgetting that every chat turn resends the system prompt and the whole history.",
+      "Pasting whole documents into every request instead of retrieving the relevant parts.",
+      "Putting GUIDs, hashes or base64 in prompts that don't need them.",
+      "Using a high temperature for extraction or tool calls, then fighting inconsistent output.",
+      "Expecting identical output at temperature 0 from a hosted model.",
+      "Ignoring output length when budgeting latency and cost.",
+      "Brute-force vector search over millions of embeddings instead of an indexed vector store."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why did the Japanese message cost more tokens than the English one?",
+      "options": [
+        "Japanese is longer",
+        "Tokenizers split text differently by language; the vocabulary covers some languages more compactly",
+        "Japanese needs a different model",
+        "It didn't"
+      ],
+      "answer": 1,
+      "explanation": "10 tokens in English, 14 in Japanese with o200k_base (21 with cl100k_base)."
+    },
+    {
+      "prompt": "What does a chat completion API remember between requests?",
+      "options": [
+        "The whole conversation",
+        "Nothing: the app resends the history each time",
+        "The last message",
+        "The system prompt only"
+      ],
+      "answer": 1,
+      "explanation": "That's why input grew from 46 tokens at turn 1 to 958 at turn 20."
+    },
+    {
+      "prompt": "What does temperature change?",
+      "options": [
+        "The model's weights",
+        "How peaked the next-token probability distribution is (softmax of logits / T)",
+        "The context window",
+        "The tokenizer"
+      ],
+      "answer": 1,
+      "explanation": "Friday's probability went from 98.1 % at T = 0.2 to 39.9 % at T = 1.5."
+    },
+    {
+      "prompt": "How do you compare two embeddings?",
+      "options": [
+        "String equality",
+        "Cosine similarity of the vectors",
+        "Token counts",
+        "Edit distance"
+      ],
+      "answer": 1,
+      "explanation": "TensorPrimitives.CosineSimilarity scanned 100,000 vectors in 231 ms."
+    }
+  ]
+}
