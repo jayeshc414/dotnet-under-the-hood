@@ -1,0 +1,990 @@
+{
+  "id": "system-design-walkthrough",
+  "title": "System design walk-through",
+  "intro": "A system design interview gives you an open problem and about 45 minutes. Interviewers watch how you **structure** it: requirements, estimates, API and data model, the core flow, then caching, queues, failure modes and scaling, with trade-offs stated at each step. This lesson walks through the classic **URL shortener** that way, and builds it on .NET 10: a minimal API on SQLite, a memory cache, a bounded queue for click events with a batching writer, server-sent events, rate limiting and a simulated database outage. Every number comes from running it on one machine, so throughput is local, not a production promise.",
+  "caseStudy": {
+    "title": "Design a URL shortener",
+    "question": "*Design a service like a link shortener: users submit a long URL and get a short code; visiting the code redirects. Expect 100 million new links a month.* How do you run the next 45 minutes?",
+    "answer": "Clarify, then estimate: 100 million links a month is **39 writes/s**, and at 100 reads per write **3,858 redirects/s** on average, so plan for peaks around **19,000/s**. Five years at 500 bytes a link is **3 TB**, and 6 billion links need **7-character** base62 codes (62^7 is 3.5 trillion).\n\nThe built version created code **1000001** with a **201**, redirected with a **302**, and rejected a `javascript:` URL with **400**. A memory cache took redirects from **30,231/s with 20,000 database reads** to **39,065/s with 0**. Click events went through a bounded queue and were written in **35 batched transactions**. Creating links was limited to 5 per 10 seconds per client: the 6th got **429**. With the database down, cached codes still redirected (**302**), and the rest got **503** instead of hanging. Each step stated its trade-off."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "clients and inputs"
+      },
+      {
+        "tone": "violet",
+        "label": "service and data"
+      },
+      {
+        "tone": "green",
+        "label": "works well"
+      },
+      {
+        "tone": "amber",
+        "label": "limit, trade-off"
+      },
+      {
+        "tone": "red",
+        "label": "failure"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Requirements and scale estimates",
+      "kind": "setup",
+      "text": "Spend the first minutes on **requirements**. Functional: create a short link, redirect, maybe custom aliases, expiry and click statistics. Non-functional: redirects must be fast and highly available; reads far outnumber writes; codes must not be guessable if links are private.\n\nThen **estimate**, out loud and rounded. 100 million new links a month is **39 writes/s**. At a 100:1 read ratio that's **3,858 redirects/s** on average; plan for peaks of about 5×, **19,290/s**. At 500 bytes per link, five years is **3.0 TB**. 62^6 is 56.8 billion codes and 62^7 is **3.5 trillion**; 6 billion links fit comfortably in **7 characters**. If codes are random, after 6 billion links a new 6-character code collides **11 %** of the time and a 7-character one **0.2 %**: check and retry, or derive codes from a counter.",
+      "metrics": [
+        {
+          "label": "Writes",
+          "value": "39/s"
+        },
+        {
+          "label": "Redirects",
+          "value": "3,858/s avg",
+          "tone": "warn"
+        },
+        {
+          "label": "Storage",
+          "value": "3.0 TB / 5 years"
+        }
+      ],
+      "scene": {
+        "code": "writes/s = 100e6 / (30 × 24 × 3600);  reads/s = writes/s × 100",
+        "nodes": [
+          {
+            "id": "es",
+            "title": "Back of the envelope",
+            "kind": "grid",
+            "columns": [
+              "Input",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "100M new links / month",
+                  "39 writes/s"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "100 reads per write",
+                  "3,858 redirects/s (peak ~19,290)"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "500 B × 6 billion links",
+                  "3.0 TB over 5 years"
+                ],
+                "id": "c",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "62^6 / 62^7",
+                  "56.8 billion / 3.5 trillion codes"
+                ],
+                "id": "d",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "random codes at 6 billion",
+                  "collide 11 % (6 chars), 0.2 % (7)"
+                ],
+                "id": "e",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1,
+              1.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "rq",
+            "title": "Requirements first",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "create",
+                "tone": "green",
+                "id": "q0"
+              },
+              {
+                "text": "redirect",
+                "tone": "green",
+                "id": "q1"
+              },
+              {
+                "text": "custom alias?",
+                "tone": "green",
+                "id": "q2"
+              },
+              {
+                "text": "expiry?",
+                "tone": "green",
+                "id": "q3"
+              },
+              {
+                "text": "click stats",
+                "tone": "green",
+                "id": "q4"
+              },
+              {
+                "text": "fast, available reads",
+                "tone": "green",
+                "id": "q5"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 350,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 350,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "API and data model",
+      "kind": "insight",
+      "text": "**API**: `POST /links {url}` returns **201** with `Location: /1000001` and the code; `GET /{code}` returns **302** to the long URL; unknown codes get **404**; `GET /links/{code}/clicks` streams statistics. Validate input: a `javascript:` URL got **400**, because only absolute http and https URLs are allowed.\n\n**302 or 301?** A 301 is permanent and browsers cache it, so repeat visits never reach you and clicks go uncounted; 302 or 307 keeps you in the loop, at the cost of more traffic.\n\n**Data model**: `links(id, code UNIQUE, url, created)` and `clicks(code, at)`. Codes are the database id plus an offset, in base62, so every code has 7 characters: ids 1, 2 and 1,000,000 became **1000001**, **1000002** and **1004C92**. Sequential codes are guessable, so add a random component or encode with a shuffled alphabet if that matters. 100,000 links took **9.1 MB** in SQLite, 91 bytes each with the unique index and short URLs. Key-value stores also fit, because lookups are by code only.",
+      "metrics": [
+        {
+          "label": "Create",
+          "value": "201 + Location",
+          "tone": "ok"
+        },
+        {
+          "label": "Redirect",
+          "value": "302",
+          "tone": "ok"
+        },
+        {
+          "label": "Per link",
+          "value": "91 bytes (SQLite)"
+        }
+      ],
+      "question": {
+        "prompt": "Why redirect with 302 rather than 301 if you want click statistics?",
+        "options": [
+          "302 is faster",
+          "Browsers cache a 301 permanently, so later visits skip your service",
+          "301 isn't allowed for external URLs",
+          "302 supports HTTPS"
+        ],
+        "answer": 1,
+        "explanation": "With 302 every visit comes back, so each click can be counted."
+      },
+      "scene": {
+        "code": "links(id, code UNIQUE, url, created)   clicks(code, at)   // 91 bytes per link in SQLite",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "c",
+              "title": "Client",
+              "tone": "blue"
+            },
+            {
+              "id": "a",
+              "title": "API",
+              "sub": "minimal API",
+              "tone": "violet"
+            },
+            {
+              "id": "d",
+              "title": "SQLite",
+              "sub": "links",
+              "tone": "slate"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "c",
+              "to": "a",
+              "label": "POST /links {\"url\": \"https://example.com/docs/…\"}",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "a",
+              "to": "d",
+              "label": "INSERT … RETURNING id; code = base62(id + offset)",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "a",
+              "to": "c",
+              "label": "201 Location: /1000001",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "4",
+              "from": "c",
+              "to": "a",
+              "label": "GET /1000001",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "a",
+              "to": "c",
+              "label": "302 Location: https://example.com/docs/…",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "c",
+              "to": "a",
+              "label": "POST {\"url\": \"javascript:alert(1)\"}",
+              "tone": "red",
+              "state": "new"
+            },
+            {
+              "id": "7",
+              "from": "a",
+              "to": "c",
+              "label": "400: absolute http or https only",
+              "tone": "amber",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Caching",
+      "kind": "insight",
+      "text": "Reads dominate and links rarely change, so cache them. 20,000 redirects over 1,000 popular codes, 32 at a time:\n\n- **database every time**: 30,231/s, p99 4.5 ms, **20,000** database reads\n- **memory cache**: 39,065/s, p99 3.1 ms, **0** database reads, 20,000 hits\n\nThe throughput gain is modest here because SQLite is a local file; with a networked database each read costs a round trip, and the cache's real benefit is removing **all** that load from the database. In production, use a two-level setup: an in-process cache per instance plus a distributed cache such as Redis, which `HybridCache` in .NET combines, with expiry and stampede protection. Popular links follow a power law, so a small cache serves most traffic. A CDN can even serve redirects at the edge.",
+      "metrics": [
+        {
+          "label": "No cache",
+          "value": "20,000 DB reads",
+          "tone": "risk"
+        },
+        {
+          "label": "Cache",
+          "value": "0 DB reads",
+          "tone": "ok"
+        },
+        {
+          "label": "p99",
+          "value": "4.5 → 3.1 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "if (cache.TryGetValue(code, out string? url)) return Results.Redirect(url!);   // else read the DB and cache.Set(…)",
+        "nodes": [
+          {
+            "id": "ca",
+            "title": "20,000 redirects, 32 concurrent, 1,000 hot codes",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "database every time",
+                "value": "30,231/s, p99 4.5 ms, 20,000 DB reads",
+                "tone": "amber",
+                "fill": 0.77,
+                "id": "c0"
+              },
+              {
+                "text": "memory cache",
+                "value": "39,065/s, p99 3.1 ms, 0 DB reads",
+                "tone": "green",
+                "state": "new",
+                "fill": 1.0,
+                "id": "c1"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "lv",
+            "title": "Production layers",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "CDN / edge",
+                "value": "popular redirects",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "in-process cache",
+                "value": "per instance",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "distributed cache",
+                "value": "Redis (HybridCache)",
+                "tone": "green",
+                "id": "c"
+              },
+              {
+                "text": "database",
+                "value": "misses only",
+                "tone": "slate",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 220,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 220,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Queues and real-time updates",
+      "kind": "insight",
+      "text": "Counting a click shouldn't slow a redirect. Each redirect called `TryWrite` on a bounded `Channel<string>` of 10,000, and a `BackgroundService` wrote batches of up to 1,000 in one transaction: **32,962 clicks in 35 transactions**. But **11,039 clicks were dropped**: the writer, pausing 50 ms between batches, managed about 20,000 a second, while the load test produced about 39,000. Size the consumer for peak, or accept sampling, and always **measure drops**.\n\nThat matters because of a trap. With `FullMode.Wait`, `TryWrite` returned **false** 900 times out of 1,000 when the queue was full, so drops could be counted. With `FullMode.DropWrite`, it returned **true** all 1,000 times while only 100 were queued: drops were silent. Across instances, use a durable broker such as Service Bus, Event Hubs or Kafka.\n\n**Real time**: `TypedResults.ServerSentEvents` streamed the click count as it changed: *clicks:33, clicks:34, clicks:36*. Server-sent events suit one-way updates; SignalR fits two-way messaging.",
+      "metrics": [
+        {
+          "label": "Batches",
+          "value": "35 transactions",
+          "tone": "ok"
+        },
+        {
+          "label": "Dropped",
+          "value": "11,039",
+          "tone": "risk"
+        },
+        {
+          "label": "SSE",
+          "value": "33, 34, 36"
+        }
+      ],
+      "question": {
+        "prompt": "With BoundedChannelFullMode.DropWrite, what did TryWrite return when the channel was full?",
+        "options": [
+          "false",
+          "true, while silently dropping the item",
+          "It threw",
+          "It waited"
+        ],
+        "answer": 1,
+        "explanation": "1,000 calls returned true but only 100 items were queued."
+      },
+      "scene": {
+        "code": "clicks.Writer.TryWrite(code)   // redirect never waits;  TypedResults.ServerSentEvents(stream)",
+        "nodes": [
+          {
+            "id": "q1",
+            "title": "Click queue (bounded 10,000)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "written",
+                "value": "32,962 in 35 transactions",
+                "tone": "green",
+                "state": "new",
+                "id": "a"
+              },
+              {
+                "text": "dropped",
+                "value": "11,039: writer ~20k/s < ~39k/s",
+                "tone": "red",
+                "state": "hot",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "q2",
+            "title": "Queue full: 1,000 offered, capacity 100",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "FullMode.Wait",
+                "value": "TryWrite false ×900: counted",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "FullMode.DropWrite",
+                "value": "TryWrite true ×1,000: silent",
+                "tone": "red",
+                "state": "hot",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 220,
+              "w": 576
+            }
+          },
+          {
+            "id": "ss",
+            "title": "Server-sent events: /links/1000007/clicks",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "clicks:33",
+                "tone": "violet",
+                "id": "s0"
+              },
+              {
+                "text": "clicks:34",
+                "tone": "violet",
+                "id": "s1"
+              },
+              {
+                "text": "clicks:36",
+                "tone": "violet",
+                "id": "s2"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 240,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 350,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Failure modes and resilience",
+      "kind": "insight",
+      "text": "Walk through what breaks. **Abuse**: creating links is easy to spam, so a fixed-window limiter allowed 5 per 10 seconds per client: *201, 201, 201, 201, 201, 429, 429*. Add CAPTCHA or API keys for heavy users, and scan target URLs for phishing.\n\n**Database outage**: with the database marked down, a cached code still redirected with **302** and an uncached one got **503** immediately instead of timing out. Degrade gracefully: serve from cache, queue writes, and return clear errors. Use timeouts, retries with jitter and a circuit breaker on the database client.\n\n**Analytics backlog**: the bounded queue protected redirects from a slow writer, at the price of dropped clicks. **Other failures to mention**: a hot key, a region outage, code collisions, and data loss. Answer with replicas across zones, multi-region reads, unique constraints, and backups you've tested.",
+      "metrics": [
+        {
+          "label": "6th create",
+          "value": "429",
+          "tone": "ok"
+        },
+        {
+          "label": "DB down, cached",
+          "value": "302",
+          "tone": "ok"
+        },
+        {
+          "label": "DB down, uncached",
+          "value": "503",
+          "tone": "warn"
+        }
+      ],
+      "scene": {
+        "code": "AddRateLimiter(… GetFixedWindowLimiter(ip, _ => new() { PermitLimit = 5, Window = TimeSpan.FromSeconds(10) }))",
+        "nodes": [
+          {
+            "id": "fm",
+            "title": "Failure drills",
+            "kind": "grid",
+            "columns": [
+              "Situation",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "7 creates in a second (5 per 10 s)",
+                  "201 ×5, then 429 ×2"
+                ],
+                "id": "a",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "database down, cached code",
+                  "302 from cache"
+                ],
+                "id": "b",
+                "tone": "green",
+                "state": "new"
+              },
+              {
+                "cells": [
+                  "database down, uncached code",
+                  "503 at once"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "slow analytics writer",
+                  "redirects unaffected, clicks dropped"
+                ],
+                "id": "d",
+                "tone": "red"
+              }
+            ],
+            "widths": [
+              1.3,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "mt",
+            "title": "Also cover",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "hot keys",
+                "tone": "slate",
+                "id": "m0"
+              },
+              {
+                "text": "region outage",
+                "tone": "slate",
+                "id": "m1"
+              },
+              {
+                "text": "code collisions",
+                "tone": "slate",
+                "id": "m2"
+              },
+              {
+                "text": "phishing links",
+                "tone": "slate",
+                "id": "m3"
+              },
+              {
+                "text": "tested backups",
+                "tone": "slate",
+                "id": "m4"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 316,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 316,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Scaling and monitoring",
+      "kind": "insight",
+      "text": "The web tier is **stateless**, so scale it horizontally behind a load balancer. Capacity planning: a 19,290/s peak divided by the locally measured 39,065/s at **50 % target utilisation** gives **1** instance, plus one for failure: **2**. Real numbers will be lower with TLS, a remote database and real networks, so load-test the deployed system and scale on CPU or request rate.\n\nThe **data tier** scales differently. Reads scale with caches and read replicas. Writes, only 39/s here, fit one primary for years; beyond that, **shard by code**, using a hash of the code so no shard is hot. Generate ids without a central counter with per-shard ranges, or Snowflake-style ids.\n\n**Monitor** the user's view: redirect latency at p50, p95 and p99, error rates by status, cache hit ratio, queue depth and dropped clicks, database latency, and 429 counts. Set SLOs, such as 99.9 % of redirects under 50 ms, and alert on burn rate.",
+      "metrics": [
+        {
+          "label": "Instances",
+          "value": "2 (incl. spare)"
+        },
+        {
+          "label": "Writes",
+          "value": "one primary",
+          "tone": "ok"
+        },
+        {
+          "label": "Shard by",
+          "value": "hash(code)"
+        }
+      ],
+      "scene": {
+        "code": "stateless web tier behind a load balancer; load-test the deployed system, not a laptop",
+        "nodes": [
+          {
+            "id": "sc",
+            "title": "Capacity",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "peak",
+                "value": "19,290 redirects/s",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "per instance at 50 %",
+                "value": "~19,500/s (local measure)",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "instances",
+                "value": "1 + 1 spare = 2",
+                "tone": "green",
+                "state": "new",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "dt",
+            "title": "Data tier",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "reads",
+                "value": "caches + read replicas",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "writes (39/s)",
+                "value": "one primary for years",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "beyond",
+                "value": "shard by hash(code)",
+                "tone": "violet",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 254,
+              "w": 576
+            }
+          },
+          {
+            "id": "mo",
+            "title": "Monitor",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "redirect p50/p95/p99",
+                "tone": "green",
+                "id": "o0"
+              },
+              {
+                "text": "errors by status",
+                "tone": "green",
+                "id": "o1"
+              },
+              {
+                "text": "cache hit ratio",
+                "tone": "green",
+                "id": "o2"
+              },
+              {
+                "text": "queue depth, drops",
+                "tone": "green",
+                "id": "o3"
+              },
+              {
+                "text": "DB latency",
+                "tone": "green",
+                "id": "o4"
+              },
+              {
+                "text": "429s",
+                "tone": "green",
+                "id": "o5"
+              },
+              {
+                "text": "SLO burn rate",
+                "tone": "green",
+                "id": "o6"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 274,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 418,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Follow a structure and say the trade-offs. **Requirements**, then **estimates**: 39 writes/s, 3,858 redirects/s, 3 TB, 7-character codes. **API and data**: 201 with Location, a 302 redirect, validated URLs, base62 codes from ids. **Cache** the read path (20,000 database reads down to 0). **Queue** side work and measure drops (35 batches; 11,039 dropped when the writer was too slow). Stream updates with server-sent events. **Fail well**: 429 for abuse, 302 from cache and 503 when the database is down. **Scale** the stateless tier out, shard writes by code, and **monitor** percentiles, hit ratio and queue depth.",
+      "metrics": [
+        {
+          "label": "Steps",
+          "value": "6"
+        },
+        {
+          "label": "Built on",
+          "value": ".NET 10 + SQLite"
+        }
+      ],
+      "scene": {
+        "code": "requirements → estimates → API → data → core flow → cache → queue → failures → scale → monitor",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "URL shortener walk-through",
+            "kind": "grid",
+            "columns": [
+              "Step",
+              "Seen here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "estimates",
+                  "39 writes/s, 3,858 reads/s, 3 TB, 7 chars"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "API + data",
+                  "201, 302, 400; base62 from ids"
+                ],
+                "id": "b",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "caching",
+                  "20,000 DB reads → 0"
+                ],
+                "id": "c",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "queues + real time",
+                  "35 batches; 11,039 dropped; SSE"
+                ],
+                "id": "d",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "failures",
+                  "429; 302 from cache; 503"
+                ],
+                "id": "e",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "scaling",
+                  "2 instances; shard by hash(code)"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1,
+              1.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I'd start by clarifying requirements: creating links, redirects, optional custom aliases, expiry and analytics, with redirects needing low latency and high availability. Then estimates: 100 million links a month is about 40 writes a second and, at 100 to 1, about 4,000 redirects a second, with peaks several times higher, about 3 TB over five years, and 7-character base62 codes.\n\nThe API is POST /links returning 201 and the code, and GET /{code} returning a 302, so visits keep reaching us for analytics. I validate URLs, allowing only http and https, and rate-limit creation. Storage is a links table keyed by a unique code, which can live in a relational database or a key-value store since lookups are by key. Codes come from an id encoded in base62, made non-guessable if needed, or random with a uniqueness check.\n\nThe read path is cached in memory and in a distributed cache, which removes most database load. Click events go to a queue and are written in batches by a background consumer, never blocking the redirect, and I'd monitor queue depth and drops. The web tier is stateless and scales horizontally. The database scales reads with replicas and writes by sharding on a hash of the code if needed. I'd plan for failures: serve from cache when the database is down, use timeouts and circuit breakers, and replicate across zones. Then monitoring: redirect latency percentiles, error rates, hit ratio and queue depth, against SLOs.",
+    "codeCaption": "The URL shortener built for this walk-through: minimal API, SQLite, memory cache, bounded click queue, server-sent events and rate limiting, on .NET 10.",
+    "code": "// design.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk.Web\">\n//     <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//     <ItemGroup><PackageReference Include=\"Microsoft.Data.Sqlite\" Version=\"10.0.16\" /></ItemGroup>\n//   </Project>\n\n// A URL shortener on .NET 10, built to answer a system design interview with numbers: estimates, the API and\n// data model, a cache in front of SQLite, a queue for click events, server-sent events, rate limiting and\n// a database outage. Everything runs on one machine, so throughput figures are local, not production numbers.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.Net;\nusing System.Net.ServerSentEvents;\nusing System.Threading.Channels;\nusing System.Threading.RateLimiting;\nusing Microsoft.AspNetCore.RateLimiting;\nusing Microsoft.Data.Sqlite;\nusing Microsoft.Extensions.Caching.Memory;\n\n// 1. Requirements and estimates (back of the envelope)\nconst double newPerMonth = 100e6, readRatio = 100, bytesPerLink = 500, years = 5;\nvar writesPerSec = newPerMonth / (30 * 24 * 3600); var readsPerSec = writesPerSec * readRatio;\nConsole.WriteLine($\"1) {newPerMonth / 1e6:0}M new links a month: {writesPerSec:0} writes/s average, {readsPerSec:N0} redirects/s at {readRatio}:1 (plan for peaks of ~{readsPerSec * 5:N0}/s); storage {newPerMonth * 12 * years * bytesPerLink / 1e12:0.0} TB over {years} years\");\nConsole.WriteLine($\"1) code space: 62^6 = {Math.Pow(62, 6):N0}, 62^7 = {Math.Pow(62, 7):N0} codes; {newPerMonth * 12 * years / 1e9:0} billion links need 7 characters\");\ndouble n = 6e9, space6 = Math.Pow(62, 6), space7 = Math.Pow(62, 7);\nConsole.WriteLine($\"1) random codes after 6 billion links: chance a new 6-char code collides {n / space6 * 100:0} %, 7-char {n / space7 * 100:0.0} % (so check-and-retry, or use a counter)\");\n\n// 2. The service\nvar dbPath = Path.Combine(Path.GetTempPath(), $\"links-{Guid.NewGuid():N}.db\");\nvar cs = $\"Data Source={dbPath};Pooling=True\";\nusing (var c = new SqliteConnection(cs)) { c.Open(); var cmd = c.CreateCommand(); cmd.CommandText = \"PRAGMA journal_mode=WAL; CREATE TABLE links(id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE, url TEXT NOT NULL, created TEXT NOT NULL); CREATE TABLE clicks(code TEXT NOT NULL, at TEXT NOT NULL); CREATE INDEX ix_clicks_code ON clicks(code);\"; cmd.ExecuteNonQuery(); }\nvar stats = new Stats();\nvar builder = WebApplication.CreateSlimBuilder();\nbuilder.Logging.ClearProviders();\nbuilder.WebHost.UseUrls(\"http://127.0.0.1:5441\");\nbuilder.Services.AddMemoryCache();\nbuilder.Services.AddSingleton(stats);\nbuilder.Services.AddSingleton(Channel.CreateBounded<string>(new BoundedChannelOptions(10_000) { FullMode = BoundedChannelFullMode.Wait })); // TryWrite returns false when full\nbuilder.Services.AddHostedService(sp => new ClickWriter(sp.GetRequiredService<Channel<string>>(), cs, stats));\nbuilder.Services.AddRateLimiter(o => { o.RejectionStatusCode = 429; o.AddPolicy(\"create\", ctx => RateLimitPartition.GetFixedWindowLimiter(ctx.Connection.RemoteIpAddress?.ToString() ?? \"?\", _ => new FixedWindowRateLimiterOptions { PermitLimit = 5, Window = TimeSpan.FromSeconds(10) })); });\nvar app = builder.Build();\napp.UseRateLimiter();\napp.MapPost(\"/links\", async (CreateLink req) =>\n{\n    if (!Uri.TryCreate(req.Url, UriKind.Absolute, out var uri) || uri.Scheme is not (\"http\" or \"https\")) return Results.BadRequest(new { error = \"url must be absolute http or https\" });\n    await using var c = new SqliteConnection(cs); await c.OpenAsync();\n    var cmd = c.CreateCommand(); cmd.CommandText = \"INSERT INTO links(url, created) VALUES ($u, $t) RETURNING id\"; cmd.Parameters.AddWithValue(\"$u\", uri.ToString()); cmd.Parameters.AddWithValue(\"$t\", DateTime.UtcNow.ToString(\"O\"));\n    var id = (long)(await cmd.ExecuteScalarAsync())!; var code = Base62.Encode(id + 56_800_235_584); // offset so every code has 7 characters\n    var upd = c.CreateCommand(); upd.CommandText = \"UPDATE links SET code = $c WHERE id = $i\"; upd.Parameters.AddWithValue(\"$c\", code); upd.Parameters.AddWithValue(\"$i\", id); await upd.ExecuteNonQueryAsync();\n    return Results.Created($\"/{code}\", new { code, url = uri.ToString() });\n}).RequireRateLimiting(\"create\");\napp.MapPost(\"/bulk\", async (string[] urls) =>\n{\n    await using var c = new SqliteConnection(cs); await c.OpenAsync(); await using var tx = c.BeginTransaction();\n    foreach (var u in urls) { var cmd = c.CreateCommand(); cmd.Transaction = tx; cmd.CommandText = \"INSERT INTO links(url, created) VALUES ($u, $t) RETURNING id\"; cmd.Parameters.AddWithValue(\"$u\", u); cmd.Parameters.AddWithValue(\"$t\", DateTime.UtcNow.ToString(\"O\")); var id = (long)(await cmd.ExecuteScalarAsync())!; var upd = c.CreateCommand(); upd.Transaction = tx; upd.CommandText = \"UPDATE links SET code = $c WHERE id = $i\"; upd.Parameters.AddWithValue(\"$c\", Base62.Encode(id + 56_800_235_584)); upd.Parameters.AddWithValue(\"$i\", id); await upd.ExecuteNonQueryAsync(); }\n    await tx.CommitAsync(); return Results.Ok();\n});\napp.MapGet(\"/{code}\", async (string code, bool? nocache, IMemoryCache cache, Channel<string> clicks) =>\n{\n    string? url = null;\n    if (nocache != true && cache.TryGetValue(code, out string? hit)) { url = hit; Interlocked.Increment(ref stats.CacheHits); }\n    else\n    {\n        if (stats.DatabaseDown) return Results.StatusCode(503);\n        await using var c = new SqliteConnection(cs); await c.OpenAsync(); Interlocked.Increment(ref stats.DbReads);\n        var cmd = c.CreateCommand(); cmd.CommandText = \"SELECT url FROM links WHERE code = $c\"; cmd.Parameters.AddWithValue(\"$c\", code);\n        url = (string?)await cmd.ExecuteScalarAsync();\n        if (url is null) return Results.NotFound();\n        cache.Set(code, url, TimeSpan.FromMinutes(10));\n    }\n    if (!clicks.Writer.TryWrite(code)) Interlocked.Increment(ref stats.ClicksDropped);\n    return Results.Redirect(url, permanent: false); // 302: browsers come back every time, so clicks can be counted\n});\napp.MapGet(\"/links/{code}/clicks\", (string code, CancellationToken ct) => TypedResults.ServerSentEvents(ClickStream(code, ct), eventType: \"clicks\"));\nawait app.StartAsync();\n\nasync IAsyncEnumerable<long> ClickStream(string code, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)\n{\n    long last = -1;\n    while (!ct.IsCancellationRequested)\n    {\n        await using var c = new SqliteConnection(cs); await c.OpenAsync(ct);\n        var cmd = c.CreateCommand(); cmd.CommandText = \"SELECT COUNT(*) FROM clicks WHERE code = $c\"; cmd.Parameters.AddWithValue(\"$c\", code);\n        var count = (long)(await cmd.ExecuteScalarAsync(ct))!;\n        if (count != last) { last = count; yield return count; }\n        await Task.Delay(100, ct);\n    }\n}\n\nvar http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, MaxConnectionsPerServer = 64 }) { BaseAddress = new Uri(\"http://127.0.0.1:5441\") };\nvar created = await http.PostAsJsonAsync(\"/links\", new CreateLink(\"https://example.com/docs/a/very/long/path?utm_source=newsletter\"));\nvar body = await created.Content.ReadFromJsonAsync<Created>();\nvar redirect = await http.GetAsync(\"/\" + body!.Code);\nConsole.WriteLine($\"2) POST /links -> {(int)created.StatusCode} {created.Headers.Location}, code \\\"{body.Code}\\\" ({body.Code.Length} chars); GET /{body.Code} -> {(int)redirect.StatusCode} Location {redirect.Headers.Location}\");\nvar bad = await http.PostAsJsonAsync(\"/links\", new CreateLink(\"javascript:alert(1)\"));\nvar missing = await http.GetAsync(\"/zzzzzzz\");\nConsole.WriteLine($\"2) validation: javascript: URL -> {(int)bad.StatusCode}; unknown code -> {(int)missing.StatusCode}; codes for ids 1, 2, 1,000,000: {Base62.Encode(1 + 56_800_235_584)}, {Base62.Encode(2 + 56_800_235_584)}, {Base62.Encode(1_000_000 + 56_800_235_584)}\");\nvar sizeBefore = new FileInfo(dbPath).Length;\nvar bulk = Enumerable.Range(0, 99_999).Select(i => $\"https://example.com/p/{i}\").ToArray();\nawait http.PostAsJsonAsync(\"/bulk\", bulk);\nusing (var c = new SqliteConnection(cs)) { c.Open(); var ck = c.CreateCommand(); ck.CommandText = \"PRAGMA wal_checkpoint(TRUNCATE)\"; ck.ExecuteNonQuery(); }\nConsole.WriteLine($\"2) 100,000 links in SQLite: database {new FileInfo(dbPath).Length / 1e6:0.0} MB ({(new FileInfo(dbPath).Length) / 100_000.0:0} bytes per link with the unique index)\");\n\n// 3. Caching, queues and real-time updates\nvar codes = new List<string>(); for (var i = 2; i <= 1001; i++) codes.Add(Base62.Encode(i + 56_800_235_584));\nasync Task<(double Rps, double P99)> Load(int requests, bool nocache)\n{\n    var lat = new ConcurrentBag<double>(); var sw = Stopwatch.StartNew(); var next = -1;\n    await Task.WhenAll(Enumerable.Range(0, 32).Select(async _ => { int k; while ((k = Interlocked.Increment(ref next)) < requests) { var t = Stopwatch.GetTimestamp(); var r = await http.GetAsync($\"/{codes[k % codes.Count]}{(nocache ? \"?nocache=true\" : \"\")}\"); r.Dispose(); lat.Add(Stopwatch.GetElapsedTime(t).TotalMilliseconds); } }));\n    var sorted = lat.OrderBy(x => x).ToArray(); return (requests / sw.Elapsed.TotalSeconds, sorted[(int)(sorted.Length * 0.99)]);\n}\nawait Load(2000, true); await Load(2000, false);\nvar dbBefore = stats.DbReads; var noCache = await Load(20_000, true); var dbNo = stats.DbReads - dbBefore;\ndbBefore = stats.DbReads; var hitsBefore = stats.CacheHits; var withCache = await Load(20_000, false); var dbWith = stats.DbReads - dbBefore;\nConsole.WriteLine($\"3) 20,000 redirects, 32 concurrent, 1,000 hot codes: database every time {noCache.Rps:N0}/s, p99 {noCache.P99:0.0} ms, {dbNo:N0} DB reads; memory cache {withCache.Rps:N0}/s, p99 {withCache.P99:0.0} ms, {dbWith:N0} DB reads, {stats.CacheHits - hitsBefore:N0} hits\");\nawait Task.Delay(1500);\nConsole.WriteLine($\"3) click queue: {stats.ClicksWritten:N0} clicks written in {stats.Batches:N0} batched transactions (largest {stats.LargestBatch:N0}), dropped {stats.ClicksDropped}\");\n\nusing var sseCts = new CancellationTokenSource(TimeSpan.FromSeconds(3));\nvar sseCode = codes[5]; var received = new List<string>();\nvar sseTask = Task.Run(async () =>\n{\n    using var stream = await http.GetStreamAsync($\"/links/{sseCode}/clicks\", sseCts.Token);\n    await foreach (var item in SseParser.Create(stream).EnumerateAsync(sseCts.Token)) { received.Add($\"{item.EventType}:{item.Data}\"); if (received.Count == 3) break; }\n});\nawait Task.Delay(400); for (var i = 0; i < 3; i++) await http.GetAsync(\"/\" + sseCode); await Task.Delay(500); for (var i = 0; i < 2; i++) await http.GetAsync(\"/\" + sseCode);\ntry { await sseTask; } catch (OperationCanceledException) { }\nConsole.WriteLine($\"3) server-sent events for /{sseCode}: {string.Join(\", \", received)}\");\n\n// 4. Failure modes and resilience\nvar statuses = new List<int>(); for (var i = 0; i < 7; i++) statuses.Add((int)(await http.PostAsJsonAsync(\"/links\", new CreateLink($\"https://example.com/{i}\"))).StatusCode);\nConsole.WriteLine($\"4) 7 creates in a second from one client (limit 5 per 10 s): {string.Join(\", \", statuses)}\");\nstats.DatabaseDown = true;\nvar cachedCode = codes[10]; var coldCode = Base62.Encode(50_000 + 56_800_235_584);\nConsole.WriteLine($\"4) database down: cached code -> {(int)(await http.GetAsync(\"/\" + cachedCode)).StatusCode}, uncached code -> {(int)(await http.GetAsync(\"/\" + coldCode)).StatusCode}\");\nstats.DatabaseDown = false;\nint Offered(BoundedChannelFullMode mode, out int queued)\n{\n    var ch = Channel.CreateBounded<string>(new BoundedChannelOptions(100) { FullMode = mode }); var ok = 0;\n    for (var i = 0; i < 1000; i++) if (ch.Writer.TryWrite(\"click\")) ok++;\n    queued = ch.Reader.Count; return ok;\n}\nvar okWait = Offered(BoundedChannelFullMode.Wait, out var qWait); var okDrop = Offered(BoundedChannelFullMode.DropWrite, out var qDrop);\nConsole.WriteLine($\"4) bounded queue of 100, consumer stalled, 1,000 clicks offered: FullMode.Wait TryWrite true {okWait}, false {1000 - okWait} (counted as dropped), queued {qWait}; FullMode.DropWrite TryWrite true {okDrop}, queued {qDrop} (drops silently)\");\n\n// 5. Scaling and monitoring\nvar p = Process.GetCurrentProcess(); p.Refresh();\nvar perInstance = withCache.Rps * 0.5; // run instances at about 50 % so one can fail and peaks fit\nConsole.WriteLine($\"5) capacity: peak {readsPerSec * 5:N0} redirects/s ÷ ({withCache.Rps:N0}/s measured locally × 50 % target utilisation) → {Math.Ceiling(readsPerSec * 5 / perInstance)}, plus one for failure = {Math.Ceiling(readsPerSec * 5 / perInstance) + 1} instances; process working set {p.WorkingSet64 / 1e6:0} MB\");\nawait app.StopAsync(); SqliteConnection.ClearAllPools(); File.Delete(dbPath);\n\nrecord CreateLink(string Url);\nrecord Created(string Code, string Url);\nstatic class Base62\n{\n    const string Alphabet = \"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\";\n    public static string Encode(long value) { var chars = new Stack<char>(); do { chars.Push(Alphabet[(int)(value % 62)]); value /= 62; } while (value > 0); return new string(chars.ToArray()); }\n}\nclass Stats { public long DbReads, CacheHits, ClicksWritten, Batches, LargestBatch, ClicksDropped; public volatile bool DatabaseDown; }\nclass ClickWriter(Channel<string> channel, string cs, Stats stats) : BackgroundService\n{\n    protected override async Task ExecuteAsync(CancellationToken ct)\n    {\n        var batch = new List<string>();\n        while (await channel.Reader.WaitToReadAsync(ct))\n        {\n            while (batch.Count < 1000 && channel.Reader.TryRead(out var code)) batch.Add(code);\n            await using var c = new SqliteConnection(cs); await c.OpenAsync(ct); await using var tx = c.BeginTransaction();\n            var cmd = c.CreateCommand(); cmd.Transaction = tx; cmd.CommandText = \"INSERT INTO clicks(code, at) VALUES ($c, $t)\";\n            var pc = cmd.Parameters.Add(\"$c\", SqliteType.Text); var pt = cmd.Parameters.Add(\"$t\", SqliteType.Text);\n            foreach (var code in batch) { pc.Value = code; pt.Value = DateTime.UtcNow.ToString(\"O\"); await cmd.ExecuteNonQueryAsync(ct); }\n            await tx.CommitAsync(ct);\n            stats.ClicksWritten += batch.Count; stats.Batches++; stats.LargestBatch = Math.Max(stats.LargestBatch, batch.Count); batch.Clear();\n            await Task.Delay(50, ct);\n        }\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Jumping into components before clarifying requirements and estimating scale.",
+      "Redirecting with 301 and then wondering why clicks aren't counted.",
+      "Accepting any URL scheme, such as javascript:, or not rate-limiting creation.",
+      "Making the redirect wait on analytics writes instead of queueing them.",
+      "Using a bounded queue without measuring drops, or using DropWrite and trusting TryWrite's result.",
+      "Generating random codes without a uniqueness check, or sequential codes where links should be private.",
+      "Ignoring failure modes: database outages, hot keys, abuse and region failures.",
+      "Quoting throughput from a laptop as production capacity instead of load-testing the deployed system."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "100 million new links a month is about how many writes per second?",
+      "options": [
+        "4",
+        "39",
+        "3,858",
+        "100,000"
+      ],
+      "answer": 1,
+      "explanation": "100e6 ÷ (30 × 24 × 3,600) ≈ 39."
+    },
+    {
+      "prompt": "How many characters do base62 codes need for 6 billion links?",
+      "options": [
+        "5",
+        "6",
+        "7",
+        "10"
+      ],
+      "answer": 2,
+      "explanation": "62^6 is 56.8 billion, but random codes would collide often; 62^7 is 3.5 trillion."
+    },
+    {
+      "prompt": "With the database down, what did a cached code return?",
+      "options": [
+        "503",
+        "302, served from the cache",
+        "404",
+        "500"
+      ],
+      "answer": 1,
+      "explanation": "Uncached codes returned 503 immediately."
+    },
+    {
+      "prompt": "Why were 11,039 clicks dropped?",
+      "options": [
+        "The cache was full",
+        "The batching writer was slower than the redirect rate, so the bounded queue filled",
+        "SQLite rejected them",
+        "Rate limiting"
+      ],
+      "answer": 1,
+      "explanation": "About 20,000 writes a second against about 39,000 redirects a second."
+    }
+  ]
+}
