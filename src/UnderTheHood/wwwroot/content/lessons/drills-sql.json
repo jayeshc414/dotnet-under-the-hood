@@ -1,0 +1,1152 @@
+{
+  "id": "drills-sql",
+  "title": "EF Core and SQL Server tuning",
+  "intro": "Senior data questions go past *write a query*: how SQL Server chooses a plan, why the same query is fast for one customer and slow for another, where deadlocks come from, and what EF Core does on your behalf. This lesson has **16 drills**. Every proof was measured against **SQL Server 2022 running in a local container**, on 199,900 orders deliberately skewed so one customer has 100,000 of them, with logical reads and the actual plan operators reported for each query.",
+  "caseStudy": {
+    "title": "Fast for everyone except the biggest customer",
+    "question": "`GetOrders` is a stored procedure that's fast all day. After a deployment restarts the app pool, the biggest customer's page takes seconds and the DBA sees huge numbers of reads. Nothing in the query changed. What happened, and what do you do?",
+    "answer": "**Parameter sniffing.** After the restart, the first call compiled the plan for a small customer: an index seek with key lookups. That plan was cached and reused for the big customer, who has 100,000 orders.\n\nIn the local run the small customer took **317** logical reads. The big customer, reusing that plan, took **306,435** reads; with its own scan plan it needed only **1,687**. The reverse hurt too: primed by the big customer, the small one read 1,687 pages for 100 rows.\n\nFix it in layers: a covering index makes the seek cheap for both; `OPTION (RECOMPILE)` or plan forcing in Query Store for the query itself; and Query Store alerts so a plan change is visible next time."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "query or transaction"
+      },
+      {
+        "tone": "violet",
+        "label": "engine behaviour"
+      },
+      {
+        "tone": "green",
+        "label": "cheap plan or fix"
+      },
+      {
+        "tone": "amber",
+        "label": "cost"
+      },
+      {
+        "tone": "red",
+        "label": "expensive or failed"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Reading plans and designing indexes",
+      "kind": "setup",
+      "text": "Measure with **logical reads** and the **actual plan**. Customer 500's 100 orders:\n\n- no index: **1,687 reads**, clustered index scan\n- index on CustomerId: **317 reads**, index seek plus a key lookup per row\n- covering index with `INCLUDE (Total, OrderDate, Status)`: **4 reads**, index seek only\n\nPut equality columns first in the key, range and sort columns next, and the rest in INCLUDE. Every index slows writes, so add them for real queries, not for hints.\n\nDrills: *read-a-plan*, *index-design*.",
+      "metrics": [
+        {
+          "label": "Scan",
+          "value": "1,687 reads",
+          "tone": "risk"
+        },
+        {
+          "label": "Seek + lookups",
+          "value": "317",
+          "tone": "warn"
+        },
+        {
+          "label": "Covering",
+          "value": "4",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "SET STATISTICS IO ON;  SET STATISTICS XML ON;   -- reads and the actual plan",
+        "nodes": [
+          {
+            "id": "ix",
+            "title": "SELECT Id, Total FROM Orders WHERE CustomerId = 500 (100 rows)",
+            "kind": "grid",
+            "columns": [
+              "Index",
+              "Plan",
+              "Logical reads"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "none",
+                  "Clustered Index Scan",
+                  "1,687"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "(CustomerId)",
+                  "Index Seek + Key Lookup per row",
+                  "317"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "(CustomerId) INCLUDE (Total, ...)",
+                  "Index Seek",
+                  "4"
+                ],
+                "id": "c",
+                "tone": "green",
+                "state": "new",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.3,
+              1.4,
+              0.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "rd",
+            "title": "Read the actual plan",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "right to left",
+                "value": "data flows towards the SELECT",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "estimated vs actual rows",
+                "value": "a big gap: stats or sniffing",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "warnings",
+                "value": "conversions, spills, lookups",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 282,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 282,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Predicates that can't seek",
+      "kind": "insight",
+      "text": "A predicate is **sargable** when the column stands alone. Orders in March 2024:\n\n- `YEAR(OrderDate) = 2024 AND MONTH(OrderDate) = 3`: **452 reads**, index scan\n- `OrderDate >= '2024-03-01' AND OrderDate < '2024-04-01'`: **17 reads**, index seek\n\n**Implicit conversions** do the same damage. Looking up one order by its varchar Code with an `nvarchar(4000)` parameter took **627 reads** and a scan; with `varchar(20)` it took **3 reads** and a seek. EF Core sends nvarchar unless the property is mapped as varchar.\n\nDrills: *sargability*, *implicit-conversion*.",
+      "metrics": [
+        {
+          "label": "YEAR()/MONTH()",
+          "value": "452 reads",
+          "tone": "risk"
+        },
+        {
+          "label": "Date range",
+          "value": "17",
+          "tone": "ok"
+        },
+        {
+          "label": "nvarchar param",
+          "value": "627 vs 3",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "A varchar column is compared with an nvarchar parameter. What happened in the run?",
+        "options": [
+          "Nothing, SQL Server converts the parameter",
+          "The column was converted row by row and the seek became a scan: 627 reads against 3",
+          "The query failed",
+          "The plan was recompiled every time"
+        ],
+        "answer": 1,
+        "explanation": "nvarchar has higher precedence, so the column side is converted. Map the property as varchar in EF Core."
+      },
+      "scene": {
+        "code": "modelBuilder.Entity<Order>().Property(o => o.Code).IsUnicode(false).HasMaxLength(20);",
+        "nodes": [
+          {
+            "id": "sg",
+            "title": "One predicate, two ways",
+            "kind": "grid",
+            "columns": [
+              "Predicate",
+              "Plan",
+              "Reads"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "YEAR(OrderDate) = 2024 AND MONTH(OrderDate) = 3",
+                  "Index Scan",
+                  "452"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "OrderDate >= '2024-03-01' AND < '2024-04-01'",
+                  "Index Seek",
+                  "17"
+                ],
+                "id": "b",
+                "tone": "green",
+                "state": "new"
+              },
+              {
+                "cells": [
+                  "varchar Code = @p nvarchar(4000)",
+                  "Index Scan",
+                  "627"
+                ],
+                "id": "c",
+                "tone": "red",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "varchar Code = @p varchar(20)",
+                  "Index Seek",
+                  "3"
+                ],
+                "id": "d",
+                "tone": "green",
+                "state": "new"
+              }
+            ],
+            "widths": [
+              2,
+              0.8,
+              0.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Parameter sniffing",
+      "kind": "insight",
+      "text": "A cached plan is compiled for the **first** values it sees. With skewed data:\n\n- primed by customer 2 (100 rows): **317 reads**; customer 1 then reused the seek plan: **306,435 reads**\n- primed by customer 1 (100,000 rows): a scan of **1,687 reads**; customer 2 then also read **1,687** pages for 100 rows\n- with `OPTION (RECOMPILE)`: each got its own plan, **1,687** and **317**\n\nThis database was at compatibility level 160 with Query Store on, and SQL Server 2022's parameter-sensitive plan optimization still didn't split this query. Fix with a covering index, RECOMPILE for skewed and rare queries, `OPTIMIZE FOR`, or Query Store plan forcing.\n\nDrills: *parameter-sniffing*, *sniffing-fixes*.",
+      "metrics": [
+        {
+          "label": "Right plan",
+          "value": "1,687 reads",
+          "tone": "ok"
+        },
+        {
+          "label": "Sniffed plan",
+          "value": "306,435",
+          "tone": "risk"
+        },
+        {
+          "label": "RECOMPILE",
+          "value": "each its own",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "SELECT Id, Total, Notes FROM Orders WHERE CustomerId = @c OPTION (RECOMPILE);",
+        "nodes": [
+          {
+            "id": "ps",
+            "title": "GetOrders @c: one cached plan, skewed data",
+            "kind": "grid",
+            "columns": [
+              "Plan compiled for",
+              "Then runs",
+              "Plan",
+              "Reads"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "customer 2 (100 rows)",
+                  "customer 2",
+                  "Seek + Key Lookup",
+                  "317"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "customer 2 (100 rows)",
+                  "customer 1 (100,000)",
+                  "Seek + Key Lookup",
+                  "306,435"
+                ],
+                "id": "b",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  3
+                ]
+              },
+              {
+                "cells": [
+                  "customer 1",
+                  "customer 2",
+                  "Clustered Index Scan",
+                  "1,687"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "OPTION (RECOMPILE)",
+                  "each value",
+                  "its own plan",
+                  "1,687 / 317"
+                ],
+                "id": "d",
+                "tone": "green",
+                "state": "new"
+              }
+            ],
+            "widths": [
+              1.1,
+              1,
+              1.1,
+              0.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Deadlocks, blocking and plan reuse",
+      "kind": "insight",
+      "text": "Two transfers locking accounts in **opposite** orders: one was killed with error **1205** and the other committed. Locking the lower id first, **both committed**. Keep a consistent order, short transactions and good indexes, and still retry on 1205.\n\nUnder READ COMMITTED, a reader waiting on an uncommitted update **timed out after 3,005 ms**. With **READ_COMMITTED_SNAPSHOT** on, it read the last committed value in **2 ms**. NOLOCK isn't the answer: it reads uncommitted data.\n\nStored procedures and EF both send parameterized SQL, so plans are reused either way. 200 queries with the value concatenated into the SQL cached **200** plans; parameterized, **1**.\n\nDrills: *deadlocks*, *isolation-blocking*, *procs-vs-ef*.",
+      "metrics": [
+        {
+          "label": "Opposite order",
+          "value": "1205",
+          "tone": "risk"
+        },
+        {
+          "label": "RCSI reader",
+          "value": "2 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "Concatenated SQL",
+          "value": "200 plans",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Two transactions update the same two rows in opposite orders. What's the most reliable fix?",
+        "options": [
+          "WITH (NOLOCK)",
+          "Always update the rows in the same order, for example lowest id first",
+          "Raise the lock timeout",
+          "Run them in separate databases"
+        ],
+        "answer": 1,
+        "explanation": "Without a cycle there is no deadlock: both transfers committed in the run."
+      },
+      "scene": {
+        "code": "RCSI: reader blocked 3,005 ms → 2 ms.   Concatenated SQL: 200 cached plans → 1 parameterized",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "t1",
+              "title": "Transfer 1→2",
+              "tone": "blue"
+            },
+            {
+              "id": "r1",
+              "title": "Account 1",
+              "tone": "slate"
+            },
+            {
+              "id": "r2",
+              "title": "Account 2",
+              "tone": "slate"
+            },
+            {
+              "id": "t2",
+              "title": "Transfer 2→1",
+              "tone": "violet"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "t1",
+              "to": "r1",
+              "label": "UPDATE: lock row 1",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "t2",
+              "to": "r2",
+              "label": "UPDATE: lock row 2",
+              "tone": "violet",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "t1",
+              "to": "r2",
+              "label": "wants row 2: waits",
+              "tone": "amber",
+              "state": "new",
+              "dashed": true
+            },
+            {
+              "id": "4",
+              "from": "t2",
+              "to": "r1",
+              "label": "wants row 1: waits",
+              "tone": "amber",
+              "state": "new",
+              "dashed": true
+            },
+            {
+              "id": "5",
+              "from": "t2",
+              "to": "t2",
+              "label": "error 1205: deadlock victim, rolled back",
+              "tone": "red",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "t1",
+              "to": "t1",
+              "label": "committed. Fix: lock the lower id first, both commit",
+              "tone": "green",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "What EF Core does for you",
+      "kind": "insight",
+      "text": "- **N+1**: 20 customers, then their orders one customer at a time: **21** commands. Project with `Select`, or use `Include`.\n- **Cartesian explosion**: `Include(Orders).Include(Addresses)` for 20 customers returned **10,000 rows** in one query (282 ms). `AsSplitQuery` used **3** commands (97 ms).\n- **Tracking**: 100,000 orders took **872 ms** and **116 MB** tracked, **184 ms** and **48 MB** with `AsNoTracking`.\n- **Writes**: SaveChanges batched 1,000 inserts into **24** commands. Updating 1,000 rows by loading and saving took **25** commands; `ExecuteUpdateAsync` took **1** command and **25 ms**.\n\nDrills: *n-plus-one*, *split-queries*, *tracking*, *bulk-writes*.",
+      "metrics": [
+        {
+          "label": "N+1",
+          "value": "21 commands",
+          "tone": "risk"
+        },
+        {
+          "label": "No tracking",
+          "value": "184 vs 872 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "ExecuteUpdate",
+          "value": "1 command",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "await db.Orders.Where(o => o.Code.StartsWith(\"NEW-\")).ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, \"Archived\"));",
+        "nodes": [
+          {
+            "id": "ef",
+            "title": "EF Core against the same database",
+            "kind": "grid",
+            "columns": [
+              "Pattern",
+              "Measured",
+              "Better"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "orders loaded per customer (N+1)",
+                  "21 commands",
+                  "Select projection / Include"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "Include two collections",
+                  "10,000 rows, 282 ms",
+                  "AsSplitQuery: 3 commands, 97 ms"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "read 100,000 orders tracked",
+                  "872 ms, 116 MB",
+                  "AsNoTracking: 184 ms, 48 MB"
+                ],
+                "id": "c",
+                "tone": "amber",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "insert 1,000 rows",
+                  "24 batched commands",
+                  ""
+                ],
+                "id": "d",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "update 1,000 by load + save",
+                  "25 commands, 144 ms",
+                  "ExecuteUpdate: 1, 25 ms"
+                ],
+                "id": "e",
+                "tone": "green",
+                "state": "new",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.3,
+              1,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Paging, concurrency and the playbook",
+      "kind": "insight",
+      "text": "**Paging**: page 4,000 with `OFFSET 99,975` read **848 pages**; keyset paging, `WHERE Id > @last`, read **5**. APIs should return a continuation token.\n\n**Concurrency**: with a `rowversion` column, the second of two conflicting saves threw `DbUpdateConcurrencyException`, so the first change wasn't silently lost. Map it to 409, or 412 with ETags.\n\n**The playbook** for \"the database is slow\": find the specific queries (Query Store, wait statistics), read the actual plan and the reads, fix the cause (index, sargability, conversion, sniffing, N+1, over-fetching), and measure again. Every fix in this lesson was proven by reads.\n\nDrills: *paging*, *optimistic-concurrency*, *slow-query-playbook*.",
+      "metrics": [
+        {
+          "label": "OFFSET",
+          "value": "848 reads",
+          "tone": "warn"
+        },
+        {
+          "label": "Keyset",
+          "value": "5",
+          "tone": "ok"
+        },
+        {
+          "label": "Lost updates",
+          "value": "0",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "[Timestamp] public byte[] Version { get; set; }   // UPDATE ... WHERE Id = @id AND Version = @v",
+        "nodes": [
+          {
+            "id": "pg",
+            "title": "Page 4,000 (25 per page)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "OFFSET 99,975 ROWS FETCH NEXT 25",
+                "value": "848 reads",
+                "tone": "amber",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "WHERE Id > @last ORDER BY Id",
+                "value": "5 reads",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.02,
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "pb",
+            "title": "\"The database is slow\" playbook",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "1. find the queries",
+                "value": "Query Store, wait stats",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "2. actual plan + reads",
+                "value": "estimates vs actuals",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "3. fix one cause",
+                "value": "index, sargability, types, sniffing, N+1",
+                "tone": "green",
+                "id": "c"
+              },
+              {
+                "text": "4. measure again",
+                "value": "and guard against regression",
+                "tone": "green",
+                "id": "d"
+              },
+              {
+                "text": "rowversion on edits",
+                "value": "2nd save: DbUpdateConcurrencyException",
+                "tone": "amber",
+                "id": "e"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 220,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 220,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Measure with **reads and actual plans**. **Covering indexes** remove key lookups (317 to 4 reads). Keep predicates **sargable** (452 to 17) and parameter types matching the column (627 to 3). **Parameter sniffing** reuses the first plan (306,435 reads against 1,687); fix with indexes, RECOMPILE or Query Store. Lock in a **consistent order** to avoid 1205, and use **RCSI** so readers don't block. **Parameterize** everything (200 plans against 1). In EF Core, avoid **N+1**, split multi-collection includes, use **AsNoTracking** for reads and **ExecuteUpdate** for set-based writes. Page by **keyset** and protect edits with **rowversion**. Practise the 16 drills below.",
+      "metrics": [
+        {
+          "label": "Drills",
+          "value": "16"
+        },
+        {
+          "label": "Database",
+          "value": "SQL Server 2022"
+        }
+      ],
+      "scene": {
+        "code": "measure reads, read the plan, fix one cause, measure again",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "EF Core and SQL Server drills",
+            "kind": "grid",
+            "columns": [
+              "Topic",
+              "Proof"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "indexes",
+                  "1,687 → 317 → 4 reads"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "sargability, types",
+                  "452 → 17;  627 → 3"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "sniffing",
+                  "306,435 vs 1,687 reads"
+                ],
+                "id": "c",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "locking",
+                  "1205 → both commit; 3 s → 2 ms"
+                ],
+                "id": "d",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "EF Core",
+                  "21 commands; 1 ExecuteUpdate"
+                ],
+                "id": "e",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "paging",
+                  "848 → 5 reads"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I tune data access by measuring, not guessing: Query Store or wait statistics to find the queries that matter, then the actual execution plan and logical reads for each one. The common causes are a missing or non-covering index, so the plan does a key lookup per row; non-sargable predicates like functions on columns; implicit conversions from mismatched parameter types, which EF Core causes when a varchar column isn't mapped as varchar; and parameter sniffing, where a plan compiled for a small customer is reused for a huge one. For sniffing I'd fix the index first, then use RECOMPILE, OPTIMIZE FOR or Query Store plan forcing.\n\nFor concurrency, I avoid deadlocks by locking in a consistent order and keeping transactions short, still retry on error 1205, and turn on read committed snapshot so readers don't block writers, rather than using NOLOCK. I use optimistic concurrency with rowversion for user edits.\n\nWith EF Core, I watch the SQL it generates: projections instead of N+1, split queries for multiple collection includes, AsNoTracking for reads, batching and ExecuteUpdate for writes, and keyset paging for large lists. Stored procedures and EF both give reusable parameterized plans; the real danger is concatenated SQL.",
+    "codeCaption": "Every proof in this lesson, run against SQL Server 2022 in a local container with EF Core 10: indexes, sargability, implicit conversion, parameter sniffing, a real deadlock, RCSI, the plan cache, N+1, split queries, tracking, batching, ExecuteUpdate, keyset paging and rowversion.",
+    "code": "// sql.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Microsoft.EntityFrameworkCore.SqlServer\" Version=\"10.0.16\" />\n//     </ItemGroup>\n//   </Project>\n\n// EF Core and SQL Server tuning drills, measured against SQL Server 2022 in a local container (.NET 10).\n// docker run -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Local_Demo_Pass1 -p 14333:1433 mcr.microsoft.com/mssql/server:2022-latest\nusing System.Data;\nusing System.Diagnostics;\nusing System.Text.RegularExpressions;\nusing Microsoft.Data.SqlClient;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.EntityFrameworkCore.Diagnostics;\n\nconst string Master = \"Server=localhost,14333;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=true\";\nconst string Cs = Master + \";Database=UthDrills\";\n\n// ---- Setup: 1,000 customers; customer 1 has 100,000 orders, the others 100 each (skewed on purpose) ----\nawait using (var m = new SqlConnection(Master))\n{\n    await m.OpenAsync();\n    await Exec(m, \"IF DB_ID('UthDrills') IS NOT NULL BEGIN ALTER DATABASE UthDrills SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE UthDrills; END; CREATE DATABASE UthDrills;\");\n}\nawait using (var db = new Shop()) await db.Database.EnsureCreatedAsync();\nawait using (var c = await Open())\n{\n    var customers = new DataTable(); customers.Columns.Add(\"Id\", typeof(int)); customers.Columns.Add(\"Name\", typeof(string));\n    for (var i = 1; i <= 1000; i++) customers.Rows.Add(i, $\"Customer {i}\");\n    await Bulk(c, \"Customers\", customers, keepIdentity: true);\n    var orders = new DataTable();\n    foreach (var (n, t) in new[] { (\"CustomerId\", typeof(int)), (\"OrderDate\", typeof(DateTime)), (\"Status\", typeof(string)), (\"Total\", typeof(decimal)), (\"Code\", typeof(string)), (\"Notes\", typeof(string)) }) orders.Columns.Add(n, t);\n    var rng = new Random(1); var start = new DateTime(2023, 1, 1);\n    void Add(int cust) => orders.Rows.Add(cust, start.AddMinutes(rng.Next(0, 3 * 365 * 24 * 60)), rng.Next(10) == 0 ? \"Open\" : \"Shipped\", rng.Next(500, 50000) / 100m, $\"ORD-{orders.Rows.Count + 1:D7}\", \"note\");\n    for (var i = 0; i < 100_000; i++) Add(1);\n    for (var cust = 2; cust <= 1000; cust++) for (var i = 0; i < 100; i++) Add(cust);\n    await Bulk(c, \"Orders\", orders);\n    var addresses = new DataTable(); addresses.Columns.Add(\"CustomerId\", typeof(int)); addresses.Columns.Add(\"Line\", typeof(string));\n    for (var cust = 1; cust <= 1000; cust++) for (var i = 0; i < 5; i++) addresses.Rows.Add(cust, $\"{i} Main St\");\n    await Bulk(c, \"Addresses\", addresses);\n    await Exec(c, \"DROP INDEX IX_Orders_CustomerId ON Orders;\"); // EF indexes foreign keys; start without it to show the scan\n    await Exec(c, \"UPDATE STATISTICS Orders WITH FULLSCAN;\");\n}\nConsole.WriteLine(\"setup) 1,000 customers, 199,900 orders (customer 1 has 100,000), 5,000 addresses\");\n\n// ---- 1. Index: scan vs seek, and the key lookup ----\nawait using (var c = await Open())\n{\n    const string q = \"SELECT Id, Total FROM Orders WHERE CustomerId = 500\";\n    var scan = await Measure(c, q);\n    await Exec(c, \"CREATE INDEX IX_Orders_CustomerId ON Orders(CustomerId);\");\n    var seek = await Measure(c, q);\n    await Exec(c, \"DROP INDEX IX_Orders_CustomerId ON Orders; CREATE INDEX IX_Orders_CustomerId ON Orders(CustomerId) INCLUDE (Total, OrderDate, Status);\");\n    var covering = await Measure(c, q);\n    Console.WriteLine($\"1) 100 orders of customer 500, no index: {scan}\");\n    Console.WriteLine($\"1) index on CustomerId only (Total not in it): {seek}\");\n    Console.WriteLine($\"1) covering index INCLUDE (Total, OrderDate, Status): {covering}\");\n}\n\n// ---- 2. Sargability and implicit conversion ----\nawait using (var c = await Open())\n{\n    await Exec(c, \"CREATE INDEX IX_Orders_OrderDate ON Orders(OrderDate); CREATE UNIQUE INDEX IX_Orders_Code ON Orders(Code);\");\n    Console.WriteLine($\"2) WHERE YEAR(OrderDate) = 2024 AND MONTH(OrderDate) = 3 (function on the column): {await Measure(c, \"SELECT COUNT(*) FROM Orders WHERE YEAR(OrderDate) = 2024 AND MONTH(OrderDate) = 3\")}\");\n    Console.WriteLine($\"2) WHERE OrderDate >= '2024-03-01' AND OrderDate < '2024-04-01' (range): {await Measure(c, \"SELECT COUNT(*) FROM Orders WHERE OrderDate >= '2024-03-01' AND OrderDate < '2024-04-01'\")}\");\n    Console.WriteLine($\"2) varchar Code = @p sent as nvarchar(4000): {await Measure(c, \"SELECT Id FROM Orders WHERE Code = @p\", (\"@p\", SqlDbType.NVarChar, 4000, \"ORD-0150000\"))}\");\n    Console.WriteLine($\"2) varchar Code = @p sent as varchar(20): {await Measure(c, \"SELECT Id FROM Orders WHERE Code = @p\", (\"@p\", SqlDbType.VarChar, 20, \"ORD-0150000\"))}\");\n}\n\n// ---- 3. Parameter sniffing ----\nawait using (var c = await Open())\n{\n    await Exec(c, \"DROP INDEX IX_Orders_CustomerId ON Orders; CREATE INDEX IX_Orders_CustomerId ON Orders(CustomerId);\");\n    await Exec(c, \"CREATE OR ALTER PROCEDURE GetOrders @c int AS SELECT Id, Total, Notes FROM Orders WHERE CustomerId = @c;\");\n    await Exec(c, \"CREATE OR ALTER PROCEDURE GetOrdersRecompile @c int AS SELECT Id, Total, Notes FROM Orders WHERE CustomerId = @c OPTION (RECOMPILE);\");\n    await Exec(c, \"DBCC FREEPROCCACHE;\");\n    var small1 = await Measure(c, \"EXEC GetOrders @c = 2\");\n    var big1 = await Measure(c, \"EXEC GetOrders @c = 1\");\n    await Exec(c, \"DBCC FREEPROCCACHE;\");\n    var big2 = await Measure(c, \"EXEC GetOrders @c = 1\");\n    var small2 = await Measure(c, \"EXEC GetOrders @c = 2\");\n    Console.WriteLine($\"3) cache primed by customer 2 (100 rows): customer 2 {small1}; then customer 1 (100,000 rows) reuses that plan: {big1}\");\n    Console.WriteLine($\"3) cache primed by customer 1: customer 1 {big2}; then customer 2 reuses that plan: {small2}\");\n    Console.WriteLine($\"3) OPTION (RECOMPILE): customer 1 {await Measure(c, \"EXEC GetOrdersRecompile @c = 1\")}; customer 2 {await Measure(c, \"EXEC GetOrdersRecompile @c = 2\")}\");\n}\n\n// ---- 4. Deadlock, and the fix ----\nawait using (var c = await Open())\n{\n    await Exec(c, \"CREATE TABLE Accounts (Id int PRIMARY KEY, Balance decimal(10,2)); INSERT Accounts VALUES (1, 100), (2, 100);\");\n    async Task<string> Transfer(int from, int to, Barrier? barrier)\n    {\n        await using var conn = await Open(); await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();\n        try\n        {\n            await Exec(conn, $\"UPDATE Accounts SET Balance = Balance - 10 WHERE Id = {from}\", tx);\n            barrier?.SignalAndWait(TimeSpan.FromSeconds(5));\n            await Exec(conn, $\"UPDATE Accounts SET Balance = Balance + 10 WHERE Id = {to}\", tx);\n            await tx.CommitAsync(); return \"committed\";\n        }\n        catch (SqlException ex) { return $\"error {ex.Number}\"; }\n    }\n    var b = new Barrier(2);\n    var r = await Task.WhenAll(Task.Run(() => Transfer(1, 2, b)), Task.Run(() => Transfer(2, 1, b)));\n    Console.WriteLine($\"4) two transfers locking rows in opposite order: {r[0]}, {r[1]} (1205 = chosen as the deadlock victim)\");\n    async Task<string> Ordered(int from, int to, Barrier barrier)\n    {\n        var (first, second) = from < to ? (from, to) : (to, from);\n        await using var conn = await Open(); await using var tx = (SqlTransaction)await conn.BeginTransactionAsync();\n        try\n        {\n            await Exec(conn, $\"UPDATE Accounts SET Balance = Balance + {(first == from ? -10 : 10)} WHERE Id = {first}\", tx);\n            barrier.SignalAndWait(TimeSpan.FromSeconds(1));\n            await Exec(conn, $\"UPDATE Accounts SET Balance = Balance + {(second == from ? -10 : 10)} WHERE Id = {second}\", tx);\n            await tx.CommitAsync(); return \"committed\";\n        }\n        catch (SqlException ex) { return $\"error {ex.Number}\"; }\n    }\n    b = new Barrier(2);\n    r = await Task.WhenAll(Task.Run(() => Ordered(1, 2, b)), Task.Run(() => Ordered(2, 1, b)));\n    Console.WriteLine($\"4) the same transfers, always locking the lower id first: {r[0]}, {r[1]}\");\n}\n\n// ---- 5. Blocking: READ COMMITTED vs READ_COMMITTED_SNAPSHOT ----\nforeach (var rcsi in new[] { false, true })\n{\n    await using (var m = new SqlConnection(Master)) { await m.OpenAsync(); await Exec(m, $\"ALTER DATABASE UthDrills SET READ_COMMITTED_SNAPSHOT {(rcsi ? \"ON\" : \"OFF\")} WITH ROLLBACK IMMEDIATE;\"); }\n    await using var writer = await Open(); await using var tx = (SqlTransaction)await writer.BeginTransactionAsync();\n    await Exec(writer, \"UPDATE Accounts SET Balance = 999 WHERE Id = 1\", tx);\n    await using var reader = await Open();\n    var sw = Stopwatch.StartNew(); string result;\n    try { await using var cmd = new SqlCommand(\"SELECT Balance FROM Accounts WHERE Id = 1\", reader) { CommandTimeout = 3 }; result = $\"read {await cmd.ExecuteScalarAsync():0} after {sw.ElapsedMilliseconds} ms\"; }\n    catch (SqlException ex) when (ex.Number == -2) { result = $\"timed out after {sw.ElapsedMilliseconds:N0} ms (blocked by the writer)\"; }\n    await tx.RollbackAsync();\n    Console.WriteLine($\"5) a reader while another transaction has an uncommitted update, READ_COMMITTED_SNAPSHOT {(rcsi ? \"ON \" : \"OFF\")}: {result}\");\n}\n\n// ---- 6. Plan cache: concatenated SQL vs parameters ----\nawait using (var c = await Open())\n{\n    await Exec(c, \"DBCC FREEPROCCACHE;\");\n    for (var i = 2; i < 202; i++) await Exec(c, $\"SELECT COUNT(*) FROM Orders WHERE CustomerId = {i} AND Status = 'Open'\");\n    var adhoc = await Scalar(c, \"SELECT COUNT(*) FROM sys.dm_exec_cached_plans p CROSS APPLY sys.dm_exec_sql_text(p.plan_handle) t WHERE t.text LIKE 'SELECT COUNT(*) FROM Orders WHERE CustomerId =%'\");\n    await Exec(c, \"DBCC FREEPROCCACHE;\");\n    for (var i = 2; i < 202; i++) { await using var cmd = new SqlCommand(\"SELECT COUNT(*) FROM Orders WHERE CustomerId = @c AND Status = 'Open'\", c); cmd.Parameters.Add(\"@c\", SqlDbType.Int).Value = i; await cmd.ExecuteScalarAsync(); }\n    var param = await Scalar(c, \"SELECT COUNT(*) FROM sys.dm_exec_cached_plans p CROSS APPLY sys.dm_exec_sql_text(p.plan_handle) t WHERE t.text LIKE '%SELECT COUNT(*) FROM Orders WHERE CustomerId = @c%' AND t.text NOT LIKE '%dm_exec%'\");\n    Console.WriteLine($\"6) 200 queries for different customers: values concatenated into the SQL -> {adhoc} cached plans; parameterized -> {param}\");\n}\n\n// ---- 7. EF Core: N+1, cartesian explosion, tracking, batching, bulk updates ----\n{\n    var counter = new CommandCounter();\n    await using (var db = new Shop(counter))\n    {\n        counter.Reset();\n        var customers = await db.Customers.Where(x => x.Id >= 2 && x.Id <= 21).ToListAsync();\n        foreach (var cu in customers) await db.Entry(cu).Collection(x => x.Orders).LoadAsync();\n        Console.WriteLine($\"7) 20 customers, then their orders one customer at a time (N+1): {counter.Commands} commands\");\n    }\n    await using (var db = new Shop(counter))\n    {\n        counter.Reset(); var sw = Stopwatch.StartNew();\n        var query = db.Customers.Where(x => x.Id >= 2 && x.Id <= 21).Include(x => x.Orders).Include(x => x.Addresses);\n        var single = await query.ToListAsync();\n        var t1 = sw.ElapsedMilliseconds; var c1 = counter.Commands;\n        await using var raw = await Open(); var shape = await Measure(raw, query.ToQueryString());\n        db.ChangeTracker.Clear(); counter.Reset(); sw.Restart();\n        var split = await db.Customers.Where(x => x.Id >= 2 && x.Id <= 21).Include(x => x.Orders).Include(x => x.Addresses).AsSplitQuery().ToListAsync();\n        Console.WriteLine($\"7) Include(Orders).Include(Addresses) for 20 customers: single query {c1} command, {t1} ms (its SQL on its own: {shape}); AsSplitQuery {counter.Commands} commands, {sw.ElapsedMilliseconds} ms, loading {split.Count} customers, {split.Sum(x => x.Orders.Count):N0} orders, {split.Sum(x => x.Addresses.Count)} addresses\");\n    }\n    foreach (var tracking in new[] { true, false })\n    {\n        await using var db = new Shop();\n        await (tracking ? db.Orders.Where(o => o.CustomerId == 1).Take(100).ToListAsync() : db.Orders.AsNoTracking().Where(o => o.CustomerId == 1).Take(100).ToListAsync());\n        var before = GC.GetTotalAllocatedBytes(true); var sw = Stopwatch.StartNew();\n        var list = await (tracking ? db.Orders.Where(o => o.CustomerId == 1).ToListAsync() : db.Orders.AsNoTracking().Where(o => o.CustomerId == 1).ToListAsync());\n        Console.WriteLine($\"7) read 100,000 orders {(tracking ? \"tracked     \" : \"AsNoTracking\")}: {sw.ElapsedMilliseconds} ms, {(GC.GetTotalAllocatedBytes(true) - before) / 1e6:0} MB allocated, {db.ChangeTracker.Entries().Count():N0} tracked entries\");\n    }\n    await using (var db = new Shop(counter))\n    {\n        for (var i = 0; i < 1000; i++) db.Orders.Add(new Order { CustomerId = 3, OrderDate = DateTime.UtcNow, Status = \"Open\", Total = 1, Code = $\"NEW-{i:D5}\", Notes = \"\" });\n        counter.Reset(); var sw = Stopwatch.StartNew(); await db.SaveChangesAsync();\n        Console.WriteLine($\"7) SaveChanges with 1,000 new orders: {counter.Commands} commands (batched), {sw.ElapsedMilliseconds} ms\");\n    }\n    await using (var db = new Shop(counter))\n    {\n        counter.Reset(); var sw = Stopwatch.StartNew();\n        var open = await db.Orders.Where(o => o.Code.StartsWith(\"NEW-\")).ToListAsync();\n        foreach (var o in open) o.Status = \"Cancelled\";\n        await db.SaveChangesAsync();\n        Console.WriteLine($\"7) cancel those 1,000 by loading and saving: {counter.Commands} commands, {sw.ElapsedMilliseconds} ms\");\n        counter.Reset(); sw.Restart();\n        var n = await db.Orders.Where(o => o.Code.StartsWith(\"NEW-\")).ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, \"Archived\"));\n        Console.WriteLine($\"7) the same with ExecuteUpdateAsync: {counter.Commands} command, {n:N0} rows, {sw.ElapsedMilliseconds} ms\");\n    }\n}\n\n// ---- 8. Paging: OFFSET vs keyset ----\nawait using (var c = await Open())\n{\n    Console.WriteLine($\"8) page 4,000 of customer 1's orders (25 per page) with OFFSET 99,975: {await Measure(c, \"SELECT Id, Total FROM Orders WHERE CustomerId = 1 ORDER BY Id OFFSET 99975 ROWS FETCH NEXT 25 ROWS ONLY\")}\");\n    var lastId = await Scalar(c, \"SELECT Id FROM Orders WHERE CustomerId = 1 ORDER BY Id OFFSET 99974 ROWS FETCH NEXT 1 ROWS ONLY\");\n    Console.WriteLine($\"8) the same page by keyset (WHERE Id > last seen id): {await Measure(c, $\"SELECT TOP (25) Id, Total FROM Orders WHERE CustomerId = 1 AND Id > {lastId} ORDER BY Id\")}\");\n}\n\n// ---- 9. Optimistic concurrency ----\n{\n    await using var a = new Shop(); await using var b = new Shop();\n    var ca = await a.Customers.SingleAsync(x => x.Id == 5); var cb = await b.Customers.SingleAsync(x => x.Id == 5);\n    ca.Name = \"Renamed by A\"; await a.SaveChangesAsync();\n    cb.Name = \"Renamed by B\";\n    try { await b.SaveChangesAsync(); Console.WriteLine(\"9) second save succeeded (lost update)\"); }\n    catch (DbUpdateConcurrencyException) { Console.WriteLine(\"9) two users edit customer 5; the second SaveChanges throws DbUpdateConcurrencyException (rowversion changed), so no update is lost\"); }\n}\nvar ver = await Scalar(await Open(), \"SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(30))\");\nConsole.WriteLine($\"SQL Server {ver}, runtime {Environment.Version}\");\n\n// ---- helpers ----\nstatic async Task<SqlConnection> Open() { var c = new SqlConnection(Cs); await c.OpenAsync(); return c; }\nstatic async Task Exec(SqlConnection c, string sql, SqlTransaction? tx = null) { await using var cmd = new SqlCommand(sql, c, tx) { CommandTimeout = 120 }; await cmd.ExecuteNonQueryAsync(); }\nstatic async Task<object?> Scalar(SqlConnection c, string sql) { await using var cmd = new SqlCommand(sql, c); return await cmd.ExecuteScalarAsync(); }\nstatic async Task Bulk(SqlConnection c, string table, DataTable data, bool keepIdentity = false)\n{\n    using var bulk = new SqlBulkCopy(c, keepIdentity ? SqlBulkCopyOptions.KeepIdentity : SqlBulkCopyOptions.Default, null) { DestinationTableName = table, BulkCopyTimeout = 300 };\n    foreach (DataColumn col in data.Columns) bulk.ColumnMappings.Add(col.ColumnName, col.ColumnName);\n    await bulk.WriteToServerAsync(data);\n}\n// Runs a query with STATISTICS IO and STATISTICS XML on: logical reads, elapsed time and the plan's operators.\nstatic async Task<string> Measure(SqlConnection c, string sql, params (string Name, SqlDbType Type, int Size, object Value)[] ps)\n{\n    long reads = 0; void OnInfo(object? s, SqlInfoMessageEventArgs e) { foreach (Match m in Regex.Matches(e.Message, @\"logical reads (\\d+)\")) reads += long.Parse(m.Groups[1].Value); }\n    c.InfoMessage += OnInfo;\n    await Exec(c, \"SET STATISTICS IO ON; SET STATISTICS XML ON;\");\n    var sw = Stopwatch.StartNew(); var ops = new List<string>(); long rows = 0;\n    await using (var cmd = new SqlCommand(sql, c) { CommandTimeout = 120 })\n    {\n        foreach (var p in ps) cmd.Parameters.Add(p.Name, p.Type, p.Size).Value = p.Value;\n        await using var r = await cmd.ExecuteReaderAsync();\n        do\n        {\n            while (await r.ReadAsync())\n            {\n                if (r.FieldCount == 1 && r.GetName(0).StartsWith(\"Microsoft SQL Server\") && r.GetValue(0) is string xml)\n                    foreach (Match m in Regex.Matches(xml, \"PhysicalOp=\\\"([^\\\"]+)\\\"\")) { if (!ops.Contains(m.Groups[1].Value)) ops.Add(m.Groups[1].Value); }\n                else rows++;\n            }\n        } while (await r.NextResultAsync());\n    }\n    var ms = sw.Elapsed.TotalMilliseconds;\n    await Exec(c, \"SET STATISTICS IO OFF; SET STATISTICS XML OFF;\");\n    c.InfoMessage -= OnInfo;\n    return $\"{reads:N0} logical reads, {ms:0.0} ms, {rows:N0} rows, plan: {string.Join(\" + \", ops)}\";\n}\n\nclass CommandCounter : DbCommandInterceptor\n{\n    public int Commands;\n    public void Reset() => Commands = 0;\n    public override ValueTask<System.Data.Common.DbDataReader> ReaderExecutedAsync(System.Data.Common.DbCommand command, CommandExecutedEventData eventData, System.Data.Common.DbDataReader result, CancellationToken ct = default)\n    { Commands++; return ValueTask.FromResult(result); }\n    public override ValueTask<int> NonQueryExecutedAsync(System.Data.Common.DbCommand command, CommandExecutedEventData eventData, int result, CancellationToken ct = default)\n    { Commands++; return ValueTask.FromResult(result); }\n}\n\nclass Customer\n{\n    public int Id { get; set; }\n    public string Name { get; set; } = \"\";\n    [System.ComponentModel.DataAnnotations.Timestamp] public byte[] Version { get; set; } = [];\n    public List<Order> Orders { get; set; } = [];\n    public List<Address> Addresses { get; set; } = [];\n}\nclass Order\n{\n    public int Id { get; set; }\n    public int CustomerId { get; set; }\n    public DateTime OrderDate { get; set; }\n    [System.ComponentModel.DataAnnotations.MaxLength(20), System.ComponentModel.DataAnnotations.Schema.Column(TypeName = \"varchar(20)\")] public string Status { get; set; } = \"\";\n    [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = \"decimal(10,2)\")] public decimal Total { get; set; }\n    [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = \"varchar(20)\")] public string Code { get; set; } = \"\";\n    [System.ComponentModel.DataAnnotations.MaxLength(200)] public string Notes { get; set; } = \"\";\n}\nclass Address { public int Id { get; set; } public int CustomerId { get; set; } public string Line { get; set; } = \"\"; }\nclass Shop(DbCommandInterceptor? interceptor = null) : DbContext\n{\n    public DbSet<Customer> Customers => Set<Customer>();\n    public DbSet<Order> Orders => Set<Order>();\n    public DbSet<Address> Addresses => Set<Address>();\n    protected override void OnConfiguring(DbContextOptionsBuilder o)\n    {\n        o.UseSqlServer(\"Server=localhost,14333;User Id=sa;Password=Local_Demo_Pass1;TrustServerCertificate=true;Database=UthDrills\");\n        if (interceptor is not null) o.AddInterceptors(interceptor);\n    }\n    protected override void OnModelCreating(ModelBuilder b)\n    {\n        b.Entity<Customer>().Property(x => x.Id).ValueGeneratedNever();\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Judging a query by elapsed time once, instead of logical reads and the actual plan.",
+      "Wrapping indexed columns in functions in the WHERE clause.",
+      "Leaving varchar columns mapped as nvarchar in EF Core.",
+      "Clearing the plan cache as the fix for parameter sniffing.",
+      "Using NOLOCK to stop blocking or deadlocks.",
+      "Concatenating values into SQL strings.",
+      "Including several collections in one query without AsSplitQuery.",
+      "Using OFFSET paging for deep pages over large tables."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "A covering index removed which operator from the plan?",
+      "options": [
+        "The index seek",
+        "The key lookup into the clustered index",
+        "The sort",
+        "The parameter"
+      ],
+      "answer": 1,
+      "explanation": "317 reads with lookups became 4 reads with the INCLUDE columns in the index."
+    },
+    {
+      "prompt": "The cached plan was compiled for a customer with 100 orders. The customer with 100,000 then ran it. How many reads?",
+      "options": [
+        "1,687",
+        "317",
+        "306,435",
+        "4"
+      ],
+      "answer": 2,
+      "explanation": "A key lookup per row: far more than the 1,687 of a scan."
+    },
+    {
+      "prompt": "What did READ_COMMITTED_SNAPSHOT change for a reader facing an uncommitted update?",
+      "options": [
+        "It read the uncommitted value",
+        "It read the last committed value immediately instead of waiting",
+        "It caused a deadlock",
+        "Nothing"
+      ],
+      "answer": 1,
+      "explanation": "2 ms instead of a 3-second timeout, without reading dirty data."
+    },
+    {
+      "prompt": "How many commands did ExecuteUpdateAsync use to update 1,000 rows?",
+      "options": [
+        "1,000",
+        "25",
+        "24",
+        "1"
+      ],
+      "answer": 3,
+      "explanation": "One set-based UPDATE, without loading entities."
+    }
+  ],
+  "drills": [
+    {
+      "id": "read-a-plan",
+      "question": "A query is slow. How do you read its execution plan?",
+      "answer": "I get the **actual** plan, not the estimated one, and read it right to left. First I compare estimated rows with actual rows: a big gap means bad statistics or parameter sniffing. Then I look for the expensive operators: scans of big tables, key lookups repeated thousands of times, sorts and hash joins spilling to tempdb, and warnings such as implicit conversions. I measure with `SET STATISTICS IO` too, because logical reads are more stable than elapsed time.",
+      "followUps": [
+        {
+          "question": "Why logical reads rather than time?",
+          "answer": "Time depends on caching, load and the network; logical reads count the pages the query touched, so they compare fairly between runs."
+        },
+        {
+          "question": "Where do you find slow queries in production?",
+          "answer": "Query Store (top resource consumers, regressed queries), or `sys.dm_exec_query_stats` for what's in the plan cache."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: customer 500's 100 orders took **1,687 reads** with a clustered index scan, **317** with an index seek plus key lookups, and **4** with a covering index seek.",
+      "trap": "\"I'd add an index on every column in the WHERE clause.\""
+    },
+    {
+      "id": "index-design",
+      "question": "How do you design an index for a query?",
+      "answer": "Start from the query: equality columns first in the key, then range or sort columns, and put the other selected columns in `INCLUDE`, so the index **covers** the query and SQL Server doesn't go back to the table for each row with a key lookup. Prefer a few well-chosen indexes over many: every index slows inserts, updates and deletes, and takes memory. I check the missing-index hints, but I treat them as suggestions, not answers.",
+      "followUps": [
+        {
+          "question": "What's a key lookup?",
+          "answer": "A seek on a nonclustered index finds the row, then a separate seek into the clustered index fetches columns the index doesn't have. Cheap for a few rows, expensive for thousands."
+        },
+        {
+          "question": "Clustered index on a GUID: problem?",
+          "answer": "Random GUIDs insert all over the index, causing page splits and fragmentation. Use a sequential key, or `NEWSEQUENTIALID()`, for the clustered index."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: the same query read **317** pages with an index on CustomerId alone (index seek plus key lookups) and **4** pages with `INCLUDE (Total, OrderDate, Status)`.",
+      "trap": "Adding every index the missing-index hint suggests."
+    },
+    {
+      "id": "sargability",
+      "question": "What makes a predicate sargable, and why does it matter?",
+      "answer": "Sargable means SQL Server can use an index **seek** for it: the column stands alone on one side of the comparison. Wrapping the column in a function, like `YEAR(OrderDate) = 2024`, doing arithmetic on it, or a leading wildcard `LIKE '%x'`, forces it to evaluate every row, so it scans. The fix is to rewrite the condition on the column: a half-open date range, or a computed column with its own index when you can't avoid the function.",
+      "followUps": [
+        {
+          "question": "Is ISNULL(col, 0) = 0 sargable?",
+          "answer": "No. Write `col = 0 OR col IS NULL` instead, or fix the data model."
+        },
+        {
+          "question": "Does EF Core generate sargable SQL?",
+          "answer": "Usually, but `x.Date.Year == 2024` translates to `DATEPART(year, ...)`, which isn't. Compare against a date range in C#."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: orders in March 2024 with `YEAR(...) AND MONTH(...)`: **452 reads**, index scan. With `OrderDate >= '2024-03-01' AND OrderDate < '2024-04-01'`: **17 reads**, index seek.",
+      "trap": "Assuming any index on the column will be used whatever the WHERE clause looks like."
+    },
+    {
+      "id": "implicit-conversion",
+      "question": "What's an implicit conversion, and how does EF Core cause one?",
+      "answer": "When a parameter's type differs from the column's, SQL Server converts one side. Comparing a `varchar` column with an `nvarchar` parameter converts the **column**, row by row, so an index seek becomes a scan. EF Core maps `string` to `nvarchar` unless the column is configured as `varchar`, with `HasColumnType(\"varchar(20)\")`, `IsUnicode(false)` or a `[Column]` attribute. The plan shows a warning on the operator, and it's a classic cause of \"fast in SSMS, slow from the app\".",
+      "followUps": [
+        {
+          "question": "Why is it fast in SSMS but slow from the app?",
+          "answer": "SSMS sends a literal of the right type, and has different SET options, so it gets a different plan. Compare the parameter types the app sends."
+        },
+        {
+          "question": "What about nvarchar(4000) parameters?",
+          "answer": "Inconsistent parameter lengths also create separate cached plans. EF uses the configured max length to keep them stable."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: looking up one order by its varchar Code: with an `nvarchar(4000)` parameter, **627 reads** and an index scan; with `varchar(20)`, **3 reads** and an index seek.",
+      "trap": "Mapping every string as nvarchar(max) because it's the default."
+    },
+    {
+      "id": "parameter-sniffing",
+      "question": "What's parameter sniffing, and how did it hurt you?",
+      "answer": "SQL Server compiles a plan for the **first** parameter values it sees and caches it. That's usually good, but with skewed data, a plan built for a customer with 100 orders, an index seek with key lookups, gets reused for a customer with 100,000, and does a key lookup per row. The symptom is a query that's fast for most calls and suddenly slow, or slow after a restart or a statistics update, depending on which value came first.",
+      "followUps": [
+        {
+          "question": "How do you prove it's sniffing?",
+          "answer": "Compare the plan's compiled parameter values with the runtime ones, and estimated rows with actual rows. Query Store shows multiple plans for the same query with different durations."
+        },
+        {
+          "question": "Doesn't SQL Server 2022 fix this?",
+          "answer": "Its parameter-sensitive plan optimization can keep several plans for one query, but only in some cases. In this run it didn't trigger."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: cache primed with customer 2 (100 rows, **317 reads**), customer 1 reused the seek plan: **306,435 reads**. Primed with customer 1 (scan, **1,687 reads**), customer 2 also got the scan: **1,687 reads** for 100 rows.",
+      "trap": "\"Clear the plan cache\" as the permanent fix."
+    },
+    {
+      "id": "sniffing-fixes",
+      "question": "What are your options for fixing parameter sniffing?",
+      "answer": "From lightest to heaviest: `OPTION (RECOMPILE)` on that statement, which costs compile time each run but fits rarely run or very skewed queries; `OPTIMIZE FOR` a representative value, or `OPTIMIZE FOR UNKNOWN` to use average density; forcing a good plan in **Query Store**, which needs no code change; or splitting the logic, so the big customer takes a different query. I'd avoid disabling sniffing database-wide, and I'd fix the index too, since a covering index makes both plans cheap.",
+      "followUps": [
+        {
+          "question": "Why not RECOMPILE everything?",
+          "answer": "Compilation costs CPU on every call. For a query running thousands of times a second, that cost becomes the problem."
+        },
+        {
+          "question": "What's Query Store plan forcing?",
+          "answer": "You tell SQL Server to always use a specific plan for a query; it's reversible and survives restarts."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: with `OPTION (RECOMPILE)`, customer 1 got the scan (**1,687 reads**) and customer 2 the seek (**317 reads**): each value got its own plan.",
+      "trap": "Fixing it with a hint that suits today's data, then never checking again."
+    },
+    {
+      "id": "deadlocks",
+      "question": "What causes a deadlock, and how do you prevent them?",
+      "answer": "Two transactions each hold a lock the other needs, so neither can continue. SQL Server detects the cycle, kills one with error **1205**, and the other proceeds. The usual causes are touching the same rows in a different order, long transactions, and missing indexes that make updates scan and lock more rows. Prevent them by accessing resources in a **consistent order**, keeping transactions short, indexing the predicates, and using snapshot isolation for readers. Then still catch 1205 and retry.",
+      "followUps": [
+        {
+          "question": "How do you investigate one?",
+          "answer": "The system_health Extended Events session captures deadlock graphs by default: it shows both statements, the locks held and the victim."
+        },
+        {
+          "question": "Is retrying a deadlock safe?",
+          "answer": "Yes, the victim's transaction was rolled back completely. Retry the whole transaction, with a small random delay."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: two transfers locking accounts 1 and 2 in **opposite** orders: one failed with **error 1205**, the other committed. Always locking the lower id first: **both committed**.",
+      "trap": "Adding NOLOCK to make deadlocks go away."
+    },
+    {
+      "id": "isolation-blocking",
+      "question": "Readers are blocked by writers. What do you do?",
+      "answer": "Under the default READ COMMITTED, a reader waits for an uncommitted update on the rows it needs. Turning on **READ_COMMITTED_SNAPSHOT** makes readers see the last committed version from the version store in tempdb, so readers don't block writers and writers don't block readers. It costs tempdb space and a little overhead per update. Azure SQL Database has it on by default. `NOLOCK` is not the fix: it reads uncommitted data and can skip or double-count rows.",
+      "followUps": [
+        {
+          "question": "What's the difference between RCSI and SNAPSHOT isolation?",
+          "answer": "RCSI gives each statement a consistent view; SNAPSHOT gives the whole transaction one view, and can fail with update conflicts."
+        },
+        {
+          "question": "When is NOLOCK acceptable?",
+          "answer": "Rough monitoring queries where wrong numbers don't matter. Never for business logic."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: a reader while another transaction held an uncommitted update: with READ_COMMITTED_SNAPSHOT **off**, it timed out after **3,005 ms**; with it **on**, it read the committed value in **2 ms**.",
+      "trap": "\"Just add WITH (NOLOCK).\""
+    },
+    {
+      "id": "procs-vs-ef",
+      "question": "Stored procedures or EF Core?",
+      "answer": "Both run as parameterized queries, so neither is inherently faster: SQL Server caches and reuses the plan either way. EF Core gives you type-safe queries, migrations and change tracking, and is the default for most code. Stored procedures fit set-based logic that's better near the data, a DBA-owned interface, or security that grants EXECUTE without table access. What actually hurts is **concatenated SQL**: it's injectable and floods the plan cache with one plan per value.",
+      "followUps": [
+        {
+          "question": "How do you call a procedure from EF Core?",
+          "answer": "`FromSql($\"EXEC GetOrders {id}\")` for results that map to entities, or `Database.ExecuteSql` for commands. Both turn interpolated values into parameters."
+        },
+        {
+          "question": "When would you use Dapper?",
+          "answer": "For hot read paths with hand-tuned SQL, mapping straight to DTOs with little overhead, alongside EF for writes."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: 200 queries for different customers: with the value concatenated into the SQL, **200** plans were cached; parameterized, **1**.",
+      "trap": "\"Stored procedures are always faster because they're precompiled.\""
+    },
+    {
+      "id": "n-plus-one",
+      "question": "How do you find and fix N+1 queries in EF Core?",
+      "answer": "N+1 is one query for a list, then one more per item, usually from lazy loading or loading inside a loop. It hides in development with ten rows and explodes in production. I find it by logging SQL, or counting commands per request in tests or traces. I fix it by loading what I need up front: a **projection** with `Select` into a DTO is often best, because it fetches only the columns needed, or `Include` for related entities.",
+      "followUps": [
+        {
+          "question": "Is lazy loading always bad?",
+          "answer": "It's off by default in EF Core for good reason. It's fine in a small admin tool; in an API it hides round trips."
+        },
+        {
+          "question": "How would you guard against it?",
+          "answer": "A test that counts commands with an interceptor, or traces that show database spans per request."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: 20 customers, then each customer's orders loaded in a loop: **21** commands. Module 27 measured **52** commands against **1** for the same pattern.",
+      "trap": "\"EF is slow\", when the code is making 51 round trips."
+    },
+    {
+      "id": "split-queries",
+      "question": "When would you use AsSplitQuery?",
+      "answer": "When you `Include` two or more **collections**. A single query joins them, so each customer row repeats once per order times once per address: a cartesian explosion. `AsSplitQuery` sends one query per collection instead, fetching far fewer rows, at the cost of more round trips and no single consistent snapshot unless you use a transaction. For one collection, a single query is usually fine.",
+      "followUps": [
+        {
+          "question": "What's the consistency risk with split queries?",
+          "answer": "Data can change between the queries, so the results may not match exactly. Use a serializable or snapshot transaction if that matters."
+        },
+        {
+          "question": "Can you make it the default?",
+          "answer": "Yes: `UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery)` in the provider options, then `AsSingleQuery` where you want one."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: 20 customers with `Include(Orders).Include(Addresses)`: the single query returned **10,000 rows** (2,000 orders × 5 addresses) and took **282 ms**. `AsSplitQuery` used **3 commands**, loaded 2,000 orders and 100 addresses, in **97 ms**.",
+      "trap": "Including every navigation \"just in case\"."
+    },
+    {
+      "id": "tracking",
+      "question": "What does change tracking cost, and when do you turn it off?",
+      "answer": "Tracked queries create a snapshot of each entity and register it in the context, so SaveChanges can detect changes and identity resolution works. For **read-only** queries, that's wasted work: `AsNoTracking()`, or a projection into a DTO, which is never tracked. Keep DbContext short-lived, one per request, because a context that tracks thousands of entities gets slower at every DetectChanges.",
+      "followUps": [
+        {
+          "question": "What's AsNoTrackingWithIdentityResolution?",
+          "answer": "No tracking, but one instance per key within the query, so repeated related entities aren't duplicated."
+        },
+        {
+          "question": "Why not make the context a singleton?",
+          "answer": "It isn't thread-safe and its tracked set only grows. Use a scoped context, or DbContextFactory or pooling in background work."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: reading 100,000 orders: tracked **872 ms** and **116 MB** allocated, with 100,000 tracked entries; `AsNoTracking` **184 ms** and **48 MB**.",
+      "trap": "Leaving tracking on for every read endpoint."
+    },
+    {
+      "id": "bulk-writes",
+      "question": "How do you write lots of rows efficiently with EF Core?",
+      "answer": "SaveChanges already **batches**: SQL Server's provider sends up to 42 statements per round trip by default. For set-based updates or deletes, EF Core 7's `ExecuteUpdate` and `ExecuteDelete` run one SQL statement without loading entities, which is far faster, but it bypasses change tracking and concurrency checks. For very large imports, `SqlBulkCopy` or a bulk library streams rows. Keep transactions short either way.",
+      "followUps": [
+        {
+          "question": "What does ExecuteUpdate skip?",
+          "answer": "Change tracking, entity events and interceptors on SaveChanges, and in-memory entities already loaded, which go stale."
+        },
+        {
+          "question": "How would you load a million rows?",
+          "answer": "SqlBulkCopy into a staging table, then a set-based MERGE or INSERT ... SELECT."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: SaveChanges with 1,000 new orders used **24 commands** in **205 ms**. Cancelling them by loading and saving: **25 commands**, **144 ms**. `ExecuteUpdateAsync`: **1 command** for 1,000 rows in **25 ms**.",
+      "trap": "Calling SaveChanges inside a loop, once per row."
+    },
+    {
+      "id": "paging",
+      "question": "How do you page through a large table efficiently?",
+      "answer": "`OFFSET ... FETCH` is simple, but the server still reads and discards every skipped row, so deep pages get slower and rows shift if data changes between pages. **Keyset** paging remembers the last key seen and asks for `WHERE Id > @last ORDER BY Id`, which seeks straight to the page, whatever its depth. The trade-off is no jumping to page 4,000, which is why APIs return a continuation token instead of a page number.",
+      "followUps": [
+        {
+          "question": "What if the sort key isn't unique?",
+          "answer": "Add a tiebreaker, such as `ORDER BY CreatedAt, Id`, and compare both columns in the WHERE clause."
+        },
+        {
+          "question": "Do you return a total count?",
+          "answer": "Only if needed: COUNT over a large filtered set is a full query of its own. Consider \"has more\" instead."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: page 4,000 of customer 1's orders: `OFFSET 99,975` read **848 pages**; keyset with `Id > last` read **5**.",
+      "trap": "Using OFFSET for an infinite-scroll feed over millions of rows."
+    },
+    {
+      "id": "optimistic-concurrency",
+      "question": "Two users edit the same record. How do you avoid losing an update?",
+      "answer": "With **optimistic concurrency**: a `rowversion` column, mapped with `[Timestamp]` or `IsRowVersion()`. EF Core adds it to the UPDATE's WHERE clause, so if someone changed the row since you read it, no row matches and SaveChanges throws `DbUpdateConcurrencyException`. The API returns 409, or 412 with ETags, and the client reloads and decides. Pessimistic locking, holding a lock while the user edits, doesn't scale for web apps.",
+      "followUps": [
+        {
+          "question": "How do you expose it over HTTP?",
+          "answer": "Return the version as an ETag; the client sends it back in If-Match; a mismatch is 412 Precondition Failed."
+        },
+        {
+          "question": "Can you resolve conflicts automatically?",
+          "answer": "Sometimes: reload, reapply the change, and retry for commutative updates like counters. Otherwise ask the user."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: two contexts loaded customer 5 and both renamed it; the second SaveChanges threw **DbUpdateConcurrencyException**, so the first update wasn't silently overwritten.",
+      "trap": "Last write wins, without anyone noticing."
+    },
+    {
+      "id": "slow-query-playbook",
+      "question": "\"The database is slow.\" What's your approach?",
+      "answer": "Find the **specific** queries first: Query Store's top consumers and regressions, or wait statistics to see whether it's CPU, I/O, locking or memory. For a bad query, get the actual plan and the reads, then look for the usual causes: a missing or non-covering index, non-sargable predicates, implicit conversions, parameter sniffing, N+1 or over-fetching from the app. Change one thing, measure reads again, and add a regression check. Hardware is the last answer, not the first.",
+      "followUps": [
+        {
+          "question": "What does high LCK_M wait time tell you?",
+          "answer": "Blocking: find the head blocker with `sys.dm_exec_requests` and look at its transaction length and isolation level."
+        },
+        {
+          "question": "How do you stop the same query regressing again?",
+          "answer": "Keep Query Store on, alert on plan regressions, and include query counts or reads in performance tests."
+        }
+      ],
+      "proof": "Local run, SQL Server 2022 in a container, 199,900 orders: every fix in this lesson was proven by logical reads: **1,687 → 4** with a covering index, **452 → 17** for a sargable range, **627 → 3** without a conversion, **848 → 5** with keyset paging.",
+      "trap": "\"Let's scale up the database tier.\""
+    }
+  ]
+}
