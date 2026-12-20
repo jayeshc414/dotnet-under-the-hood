@@ -1,0 +1,1188 @@
+{
+  "id": "drills-production",
+  "title": "Microservices, Azure and production issues",
+  "intro": "The questions that separate people who have run services from people who have built them: retries and timeouts, resilience pipelines, sagas, message ordering, poison messages, caching under load, memory leaks, and \"the API is slow, what do you do?\". Each behaviour is measured with two local services on Kestrel, a real Polly pipeline and HybridCache. The Azure choices are judgment questions, answered with the constraints that drive them.",
+  "caseStudy": {
+    "title": "An outage made worse by retries",
+    "question": "The stock database slows down for a minute. Within seconds, every service in the order flow is failing and the database is at 100 % CPU long after the original slowdown ended. Every layer was configured to retry three times. What happened, and what would you change?",
+    "answer": "**Retry amplification.** Three layers each retrying three times turned one request into **27** database calls in the local run, so the slowdown multiplied its own load and couldn't recover. Without timeouts, requests also piled up: **100** in flight against a hanging dependency, against **26** with a 300 ms timeout.\n\nThe change: retry in one layer only, with backoff and jitter, put a timeout on every call within the request's budget, and add a **circuit breaker** so a failing dependency gets rest. With Polly's retry, breaker and timeout, 200 requests against a failing dependency reached it only **10** times."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "call path"
+      },
+      {
+        "tone": "violet",
+        "label": "state or storage"
+      },
+      {
+        "tone": "green",
+        "label": "fix"
+      },
+      {
+        "tone": "amber",
+        "label": "cost or retry"
+      },
+      {
+        "tone": "red",
+        "label": "failure"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Retries, timeouts and resilience",
+      "kind": "setup",
+      "text": "Retries multiply across layers: three layers × three attempts sent **27** calls to a database that was down, against **3** when only the edge retried.\n\nTimeouts protect the caller. 100 requests over a second to a hanging dependency:\n\n- no timeout: **100** in flight at once\n- 300 ms timeout: peak **26**, all failed fast, done in **1.5 s**\n\nA Polly pipeline with retry ×2, a circuit breaker and a per-attempt timeout sent only **10** of 200 requests to a failing dependency; **197** were rejected immediately while the breaker was open.\n\nDrills: *retry-amplification*, *timeouts-budget*, *resilience-pipeline*.",
+      "metrics": [
+        {
+          "label": "3 × 3 × 3",
+          "value": "27 calls",
+          "tone": "risk"
+        },
+        {
+          "label": "With timeout",
+          "value": "26 in flight",
+          "tone": "ok"
+        },
+        {
+          "label": "Breaker",
+          "value": "10 of 200",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "retries multiply: 3 × 3 × 3 = 27",
+        "nodes": [
+          {
+            "id": "gw",
+            "title": "Gateway",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "3 attempts",
+                "tone": "amber",
+                "id": "a"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 100,
+              "w": 200
+            },
+            "tall": {
+              "x": 12,
+              "y": 100,
+              "w": 280
+            }
+          },
+          {
+            "id": "os",
+            "title": "Orders",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "3 attempts",
+                "tone": "amber",
+                "id": "a"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 270,
+              "y": 100,
+              "w": 200
+            },
+            "tall": {
+              "x": 308,
+              "y": 100,
+              "w": 280
+            }
+          },
+          {
+            "id": "st",
+            "title": "Stock",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "3 attempts",
+                "tone": "amber",
+                "id": "a"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 516,
+              "y": 100,
+              "w": 200
+            },
+            "tall": {
+              "x": 12,
+              "y": 230,
+              "w": 280
+            }
+          },
+          {
+            "id": "dbn",
+            "title": "Database (down)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "27 calls",
+                "value": "for 1 request",
+                "tone": "red",
+                "state": "hot",
+                "id": "a"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 762,
+              "y": 100,
+              "w": 214
+            },
+            "tall": {
+              "x": 308,
+              "y": 230,
+              "w": 280
+            }
+          },
+          {
+            "id": "rt",
+            "title": "Fixes",
+            "kind": "grid",
+            "columns": [
+              "Change",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "retry only at the edge",
+                  "3 calls"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "300 ms timeout per call",
+                  "26 in flight, not 100"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "Polly retry + breaker + timeout",
+                  "10 of 200 reached it"
+                ],
+                "id": "c",
+                "tone": "green",
+                "state": "new"
+              }
+            ],
+            "widths": [
+              1.3,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 260,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 380,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "gw",
+            "to": "os",
+            "label": "×3",
+            "tone": "amber"
+          },
+          {
+            "from": "os",
+            "to": "st",
+            "label": "×3",
+            "tone": "amber"
+          },
+          {
+            "from": "st",
+            "to": "dbn",
+            "label": "×3",
+            "tone": "red"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Consistency across services",
+      "kind": "insight",
+      "text": "No distributed transaction: a **saga** runs local steps with compensations. When the card was declined, the reserved stock was released, leaving stock **7** and **15** charged, as if the order never happened.\n\nThe **outbox** from module 27 makes each step's event publish if and only if its change commits; consumers stay idempotent because the relay can publish twice.\n\nDrills: *saga*, *outbox-recall*.",
+      "metrics": [
+        {
+          "label": "Stock",
+          "value": "7",
+          "tone": "ok"
+        },
+        {
+          "label": "Charged",
+          "value": "15",
+          "tone": "ok"
+        },
+        {
+          "label": "Compensation",
+          "value": "release 4"
+        }
+      ],
+      "question": {
+        "prompt": "In a saga, what undoes a completed step when a later step fails?",
+        "options": [
+          "A distributed rollback",
+          "A compensating action, such as a refund",
+          "The database transaction log",
+          "Nothing; sagas can't undo"
+        ],
+        "answer": 1,
+        "explanation": "Compensation is a new business action, not a rollback."
+      },
+      "scene": {
+        "code": "saga: local steps + compensations; stock 7, charged 15",
+        "nodes": [
+          {
+            "id": "s1",
+            "title": "Reserve stock",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "reserve 4",
+                "tone": "blue",
+                "id": "a"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 110,
+              "w": 280
+            },
+            "tall": {
+              "x": 12,
+              "y": 100,
+              "w": 280
+            }
+          },
+          {
+            "id": "s2",
+            "title": "Charge card",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "declined",
+                "tone": "red",
+                "state": "hot",
+                "id": "a"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 360,
+              "y": 110,
+              "w": 280
+            },
+            "tall": {
+              "x": 308,
+              "y": 100,
+              "w": 280
+            }
+          },
+          {
+            "id": "s3",
+            "title": "Compensate",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "release 4",
+                "tone": "green",
+                "state": "new",
+                "id": "a"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 696,
+              "y": 110,
+              "w": 280
+            },
+            "tall": {
+              "x": 12,
+              "y": 240,
+              "w": 280
+            }
+          },
+          {
+            "id": "ob",
+            "title": "Outbox (module 27)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "change + event, one transaction",
+                "tone": "violet",
+                "id": "a"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 300,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 380,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "s1",
+            "to": "s2",
+            "label": "next",
+            "tone": "blue"
+          },
+          {
+            "from": "s2",
+            "to": "s3",
+            "label": "undo",
+            "tone": "green",
+            "dashed": true
+          }
+        ]
+      }
+    },
+    {
+      "title": "Messaging: ordering and poison messages",
+      "kind": "insight",
+      "text": "With 8 competing consumers, **842** of 3,000 events were processed after a later event for the same order. Partitioned by order id, **0**. That's what Service Bus sessions and Kafka or Event Hubs partition keys give you.\n\nA message that always throws was delivered **10** times, the max delivery count, then dead-lettered, while the other messages went through.\n\nChoose the broker by the job: **Service Bus** for business messages, **Event Hubs** for streams, **Storage queues** for simple work.\n\nDrills: *message-ordering*, *poison-messages*, *azure-messaging-choice*.",
+      "metrics": [
+        {
+          "label": "Round-robin",
+          "value": "842 out of order",
+          "tone": "risk"
+        },
+        {
+          "label": "By key",
+          "value": "0",
+          "tone": "ok"
+        },
+        {
+          "label": "Poison",
+          "value": "10 tries → DLQ"
+        }
+      ],
+      "scene": {
+        "code": "order where it matters: partition by key, not by consumer",
+        "nodes": [
+          {
+            "id": "mo",
+            "title": "300 orders × 10 events, 8 consumers",
+            "kind": "grid",
+            "columns": [
+              "Delivery",
+              "Out of order"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "round-robin, competing consumers",
+                  "842"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "partitioned / sessions by order id",
+                  "0"
+                ],
+                "id": "b",
+                "tone": "green",
+                "state": "new"
+              }
+            ],
+            "widths": [
+              1.6,
+              0.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "pm",
+            "title": "A poison message",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "delivered and failed",
+                "value": "10 times (max delivery count)",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "moved to dead-letter queue",
+                "value": "other messages processed",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "Service Bus",
+                "value": "business messages, sessions, DLQ",
+                "tone": "blue",
+                "id": "c"
+              },
+              {
+                "text": "Event Hubs",
+                "value": "streams, partitions, replay",
+                "tone": "violet",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 248,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 248,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "\"The API is slow\"",
+      "kind": "insight",
+      "text": "Scope it, check what changed, then read a **trace** instead of guessing. The spans of one request:\n\n- order query **16 ms**\n- 10 line queries **77 ms** (N+1)\n- pricing call **119 ms**\n- shipping call **110 ms**\n\nTotal **331 ms**. One query for the order and its lines, and the two independent calls in parallel: **138 ms**.\n\nThese are `ActivitySource` spans, the same API OpenTelemetry exports.\n\nDrills: *slow-api-playbook*, *observability*.",
+      "metrics": [
+        {
+          "label": "Before",
+          "value": "331 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "After",
+          "value": "138 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "N+1",
+          "value": "77 ms"
+        }
+      ],
+      "question": {
+        "prompt": "What's the first useful step when \"the API is slow\"?",
+        "options": [
+          "Scale up the servers",
+          "Scope it and look at where the time goes in a trace",
+          "Add a cache",
+          "Rewrite the slow endpoint"
+        ],
+        "answer": 1,
+        "explanation": "The trace showed N+1 queries and sequential calls; fixing those cut 331 ms to 138 ms."
+      },
+      "scene": {
+        "code": "scope → what changed → read a trace → fix the biggest span → measure",
+        "nodes": [
+          {
+            "id": "sp",
+            "title": "GET /orders/42: spans",
+            "kind": "grid",
+            "columns": [
+              "Span",
+              "Before",
+              "After"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "order query",
+                  "16 ms",
+                  "18 ms (with lines)"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "10 line queries (N+1)",
+                  "77 ms",
+                  "-"
+                ],
+                "id": "b",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "pricing call",
+                  "119 ms",
+                  "in parallel"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "shipping call",
+                  "110 ms",
+                  "in parallel"
+                ],
+                "id": "d",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "total",
+                  "331 ms",
+                  "138 ms"
+                ],
+                "id": "e",
+                "tone": "green",
+                "state": "new",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.3,
+              0.7,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Caches and memory under load",
+      "kind": "insight",
+      "text": "**Stampede**: 100 concurrent misses for one product with naive cache-aside made **100** database calls; HybridCache.GetOrCreateAsync made **1**.\n\n**Leak**: caching 1 KB per session in a static Dictionary grew the heap by **11 MB** every 10,000 requests, without end. MemoryCache with a SizeLimit stayed at **12 MB**.\n\nFind leaks with dotnet-counters for the trend and two gcdumps compared for the types that grew.\n\nDrills: *cache-stampede*, *memory-leak*.",
+      "metrics": [
+        {
+          "label": "Naive cache",
+          "value": "100 calls",
+          "tone": "risk"
+        },
+        {
+          "label": "HybridCache",
+          "value": "1 call",
+          "tone": "ok"
+        },
+        {
+          "label": "Leak",
+          "value": "56 MB and rising",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "stampede: one loader; leak: bound every cache",
+        "nodes": [
+          {
+            "id": "ca",
+            "title": "Under load",
+            "kind": "grid",
+            "columns": [
+              "Case",
+              "Naive",
+              "Fixed"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "100 concurrent misses, one key",
+                  "100 DB calls",
+                  "1 (HybridCache)"
+                ],
+                "id": "a",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "1 KB per session, 50,000 requests",
+                  "56 MB, rising",
+                  "12 MB (SizeLimit)"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.4,
+              0.9,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Running it in Azure",
+      "kind": "insight",
+      "text": "- **Hosting**: App Service for a simple API, Container Apps for several containers with KEDA scaling, AKS when you need Kubernetes and have the team, Functions for event-driven pieces.\n- **Secrets**: managed identity and `DefaultAzureCredential`, so most services need no password; Key Vault for the rest.\n- **Incidents**: mitigate first, roll back what changed, communicate, then a blameless postmortem with owned actions.\n- **Deploys**: slots or blue-green, canaries judged on error rate and latency, feature flags, and expand-and-contract migrations.\n\nDrills: *azure-hosting-choice*, *secrets-identity*, *incident-response*, *deploy-safely*.",
+      "metrics": [
+        {
+          "label": "Secrets",
+          "value": "none needed",
+          "tone": "ok"
+        },
+        {
+          "label": "First move",
+          "value": "mitigate"
+        },
+        {
+          "label": "Releases",
+          "value": "small, reversible"
+        }
+      ],
+      "scene": {
+        "code": "the simplest host that fits; no secrets; small reversible releases",
+        "nodes": [
+          {
+            "id": "az",
+            "title": "Azure, by constraint",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "App Service / Container Apps / AKS / Functions",
+                "value": "simplest that fits",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "managed identity + DefaultAzureCredential",
+                "value": "no password to leak",
+                "tone": "green",
+                "id": "b"
+              },
+              {
+                "text": "incident",
+                "value": "mitigate, roll back, then postmortem",
+                "tone": "amber",
+                "id": "c"
+              },
+              {
+                "text": "deploy",
+                "value": "slots, canary, flags, expand-contract",
+                "tone": "violet",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Retry in one layer (**27** → **3** calls), time out every call (**100** → **26** in flight), and break the circuit (**10** of 200 reached a failing dependency). Sagas compensate instead of rolling back; the outbox ties events to commits. Partition by key for order (**842** → **0**), and dead-letter poison messages after the max delivery count. Read traces before tuning (**331** → **138 ms**), stop stampedes (**100** → **1**), and bound caches. In Azure: the simplest host that fits, managed identity, mitigate first, small reversible releases. Practise the 16 drills below.",
+      "metrics": [
+        {
+          "label": "Drills",
+          "value": "16"
+        },
+        {
+          "label": "Measured",
+          "value": "9 behaviours"
+        }
+      ],
+      "scene": {
+        "code": "design for failure, then measure",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Measured",
+            "kind": "grid",
+            "columns": [
+              "Decision",
+              "Proof"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "retry in one layer",
+                  "27 → 3 calls"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "timeout every call",
+                  "100 → 26 in flight"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "circuit breaker",
+                  "10 of 200 reached it"
+                ],
+                "id": "c",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "partition by key",
+                  "842 → 0 out of order"
+                ],
+                "id": "d",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "read the trace",
+                  "331 → 138 ms"
+                ],
+                "id": "e",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "one loader per key",
+                  "100 → 1 DB calls"
+                ],
+                "id": "f",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              1.2,
+              1.2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "In production most outages are made worse by the system's own reactions, so I design for failure first. Every outbound call has a timeout within the request's budget, retries happen in one layer with backoff and jitter and only for transient errors, and a circuit breaker stops calling a dependency that's failing; in .NET that's IHttpClientFactory with a Polly or standard resilience pipeline. Across services I use sagas with compensating actions and the outbox, with idempotent consumers. For messaging I partition by key where order matters and rely on max delivery count and dead-letter queues for poison messages, choosing Service Bus for business messages and Event Hubs for streams.\n\nWhen the API is slow, I scope it, check what changed, and read a distributed trace before changing anything: usually it's N+1 queries, sequential calls or a cold cache. I use HybridCache to stop stampedes, bound every cache, and find leaks by comparing heap dumps. Operationally: managed identity instead of secrets, mitigate first during incidents with blameless postmortems after, and small reversible releases with canaries and feature flags.",
+    "codeCaption": "Nine production behaviours measured locally: retry amplification, timeouts, a Polly pipeline against a failing Kestrel service, a saga, message ordering, a poison message, a cache stampede, a memory leak and a slow request's spans.",
+    "code": "// prod.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk.Web\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Polly.Core\" Version=\"8.9.1\" />\n//       <PackageReference Include=\"Microsoft.Extensions.Caching.Hybrid\" Version=\"10.11.1\" />\n//     </ItemGroup>\n//   </Project>\n\n// Microservices and production drills, measured on .NET 10 (one local run). Services run on Kestrel on loopback;\n// brokers and failures are simulated with fixed seeds.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing Microsoft.Extensions.Caching.Hybrid;\nusing Microsoft.Extensions.Caching.Memory;\nusing Polly;\nusing Polly.CircuitBreaker;\nusing Polly.Retry;\nusing Polly.Timeout;\n\n// 1. Retry amplification: three layers that each retry three times\n{\n    var bottomCalls = 0;\n    bool Bottom() { Interlocked.Increment(ref bottomCalls); return false; } // the database is down\n    bool WithRetries(Func<bool> call, int attempts) { for (var i = 0; i < attempts; i++) if (call()) return true; return false; }\n    WithRetries(() => WithRetries(() => WithRetries(Bottom, 3), 3), 3);\n    var once = bottomCalls; bottomCalls = 0;\n    WithRetries(() => WithRetries(() => WithRetries(Bottom, 1), 1), 3);\n    Console.WriteLine($\"1) gateway → orders → stock → database (down), each layer retrying 3 times: {once} calls hit the database for one user request; retrying only at the edge: {bottomCalls}\");\n}\n\n// Two local services: a dependency that can be slow or failing, and the caller\nvar dep = WebApplication.CreateSlimBuilder(); dep.Logging.ClearProviders(); dep.WebHost.UseUrls(\"http://127.0.0.1:5701\");\nvar depApp = dep.Build(); var mode = \"ok\"; var depCalls = 0;\ndepApp.MapGet(\"/stock\", async (CancellationToken ct) =>\n{\n    Interlocked.Increment(ref depCalls);\n    if (mode == \"hang\") await Task.Delay(10_000, ct);\n    if (mode == \"fail\") return Results.StatusCode(503);\n    return Results.Ok(7);\n});\nawait depApp.StartAsync();\n\n// 2. Timeouts: a dependency that hangs\nforeach (var timeout in new TimeSpan?[] { null, TimeSpan.FromMilliseconds(300) })\n{\n    mode = \"hang\"; var inFlight = 0; var peak = 0; var failedFast = 0;\n    using var http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5701\"), Timeout = Timeout.InfiniteTimeSpan };\n    var sw = Stopwatch.StartNew(); var tasks = new List<Task>();\n    for (var i = 0; i < 100; i++) // 100 requests over one second\n    {\n        tasks.Add(Task.Run(async () =>\n        {\n            var n = Interlocked.Increment(ref inFlight); InterlockedMax(ref peak, n);\n            using var cts = timeout is null ? new CancellationTokenSource(TimeSpan.FromSeconds(3)) : new CancellationTokenSource(timeout.Value);\n            try { await http.GetAsync(\"/stock\", cts.Token); } catch (OperationCanceledException) { if (timeout is not null) Interlocked.Increment(ref failedFast); }\n            Interlocked.Decrement(ref inFlight);\n        }));\n        await Task.Delay(10);\n    }\n    await Task.WhenAll(tasks);\n    Console.WriteLine($\"2) 100 requests in 1 s to a hanging dependency, {(timeout is null ? \"no timeout (cut at 3 s for the demo)\" : \"300 ms timeout                       \")}: peak {peak} requests in flight, {failedFast} failed fast, all done after {sw.ElapsedMilliseconds:N0} ms\");\n}\n\n// 3. A resilience pipeline (Polly): timeout per attempt, retry with jitter, circuit breaker\n{\n    mode = \"fail\"; depCalls = 0;\n    var breakerOpened = 0;\n    var pipeline = new ResiliencePipelineBuilder<HttpResponseMessage>()\n        .AddRetry(new RetryStrategyOptions<HttpResponseMessage> { MaxRetryAttempts = 2, BackoffType = DelayBackoffType.Exponential, UseJitter = true, Delay = TimeSpan.FromMilliseconds(20),\n            ShouldHandle = new PredicateBuilder<HttpResponseMessage>().Handle<HttpRequestException>().Handle<TimeoutRejectedException>().HandleResult(r => (int)r.StatusCode >= 500) })\n        .AddCircuitBreaker(new CircuitBreakerStrategyOptions<HttpResponseMessage> { FailureRatio = 0.5, MinimumThroughput = 10, SamplingDuration = TimeSpan.FromSeconds(5), BreakDuration = TimeSpan.FromSeconds(30),\n            ShouldHandle = new PredicateBuilder<HttpResponseMessage>().Handle<HttpRequestException>().Handle<TimeoutRejectedException>().HandleResult(r => (int)r.StatusCode >= 500),\n            OnOpened = _ => { Interlocked.Increment(ref breakerOpened); return default; } })\n        .AddTimeout(TimeSpan.FromMilliseconds(500))\n        .Build();\n    using var http = new HttpClient { BaseAddress = new Uri(\"http://127.0.0.1:5701\") };\n    int rejected = 0, failed = 0; var sw = Stopwatch.StartNew();\n    for (var i = 0; i < 200; i++)\n    {\n        try { var r = await pipeline.ExecuteAsync(async ct => await http.GetAsync(\"/stock\", ct)); if (!r.IsSuccessStatusCode) failed++; }\n        catch (BrokenCircuitException) { rejected++; }\n    }\n    Console.WriteLine($\"3) 200 requests while the dependency returns 503, retry ×2 + breaker + timeout: {depCalls} calls reached it, breaker opened {breakerOpened} time(s), {rejected} rejected immediately by the open breaker, {sw.ElapsedMilliseconds:N0} ms in total\");\n    mode = \"ok\";\n}\n\n// 4. A saga with compensation\n{\n    var log = new List<string>(); var stock = 10; var charged = 0m;\n    async Task<bool> PlaceOrder(int qty, bool paymentFails)\n    {\n        var done = new Stack<(string Name, Func<Task> Undo)>();\n        try\n        {\n            stock -= qty; log.Add($\"reserve {qty}\"); done.Push((\"reserve\", () => { stock += qty; log.Add($\"release {qty}\"); return Task.CompletedTask; }));\n            if (paymentFails) throw new InvalidOperationException(\"card declined\");\n            charged += qty * 5m; log.Add(\"charge\"); done.Push((\"charge\", () => { charged -= qty * 5m; log.Add(\"refund\"); return Task.CompletedTask; }));\n            log.Add(\"ship\"); return true;\n        }\n        catch (Exception e)\n        {\n            log.Add($\"failed: {e.Message}\");\n            while (done.TryPop(out var step)) await step.Undo();\n            return false;\n        }\n    }\n    await PlaceOrder(3, paymentFails: false); await PlaceOrder(4, paymentFails: true);\n    Console.WriteLine($\"4) two orders, the second one's payment fails: {string.Join(\" → \", log)}; stock {stock} (10 - 3), charged {charged:0}\");\n}\n\n// 5. Ordering with competing consumers vs partitioned by key\n{\n    var rng = new Random(5);\n    var events = Enumerable.Range(0, 3000).Select(i => (OrderId: i % 300, Seq: i / 300)).ToList(); // 300 orders × 10 events each, in order\n    int Violations(bool partition)\n    {\n        var lastSeen = new ConcurrentDictionary<int, int>(); var violations = 0;\n        var queues = Enumerable.Range(0, 8).Select(_ => new ConcurrentQueue<(int OrderId, int Seq)>()).ToArray();\n        for (var i = 0; i < events.Count; i++) queues[partition ? events[i].OrderId % 8 : i % 8].Enqueue(events[i]);\n        Parallel.ForEach(queues, q =>\n        {\n            var local = new Random(q.GetHashCode());\n            while (q.TryDequeue(out var e))\n            {\n                Thread.SpinWait(local.Next(0, 2000)); // uneven processing time\n                lock (lastSeen) { var prev = lastSeen.GetValueOrDefault(e.OrderId, -1); if (e.Seq < prev) violations++; else lastSeen[e.OrderId] = e.Seq; }\n            }\n        });\n        return violations;\n    }\n    Console.WriteLine($\"5) 300 orders × 10 events, 8 consumers: round-robin to any consumer -> {Violations(false)} events processed after a later event of the same order; partitioned by order id -> {Violations(true)}\");\n}\n\n// 6. A poison message\n{\n    var deliveries = 0; var maxDelivery = 10; var queue = new Queue<string>([\"ok-1\", \"poison\", \"ok-2\"]); var dlq = new List<string>(); var counts = new Dictionary<string, int>();\n    var done = new List<string>();\n    while (queue.Count > 0 && deliveries < 1000)\n    {\n        var m = queue.Dequeue(); deliveries++; counts[m] = counts.GetValueOrDefault(m) + 1;\n        try { if (m == \"poison\") throw new FormatException(\"bad payload\"); done.Add(m); }\n        catch { if (counts[m] >= maxDelivery) dlq.Add(m); else queue.Enqueue(m); }\n    }\n    Console.WriteLine($\"6) a message that always throws, max delivery count {maxDelivery}: delivered {counts[\"poison\"]} times, then dead-lettered; the other messages: {string.Join(\", \", done)}; total deliveries {deliveries}\");\n}\n\n// 7. Cache stampede: 100 concurrent misses\n{\n    var dbCalls = 0;\n    async Task<string> LoadProduct() { Interlocked.Increment(ref dbCalls); await Task.Delay(100); return \"kettle\"; }\n    var mem = new MemoryCache(new MemoryCacheOptions());\n    await Task.WhenAll(Enumerable.Range(0, 100).Select(async _ =>\n    {\n        if (!mem.TryGetValue(\"p7\", out string? v)) { v = await LoadProduct(); mem.Set(\"p7\", v, TimeSpan.FromMinutes(5)); }\n    }));\n    var naive = dbCalls; dbCalls = 0;\n    var services = new ServiceCollection(); services.AddHybridCache(); using var sp = services.BuildServiceProvider();\n    var hybrid = sp.GetRequiredService<HybridCache>();\n    await Task.WhenAll(Enumerable.Range(0, 100).Select(async _ => await hybrid.GetOrCreateAsync(\"p7\", async ct => await LoadProduct())));\n    Console.WriteLine($\"7) 100 concurrent requests for an uncached product (100 ms load): cache-aside with IMemoryCache -> {naive} database calls; HybridCache.GetOrCreateAsync -> {dbCalls}\");\n}\n\n// 8. A memory leak, and a bounded cache\nforeach (var bounded in new[] { false, true })\n{\n    var cache = bounded ? new MemoryCache(new MemoryCacheOptions { SizeLimit = 10_000 }) : null; var leak = new Dictionary<string, byte[]>();\n    GC.Collect(); var start = GC.GetTotalMemory(true); var samples = new List<long>();\n    for (var req = 1; req <= 50_000; req++)\n    {\n        var key = $\"session-{req}\"; var data = new byte[1024];\n        if (bounded) cache!.Set(key, data, new MemoryCacheEntryOptions { Size = 1, SlidingExpiration = TimeSpan.FromMinutes(20) }); else leak[key] = data;\n        if (req % 10_000 == 0) { if (bounded) cache!.Compact(0); samples.Add((GC.GetTotalMemory(true) - start) / 1_000_000); }\n    }\n    Console.WriteLine($\"8) 50,000 requests each caching 1 KB per session, {(bounded ? \"MemoryCache with SizeLimit 10,000\" : \"static Dictionary, never evicted  \")}: heap growth after every 10,000 requests (MB): {string.Join(\", \", samples)}\");\n    GC.KeepAlive(leak); cache?.Dispose();\n}\n\n// 9. \"The API is slow\": where does the time go?\n{\n    var spans = new ConcurrentBag<(string Name, double Ms)>();\n    using var listener = new ActivityListener { ShouldListenTo = s => s.Name == \"shop\", Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData, ActivityStopped = a => spans.Add((a.DisplayName, a.Duration.TotalMilliseconds)) };\n    ActivitySource.AddActivityListener(listener);\n    var src = new ActivitySource(\"shop\");\n    async Task Span(string name, int ms) { using var a = src.StartActivity(name); await Task.Delay(ms); }\n    async Task Slow()\n    {\n        using var root = src.StartActivity(\"GET /orders/42 (before)\");\n        await Span(\"db: order\", 15);\n        for (var i = 0; i < 10; i++) await Span($\"db: line {i}\", 5); // N+1\n        await Span(\"http: pricing\", 120);\n        await Span(\"http: shipping\", 110);\n    }\n    async Task Fast()\n    {\n        using var root = src.StartActivity(\"GET /orders/42 (after)\");\n        await Span(\"db: order with lines\", 18); // one query\n        await Task.WhenAll(Span(\"http: pricing\", 120), Span(\"http: shipping\", 110)); // independent calls in parallel\n    }\n    await Slow(); await Fast();\n    var byName = spans.ToList();\n    double Get(string n) => byName.Where(s => s.Name == n).Sum(s => s.Ms);\n    var lines = byName.Where(s => s.Name.StartsWith(\"db: line\")).Sum(s => s.Ms);\n    Console.WriteLine($\"9) before: total {Get(\"GET /orders/42 (before)\"):0} ms = order {Get(\"db: order\"):0} + 10 line queries {lines:0} + pricing {byName.First(s => s.Name == \"http: pricing\").Ms:0} + shipping {byName.First(s => s.Name == \"http: shipping\").Ms:0}\");\n    Console.WriteLine($\"9) after one query and parallel calls: total {Get(\"GET /orders/42 (after)\"):0} ms\");\n}\nawait depApp.StopAsync();\nConsole.WriteLine($\"runtime {Environment.Version}\");\n\nstatic void InterlockedMax(ref int target, int value) { int cur; while ((cur = target) < value && Interlocked.CompareExchange(ref target, value, cur) != cur) { } }",
+    "codeStandalone": false,
+    "traps": [
+      "Retrying in every layer, multiplying load on a failing dependency.",
+      "Leaving outbound calls on HttpClient's 100-second default timeout.",
+      "Expecting a distributed transaction across microservices.",
+      "Assuming competing consumers process one entity's events in order.",
+      "Swallowing exceptions so a poison message disappears.",
+      "Scaling up before reading a trace of the slow request.",
+      "A static, unbounded dictionary used as a cache.",
+      "Debugging live during an outage instead of rolling back."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Three layers each retry 3 times against a database that's down. How many database calls does one request cause?",
+      "options": [
+        "3",
+        "9",
+        "27",
+        "81"
+      ],
+      "answer": 2,
+      "explanation": "3 × 3 × 3 = 27, measured in the run."
+    },
+    {
+      "prompt": "What stopped 197 of 200 requests from reaching the failing dependency?",
+      "options": [
+        "The retry strategy",
+        "The circuit breaker",
+        "The timeout",
+        "HttpClient pooling"
+      ],
+      "answer": 1,
+      "explanation": "Once open, the breaker rejects calls immediately."
+    },
+    {
+      "prompt": "Events for the same order are processed out of order with 8 consumers. What fixes it?",
+      "options": [
+        "More consumers",
+        "Partitioning or sessions by order id",
+        "A bigger queue",
+        "Longer lock duration"
+      ],
+      "answer": 1,
+      "explanation": "Partitioned by key, 0 events were out of order."
+    },
+    {
+      "prompt": "100 concurrent requests miss the cache for one hot key. How many loads with HybridCache?",
+      "options": [
+        "0",
+        "1",
+        "8",
+        "100"
+      ],
+      "answer": 1,
+      "explanation": "HybridCache lets one caller run the factory while the others wait."
+    }
+  ],
+  "drills": [
+    {
+      "id": "retry-amplification",
+      "question": "Every layer of your system retries three times. What's the problem?",
+      "answer": "Retries **multiply**. A gateway, a service and a client library each retrying three times turn one user request into **27** calls on the bottom dependency, exactly when it's already struggling, so the retries turn a slowdown into an outage. I'd retry in **one** layer, usually closest to the failing call or at the edge, with exponential backoff and **jitter**, only for transient errors, and add a retry budget or circuit breaker so retries stop when most calls fail.",
+      "followUps": [
+        {
+          "question": "Why jitter?",
+          "answer": "Without it, every client retries at the same moments and the waves of load stay in step."
+        },
+        {
+          "question": "Which errors are safe to retry?",
+          "answer": "Timeouts, 503, 429 with Retry-After and connection resets, and only for idempotent operations or ones with an idempotency key."
+        }
+      ],
+      "proof": "Local run, .NET 10, services on loopback, failures simulated: gateway → orders → stock → database (down), three attempts per layer: **27** calls reached the database for one request; retrying only at the edge: **3**.",
+      "trap": "\"Add retries everywhere, it makes it more resilient.\""
+    },
+    {
+      "id": "timeouts-budget",
+      "question": "A dependency hangs. What protects your service?",
+      "answer": "A **timeout** on every outbound call, shorter than the caller's own deadline, and cancellation passed all the way down. Without one, each request holds a connection, memory and often a thread while it waits, so requests pile up and the healthy parts of the service fail too. I think in a **budget**: if the API must answer in 2 seconds, downstream calls share that, and a retry only happens if time remains. HttpClient's default timeout is 100 seconds, far too long for most calls.",
+      "followUps": [
+        {
+          "question": "How do you pass the deadline down?",
+          "answer": "The request's CancellationToken, linked with a per-call timeout, and in gRPC the deadline propagates automatically."
+        },
+        {
+          "question": "What's a fallback?",
+          "answer": "A cached or default answer when the call fails fast, if returning something stale is acceptable."
+        }
+      ],
+      "proof": "Local run, .NET 10, services on loopback, failures simulated: 100 requests over one second to a hanging dependency: with no timeout, **100** were in flight at once and they finished after **4.2 s** (the demo cut them at 3 s); with a **300 ms** timeout, the peak was **26** in flight, all **100** failed fast, and the run took **1.5 s**.",
+      "trap": "Relying on the default HttpClient timeout."
+    },
+    {
+      "id": "resilience-pipeline",
+      "question": "How would you make an outbound HTTP call resilient in .NET?",
+      "answer": "Register a typed or named HttpClient through **IHttpClientFactory** and add a resilience pipeline, either `AddStandardResilienceHandler` from Microsoft.Extensions.Http.Resilience or a custom **Polly** pipeline: a total timeout, retries with exponential backoff and jitter for transient errors, a **circuit breaker** that stops calling a dependency that's failing, and a per-attempt timeout. Order matters: the outer timeout bounds the whole thing, and the breaker sits outside the per-attempt timeout so timeouts count as failures. Then log and measure each strategy's events.",
+      "followUps": [
+        {
+          "question": "What does the circuit breaker buy you?",
+          "answer": "It fails immediately while the dependency is down, giving it room to recover and saving your threads and time."
+        },
+        {
+          "question": "Why IHttpClientFactory?",
+          "answer": "It pools handlers so you don't exhaust sockets or keep stale DNS, and it's where the resilience handlers plug in."
+        }
+      ],
+      "proof": "Local run, .NET 10, services on loopback, failures simulated: 200 requests while the dependency returned 503, with Polly retry ×2, a circuit breaker and a timeout: only **10** calls reached it, the breaker opened **once**, **197** requests were rejected immediately, and the whole run took **178 ms**.",
+      "trap": "Writing a try/catch loop with Thread.Sleep around every call."
+    },
+    {
+      "id": "saga",
+      "question": "An order spans stock, payment and shipping services. How do you keep it consistent?",
+      "answer": "There's no distributed transaction across services, so I'd use a **saga**: a sequence of local transactions, each with a **compensating action** that undoes it, such as releasing reserved stock or refunding a charge. Either an orchestrator drives the steps and compensations, which is easier to follow, or services react to each other's events in a choreography, which couples less but is harder to trace. Steps and compensations must be idempotent because messages repeat, and the state is visible: an order can be pending for a while.",
+      "followUps": [
+        {
+          "question": "Orchestration or choreography?",
+          "answer": "Orchestration for flows with many steps or business rules; choreography for a few loosely related reactions."
+        },
+        {
+          "question": "Is compensation the same as rollback?",
+          "answer": "No: it's a new business action. A refund is visible to the customer; nothing is un-happened."
+        }
+      ],
+      "proof": "Local run, .NET 10, services on loopback, failures simulated: two orders, the second card declined: reserve 3 → charge → ship → reserve 4 → failed → **release 4**. Stock ended at **7** and **15** charged, as if the failed order never happened.",
+      "trap": "\"Use a distributed transaction across the services.\""
+    },
+    {
+      "id": "message-ordering",
+      "question": "You scale out consumers and events for the same order get processed out of order. Why, and what's the fix?",
+      "answer": "**Competing consumers** take any message, so two events for one order can run on different consumers at the same time and finish in either order. The fix is to **partition by key**: Service Bus sessions, a Kafka or Event Hubs partition key, so one consumer handles an order's events in sequence while different orders run in parallel. Also make handlers tolerate it: carry a version or sequence number and ignore stale updates, because redelivery can still reorder.",
+      "followUps": [
+        {
+          "question": "What does partitioning cost you?",
+          "answer": "Parallelism is capped by the number of partitions or sessions, and one hot key can't be spread out."
+        },
+        {
+          "question": "Do you always need ordering?",
+          "answer": "No. Many events are independent; demanding global order is expensive and rarely needed."
+        }
+      ],
+      "proof": "Local run, .NET 10, services on loopback, failures simulated: 300 orders × 10 events with 8 consumers: round-robin to any consumer processed **842** events after a later event of the same order; partitioned by order id: **0**.",
+      "trap": "Assuming a queue delivers in order once you have more than one consumer."
+    },
+    {
+      "id": "poison-messages",
+      "question": "One message keeps crashing the consumer. What happens and what do you do?",
+      "answer": "Without a limit, it's delivered, fails, goes back to the queue and comes round again forever, wasting capacity and, with ordering, blocking everything behind it. Brokers like Service Bus count deliveries and move a message to the **dead-letter queue** after the max delivery count. Separate transient failures, which deserve retries, from permanent ones like bad payloads, which should be dead-lettered at once. Then alert on dead-letter depth, keep enough context to diagnose, and have a tool to fix and resubmit.",
+      "followUps": [
+        {
+          "question": "What's the default max delivery count in Service Bus?",
+          "answer": "10. It's configurable per queue or subscription."
+        },
+        {
+          "question": "Why not just log and delete it?",
+          "answer": "You lose the business event. Dead-lettering keeps it for investigation and replay."
+        }
+      ],
+      "proof": "Local run, .NET 10, services on loopback, failures simulated: a message that always throws, max delivery count 10: delivered **10** times then dead-lettered; the other messages were processed; **12** deliveries in all.",
+      "trap": "Catching the exception and swallowing it so the queue keeps moving."
+    },
+    {
+      "id": "outbox-recall",
+      "question": "How do you make sure an event is published if and only if the database change commits?",
+      "answer": "The **transactional outbox**: write the business change and the event row to an outbox table in **one local transaction**, then a relay publishes outbox rows to the broker and marks them sent. Publishing straight after SaveChanges loses the event if the process dies in between; publishing before commits can announce a change that rolls back. The relay can publish twice, so consumers need an **inbox** or idempotent handling. Module 27 measured both failure windows.",
+      "followUps": [
+        {
+          "question": "How does the relay find rows?",
+          "answer": "Polling the table for unsent rows, or change data capture; libraries like MassTransit and NServiceBus ship outbox support."
+        },
+        {
+          "question": "What about the consumer side?",
+          "answer": "An inbox table keyed by message id, checked in the same transaction as the handler's changes."
+        }
+      ],
+      "proof": "Module 27's local run showed the gap: publishing after SaveChanges lost events when the process stopped between the two, and the outbox lost none.",
+      "trap": "\"I publish to the bus right after SaveChanges.\""
+    },
+    {
+      "id": "slow-api-playbook",
+      "question": "\"The API is slow.\" What do you do?",
+      "answer": "First **scope it**: which endpoint, since when, all users or some, p50 or only p99? Check whether a deploy, traffic change or dependency change lines up. Then look at a **distributed trace** for a slow request to see where the time goes rather than guessing: database spans, outbound calls, waiting on locks or the thread pool. Usually it's an N+1 query, a missing index, sequential calls that could run in parallel, a cold cache or a saturated dependency. Fix the biggest span, then measure again.",
+      "followUps": [
+        {
+          "question": "What if there are no traces?",
+          "answer": "Add OpenTelemetry tracing; meanwhile use logs with timings, dotnet-counters for the thread pool and GC, and the database's slow query data."
+        },
+        {
+          "question": "What runtime issues do you check?",
+          "answer": "Thread pool starvation from sync-over-async, GC pauses, and connection pool exhaustion."
+        }
+      ],
+      "proof": "Local run, .NET 10, services on loopback, failures simulated: one request's spans: order **16 ms** + 10 line queries **77 ms** + pricing **119 ms** + shipping **110 ms** = **331 ms**. One query and the two calls in parallel: **138 ms**.",
+      "trap": "\"Scale up the servers\" before looking at where the time goes."
+    },
+    {
+      "id": "cache-stampede",
+      "question": "A hot cache entry expires and the database falls over. Why?",
+      "answer": "A **cache stampede**: every request that misses at the same moment goes to the database to rebuild the same value. With naive cache-aside, 100 concurrent misses mean 100 identical queries. Fixes: make only **one** caller load it while others wait, which .NET's **HybridCache** does, refresh hot keys before they expire, add jitter to expirations so keys don't all expire together, and serve stale while refreshing. HybridCache also adds an L2 like Redis behind the in-memory cache.",
+      "followUps": [
+        {
+          "question": "Does IMemoryCache.GetOrCreateAsync prevent it?",
+          "answer": "No, it doesn't lock: concurrent callers can all run the factory."
+        },
+        {
+          "question": "What's the trade-off of serving stale data?",
+          "answer": "Users can see slightly old values; fine for a product page, not for a balance."
+        }
+      ],
+      "proof": "Local run, .NET 10, services on loopback, failures simulated: 100 concurrent requests for an uncached product with a 100 ms load: cache-aside with IMemoryCache made **100** database calls; HybridCache.GetOrCreateAsync made **1**.",
+      "trap": "\"Add a cache\" without thinking about what happens when it expires."
+    },
+    {
+      "id": "memory-leak",
+      "question": "Memory grows steadily until the pod restarts. How do you find it?",
+      "answer": "Confirm the trend with **dotnet-counters**: if the GC heap grows after each gen 2 collection, objects are being kept alive. Take two **dumps** some time apart with dotnet-gcdump or dotnet-dump and compare which types grew, then follow the roots to what holds them. The usual causes: static or singleton caches with no limit, event handlers never unsubscribed, captured closures, and IDisposable objects not disposed. The fix is usually a bounded cache with a size limit and expiry.",
+      "followUps": [
+        {
+          "question": "What if the heap is flat but the process grows?",
+          "answer": "Look at native memory: unmanaged buffers, too many threads, or native libraries."
+        },
+        {
+          "question": "Why not just raise the memory limit?",
+          "answer": "It postpones the crash; the growth is still unbounded."
+        }
+      ],
+      "proof": "Local run, .NET 10, services on loopback, failures simulated: 50,000 requests each caching 1 KB per session: a static Dictionary grew **11, 22, 33, 45, 56 MB** after every 10,000; MemoryCache with SizeLimit 10,000 stayed at **12 MB**.",
+      "trap": "\"It's .NET, the GC handles memory.\""
+    },
+    {
+      "id": "azure-messaging-choice",
+      "question": "Service Bus, Event Hubs or Storage queues: how do you choose?",
+      "answer": "**Service Bus** for business messages: commands and events that each matter, with sessions for ordering, dead-lettering, duplicate detection, scheduled messages and transactions. **Event Hubs** for high-volume streams like telemetry and clickstreams: partitioned, retained, and replayed by consumers tracking their own offset. **Storage queues** for simple, cheap work queues with huge backlogs and few features. **Event Grid** for reacting to events, including Azure resource events, with push delivery.",
+      "followUps": [
+        {
+          "question": "Queue or topic in Service Bus?",
+          "answer": "A queue for one consumer type; a topic with subscriptions when several services each need every message."
+        },
+        {
+          "question": "Can Event Hubs replace Service Bus?",
+          "answer": "Not well: it has no per-message dead-lettering or locks; consumers manage checkpoints."
+        }
+      ],
+      "proof": "No local proof: this is a design choice. The ordering and dead-letter behaviour above is what Service Bus sessions and max delivery count give you.",
+      "trap": "Picking Event Hubs for order commands because it's \"more scalable\"."
+    },
+    {
+      "id": "azure-hosting-choice",
+      "question": "Where would you host a .NET API in Azure?",
+      "answer": "It depends on what you need to control. **App Service** for a web API with little ops: deployment slots, autoscale, easy auth. **Azure Container Apps** for containers and several services without running Kubernetes, with scale to zero and KEDA scaling on queue length. **AKS** when you need full Kubernetes control and have the team for it. **Functions** for event-driven pieces and spiky background work. I'd start with the simplest that meets the need and move only when it hurts.",
+      "followUps": [
+        {
+          "question": "Why not always AKS?",
+          "answer": "You take on upgrades, networking, security and capacity planning: a real team cost."
+        },
+        {
+          "question": "What are Functions bad at?",
+          "answer": "Long-running work and steady high load, where cold starts and plan limits matter."
+        }
+      ],
+      "proof": "No local proof: this is a judgment question. Answer with the constraints that drive it: ops capacity, scaling trigger, and how much control you need.",
+      "trap": "Choosing Kubernetes by default because it's what big companies use."
+    },
+    {
+      "id": "secrets-identity",
+      "question": "How does your service get its database password in Azure?",
+      "answer": "Ideally it doesn't have one. With a **managed identity**, the service gets Entra ID tokens for Azure SQL, Storage, Service Bus and Key Vault, so there's no secret to leak or rotate. In code that's `DefaultAzureCredential`, which uses the managed identity in Azure and the developer's login locally. Secrets that must exist, like a third-party API key, go in **Key Vault**, read through configuration and rotated. Never in appsettings, source control or container images.",
+      "followUps": [
+        {
+          "question": "What about local development?",
+          "answer": "User secrets or the developer's Azure login through DefaultAzureCredential; never shared production credentials."
+        },
+        {
+          "question": "System- or user-assigned identity?",
+          "answer": "User-assigned when several resources share it or it must exist before the app; system-assigned for one app's own identity."
+        }
+      ],
+      "proof": "No local proof: this needs Azure. The principle is the same one module 27 used: no secret is the safest secret.",
+      "trap": "\"We keep the connection string in appsettings.Production.json.\""
+    },
+    {
+      "id": "observability",
+      "question": "What does good observability look like for a .NET microservice?",
+      "answer": "The three signals, correlated. **Traces** with OpenTelemetry across services through W3C trace context, so one request is one trace. **Metrics** for rate, errors and duration per endpoint, plus runtime metrics like GC and thread pool, and business metrics. **Structured logs** with the trace id on every line. Export to Azure Monitor and Application Insights or another backend, and build alerts on symptoms users feel, like error rate and latency SLOs, not on CPU alone.",
+      "followUps": [
+        {
+          "question": "What's an SLO?",
+          "answer": "A target such as 99.9% of requests under 300 ms over 30 days; the error budget is what's left to spend on risk."
+        },
+        {
+          "question": "How do you keep costs down?",
+          "answer": "Sample traces, but keep all errors and slow requests, and don't log full payloads."
+        }
+      ],
+      "proof": "Local run, .NET 10, services on loopback, failures simulated: the slow-API run above used `ActivitySource` spans: the same API OpenTelemetry exports, and how the **331 ms** broke down by span.",
+      "trap": "\"We have logs\" as the whole answer."
+    },
+    {
+      "id": "incident-response",
+      "question": "Production is down. Walk me through what you do.",
+      "answer": "**Mitigate first, diagnose later.** Declare the incident, take a role, and open one channel for updates. Check what changed: a deploy, config, traffic or a dependency. If a recent deploy lines up, **roll back** or switch off the feature flag rather than debugging live. Communicate status at regular intervals to stakeholders. Once it's stable, find the root cause and write a **blameless postmortem** with actions that change systems, not just \"be careful\", and track those actions to done.",
+      "followUps": [
+        {
+          "question": "Why roll back before knowing the cause?",
+          "answer": "Users are hurting now; rollback is usually the fastest safe fix and you can investigate afterwards."
+        },
+        {
+          "question": "What makes a good postmortem action?",
+          "answer": "Specific, owned and dated: add an alert, a test or a guardrail, not \"be more careful\"."
+        }
+      ],
+      "proof": "No local proof: this is about process. Use your own incident as the example, in the shape of the leadership lesson's story template.",
+      "trap": "Diving into the code to find the bug while the outage continues."
+    },
+    {
+      "id": "deploy-safely",
+      "question": "How do you deploy without taking risk on every release?",
+      "answer": "Make releases small and reversible. **Blue-green** or deployment slots so you can swap back instantly; **canary** releases to a small share of traffic, watching error rates and latency before going further; **feature flags** to separate deploying code from releasing behaviour. Database changes use **expand and contract**: add the new column, deploy code that writes both, backfill, then remove the old, so each step can roll back. Health checks and automatic rollback close the loop.",
+      "followUps": [
+        {
+          "question": "Why can't you just roll back a migration?",
+          "answer": "Data written in the new shape may not fit the old one; expand-and-contract keeps both versions working."
+        },
+        {
+          "question": "What signals gate a canary?",
+          "answer": "Error rate, p99 latency and key business metrics compared with the baseline."
+        }
+      ],
+      "proof": "No local proof: this is a process question. The measurements above, like error rates and spans, are exactly the signals a canary is judged by.",
+      "trap": "\"We deploy on Friday evenings when traffic is low and fix forward.\""
+    }
+  ]
+}
