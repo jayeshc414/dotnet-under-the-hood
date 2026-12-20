@@ -1,0 +1,1247 @@
+{
+  "id": "drills-design-limiter",
+  "title": "System design: rate limiter and notifications",
+  "intro": "Two classic design questions, worked the way module 27 worked the URL shortener: **clarify, estimate, design, then measure**. First a rate limiter: algorithms, window boundaries, limits across instances, atomic counters and cost. Then a notification service: capacity with Little's law, workers, priority lanes, retries with a dead-letter queue, deduplication and backpressure. Every number here comes from small .NET 10 implementations run locally against simulated traffic. **15 drills**.",
+  "caseStudy": {
+    "title": "Login codes arriving two seconds late",
+    "question": "Users complain that login codes sometimes take ages. It always happens while marketing sends a campaign. Both go through the same notification service. What's wrong, and how would you redesign it?",
+    "answer": "The codes are stuck **behind the campaign in one FIFO queue**. In the local run, 5,000 marketing emails were queued and then 20 login codes, with 16 workers: the codes arrived after **2,508 ms** at the median. With a **separate urgent lane** that workers drain first, they arrived after **5 ms**.\n\nThe redesign: queues per channel and priority, reserved capacity for transactional messages, separate provider accounts or sender ids so a blast can't exhaust the limits codes need, a client-side rate limiter for bulk sends, and alerts on the age of the oldest urgent message."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "request path"
+      },
+      {
+        "tone": "violet",
+        "label": "state or storage"
+      },
+      {
+        "tone": "green",
+        "label": "good design"
+      },
+      {
+        "tone": "amber",
+        "label": "cost or external"
+      },
+      {
+        "tone": "red",
+        "label": "failure"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Rate limiter: requirements and algorithms",
+      "kind": "setup",
+      "text": "Clarify first: the key (user, API key, IP, tenant), the limit and burst, the purpose (overload, plans or abuse), the scale, and whether to fail open or closed.\n\nThen compare algorithms against the hard case: 100 requests just before a window boundary and 100 just after, with a limit of 100 per second. Most admitted in any 1-second span:\n\n- fixed window: **200**, twice the limit\n- sliding window log: **100**, exact, but one timestamp per request\n- sliding window counter: **195**, an approximation\n- token bucket, capacity 100: **199**, by design: a burst of 100 plus the refill\n\nDrills: *rl-requirements*, *rl-algorithms*, *rl-choose*.",
+      "metrics": [
+        {
+          "label": "Fixed window",
+          "value": "200 / s",
+          "tone": "risk"
+        },
+        {
+          "label": "Sliding log",
+          "value": "100 / s",
+          "tone": "ok"
+        },
+        {
+          "label": "Token bucket",
+          "value": "burst + rate"
+        }
+      ],
+      "scene": {
+        "code": "tokens = min(capacity, tokens + elapsed × rate); if (tokens >= 1) { tokens--; allow; }",
+        "nodes": [
+          {
+            "id": "al",
+            "title": "Limit 100/s; 100 requests just before a boundary, 100 just after",
+            "kind": "grid",
+            "columns": [
+              "Algorithm",
+              "Max in any 1 s",
+              "State per client"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "fixed window",
+                  "200",
+                  "window id + counter"
+                ],
+                "id": "a",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "sliding window log",
+                  "100",
+                  "a timestamp per request"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "sliding window counter",
+                  "195",
+                  "two counters (approximate)"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "token bucket (capacity 100)",
+                  "199",
+                  "tokens + timestamp; burst by design"
+                ],
+                "id": "d",
+                "tone": "blue",
+                "state": "new"
+              }
+            ],
+            "widths": [
+              1.2,
+              0.6,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "rq",
+            "title": "Clarify",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "key: user / key / IP",
+                "tone": "violet",
+                "id": "q0"
+              },
+              {
+                "text": "limit + burst",
+                "tone": "violet",
+                "id": "q1"
+              },
+              {
+                "text": "overload or billing?",
+                "tone": "violet",
+                "id": "q2"
+              },
+              {
+                "text": "fail open or closed",
+                "tone": "violet",
+                "id": "q3"
+              },
+              {
+                "text": "429 + Retry-After",
+                "tone": "violet",
+                "id": "q4"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 316,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 316,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Rate limiter: many instances",
+      "kind": "insight",
+      "text": "A limit of 100 enforced separately on 4 instances let a client through **400** times: each instance saw only its share. Share the state, or enforce it where traffic converges.\n\nShared state has its own trap. 1,000 concurrent requests against a shared counter with limit 100:\n\n- GET, compare, SET: **371** admitted\n- one atomic increment: **100** admitted\n\nIn Redis that means `INCR` with expiry, or a Lua script for a token bucket. Decide in advance whether to fail open or closed when the store is down.\n\nDrills: *rl-distributed*, *rl-atomicity*.",
+      "metrics": [
+        {
+          "label": "Per instance × 4",
+          "value": "400",
+          "tone": "risk"
+        },
+        {
+          "label": "GET then SET",
+          "value": "371",
+          "tone": "risk"
+        },
+        {
+          "label": "Atomic INCR",
+          "value": "100",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why did GET-then-SET admit 371 requests against a limit of 100?",
+        "options": [
+          "The limit was misconfigured",
+          "Concurrent requests read the same count before any of them wrote it back",
+          "Redis lost writes",
+          "The clock was wrong"
+        ],
+        "answer": 1,
+        "explanation": "Check-then-act races. One atomic command admitted exactly 100."
+      },
+      "scene": {
+        "code": "redis: INCR rate:{client}:{window}  +  EXPIRE    (or one Lua script for a token bucket)",
+        "nodes": [
+          {
+            "id": "ds",
+            "title": "One client, limit 100",
+            "kind": "grid",
+            "columns": [
+              "Setup",
+              "Admitted"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "separate limiter on each of 4 instances",
+                  "400 of 1,000"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "shared counter: GET, compare, SET",
+                  "371"
+                ],
+                "id": "b",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "shared counter: atomic INCR",
+                  "100"
+                ],
+                "id": "c",
+                "tone": "green",
+                "state": "new"
+              }
+            ],
+            "widths": [
+              2,
+              0.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Rate limiter: placement and cost",
+      "kind": "insight",
+      "text": "Limit at **both** layers: the gateway or WAF stops abuse cheaply by IP or key; the service knows users, plans and how expensive each endpoint is, and ASP.NET Core's partitioned limiters handle that.\n\nThe algorithm is cheap: `TokenBucketRateLimiter.AttemptAcquire` took about **24 ns**. State is small: **1,000,000** clients took **139 MB** in one process, key strings included. The real cost of a shared limiter is a network round trip on every request, so keep it in-region, set a tight timeout, fall back to a local limit, and expire idle keys.\n\nDrills: *rl-placement*, *rl-scale*.",
+      "metrics": [
+        {
+          "label": "Acquire",
+          "value": "~24 ns",
+          "tone": "ok"
+        },
+        {
+          "label": "1 M clients",
+          "value": "139 MB"
+        },
+        {
+          "label": "Placement",
+          "value": "edge + service"
+        }
+      ],
+      "scene": {
+        "code": "builder.Services.AddRateLimiter(o => o.AddPolicy(\"per-user\", ctx => RateLimitPartition.GetTokenBucketLimiter(...)));",
+        "nodes": [
+          {
+            "id": "pl",
+            "title": "Where to limit",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "edge: gateway / WAF",
+                "value": "IP, key: cheap, coarse",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "service: partitioned limiter",
+                "value": "user, plan, endpoint cost",
+                "tone": "violet",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "concurrency limiter",
+                "value": "protect slow dependencies",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "cs",
+            "title": "Cost",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "TokenBucketRateLimiter.AttemptAcquire",
+                "value": "~24 ns",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "state for 1,000,000 clients",
+                "value": "139 MB (139 B each)",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "shared store",
+                "value": "a round trip on every request",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 254,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 254,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Notifications: requirements and capacity",
+      "kind": "insight",
+      "text": "Clarify channels, volume, **latency classes** (a login code in seconds, a campaign in hours), preferences and opt-outs, templates, tracking and guarantees.\n\nEstimate: 10 million a day is **116** a second on average and about **1,157** at a 10× peak. With 50 ms per provider call, **Little's law** gives **58** sends in flight at peak.\n\nArchitecture: an API or event in; validate, check preferences, render and store with an **outbox**; a queue per channel and priority; workers with retries and circuit breakers; a dead-letter queue; provider webhooks for delivery status.\n\nDrills: *notif-requirements*, *notif-capacity*, *notif-architecture*.",
+      "metrics": [
+        {
+          "label": "Average",
+          "value": "116 / s"
+        },
+        {
+          "label": "10× peak",
+          "value": "1,157 / s",
+          "tone": "warn"
+        },
+        {
+          "label": "In flight",
+          "value": "58"
+        }
+      ],
+      "scene": {
+        "code": "10 M/day = 116/s avg, ~1,157/s at 10× peak; 50 ms per call → 58 in flight (Little: L = λW)",
+        "nodes": [
+          {
+            "id": "api",
+            "title": "Notify API",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "validate, preferences",
+                "tone": "blue",
+                "id": "a"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 100,
+              "w": 190
+            },
+            "tall": {
+              "x": 12,
+              "y": 100,
+              "w": 270
+            }
+          },
+          {
+            "id": "db",
+            "title": "Store + outbox",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "one transaction",
+                "tone": "violet",
+                "id": "a"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 260,
+              "w": 190
+            },
+            "tall": {
+              "x": 318,
+              "y": 100,
+              "w": 270
+            }
+          },
+          {
+            "id": "qu",
+            "title": "Queues",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "urgent",
+                "value": "codes, alerts",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "normal",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "bulk",
+                "value": "campaigns",
+                "tone": "amber",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 284,
+              "y": 100,
+              "w": 200
+            },
+            "tall": {
+              "x": 12,
+              "y": 240,
+              "w": 270
+            }
+          },
+          {
+            "id": "wk",
+            "title": "Workers per channel",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "retry + backoff",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "dedupe by id",
+                "tone": "green",
+                "id": "b"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 566,
+              "y": 100,
+              "w": 180
+            },
+            "tall": {
+              "x": 318,
+              "y": 240,
+              "w": 270
+            }
+          },
+          {
+            "id": "pv",
+            "title": "Providers",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "email / SMS / push",
+                "tone": "amber",
+                "id": "a"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 830,
+              "y": 100,
+              "w": 146
+            },
+            "tall": {
+              "x": 12,
+              "y": 420,
+              "w": 270
+            }
+          },
+          {
+            "id": "dl",
+            "title": "Dead letters",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "permanent failures",
+                "tone": "red",
+                "id": "a"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 566,
+              "y": 280,
+              "w": 180
+            },
+            "tall": {
+              "x": 318,
+              "y": 420,
+              "w": 270
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "api",
+            "to": "db",
+            "label": "write",
+            "tone": "violet"
+          },
+          {
+            "from": "db",
+            "to": "qu",
+            "label": "relay",
+            "tone": "violet",
+            "dashed": true
+          },
+          {
+            "from": "qu",
+            "to": "wk",
+            "label": "consume",
+            "tone": "blue"
+          },
+          {
+            "from": "wk",
+            "to": "pv",
+            "label": "send",
+            "tone": "amber"
+          },
+          {
+            "from": "wk",
+            "to": "dl",
+            "label": "give up",
+            "tone": "red",
+            "dashed": true
+          }
+        ]
+      }
+    },
+    {
+      "title": "Notifications: workers and priority",
+      "kind": "insight",
+      "text": "Sending is I/O-bound. 1,000 emails with a simulated provider call of about 8 ms:\n\n- **1** worker: 8.0 s, 125 a second\n- **8** workers: 1.0 s, 999 a second\n- **64** workers: 128 ms, 7,784 a second\n\nIn production the provider's rate limit caps this, so scale workers on queue depth and age, not CPU.\n\nPriority needs its own lane. 5,000 marketing emails, then 20 login codes, 16 workers: in **one FIFO queue** the codes waited **2,508 ms**; with an **urgent lane**, **5 ms**.\n\nDrills: *notif-workers*, *notif-priority*.",
+      "metrics": [
+        {
+          "label": "64 workers",
+          "value": "7,784 / s",
+          "tone": "ok"
+        },
+        {
+          "label": "Codes, one queue",
+          "value": "2,508 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "Urgent lane",
+          "value": "5 ms",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "What should decide how many notification workers run?",
+        "options": [
+          "CPU usage",
+          "Queue depth and the age of the oldest message, capped by the provider's limits",
+          "The number of users",
+          "A fixed number per server"
+        ],
+        "answer": 1,
+        "explanation": "I/O-bound workers barely use CPU while the backlog grows."
+      },
+      "scene": {
+        "code": "if (!urgent.Reader.TryRead(out var item) && !normal.Reader.TryRead(out item)) ...",
+        "nodes": [
+          {
+            "id": "wr",
+            "title": "1,000 emails, ~8 ms per provider call",
+            "kind": "grid",
+            "columns": [
+              "Workers",
+              "Time",
+              "Per second"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "1",
+                  "8.0 s",
+                  "125"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "8",
+                  "1.0 s",
+                  "999"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "64",
+                  "128 ms",
+                  "7,784"
+                ],
+                "id": "c",
+                "tone": "green",
+                "state": "new"
+              }
+            ],
+            "widths": [
+              0.6,
+              0.8,
+              0.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "pr",
+            "title": "5,000 campaign emails, then 20 login codes, 16 workers",
+            "kind": "grid",
+            "columns": [
+              "Queueing",
+              "Code delivered (p50)",
+              "Worst"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "one FIFO queue",
+                  "2,508 ms",
+                  "2,513 ms"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "separate urgent lane",
+                  "5 ms",
+                  "12 ms"
+                ],
+                "id": "b",
+                "tone": "green",
+                "state": "new",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.2,
+              1,
+              0.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 282,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 282,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Notifications: failures, duplicates and backpressure",
+      "kind": "insight",
+      "text": "- **Retries and dead letters**: 1,030 messages, 10 % transient failures, 2 bad device tokens, up to 4 attempts: **998** unique deliveries, **1,109** provider calls, and the **2** bad tokens dead-lettered instead of retried forever.\n- **Duplicates**: 30 republished messages reached **29** users twice without dedupe, **0** with dedupe on a stable notification id.\n- **Backpressure**: against a consumer managing 2,499 a second, an unbounded queue grew to **19,950** items; a bounded one stayed at **1,000** and made the producer wait **7.6 s**.\n\nDrills: *notif-retries*, *notif-dedupe*, *notif-backpressure*.",
+      "metrics": [
+        {
+          "label": "Dead-lettered",
+          "value": "2",
+          "tone": "ok"
+        },
+        {
+          "label": "Duplicates",
+          "value": "29 → 0",
+          "tone": "ok"
+        },
+        {
+          "label": "Unbounded queue",
+          "value": "19,950",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "Channel.CreateBounded<Notification>(new BoundedChannelOptions(1000) { FullMode = BoundedChannelFullMode.Wait })",
+        "nodes": [
+          {
+            "id": "fd",
+            "title": "Failures, duplicates, backpressure",
+            "kind": "grid",
+            "columns": [
+              "Case",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "1,030 msgs, 10 % transient, 2 bad tokens, 4 attempts",
+                  "998 delivered, 1,109 calls, 2 dead-lettered"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "30 republished, no dedupe",
+                  "29 users got it twice"
+                ],
+                "id": "b",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "30 republished, dedupe on id",
+                  "0 duplicates"
+                ],
+                "id": "c",
+                "tone": "green",
+                "state": "new"
+              },
+              {
+                "cells": [
+                  "unbounded queue vs 2,499/s consumer",
+                  "19,950 queued"
+                ],
+                "id": "d",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "bounded(1,000, Wait)",
+                  "max 1,000; producer waited 7.6 s"
+                ],
+                "id": "e",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1.6,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "**Rate limiter**: clarify the key, limit and purpose; fixed windows let **200** through at a boundary, the sliding log is exact, the token bucket allows a defined burst; per-instance limits multiply (**400**), and shared counters need atomic operations (**371** against **100**); limit at the edge and in the service; state is cheap (**139 MB** for a million clients), round trips aren't. **Notifications**: estimate with Little's law (**58** in flight), queue per channel and priority (codes **2,508 ms** to **5 ms**), retry transient failures and dead-letter permanent ones, dedupe on a stable id (**29** to **0**), and bound queues. Practise the 15 drills below.",
+      "metrics": [
+        {
+          "label": "Drills",
+          "value": "15"
+        },
+        {
+          "label": "Systems",
+          "value": "2"
+        }
+      ],
+      "scene": {
+        "code": "clarify, estimate, design, then measure",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Two designs, measured",
+            "kind": "grid",
+            "columns": [
+              "Decision",
+              "Proof"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "token bucket, not fixed window",
+                  "200 vs 199 with a defined burst"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "share state atomically",
+                  "400 / 371 → 100"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "urgent lane",
+                  "2,508 → 5 ms"
+                ],
+                "id": "c",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "scale on queue age",
+                  "125 → 7,784 per second"
+                ],
+                "id": "d",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "dedupe + dead letters",
+                  "29 → 0 duplicates; 2 parked"
+                ],
+                "id": "e",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "bounded queues",
+                  "19,950 → 1,000"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              1.3,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "For a rate limiter I'd first pin down the key, the limit and burst, and the purpose, because overload protection can be approximate while plan limits must be accurate. I'd usually choose a token bucket: two numbers per client, a defined burst and a steady rate, where a fixed window can let twice the limit through at a boundary. Across several instances, local limits multiply, so I'd share state in Redis with atomic operations, an INCR with expiry or a Lua script, never read-then-write, and I'd decide up front whether to fail open or closed when it's unavailable. I'd limit coarsely at the edge and precisely in the service.\n\nFor a notification service I'd separate latency classes first: login codes can't wait behind campaigns, so they get their own queue and reserved capacity. I'd size it with the average, a peak factor and Little's law, then design an API that stores requests with an outbox, queues per channel and priority, I/O-bound workers scaled on queue depth and capped at provider limits, retries with backoff for transient failures, a dead-letter queue for permanent ones, deduplication by a stable notification id, bounded queues for backpressure, and delivery status from provider webhooks.",
+    "codeCaption": "Both systems in miniature: four rate-limiting algorithms, a per-instance and a shared counter, the built-in TokenBucketRateLimiter, and a notification pipeline with workers, priority lanes, retries, dead letters, deduplication and bounded channels.",
+    "code": "// design2.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk.Web\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//   </Project>\n\n// System design drills: a rate limiter and a notification service, built small and measured (.NET 10, one local run).\n// Traffic and providers are simulated with fixed seeds; timings are real on this machine.\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.Threading.Channels;\nusing System.Threading.RateLimiting;\n\n// ===================== Part 1: rate limiter =====================\n// 1. Algorithms against a burst at the window boundary. Limit: 100 requests per second.\n{\n    // 100 requests in the last 50 ms of second 0, 100 more in the first 50 ms of second 1, then a steady 150/s for 3 s.\n    var arrivals = new List<double>();\n    for (var i = 0; i < 100; i++) arrivals.Add(0.95 + i * 0.0005);\n    for (var i = 0; i < 100; i++) arrivals.Add(1.0 + i * 0.0005);\n    for (var i = 0; i < 450; i++) arrivals.Add(1.2 + i / 150.0);\n    foreach (var limiter in new ILimiter[] { new FixedWindow(100, 1.0), new SlidingLog(100, 1.0), new SlidingCounter(100, 1.0), new TokenBucket(capacity: 100, refillPerSecond: 100) })\n    {\n        var admitted = arrivals.Where(limiter.TryAcquire).ToList();\n        var worst = admitted.Max(t => admitted.Count(u => u >= t && u < t + 1.0));\n        Console.WriteLine($\"1) {limiter.Name,-22}: admitted {admitted.Count} of {arrivals.Count}; most admitted in any 1-second span: {worst}; memory per client: {limiter.StateDescription}\");\n    }\n}\n\n// 2. Distributed: a limit enforced per instance, and a check-then-increment race on a shared counter\n{\n    const int limit = 100; var rng = new Random(3);\n    var perInstance = new int[4]; var admitted = 0;\n    for (var i = 0; i < 1000; i++) { var inst = rng.Next(4); if (perInstance[inst] < limit) { perInstance[inst]++; admitted++; } }\n    Console.WriteLine($\"2) limit 100/s enforced separately on 4 instances behind a round-robin balancer, 1,000 requests: {admitted} admitted (the client's real limit became {limit * 4})\");\n\n    var store = new FakeRedis(); int racy = 0, atomic = 0;\n    Parallel.For(0, 1000, new ParallelOptions { MaxDegreeOfParallelism = 8 }, _ =>\n    {\n        var current = store.Get(\"client-7\"); // GET\n        Thread.SpinWait(200);                  // network round trip between the two commands\n        if (current < limit) { store.Set(\"client-7\", current + 1); Interlocked.Increment(ref racy); } // SET\n    });\n    Parallel.For(0, 1000, new ParallelOptions { MaxDegreeOfParallelism = 8 }, _ => { if (store.IncrementAndGet(\"client-8\") <= limit) Interlocked.Increment(ref atomic); }); // INCR: one atomic command\n    Console.WriteLine($\"2) shared counter, 1,000 concurrent requests, limit 100: GET then SET admitted {racy}; atomic INCR admitted {atomic}\");\n}\n\n// 3. Cost: the built-in limiter per call, and memory for a million clients\n{\n    using var tb = new TokenBucketRateLimiter(new() { TokenLimit = 1_000_000_000, TokensPerPeriod = 1_000_000_000, ReplenishmentPeriod = TimeSpan.FromSeconds(1), QueueLimit = 0, AutoReplenishment = true });\n    for (var i = 0; i < 100_000; i++) tb.AttemptAcquire().Dispose();\n    var sw = Stopwatch.StartNew(); for (var i = 0; i < 2_000_000; i++) tb.AttemptAcquire().Dispose();\n    Console.WriteLine($\"3) TokenBucketRateLimiter.AttemptAcquire: {sw.Elapsed.TotalNanoseconds / 2_000_000:0} ns per call on one thread\");\n    var before = GC.GetTotalMemory(true);\n    var buckets = new ConcurrentDictionary<string, BucketState>();\n    for (var i = 0; i < 1_000_000; i++) buckets[$\"user-{i}\"] = new BucketState(100, 0);\n    var after = GC.GetTotalMemory(true);\n    Console.WriteLine($\"3) token-bucket state for 1,000,000 clients in one process: {(after - before) / 1e6:0} MB ({(after - before) / 1_000_000} bytes per client, key string included)\");\n    GC.KeepAlive(buckets);\n}\n\n// ===================== Part 2: notification service =====================\n// 4. Back of the envelope\n{\n    double perDay = 10_000_000, avg = perDay / 86_400, peak = avg * 10, providerLatency = 0.050;\n    Console.WriteLine($\"4) 10 M notifications a day: {avg:0} per second on average, about {peak:N0} at a 10× peak; with 50 ms per provider call, Little's law says {peak * providerLatency:0} sends in flight at peak\");\n}\n\n// 5. Workers: how many concurrent senders, against a provider that takes 5 ms\nforeach (var workers in new[] { 1, 8, 64 })\n{\n    var provider = new FakeProvider(latencyMs: 5, transientRate: 0, seed: 1);\n    var sw = Stopwatch.StartNew();\n    await NotificationPipeline.RunAsync(Enumerable.Range(0, 1000).Select(i => new Notification($\"n{i}\", $\"user-{i}\", \"email\", Priority.Normal)), provider, workers);\n    Console.WriteLine($\"5) 1,000 emails, {workers,2} worker(s), Task.Delay(5) per send: {sw.ElapsedMilliseconds,5:N0} ms, {1000 / sw.Elapsed.TotalSeconds,6:N0} per second\");\n}\n\n// 6. Priority: one-time codes behind a marketing blast\nforeach (var separate in new[] { false, true })\n{\n    var provider = new FakeProvider(latencyMs: 5, transientRate: 0, seed: 1);\n    var items = Enumerable.Range(0, 5000).Select(i => new Notification($\"m{i}\", $\"user-{i}\", \"email\", Priority.Bulk))\n        .Concat(Enumerable.Range(0, 20).Select(i => new Notification($\"otp{i}\", $\"user-{i}\", \"sms\", Priority.Urgent)));\n    var latencies = await NotificationPipeline.RunAsync(items, provider, workers: 16, priorityLanes: separate);\n    var otp = latencies.Where(kv => kv.Key.StartsWith(\"otp\")).Select(kv => kv.Value).OrderBy(x => x).ToList();\n    Console.WriteLine($\"6) 5,000 marketing emails queued, then 20 one-time codes, 16 workers, {(separate ? \"a separate urgent lane\" : \"one FIFO queue        \")}: code delivered after p50 {otp[otp.Count / 2]:N0} ms, worst {otp[^1]:N0} ms\");\n}\n\n// 7. Retries, dead letters and duplicates\n{\n    var provider = new FakeProvider(latencyMs: 1, transientRate: 0.10, seed: 7, permanentFailIds: [\"n13\", \"n77\"]);\n    var dlq = new ConcurrentQueue<string>();\n    var items = Enumerable.Range(0, 1000).Select(i => new Notification($\"n{i}\", $\"user-{i}\", \"push\", Priority.Normal)).ToList();\n    items.AddRange(items.Take(30)); // the producer retried 30 publishes: same notification ids\n    await NotificationPipeline.RunAsync(items, provider, workers: 16, maxAttempts: 4, deadLetters: dlq, dedupe: false);\n    var noDedupe = provider.Delivered.Values.Count(v => v > 1);\n    var provider2 = new FakeProvider(latencyMs: 1, transientRate: 0.10, seed: 7, permanentFailIds: [\"n13\", \"n77\"]); var dlq2 = new ConcurrentQueue<string>();\n    await NotificationPipeline.RunAsync(items, provider2, workers: 16, maxAttempts: 4, deadLetters: dlq2, dedupe: true);\n    Console.WriteLine($\"7) 1,030 messages (30 republished), 10 % transient failures, 2 bad device tokens, up to 4 attempts: delivered {provider2.Delivered.Count:N0} unique, provider calls {provider2.Calls:N0}, dead-lettered {dlq2.Count} ({string.Join(\", \", dlq2.Order())})\");\n    Console.WriteLine($\"7) without dedupe on notification id: {noDedupe} users got the same notification twice; with dedupe: {provider2.Delivered.Values.Count(v => v > 1)}\");\n}\n\n// 8. Backpressure: a bounded queue when the provider slows down\nforeach (var bounded in new[] { false, true })\n{\n    var ch = bounded ? Channel.CreateBounded<int>(new BoundedChannelOptions(1000) { FullMode = BoundedChannelFullMode.Wait }) : Channel.CreateUnbounded<int>();\n    var producerBlocked = 0L; var maxDepth = 0;\n    var consumed = 0; var csw = Stopwatch.StartNew();\n    var consumer = Task.Run(async () => { await foreach (var _ in ch.Reader.ReadAllAsync()) { if (++consumed % 10 == 0) await Task.Delay(1); } });\n    var sw = Stopwatch.StartNew();\n    for (var i = 0; i < 20_000; i++)\n    {\n        if (!ch.Writer.TryWrite(i)) { var w = Stopwatch.GetTimestamp(); await ch.Writer.WriteAsync(i); producerBlocked += Stopwatch.GetElapsedTime(w).Ticks; }\n        if (i % 1000 == 0) maxDepth = Math.Max(maxDepth, ch.Reader.Count);\n    }\n    var produced = sw.ElapsedMilliseconds;\n    maxDepth = Math.Max(maxDepth, ch.Reader.Count);\n    ch.Writer.Complete(); await consumer;\n    Console.WriteLine($\"8) producer writes 20,000 at full speed, consumer manages {consumed / csw.Elapsed.TotalSeconds:N0} per second, {(bounded ? \"bounded(1,000, Wait)\" : \"unbounded           \")}: max queue depth {maxDepth:N0}, producer finished in {produced:N0} ms, {TimeSpan.FromTicks(producerBlocked).TotalMilliseconds:N0} ms of it waiting for space\");\n}\nConsole.WriteLine($\"runtime {Environment.Version}, {Environment.ProcessorCount} cores\");\n\n// ===================== The parts =====================\ninterface ILimiter { string Name { get; } string StateDescription { get; } bool TryAcquire(double t); }\nsealed class FixedWindow(int limit, double window) : ILimiter\n{\n    long _win = -1; int _count;\n    public string Name => \"fixed window\";\n    public string StateDescription => \"a window id and a counter\";\n    public bool TryAcquire(double t) { var w = (long)(t / window); if (w != _win) { _win = w; _count = 0; } return ++_count <= limit || (--_count > limit); }\n}\nsealed class SlidingLog(int limit, double window) : ILimiter\n{\n    readonly Queue<double> _log = new();\n    public string Name => \"sliding window log\";\n    public string StateDescription => $\"a timestamp per request (up to {limit})\";\n    public bool TryAcquire(double t) { while (_log.Count > 0 && _log.Peek() <= t - window) _log.Dequeue(); if (_log.Count >= limit) return false; _log.Enqueue(t); return true; }\n}\nsealed class SlidingCounter(int limit, double window) : ILimiter\n{\n    long _win = -1; int _cur, _prev;\n    public string Name => \"sliding window counter\";\n    public string StateDescription => \"two counters\";\n    public bool TryAcquire(double t)\n    {\n        var w = (long)(t / window);\n        if (w != _win) { _prev = w == _win + 1 ? _cur : 0; _cur = 0; _win = w; }\n        var weight = 1 - (t / window - w); // share of the previous window still inside the sliding window\n        if (_prev * weight + _cur >= limit) return false;\n        _cur++; return true;\n    }\n}\nsealed class TokenBucket(double capacity, double refillPerSecond) : ILimiter\n{\n    double _tokens = capacity, _last;\n    public string Name => \"token bucket\";\n    public string StateDescription => \"tokens and a timestamp\";\n    public bool TryAcquire(double t) { _tokens = Math.Min(capacity, _tokens + (t - _last) * refillPerSecond); _last = t; if (_tokens < 1) return false; _tokens -= 1; return true; }\n}\nsealed record BucketState(double Tokens, long LastTicks);\nsealed class FakeRedis\n{\n    readonly ConcurrentDictionary<string, int> _d = new();\n    public int Get(string k) => _d.GetValueOrDefault(k);\n    public void Set(string k, int v) => _d[k] = v;\n    public int IncrementAndGet(string k) => _d.AddOrUpdate(k, 1, (_, v) => v + 1);\n}\n\nenum Priority { Urgent, Normal, Bulk }\nsealed record Notification(string Id, string UserId, string Channel, Priority Priority);\nsealed class FakeProvider(int latencyMs, double transientRate, int seed, string[]? permanentFailIds = null)\n{\n    readonly Random _rng = new(seed); readonly object _gate = new();\n    public ConcurrentDictionary<string, int> Delivered { get; } = new();\n    public int Calls;\n    public async Task<bool?> SendAsync(Notification n) // true: sent, false: transient failure, null: permanent failure\n    {\n        Interlocked.Increment(ref Calls);\n        await Task.Delay(latencyMs);\n        if (permanentFailIds?.Contains(n.Id) == true) return null;\n        bool fail; lock (_gate) fail = _rng.NextDouble() < transientRate;\n        if (fail) return false;\n        Delivered.AddOrUpdate(n.Id, 1, (_, v) => v + 1); return true;\n    }\n}\nstatic class NotificationPipeline\n{\n    /// <summary>Queue → workers → provider, with optional priority lanes, retries, dead letters and dedupe. Returns ms from enqueue to delivery per id.</summary>\n    public static async Task<ConcurrentDictionary<string, long>> RunAsync(IEnumerable<Notification> items, FakeProvider provider, int workers,\n        bool priorityLanes = false, int maxAttempts = 1, ConcurrentQueue<string>? deadLetters = null, bool dedupe = true)\n    {\n        var urgent = Channel.CreateUnbounded<(Notification N, long T)>(); var normal = Channel.CreateUnbounded<(Notification N, long T)>();\n        var latency = new ConcurrentDictionary<string, long>(); var seen = new ConcurrentDictionary<string, byte>();\n        foreach (var n in items)\n        {\n            var lane = priorityLanes && n.Priority == Priority.Urgent ? urgent : normal;\n            lane.Writer.TryWrite((n, Stopwatch.GetTimestamp()));\n        }\n        urgent.Writer.Complete(); normal.Writer.Complete();\n        async Task Worker()\n        {\n            while (true)\n            {\n                if (!urgent.Reader.TryRead(out var item) && !normal.Reader.TryRead(out item))\n                {\n                    if (urgent.Reader.Completion.IsCompleted && normal.Reader.Completion.IsCompleted) return;\n                    await Task.Yield(); continue;\n                }\n                if (dedupe && !seen.TryAdd(item.N.Id, 0)) continue;\n                for (var attempt = 1; ; attempt++)\n                {\n                    var r = await provider.SendAsync(item.N);\n                    if (r == true) { latency[item.N.Id] = (long)Stopwatch.GetElapsedTime(item.T).TotalMilliseconds; break; }\n                    if (r is null || attempt >= maxAttempts) { deadLetters?.Enqueue(item.N.Id); break; }\n                    await Task.Delay(attempt * 2); // backoff (short, for the simulation)\n                }\n            }\n        }\n        await Task.WhenAll(Enumerable.Range(0, workers).Select(_ => Task.Run(Worker)));\n        return latency;\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Using a fixed window and assuming it never exceeds the limit.",
+      "Enforcing a per-client limit separately on each instance.",
+      "Reading a shared counter and writing it back in two steps.",
+      "Not deciding what happens when the limiter's store is down.",
+      "Sizing a notification system for the daily average instead of the peak.",
+      "Putting urgent and bulk messages in the same FIFO queue.",
+      "Retrying permanent failures such as invalid addresses.",
+      "Buffering everything in an unbounded in-memory queue."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "With a fixed window of 100 per second, how many requests got through in one second spanning the boundary?",
+      "options": [
+        "100",
+        "150",
+        "200",
+        "Unlimited"
+      ],
+      "answer": 2,
+      "explanation": "100 at the end of one window and 100 at the start of the next."
+    },
+    {
+      "prompt": "A limit of 100 per second is enforced separately on each of 4 instances. What's the client's real limit?",
+      "options": [
+        "25",
+        "100",
+        "400",
+        "It depends on the algorithm"
+      ],
+      "answer": 2,
+      "explanation": "Each instance only sees its share; 400 were admitted in the run."
+    },
+    {
+      "prompt": "10 M notifications a day, a 10× peak and 50 ms per provider call. About how many sends are in flight at peak?",
+      "options": [
+        "6",
+        "58",
+        "1,157",
+        "10,000"
+      ],
+      "answer": 1,
+      "explanation": "Little's law: 1,157 per second × 0.05 s ≈ 58."
+    },
+    {
+      "prompt": "Login codes waited 2,508 ms behind a marketing blast. What fixed it?",
+      "options": [
+        "More workers only",
+        "A separate urgent lane drained first",
+        "A bigger queue",
+        "Retrying the codes"
+      ],
+      "answer": 1,
+      "explanation": "With an urgent lane the codes arrived after 5 ms."
+    }
+  ],
+  "drills": [
+    {
+      "id": "rl-requirements",
+      "question": "Design a rate limiter. What do you ask first?",
+      "answer": "Who is limited and by what key: user, API key, IP, or tenant? What limits: per second, per day, per endpoint, with bursts allowed or not? Is it protecting us from overload, enforcing a paid plan, or stopping abuse, because that decides whether being slightly over is acceptable. How many clients and instances, and is it in one process or across a fleet? What happens to rejected requests: **429** with Retry-After and rate-limit headers, or queueing? And should it fail open or closed if the limiter's store is down?",
+      "followUps": [
+        {
+          "question": "Why does the purpose matter?",
+          "answer": "Overload protection can be approximate and local; billing limits need to be accurate and shared across instances."
+        },
+        {
+          "question": "What headers would you return?",
+          "answer": "429 Too Many Requests with Retry-After, and the IETF RateLimit headers so clients know their remaining budget."
+        }
+      ],
+      "proof": "The rest of this lesson measures each of those decisions: algorithms, per-instance against shared limits, atomicity and cost.",
+      "trap": "Jumping straight to \"use Redis\" before asking what the limit is for."
+    },
+    {
+      "id": "rl-algorithms",
+      "question": "Compare fixed window, sliding window and token bucket.",
+      "answer": "A **fixed window** counts per calendar second: cheap, but a burst straddling the boundary gets up to **twice** the limit. A **sliding window log** keeps a timestamp per request: exact, but memory grows with the limit. A **sliding window counter** weights the previous window's count: cheap, but an approximation. A **token bucket** refills at a steady rate up to a capacity, so it allows a controlled burst and then the average rate. I'd usually pick a token bucket for APIs, and the log only when exactness matters.",
+      "followUps": [
+        {
+          "question": "What does the token bucket's capacity mean?",
+          "answer": "The largest burst a client can send at once. Rate sets the long-run average; capacity sets how bursty it may be."
+        },
+        {
+          "question": "What's a leaky bucket?",
+          "answer": "A queue drained at a fixed rate: it smooths output completely, adding latency instead of rejecting."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: limit 100 per second, with 100 requests just before a window boundary and 100 just after. The most admitted in any 1-second span: fixed window **200**, sliding log **100**, sliding counter **195**, token bucket (capacity 100) **199**.",
+      "trap": "\"A fixed window of 100 per second means never more than 100 in a second.\""
+    },
+    {
+      "id": "rl-choose",
+      "question": "Token bucket or sliding window log: which would you pick, and why?",
+      "answer": "For most APIs, a **token bucket**: two numbers per client, constant time, and its burst behaviour is explicit and easy to explain to customers: you can send 100 at once, then 100 a second. The sliding log is the only exact one of the four, but it stores a timestamp per request, so memory per client grows with the limit, which hurts with millions of clients or high limits. The sliding counter is a cheap middle ground when you accept approximation.",
+      "followUps": [
+        {
+          "question": "Why did the sliding counter let 195 through?",
+          "answer": "It assumes the previous window's requests were spread evenly. Here they were all at its end, so their weight was underestimated."
+        },
+        {
+          "question": "What does .NET give you built in?",
+          "answer": "`System.Threading.RateLimiting`: fixed window, sliding window (segmented), token bucket and concurrency limiters, plus partitioned limiters."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: the sliding log admitted **335** of 650 requests and never more than **100** in a second; the token bucket admitted **424**, with at most **199** in a second because of its burst capacity.",
+      "trap": "Choosing the exact algorithm without counting its memory per client."
+    },
+    {
+      "id": "rl-distributed",
+      "question": "Your API runs on four instances. How do you enforce a per-client limit?",
+      "answer": "A limiter inside each instance only sees its share of traffic, so a limit of 100 per instance becomes **400** for a client behind a round-robin balancer. Options: divide the limit by the instance count, which is cheap but wrong when traffic is uneven or instances scale; use a **shared store** like Redis with atomic operations; or enforce it at the **gateway**, where traffic converges. Often both: an approximate local limit to protect each instance, and an accurate shared one for plans and billing.",
+      "followUps": [
+        {
+          "question": "What about sticky sessions?",
+          "answer": "Routing each client to one instance makes local limits accurate, until that instance restarts or the pool rescales."
+        },
+        {
+          "question": "How do you limit by tenant across regions?",
+          "answer": "Usually per region, with a budget split between regions, because a cross-region round trip per request is too slow."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: a limit of 100 enforced separately on 4 instances admitted **400** of 1,000 requests from one client.",
+      "trap": "Assuming the ASP.NET Core rate limiter is shared across instances."
+    },
+    {
+      "id": "rl-atomicity",
+      "question": "Two requests check a shared counter at the same moment. What goes wrong?",
+      "answer": "If the limiter reads the count, decides, then writes it back, that's **check-then-act**: concurrent requests all read the same value and all pass. With a store like Redis, use a single atomic command, `INCR` with an expiry for fixed windows, or a **Lua script** that reads, refills and decrements a token bucket in one step, so no two requests interleave. The same race shows up with SQL `SELECT` then `UPDATE`; there you use an atomic UPDATE with a condition.",
+      "followUps": [
+        {
+          "question": "Why a Lua script rather than a transaction?",
+          "answer": "Redis runs a script atomically on the server in one round trip; MULTI/EXEC can't make decisions based on values read inside it."
+        },
+        {
+          "question": "What if Redis is down?",
+          "answer": "Decide in advance: fail open, accepting some excess, for overload protection; fail closed for paid limits. Fall back to the local limiter either way."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: 1,000 concurrent requests against a limit of 100: GET then SET admitted **371**; an atomic increment admitted exactly **100**.",
+      "trap": "\"Read the counter, compare, write it back.\""
+    },
+    {
+      "id": "rl-placement",
+      "question": "Where should rate limiting live: gateway, service or both?",
+      "answer": "**Both**, for different jobs. At the edge, a gateway or WAF cuts abusive traffic and DDoS before it costs you anything, with coarse limits by IP or key. In the service, limits know the user, tenant, plan and endpoint cost, so an expensive report can have a lower limit than a cheap read. ASP.NET Core's rate limiter middleware handles the in-service part with partitioned policies. Concurrency limits protect slow downstream dependencies separately from request rates.",
+      "followUps": [
+        {
+          "question": "What's a concurrency limiter for?",
+          "answer": "Capping requests in flight, for example to a slow report endpoint, so it can't take all the threads or database connections."
+        },
+        {
+          "question": "How do clients behave well?",
+          "answer": "Read Retry-After and the remaining-budget headers, back off with jitter, and spread batch jobs instead of bursting."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: the built-in `TokenBucketRateLimiter` took about **24 ns** per acquire on one thread, so in-service limiting is cheap; the cost is in sharing state, not in the algorithm.",
+      "trap": "Only limiting at the gateway, so one expensive endpoint can still be overwhelmed by allowed traffic."
+    },
+    {
+      "id": "rl-scale",
+      "question": "How much memory and latency does a shared rate limiter add?",
+      "answer": "Do the arithmetic out loud. Token bucket state is small: here a million clients took about **139 MB** in one process, key strings included, and far less in Redis with short keys and expiry. Latency matters more: a Redis round trip in the same zone is typically well under a millisecond, but it's on **every** request, so pipeline it, keep it in-region, and set a tight timeout with a fallback. Expire idle keys so memory tracks active clients, not all clients ever.",
+      "followUps": [
+        {
+          "question": "Why expire keys?",
+          "answer": "Most clients are idle most of the time. Expiry after a window or two keeps memory proportional to active clients."
+        },
+        {
+          "question": "How would you test it?",
+          "answer": "A load test with many keys and a few hot ones, checking accuracy at the limit, latency added at p99, and behaviour when Redis is slow."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: token-bucket state for **1,000,000** clients in one .NET process: **139 MB**, about **139 bytes** each, including the key string. One acquire: about **24 ns**.",
+      "trap": "Hand-waving \"Redis is fast\" without a latency budget or a fallback."
+    },
+    {
+      "id": "notif-requirements",
+      "question": "Design a notification service. What do you clarify?",
+      "answer": "Channels (email, SMS, push, in-app), volume and peaks, and **latency classes**: a login code must arrive in seconds, a marketing email can wait hours. Then user preferences and opt-outs, quiet hours, templates and localization, delivery tracking, and compliance like unsubscribe links. Who calls it: other services through an API or events? And the guarantees: at-least-once delivery with deduplication is realistic; exactly-once to a phone isn't.",
+      "followUps": [
+        {
+          "question": "Why ask about latency classes first?",
+          "answer": "They decide the architecture: urgent messages need their own lane so bulk traffic can't delay them."
+        },
+        {
+          "question": "What's out of scope?",
+          "answer": "Usually building the providers. You integrate with an email service, an SMS gateway and push services, with fallbacks."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: the measurements in this lesson cover throughput per worker count, a priority lane, retries with a dead-letter queue, deduplication and backpressure.",
+      "trap": "Designing one queue and one worker type for every kind of message."
+    },
+    {
+      "id": "notif-capacity",
+      "question": "Do the capacity estimate for 10 million notifications a day.",
+      "answer": "10 million a day is about **116 a second** on average. Notifications are bursty, so plan for a **10× peak**, about **1,160 a second**. If a provider call takes 50 ms, **Little's law** (in flight = rate × latency) says about **58** sends in flight at peak, so the worker pool, connection limits and the provider's own rate limits must allow that. Storage: a status row per notification of a few hundred bytes is a few GB a day, so plan retention.",
+      "followUps": [
+        {
+          "question": "What limits throughput in practice?",
+          "answer": "Usually the providers' rate limits, not your code. Spread across accounts or providers, and shape traffic to their limits."
+        },
+        {
+          "question": "Why Little's law?",
+          "answer": "It turns a rate and a latency into the concurrency you need, without simulation: L = λW."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: 10 M a day gave **116**/s average and **1,157**/s at a 10× peak; at 50 ms per call, **58** sends in flight.",
+      "trap": "Sizing for the daily average."
+    },
+    {
+      "id": "notif-architecture",
+      "question": "Sketch the notification service's architecture.",
+      "answer": "Callers publish a request through an API or an event. The service validates it, checks preferences and opt-outs, renders the template and writes a notification record, with an **outbox**, in one transaction. A relay publishes it to a **queue per channel and priority**. Workers per channel send through providers with retries, backoff and circuit breakers, update the status, and move permanent failures to a **dead-letter queue**. Provider webhooks report delivery, bounces and unsubscribes.",
+      "followUps": [
+        {
+          "question": "Why a queue per channel?",
+          "answer": "SMS, email and push have different providers, limits and failure modes. Separate queues isolate a slow provider."
+        },
+        {
+          "question": "Where does deduplication happen?",
+          "answer": "At the worker, by notification id, before calling the provider, and ideally with the provider's own idempotency key too."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: the simulated pipeline (queue, workers, retries, dead letters and dedupe) delivered **998** of 1,000 unique notifications and dead-lettered the **2** with bad device tokens.",
+      "trap": "Calling the email provider synchronously inside the caller's request."
+    },
+    {
+      "id": "notif-workers",
+      "question": "How many workers do you need, and what happens if you add more?",
+      "answer": "Sending is **I/O-bound**: a worker spends almost all its time waiting for the provider, so throughput scales with concurrency until something else limits it, usually the provider's rate limit, connection pool or CPU for rendering. With async workers, adding concurrency is cheap in threads. Measure, then cap concurrency at what the provider allows, and scale workers on queue depth and age, for example with KEDA, rather than CPU.",
+      "followUps": [
+        {
+          "question": "Why not scale on CPU?",
+          "answer": "I/O-bound workers barely use CPU while the queue grows. Queue length and oldest-message age are the real signals."
+        },
+        {
+          "question": "What happens if you exceed the provider's limit?",
+          "answer": "429s and throttling; retries then add load. Use a client-side rate limiter matched to the provider."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: 1,000 emails with a simulated provider call of about **8 ms**: **1** worker took **8.0 s** (125/s), **8** took **1.0 s** (999/s), **64** took **128 ms** (7,784/s).",
+      "trap": "\"Add more threads\" without a provider limit or a queue-based autoscaling signal."
+    },
+    {
+      "id": "notif-priority",
+      "question": "A marketing blast is going out and a user requests a login code. What happens?",
+      "answer": "With **one FIFO queue**, the code waits behind every marketing email queued before it, so the user gives up. Urgent messages need their **own lane**: a separate queue or topic with reserved workers, or workers that always drain the urgent queue first. Also rate-limit bulk sends so they can't saturate the provider account that urgent messages use, ideally separate accounts or sender ids.",
+      "followUps": [
+        {
+          "question": "Strict priority or weighted?",
+          "answer": "Strict for codes and alerts; weighted between normal and bulk, so bulk still makes progress."
+        },
+        {
+          "question": "What about the provider's limits?",
+          "answer": "Separate sender accounts or dedicated throughput for transactional messages, so a blast can't use them up."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: 5,000 marketing emails queued, then 20 login codes, 16 workers: with **one queue**, codes arrived after **2,508 ms** at p50; with a **separate urgent lane**, after **5 ms** (worst 12 ms).",
+      "trap": "One queue for everything, sorted later \"if it becomes a problem\"."
+    },
+    {
+      "id": "notif-retries",
+      "question": "How do you handle failed sends?",
+      "answer": "Classify first. **Transient** failures, like timeouts, 5xx and throttling, are retried with exponential backoff and jitter, up to a limit. **Permanent** ones, like an invalid address or an expired device token, aren't retried: mark them, clean up the token, and stop. After the last attempt, move the message to a **dead-letter queue** with the error, alert on its growth, and have a tool to inspect and replay it. Keep each attempt in the status history.",
+      "followUps": [
+        {
+          "question": "What should happen to expired push tokens?",
+          "answer": "Remove them from the user's devices when the provider says they're invalid, or you'll keep paying for failures."
+        },
+        {
+          "question": "When would you fail over to another provider?",
+          "answer": "When the primary's circuit is open, for urgent channels like SMS codes, accepting the cost difference."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: 1,030 messages, 10 % transient failures and 2 bad device tokens, up to 4 attempts: **998** unique deliveries, **1,109** provider calls, and **2** dead-lettered (n13, n77).",
+      "trap": "Retrying invalid addresses forever."
+    },
+    {
+      "id": "notif-dedupe",
+      "question": "How do you stop users getting the same notification twice?",
+      "answer": "Assume duplicates arrive: producers retry publishes and queues deliver at least once. Give every notification a **stable id** from the caller, such as the event id plus the template, and have the worker record it atomically before or with sending, skipping ids it has seen. Pass the same id to the provider as its idempotency key where supported. Keep the dedupe window long enough to cover retries, then expire it.",
+      "followUps": [
+        {
+          "question": "Where do you store the seen ids?",
+          "answer": "In the notification table with a unique constraint, or Redis with expiry for high volume."
+        },
+        {
+          "question": "What about a crash between send and record?",
+          "answer": "That gap can still produce a rare duplicate; the provider's idempotency key closes it where available."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: 30 republished messages: without dedupe, **29** users got the same notification twice; with dedupe on notification id, **0**.",
+      "trap": "\"Our queue guarantees exactly-once delivery.\""
+    },
+    {
+      "id": "notif-backpressure",
+      "question": "What happens when producers are faster than the providers?",
+      "answer": "With an **unbounded** queue in memory, it grows until the process runs out of memory, and everything queued is lost on a crash. A **bounded** queue applies backpressure: producers wait, or get a fast rejection they can retry, so memory stays flat. For durable work, the queue should be a broker with its own limits, and the API should accept and return 202 quickly while shedding or deferring bulk work when the backlog is too old.",
+      "followUps": [
+        {
+          "question": "Wait or drop when full?",
+          "answer": "Wait for work that must be done; drop oldest for things like telemetry where fresh data matters more. Never drop silently."
+        },
+        {
+          "question": "How do you watch it?",
+          "answer": "Queue depth and the age of the oldest message, with alerts on both, not just on errors."
+        }
+      ],
+      "proof": "Local run, .NET 10, simulated traffic: a producer writing 20,000 items to a consumer managing **2,499**/s: **unbounded**, the queue reached **19,950** items and the producer never waited; **bounded at 1,000** with Wait, it never exceeded **1,000**, and the producer spent **7.6 s** waiting for space.",
+      "trap": "An unbounded in-memory queue as the buffer for a whole service."
+    }
+  ]
+}
