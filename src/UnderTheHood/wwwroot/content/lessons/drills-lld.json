@@ -1,0 +1,1298 @@
+{
+  "id": "drills-lld",
+  "title": "Low-level design",
+  "intro": "In a low-level design round you **write the classes**: entities, interfaces, policies and how they fit. This lesson designs one realistic flow, a payment that retries failed charges, and runs it against a simulated gateway with fixed seeds, so each design choice comes with a number: retries, idempotency, a state machine, a circuit breaker, decorators, value objects and testable time. Then it maps SOLID and the useful patterns onto the same code. **15 drills**, each with a spoken answer, follow-ups, proof and trap.",
+  "caseStudy": {
+    "title": "Charged twice after a timeout",
+    "question": "Support reports customers charged twice. Logs show the payment provider timed out, the code retried, and both attempts charged the card. The original code was a `PaymentManager` with a loop around an HTTP call. How would you redesign it?",
+    "answer": "A timeout doesn't mean the charge failed: the provider may have charged the card and the response was lost. Retrying is right, but only with an **idempotency key** that's the same for every attempt of one payment, so the provider returns the original charge.\n\nIn the simulation, with 5 % of calls timing out after charging, retries without a key gave **1,058** charges and **53** double-charged orders; with the key, **1,000** and **0**.\n\nThe redesign separates responsibilities: a `Payment` entity with legal transitions only, an `IPaymentGateway` adapter, an `IRetryPolicy` that retries only transient failures with backoff and jitter, an idempotency store with an atomic check, and a circuit breaker decorator for outages."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "service or value"
+      },
+      {
+        "tone": "violet",
+        "label": "entity rules"
+      },
+      {
+        "tone": "green",
+        "label": "policy or fix"
+      },
+      {
+        "tone": "amber",
+        "label": "gateway side"
+      },
+      {
+        "tone": "red",
+        "label": "failure"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "The classes",
+      "kind": "setup",
+      "text": "Start from responsibilities, not from a class called PaymentManager:\n\n- `Payment`: the **entity**, with its state machine\n- `Money`: a **value object**\n- `IPaymentGateway`: the **port** to the provider, with adapters for real providers\n- `IRetryPolicy`: a **strategy** for which failures to retry and how long to wait\n- `IIdempotencyStore`: charge each order once\n- `PaymentService`: coordinates them\n- `CircuitBreakerGateway`, `MetricsGateway`: **decorators** around the gateway\n- `TimeProvider`: injected time\n\nEverything below is exercised against a simulated gateway with fixed seeds.\n\nDrill: *payment-retry-design*.",
+      "metrics": [
+        {
+          "label": "Classes",
+          "value": "8 roles"
+        },
+        {
+          "label": "Gateway",
+          "value": "simulated",
+          "icon": "check"
+        }
+      ],
+      "scene": {
+        "code": "one reason to change per class; the service only sees interfaces",
+        "nodes": [
+          {
+            "id": "sv",
+            "title": "PaymentService",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "PayAsync(request)",
+                "tone": "blue",
+                "id": "a"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 360,
+              "y": 90,
+              "w": 280
+            },
+            "tall": {
+              "x": 160,
+              "y": 90,
+              "w": 280
+            }
+          },
+          {
+            "id": "pm",
+            "title": "Payment (entity)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Status",
+                "value": "private set",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "Authorize / Capture / Refund",
+                "value": "guarded",
+                "tone": "violet",
+                "id": "b"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 250,
+              "w": 280
+            },
+            "tall": {
+              "x": 12,
+              "y": 330,
+              "w": 280
+            }
+          },
+          {
+            "id": "rp",
+            "title": "IRetryPolicy (strategy)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "ShouldRetry / DelayBefore",
+                "tone": "green",
+                "id": "a"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 280
+            },
+            "tall": {
+              "x": 12,
+              "y": 200,
+              "w": 280
+            }
+          },
+          {
+            "id": "idm",
+            "title": "IIdempotencyStore",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "GetOrStartAsync(key, work)",
+                "tone": "green",
+                "id": "a"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 736,
+              "y": 90,
+              "w": 240
+            },
+            "tall": {
+              "x": 308,
+              "y": 200,
+              "w": 280
+            }
+          },
+          {
+            "id": "gw",
+            "title": "IPaymentGateway (port)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "ChargeAsync(..., key)",
+                "tone": "amber",
+                "id": "a"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 360,
+              "y": 250,
+              "w": 280
+            },
+            "tall": {
+              "x": 308,
+              "y": 330,
+              "w": 280
+            }
+          },
+          {
+            "id": "dec",
+            "title": "Decorators",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "CircuitBreakerGateway",
+                "tone": "amber",
+                "id": "a"
+              },
+              {
+                "text": "MetricsGateway",
+                "tone": "amber",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 736,
+              "y": 250,
+              "w": 240
+            },
+            "tall": {
+              "x": 308,
+              "y": 470,
+              "w": 280
+            }
+          },
+          {
+            "id": "mo",
+            "title": "Money (value object)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Of(amount, currency)",
+                "tone": "blue",
+                "id": "a"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 420,
+              "w": 280
+            },
+            "tall": {
+              "x": 12,
+              "y": 470,
+              "w": 280
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "sv",
+            "to": "pm",
+            "label": "owns",
+            "tone": "violet"
+          },
+          {
+            "from": "sv",
+            "to": "rp",
+            "label": "asks",
+            "tone": "green"
+          },
+          {
+            "from": "sv",
+            "to": "idm",
+            "label": "dedupes",
+            "tone": "green"
+          },
+          {
+            "from": "sv",
+            "to": "gw",
+            "label": "calls",
+            "tone": "amber"
+          },
+          {
+            "from": "dec",
+            "to": "gw",
+            "label": "implements",
+            "tone": "amber",
+            "dashed": true
+          },
+          {
+            "from": "pm",
+            "to": "mo",
+            "label": "has",
+            "tone": "blue",
+            "dashed": true
+          }
+        ]
+      }
+    },
+    {
+      "title": "Retries that help, retries that hurt",
+      "kind": "insight",
+      "text": "1,000 payments against a gateway with 20 % transient failures, 50 of them with declined cards:\n\n- no retries: **761** captured, 189 failed\n- 3 attempts, backoff and jitter, transient failures only: **944** captured, 6 failed, **1,230** gateway calls\n- 3 attempts, retrying everything: still **944** captured, but **150** calls for the declined cards instead of 50\n\nRetrying a decline never helps and can trip fraud rules. Keep the classification in the adapter and the timing in a swappable strategy.\n\nDrills: *retryable-errors*, *backoff-jitter*.",
+      "metrics": [
+        {
+          "label": "No retries",
+          "value": "761",
+          "tone": "warn"
+        },
+        {
+          "label": "Transient only",
+          "value": "944",
+          "tone": "ok"
+        },
+        {
+          "label": "Declines retried",
+          "value": "150 calls",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Which failure should the payment flow retry?",
+        "options": [
+          "Card declined",
+          "Insufficient funds",
+          "A 503 from the provider",
+          "An invalid card number"
+        ],
+        "answer": 2,
+        "explanation": "Only transient failures can succeed on a retry. Retrying declines tripled the calls for those cards with no gain."
+      },
+      "scene": {
+        "code": "delay = random(0, base × 2^(attempt-2))   // full jitter",
+        "nodes": [
+          {
+            "id": "rt",
+            "title": "1,000 payments, 20 % transient failures, 50 declined cards",
+            "kind": "grid",
+            "columns": [
+              "Policy",
+              "Captured",
+              "Failed",
+              "Gateway calls",
+              "Calls for declines"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "no retries",
+                  "761",
+                  "189",
+                  "1,000",
+                  "50"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "3 attempts, backoff + jitter, transient only",
+                  "944",
+                  "6",
+                  "1,230",
+                  "50"
+                ],
+                "id": "b",
+                "tone": "green",
+                "state": "new",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "3 attempts, retry everything",
+                  "944",
+                  "6",
+                  "1,330",
+                  "150"
+                ],
+                "id": "c",
+                "tone": "red",
+                "hotCells": [
+                  4
+                ]
+              }
+            ],
+            "widths": [
+              1.7,
+              0.6,
+              0.5,
+              0.7,
+              0.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "cl",
+            "title": "Classify in the adapter",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "timeout, 503, reset, 429",
+                "value": "transient: retry",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "declined, no funds, invalid card",
+                "value": "permanent: stop",
+                "tone": "red",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 282,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 282,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Idempotency and the state machine",
+      "kind": "insight",
+      "text": "With 5 % of gateway calls timing out **after** charging:\n\n- retried without a key: **1,058** charges, **53** orders charged twice\n- retried with the same idempotency key: **1,000** charges, **0** doubles\n\nThe service's own store handled double-clicks: the same order submitted 5 times at once made **1** gateway call.\n\nThe `Payment` entity guards its transitions. `Capture` on a pending payment was **rejected**; Authorize, Capture and Refund succeeded in order; a second Capture after the refund was **rejected**.\n\nDrills: *idempotency-design*, *state-machine*.",
+      "metrics": [
+        {
+          "label": "No key",
+          "value": "53 doubles",
+          "tone": "risk"
+        },
+        {
+          "label": "Same key",
+          "value": "0 doubles",
+          "tone": "ok"
+        },
+        {
+          "label": "Illegal moves",
+          "value": "rejected",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "Capture on Pending: rejected.  Authorize → Capture → Refund: ok.  Capture after Refund: rejected.",
+        "nodes": [],
+        "edges": [],
+        "seq": {
+          "actors": [
+            {
+              "id": "s",
+              "title": "PaymentService",
+              "tone": "blue"
+            },
+            {
+              "id": "k",
+              "title": "Idempotency store",
+              "tone": "green"
+            },
+            {
+              "id": "g",
+              "title": "Provider",
+              "tone": "amber"
+            }
+          ],
+          "messages": [
+            {
+              "id": "1",
+              "from": "s",
+              "to": "k",
+              "label": "GetOrStart(\"pay:order-7\")",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "2",
+              "from": "s",
+              "to": "g",
+              "label": "Charge, key pay:order-7",
+              "note": "card charged",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "3",
+              "from": "g",
+              "to": "s",
+              "label": "timeout after charging",
+              "tone": "red",
+              "state": "new",
+              "dashed": true
+            },
+            {
+              "id": "4",
+              "from": "s",
+              "to": "g",
+              "label": "retry, same key",
+              "tone": "blue",
+              "state": "new"
+            },
+            {
+              "id": "5",
+              "from": "g",
+              "to": "s",
+              "label": "original charge returned, not a new one",
+              "tone": "green",
+              "state": "new"
+            },
+            {
+              "id": "6",
+              "from": "s",
+              "to": "s",
+              "label": "no key: 1,058 charges, 53 doubles; same key: 1,000, 0",
+              "tone": "amber",
+              "state": "new"
+            }
+          ],
+          "at": {
+            "x": 24,
+            "y": 80,
+            "w": 952
+          },
+          "tall": {
+            "x": 12,
+            "y": 80,
+            "w": 576
+          }
+        }
+      }
+    },
+    {
+      "title": "Outages and cross-cutting concerns",
+      "kind": "insight",
+      "text": "600 payments over 60 seconds, with the provider down for the first 30:\n\n- no breaker: **233** calls hit the dead provider, each waiting through retries\n- circuit breaker (open after 5 failures, for 10 s): **7** calls during the outage, **77** payments failed fast\n\nThe breaker is a **decorator**: it implements `IPaymentGateway` and wraps the real one. So is `MetricsGateway`, which counted **248** calls, **48** failures and **200** successes with no change to PaymentService. Decorators stack, and DI composes them.\n\nDrills: *circuit-breaker*, *decorator*.",
+      "metrics": [
+        {
+          "label": "No breaker",
+          "value": "233 calls",
+          "tone": "risk"
+        },
+        {
+          "label": "Breaker",
+          "value": "7 calls",
+          "tone": "ok"
+        },
+        {
+          "label": "Metrics",
+          "value": "0 changes",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "During a provider outage, what does the circuit breaker change?",
+        "options": [
+          "It makes the provider recover faster on its own",
+          "After a few failures it fails calls immediately for a while, instead of sending each one to the provider",
+          "It retries more often",
+          "It caches successful payments"
+        ],
+        "answer": 1,
+        "explanation": "233 calls hit the dead provider without it, 7 with it."
+      },
+      "scene": {
+        "code": "new MetricsGateway(new CircuitBreakerGateway(new StripeLikeGateway(...), 5, TimeSpan.FromSeconds(10), time))",
+        "nodes": [
+          {
+            "id": "br",
+            "title": "600 payments in 60 s; provider down for the first 30 s",
+            "kind": "grid",
+            "columns": [
+              "Setup",
+              "Calls during outage",
+              "Failed fast"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "no breaker",
+                  "233",
+                  "0"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "breaker: 5 failures → open 10 s",
+                  "7",
+                  "77"
+                ],
+                "id": "b",
+                "tone": "green",
+                "state": "new",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.6,
+              0.9,
+              0.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "stt",
+            "title": "Breaker states",
+            "kind": "chips",
+            "items": [
+              {
+                "text": "closed",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "5 failures → open",
+                "tone": "red",
+                "id": "b"
+              },
+              {
+                "text": "wait 10 s → half-open",
+                "tone": "amber",
+                "id": "c"
+              },
+              {
+                "text": "trial ok → closed",
+                "tone": "green",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 248,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 248,
+              "w": 576
+            }
+          },
+          {
+            "id": "mt",
+            "title": "MetricsGateway(inner)",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "calls",
+                "value": "248",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "transient failures",
+                "value": "48",
+                "tone": "amber",
+                "id": "b"
+              },
+              {
+                "text": "changes to PaymentService",
+                "value": "0",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 348,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 386,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "SOLID on the same code",
+      "kind": "insight",
+      "text": "- **S**: retry rules, state rules and provider details change for different reasons, so they're separate classes. Swapping the policy moved captures from 761 to 944 without touching the service.\n- **O**: a new payment method is a new class plus one keyed registration; card, bank and wallet resolved to their own gateways.\n- **L**: .NET's own example: `ICollection<int>.Add` threw **NotSupportedException** on `ReadOnlyCollection<int>` and `int[]`.\n- **I** and **D**: the service depends on a one-method interface it owns, so fakes, decorators and real gateways all fit.\n\nPrefer composition: four combinations of behaviour, zero subclasses.\n\nDrills: *single-responsibility*, *open-closed*, *liskov*, *isp-dip*, *composition-over-inheritance*.",
+      "metrics": [
+        {
+          "label": "New method",
+          "value": "1 class + 1 line",
+          "tone": "ok"
+        },
+        {
+          "label": "Liskov break",
+          "value": "NotSupported",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "services.AddKeyedSingleton<IPaymentGateway, WalletGateway>(\"wallet\");",
+        "nodes": [
+          {
+            "id": "so",
+            "title": "SOLID, shown on this code",
+            "kind": "grid",
+            "columns": [
+              "Principle",
+              "Here"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Single responsibility",
+                  "policy swap: 761 → 944, service untouched"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "Open/closed",
+                  "wallet = 1 class + AddKeyedSingleton"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "Liskov",
+                  "ICollection.Add on int[]: NotSupportedException"
+                ],
+                "id": "c",
+                "tone": "red",
+                "state": "hot"
+              },
+              {
+                "cells": [
+                  "Interface segregation",
+                  "IPaymentGateway has one method"
+                ],
+                "id": "d",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "Dependency inversion",
+                  "service owns the port; adapters implement it"
+                ],
+                "id": "e",
+                "tone": "violet"
+              }
+            ],
+            "widths": [
+              1,
+              2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Value objects, testable time and judgement",
+      "kind": "insight",
+      "text": "`Money` makes mistakes impossible: 10.00 EUR + 2.50 EUR gave **12.50 EUR**, adding USD to EUR threw, a negative amount threw, and 10m and 10.00m EUR were **equal**.\n\n**TimeProvider** makes time a dependency. A gateway that always failed was tried **4** times with **390 ms** of backoff in virtual time and **0 ms** of real time, so tests are fast and deterministic.\n\nUse patterns where they remove a real problem: strategy, decorator, adapter, state and keyed factories all appear above. Skip them when there's one implementation and no second in sight.\n\nDrills: *value-objects*, *testable-seams*, *patterns-judgement*.",
+      "metrics": [
+        {
+          "label": "EUR + USD",
+          "value": "throws",
+          "tone": "ok"
+        },
+        {
+          "label": "Virtual wait",
+          "value": "390 ms",
+          "icon": "clock"
+        },
+        {
+          "label": "Real wait",
+          "value": "0 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "await Task.Delay(retry.DelayBefore(attempt), time, ct);   // time: TimeProvider",
+        "nodes": [
+          {
+            "id": "vo",
+            "title": "Money",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "10.00 EUR + 2.50 EUR",
+                "value": "12.50 EUR",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "10.00 EUR + 10.00 USD",
+                "value": "throws",
+                "tone": "red",
+                "id": "b"
+              },
+              {
+                "text": "Money.Of(-1, \"EUR\")",
+                "value": "throws",
+                "tone": "red",
+                "id": "c"
+              },
+              {
+                "text": "10m EUR == 10.00m EUR",
+                "value": "true",
+                "tone": "green",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "tm",
+            "title": "FakeTimeProvider",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "attempts",
+                "value": "4",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "virtual backoff",
+                "value": "390 ms",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "wall clock",
+                "value": "0 ms",
+                "tone": "green",
+                "state": "new",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 516,
+              "y": 90,
+              "w": 460
+            },
+            "tall": {
+              "x": 12,
+              "y": 288,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Design by **responsibility**: an entity with a state machine, a gateway port, a retry strategy, an idempotency store, a coordinating service and decorators. Retry only **transient** failures with backoff and jitter (761 to 944 captured). Use the **same idempotency key** across retries (53 double charges to 0). Wrap the gateway in a **circuit breaker** (233 calls to 7 during an outage). Apply **SOLID** to real change, prefer **composition**, model Money as a **value object**, and inject **TimeProvider**. Practise the 15 drills below.",
+      "metrics": [
+        {
+          "label": "Drills",
+          "value": "15"
+        },
+        {
+          "label": "Runtime",
+          "value": ".NET 10"
+        }
+      ],
+      "scene": {
+        "code": "start from responsibilities and failure cases, then write the types",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Low-level design drills",
+            "kind": "grid",
+            "columns": [
+              "Choice",
+              "Measured"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "retry transient only",
+                  "761 → 944 captured"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "same idempotency key",
+                  "53 double charges → 0"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "state machine",
+                  "illegal transitions rejected"
+                ],
+                "id": "c",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "circuit breaker",
+                  "233 → 7 calls in an outage"
+                ],
+                "id": "d",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "Money value object",
+                  "EUR + USD throws"
+                ],
+                "id": "e",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "TimeProvider",
+                  "390 ms virtual, 0 ms real"
+                ],
+                "id": "f",
+                "tone": "blue"
+              }
+            ],
+            "widths": [
+              1.2,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "For a low-level design question I start from responsibilities and the failure cases, then write the types. For a payment retry flow: a Payment entity that owns its status and allows only legal transitions; Money as a value object; an IPaymentGateway port with an adapter per provider that classifies errors as transient or permanent; an IRetryPolicy strategy with exponential backoff and jitter; an idempotency store keyed by the order, with the same key sent to the provider, because a timeout can hide a successful charge; and a PaymentService that coordinates them.\n\nCross-cutting concerns wrap the gateway as decorators: a circuit breaker so an outage fails fast instead of piling up retries, and metrics and logging. Time comes from TimeProvider and randomness from an injected source, so the whole flow is testable in virtual time.\n\nI use SOLID as a guide to where change will happen: separate classes for things that change for different reasons, extension through new implementations and keyed registrations, small interfaces at the boundaries, and composition over inheritance. And I keep it as simple as the problem allows: a pattern has to remove a real problem to earn its place.",
+    "codeCaption": "The payment retry design as code, run against a simulated gateway: retry strategies, idempotency keys, the Payment state machine, a circuit breaker and a metrics decorator, a Money value object, Liskov in .NET, keyed services, and FakeTimeProvider.",
+    "code": "// lld.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Microsoft.Extensions.DependencyInjection\" Version=\"10.0.1\" />\n//       <PackageReference Include=\"Microsoft.Extensions.TimeProvider.Testing\" Version=\"10.1.0\" />\n//     </ItemGroup>\n//   </Project>\n\n// Low-level design drill: a payment retry flow, written as classes and exercised against a simulated gateway (.NET 10).\n// The gateway is a deterministic simulation (fixed seed): numbers are from one local run, not from a real provider.\nusing System.Collections.Concurrent;\nusing Microsoft.Extensions.DependencyInjection;\nusing Microsoft.Extensions.Time.Testing;\n\n// 1. Retries: which failures, and how many payments succeed\nforeach (var (label, policy) in new (string, IRetryPolicy)[] { (\"no retries\", new NoRetry()), (\"3 attempts, backoff + jitter\", new ExponentialBackoff(3, TimeSpan.FromMilliseconds(200), new Random(5))), (\"3 attempts, retrying declines too\", new RetryEverything(3)) })\n{\n    var gw = new SimulatedGateway(seed: 11);\n    var svc = new PaymentService(gw, policy, new InMemoryIdempotencyStore(), new InstantTime());\n    var results = new List<PaymentResult>();\n    for (var i = 0; i < 1000; i++) results.Add(await svc.PayAsync(new PaymentRequest($\"order-{i}\", Money.Of(25m, \"EUR\"), i % 20 == 0 ? \"card-declined\" : \"card-ok\")));\n    Console.WriteLine($\"1) 1,000 payments, {label}: {results.Count(r => r.Status == PaymentStatus.Captured)} captured, {results.Count(r => r.Status == PaymentStatus.Declined)} declined, {results.Count(r => r.Status == PaymentStatus.Failed)} failed; gateway calls {gw.Calls:N0}, calls for declined cards {gw.CallsForDeclined}\");\n}\n\n// 2. Idempotency: the gateway times out AFTER charging, and the client retries\nforeach (var useKey in new[] { false, true })\n{\n    var gw = new SimulatedGateway(seed: 3, timeoutAfterChargeRate: 0.05, transientRate: 0);\n    var svc = new PaymentService(gw, new ExponentialBackoff(3, TimeSpan.FromMilliseconds(200), new Random(5)), new InMemoryIdempotencyStore(), new InstantTime(), sendIdempotencyKey: useKey);\n    for (var i = 0; i < 1000; i++) await svc.PayAsync(new PaymentRequest($\"order-{i}\", Money.Of(25m, \"EUR\"), \"card-ok\"));\n    Console.WriteLine($\"2) 1,000 payments, 5 % of gateway calls time out after charging, retried {(useKey ? \"with the same idempotency key\" : \"without a key           \")}: {gw.Charges.Values.Sum():N0} charges, {gw.Charges.Count(kv => kv.Value > 1)} orders charged twice\");\n}\n{\n    var store = new InMemoryIdempotencyStore(); var gw = new SimulatedGateway(seed: 1, transientRate: 0);\n    var svc = new PaymentService(gw, new NoRetry(), store, new InstantTime());\n    var same = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => svc.PayAsync(new PaymentRequest(\"order-dup\", Money.Of(10m, \"EUR\"), \"card-ok\"))));\n    Console.WriteLine($\"2) the same order submitted 5 times at once (double-clicks): {gw.Calls} gateway call, results {string.Join(\", \", same.Select(r => r.Status).Distinct())}\");\n}\n\n// 3. State machine: illegal transitions are rejected\n{\n    var p = new Payment(\"order-1\", Money.Of(10m, \"EUR\"));\n    var log = new List<string>();\n    void Try(string name, Action a) { try { a(); log.Add($\"{name} ok -> {p.Status}\"); } catch (InvalidOperationException e) { log.Add($\"{name} rejected ({e.Message})\"); } }\n    Try(\"Capture\", () => p.Capture()); Try(\"Authorize\", () => p.Authorize(\"auth-1\")); Try(\"Capture\", () => p.Capture()); Try(\"Refund\", () => p.Refund()); Try(\"Capture\", () => p.Capture());\n    Console.WriteLine($\"3) {string.Join(\"; \", log)}\");\n}\n\n// 4. Circuit breaker: a 30-second gateway outage\nforeach (var withBreaker in new[] { false, true })\n{\n    var time = new InstantTime(); var gw = new SimulatedGateway(seed: 2, transientRate: 0) { DownUntil = time.GetUtcNow().AddSeconds(30), Clock = time };\n    IPaymentGateway target = withBreaker ? new CircuitBreakerGateway(gw, failureThreshold: 5, openFor: TimeSpan.FromSeconds(10), time) : gw;\n    var svc = new PaymentService(target, new ExponentialBackoff(3, TimeSpan.FromMilliseconds(200), new Random(5)), new InMemoryIdempotencyStore(), time);\n    int fastFails = 0;\n    for (var i = 0; i < 600; i++) // one payment every 100 ms for 60 s\n    {\n        var r = await svc.PayAsync(new PaymentRequest($\"o-{i}\", Money.Of(5m, \"EUR\"), \"card-ok\"));\n        if (r.Error == \"circuit open\") fastFails++;\n        time.Advance(TimeSpan.FromMilliseconds(100));\n    }\n    Console.WriteLine($\"4) 600 payments over 60 s, gateway down for the first 30 s, {(withBreaker ? \"with a circuit breaker\" : \"no breaker            \")}: gateway calls during the outage {gw.CallsWhileDown:N0}, failed fast {fastFails}, captured {gw.Charges.Count}\");\n}\n\n// 5. Decorator: metrics without touching the service or the gateway\n{\n    var metrics = new MetricsGateway(new SimulatedGateway(seed: 4));\n    var svc = new PaymentService(metrics, new ExponentialBackoff(3, TimeSpan.FromMilliseconds(200), new Random(5)), new InMemoryIdempotencyStore(), new InstantTime());\n    for (var i = 0; i < 200; i++) await svc.PayAsync(new PaymentRequest($\"o-{i}\", Money.Of(5m, \"EUR\"), \"card-ok\"));\n    Console.WriteLine($\"5) MetricsGateway wrapped around the gateway: {metrics.Calls} calls, {metrics.Failures} transient failures, {metrics.Calls - metrics.Failures} successes, with no change to PaymentService\");\n}\n\n// 6. Testable time: the retry waits run in virtual time, so the test takes no wall-clock time\n{\n    var time = new InstantTime(); var gw = new SimulatedGateway(seed: 9, transientRate: 1.0);\n    var svc = new PaymentService(gw, new ExponentialBackoff(4, TimeSpan.FromMilliseconds(200), new Random(5)), new InMemoryIdempotencyStore(), time);\n    var start = time.GetUtcNow(); var wall = System.Diagnostics.Stopwatch.StartNew();\n    var r = await svc.PayAsync(new PaymentRequest(\"o-x\", Money.Of(5m, \"EUR\"), \"card-ok\"));\n    Console.WriteLine($\"6) a gateway that always fails: {gw.Calls} attempts, result {r.Status}; virtual time waited {(time.GetUtcNow() - start).TotalMilliseconds:N0} ms, wall clock {wall.ElapsedMilliseconds} ms\");\n}\n\n// 7. Value objects: Money refuses to mix currencies\n{\n    var eur = Money.Of(10m, \"EUR\"); var usd = Money.Of(10m, \"USD\");\n    string mix; try { _ = eur + usd; mix = \"added\"; } catch (InvalidOperationException e) { mix = e.Message; }\n    Console.WriteLine($\"7) {eur} + {Money.Of(2.5m, \"EUR\")} = {eur + Money.Of(2.5m, \"EUR\")}; {eur} + {usd}: {mix}; Money.Of(10m, \\\"EUR\\\") == Money.Of(10.00m, \\\"EUR\\\"): {eur == Money.Of(10.00m, \"EUR\")}\");\n    string neg; try { Money.Of(-1m, \"EUR\"); neg = \"created\"; } catch (ArgumentOutOfRangeException) { neg = \"ArgumentOutOfRangeException\"; }\n    Console.WriteLine($\"7) Money.Of(-1, \\\"EUR\\\"): {neg}\");\n}\n\n// 8. Liskov: a subtype that can't honour its interface\n{\n    ICollection<int> list = new List<int> { 1, 2 }; ICollection<int> ro = new List<int> { 1, 2 }.AsReadOnly(); IList<int> arr = new[] { 1, 2 };\n    string Add(ICollection<int> c) { try { c.Add(3); return $\"ok ({c.Count} items)\"; } catch (NotSupportedException) { return \"NotSupportedException\"; } }\n    Console.WriteLine($\"8) ICollection<int>.Add(3) on List<int>: {Add(list)}; on ReadOnlyCollection<int>: {Add(ro)}; on int[]: {Add(arr)}\");\n}\n\n// 9. Open/closed with keyed services: a new payment method is a new class plus one registration\n{\n    var services = new ServiceCollection();\n    services.AddKeyedSingleton<IPaymentGateway, CardGateway>(\"card\");\n    services.AddKeyedSingleton<IPaymentGateway, BankTransferGateway>(\"bank\");\n    services.AddKeyedSingleton<IPaymentGateway, WalletGateway>(\"wallet\"); // added later; nothing else changed\n    using var sp = services.BuildServiceProvider();\n    var names = new[] { \"card\", \"bank\", \"wallet\" }.Select(k => $\"{k} -> {sp.GetRequiredKeyedService<IPaymentGateway>(k).GetType().Name}\");\n    Console.WriteLine($\"9) {string.Join(\", \", names)}\");\n}\nConsole.WriteLine($\"runtime {Environment.Version}\");\n\n// ======================= The design =======================\n\npublic enum PaymentStatus { Pending, Authorized, Captured, Refunded, Declined, Failed }\n\n/// <summary>A value object: an amount and a currency that can't be mixed up or go negative.</summary>\npublic readonly record struct Money\n{\n    public decimal Amount { get; }\n    public string Currency { get; }\n    private Money(decimal amount, string currency) { Amount = amount; Currency = currency; }\n    public static Money Of(decimal amount, string currency)\n    {\n        ArgumentOutOfRangeException.ThrowIfNegative(amount);\n        if (currency is not { Length: 3 }) throw new ArgumentException(\"Use an ISO 4217 code.\", nameof(currency));\n        return new Money(decimal.Round(amount, 2), currency.ToUpperInvariant());\n    }\n    public static Money operator +(Money a, Money b) =>\n        a.Currency == b.Currency ? new Money(a.Amount + b.Amount, a.Currency) : throw new InvalidOperationException($\"can't add {b.Currency} to {a.Currency}\");\n    public override string ToString() => $\"{Amount:0.00} {Currency}\";\n}\n\npublic sealed record PaymentRequest(string OrderId, Money Amount, string Card);\npublic sealed record PaymentResult(PaymentStatus Status, string? Error = null);\n\n/// <summary>The entity: owns its state and only allows legal transitions.</summary>\npublic sealed class Payment(string orderId, Money amount)\n{\n    public string OrderId { get; } = orderId;\n    public Money Amount { get; } = amount;\n    public PaymentStatus Status { get; private set; } = PaymentStatus.Pending;\n    public string? AuthorizationId { get; private set; }\n\n    public void Authorize(string authorizationId) { Require(PaymentStatus.Pending); AuthorizationId = authorizationId; Status = PaymentStatus.Authorized; }\n    public void Capture() { Require(PaymentStatus.Authorized); Status = PaymentStatus.Captured; }\n    public void Refund() { Require(PaymentStatus.Captured); Status = PaymentStatus.Refunded; }\n    public void Decline() { Require(PaymentStatus.Pending); Status = PaymentStatus.Declined; }\n    public void Fail() { if (Status is PaymentStatus.Pending) Status = PaymentStatus.Failed; }\n    private void Require(PaymentStatus expected)\n    {\n        if (Status != expected) throw new InvalidOperationException($\"{Status} -> needs {expected}\");\n    }\n}\n\n/// <summary>The port to the payment provider. Implementations: real gateways, decorators, test fakes.</summary>\npublic interface IPaymentGateway\n{\n    Task<GatewayResponse> ChargeAsync(string orderId, Money amount, string card, string? idempotencyKey, CancellationToken ct = default);\n}\npublic sealed record GatewayResponse(bool Success, string? AuthorizationId = null, bool Transient = false, string? Error = null);\n\n/// <summary>Strategy: how many times to try, and how long to wait between attempts.</summary>\npublic interface IRetryPolicy\n{\n    int MaxAttempts { get; }\n    TimeSpan DelayBefore(int attempt);\n    bool ShouldRetry(GatewayResponse response);\n}\npublic sealed class NoRetry : IRetryPolicy\n{\n    public int MaxAttempts => 1;\n    public TimeSpan DelayBefore(int attempt) => TimeSpan.Zero;\n    public bool ShouldRetry(GatewayResponse r) => false;\n}\n/// <summary>Exponential backoff with full jitter; retries only transient failures.</summary>\npublic sealed class ExponentialBackoff(int maxAttempts, TimeSpan baseDelay, Random random) : IRetryPolicy\n{\n    public int MaxAttempts => maxAttempts;\n    public TimeSpan DelayBefore(int attempt) => TimeSpan.FromMilliseconds(random.NextDouble() * baseDelay.TotalMilliseconds * Math.Pow(2, attempt - 2));\n    public bool ShouldRetry(GatewayResponse r) => !r.Success && r.Transient;\n}\n/// <summary>The naive policy: retries declines too, which never helps and can trip fraud checks.</summary>\npublic sealed class RetryEverything(int maxAttempts) : IRetryPolicy\n{\n    public int MaxAttempts => maxAttempts;\n    public TimeSpan DelayBefore(int attempt) => TimeSpan.Zero;\n    public bool ShouldRetry(GatewayResponse r) => !r.Success;\n}\n\npublic interface IIdempotencyStore\n{\n    /// <summary>Returns the existing task for this key, or starts <paramref name=\"work\"/> exactly once.</summary>\n    Task<PaymentResult> GetOrStartAsync(string key, Func<Task<PaymentResult>> work);\n}\npublic sealed class InMemoryIdempotencyStore : IIdempotencyStore // production: a unique index in the database\n{\n    private readonly ConcurrentDictionary<string, Lazy<Task<PaymentResult>>> _results = new();\n    public Task<PaymentResult> GetOrStartAsync(string key, Func<Task<PaymentResult>> work) =>\n        _results.GetOrAdd(key, _ => new Lazy<Task<PaymentResult>>(work)).Value;\n}\n\n/// <summary>The application service: coordinates the entity, the gateway, the retry policy and idempotency.</summary>\npublic sealed class PaymentService(IPaymentGateway gateway, IRetryPolicy retry, IIdempotencyStore idempotency, TimeProvider time, bool sendIdempotencyKey = true)\n{\n    public Task<PaymentResult> PayAsync(PaymentRequest request, CancellationToken ct = default) =>\n        idempotency.GetOrStartAsync($\"pay:{request.OrderId}\", () => ChargeWithRetriesAsync(request, ct));\n\n    private async Task<PaymentResult> ChargeWithRetriesAsync(PaymentRequest request, CancellationToken ct)\n    {\n        var payment = new Payment(request.OrderId, request.Amount);\n        var key = sendIdempotencyKey ? $\"pay:{request.OrderId}\" : null;\n        GatewayResponse response = new(false, Error: \"not attempted\");\n        for (var attempt = 1; attempt <= retry.MaxAttempts; attempt++)\n        {\n            if (attempt > 1) await Task.Delay(retry.DelayBefore(attempt), time, ct);\n            response = await gateway.ChargeAsync(request.OrderId, request.Amount, request.Card, key, ct);\n            if (response.Success) { payment.Authorize(response.AuthorizationId!); payment.Capture(); return new(payment.Status); }\n            if (!retry.ShouldRetry(response)) break;\n        }\n        if (!response.Transient && response.Error != \"circuit open\") { payment.Decline(); return new(payment.Status, response.Error); }\n        payment.Fail(); return new(payment.Status, response.Error);\n    }\n}\n\n/// <summary>Decorator: stops calling a failing gateway for a while, so payments fail fast instead of piling up.</summary>\npublic sealed class CircuitBreakerGateway(IPaymentGateway inner, int failureThreshold, TimeSpan openFor, TimeProvider time) : IPaymentGateway\n{\n    private int _consecutiveFailures; private DateTimeOffset _openUntil = DateTimeOffset.MinValue;\n    public async Task<GatewayResponse> ChargeAsync(string orderId, Money amount, string card, string? key, CancellationToken ct = default)\n    {\n        if (time.GetUtcNow() < _openUntil) return new(false, Transient: true, Error: \"circuit open\");\n        var r = await inner.ChargeAsync(orderId, amount, card, key, ct);\n        if (r.Success || !r.Transient) _consecutiveFailures = 0;\n        else if (++_consecutiveFailures >= failureThreshold) { _openUntil = time.GetUtcNow() + openFor; _consecutiveFailures = failureThreshold - 1; } // half-open: one more failure re-opens\n        return r;\n    }\n}\n\n/// <summary>Decorator: counts calls and failures without changing the gateway or the service.</summary>\npublic sealed class MetricsGateway(IPaymentGateway inner) : IPaymentGateway\n{\n    public int Calls, Failures;\n    public async Task<GatewayResponse> ChargeAsync(string orderId, Money amount, string card, string? key, CancellationToken ct = default)\n    {\n        Interlocked.Increment(ref Calls);\n        var r = await inner.ChargeAsync(orderId, amount, card, key, ct);\n        if (!r.Success) Interlocked.Increment(ref Failures);\n        return r;\n    }\n}\n\n/// <summary>A simulated provider: transient failures, declines, timeouts after charging, outages. Honours idempotency keys.</summary>\npublic sealed class SimulatedGateway(int seed, double transientRate = 0.2, double timeoutAfterChargeRate = 0) : IPaymentGateway\n{\n    private readonly Random _rng = new(seed);\n    private readonly ConcurrentDictionary<string, GatewayResponse> _byKey = new();\n    public ConcurrentDictionary<string, int> Charges { get; } = new();\n    public int Calls, CallsForDeclined, CallsWhileDown;\n    public DateTimeOffset DownUntil { get; init; } = DateTimeOffset.MinValue;\n    public TimeProvider Clock { get; init; } = TimeProvider.System;\n\n    public Task<GatewayResponse> ChargeAsync(string orderId, Money amount, string card, string? key, CancellationToken ct = default)\n    {\n        Interlocked.Increment(ref Calls);\n        if (Clock.GetUtcNow() < DownUntil) { CallsWhileDown++; return Task.FromResult(new GatewayResponse(false, Transient: true, Error: \"503 from provider\")); }\n        if (key is not null && _byKey.TryGetValue(key, out var earlier)) return Task.FromResult(earlier);\n        if (card == \"card-declined\") { CallsForDeclined++; return Task.FromResult(new GatewayResponse(false, Error: \"card declined\")); }\n        if (_rng.NextDouble() < transientRate) return Task.FromResult(new GatewayResponse(false, Transient: true, Error: \"timeout before charging\"));\n        Charges.AddOrUpdate(orderId, 1, (_, n) => n + 1);\n        var ok = new GatewayResponse(true, AuthorizationId: $\"auth-{orderId}-{Charges[orderId]}\");\n        if (key is not null) _byKey[key] = ok;\n        if (_rng.NextDouble() < timeoutAfterChargeRate) return Task.FromResult(new GatewayResponse(false, Transient: true, Error: \"timeout after charging\"));\n        return Task.FromResult(ok);\n    }\n}\n\npublic sealed class CardGateway : IPaymentGateway { public Task<GatewayResponse> ChargeAsync(string o, Money a, string c, string? k, CancellationToken ct = default) => Task.FromResult(new GatewayResponse(true, \"card-auth\")); }\npublic sealed class BankTransferGateway : IPaymentGateway { public Task<GatewayResponse> ChargeAsync(string o, Money a, string c, string? k, CancellationToken ct = default) => Task.FromResult(new GatewayResponse(true, \"bank-auth\")); }\npublic sealed class WalletGateway : IPaymentGateway { public Task<GatewayResponse> ChargeAsync(string o, Money a, string c, string? k, CancellationToken ct = default) => Task.FromResult(new GatewayResponse(true, \"wallet-auth\")); }\n\n/// <summary>Test clock: virtual time that jumps forward as soon as a delay is scheduled, so retry waits cost no wall time.</summary>\npublic sealed class InstantTime : FakeTimeProvider\n{\n    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)\n    {\n        var timer = base.CreateTimer(callback, state, dueTime, period);\n        if (dueTime > TimeSpan.Zero && dueTime != Timeout.InfiniteTimeSpan) Advance(dueTime);\n        return timer;\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Retrying every failure, including declines.",
+      "Generating a new idempotency key for each retry attempt.",
+      "Letting any code set a payment's status directly.",
+      "Retrying harder during an outage instead of breaking the circuit.",
+      "Adding logging and metrics by editing every class.",
+      "Reciting SOLID definitions without tying them to a change in the code.",
+      "Using decimal and string for money throughout.",
+      "Calling DateTime.UtcNow and Thread.Sleep directly in retry logic."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Retries ran without an idempotency key, and 5 % of calls timed out after charging. What happened?",
+      "options": [
+        "Nothing, the provider deduplicates",
+        "53 orders were charged twice",
+        "All retries failed",
+        "Payments were declined"
+      ],
+      "answer": 1,
+      "explanation": "With the same key on every attempt, 0 orders were charged twice."
+    },
+    {
+      "prompt": "Which pattern lets you add a circuit breaker without changing PaymentService or the gateway?",
+      "options": [
+        "Singleton",
+        "Decorator",
+        "Template method",
+        "Visitor"
+      ],
+      "answer": 1,
+      "explanation": "The breaker implements IPaymentGateway and wraps the real one."
+    },
+    {
+      "prompt": "ICollection<int>.Add throws NotSupportedException on an int[]. Which principle does that illustrate?",
+      "options": [
+        "Single responsibility",
+        "Open/closed",
+        "Liskov substitution",
+        "Interface segregation"
+      ],
+      "answer": 2,
+      "explanation": "The array can't honour the interface it implements, so callers get a runtime surprise."
+    },
+    {
+      "prompt": "How did the retry test avoid waiting for real backoff delays?",
+      "options": [
+        "It set the delays to zero",
+        "It used a fake TimeProvider, so 390 ms passed in virtual time and 0 ms on the wall clock",
+        "It ran in parallel",
+        "It skipped the retries"
+      ],
+      "answer": 1,
+      "explanation": "Injecting time is what makes retry logic testable."
+    }
+  ],
+  "drills": [
+    {
+      "id": "payment-retry-design",
+      "question": "Design the classes for a payment flow that retries failed charges.",
+      "answer": "I'd separate the decisions. A `Payment` **entity** owns its state and allows only legal transitions. An `IPaymentGateway` **port** hides the provider, so real gateways, decorators and fakes all fit. An `IRetryPolicy` **strategy** decides which failures to retry and how long to wait. An `IIdempotencyStore` makes sure one order is charged once. A `PaymentService` coordinates them. Cross-cutting concerns, like a circuit breaker and metrics, wrap the gateway as **decorators**. Money is a value object, and time comes from TimeProvider.",
+      "followUps": [
+        {
+          "question": "Where does the retry loop live?",
+          "answer": "In the application service, driven by the policy. The entity knows nothing about retries; the gateway knows nothing about policies."
+        },
+        {
+          "question": "What would you build first?",
+          "answer": "The entity and its state transitions with tests, then the service against a fake gateway. Real gateways come last."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: 1,000 payments against a gateway with 20 % transient failures: **761** captured with no retries, **944** with 3 attempts and backoff. The 50 declined cards stayed declined either way.",
+      "trap": "One PaymentManager class with a while loop, a try/catch and a static HttpClient."
+    },
+    {
+      "id": "retryable-errors",
+      "question": "Which payment failures should you retry?",
+      "answer": "Only **transient** ones: timeouts, 503s, connection resets, rate limiting with Retry-After. Never retry a **decline**, insufficient funds or a validation error: the answer won't change, and repeated attempts can trigger fraud rules or fees at the provider. The gateway adapter should translate the provider's codes into that distinction, so the policy decides from a clean `Transient` flag, not from parsing messages.",
+      "followUps": [
+        {
+          "question": "What about a timeout where you don't know if the charge happened?",
+          "answer": "That's the dangerous one: it's retryable only with an idempotency key, or after checking the payment's status with the provider."
+        },
+        {
+          "question": "How many attempts?",
+          "answer": "Few: two or three within the request, then hand off to a background process or tell the user. Long retry chains hold resources and stack up during outages."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: retrying every failure gave the same **944** captured as retrying only transient ones, but called the gateway **150** times for the 50 declined cards instead of **50**.",
+      "trap": "`catch (Exception) { retry(); }`"
+    },
+    {
+      "id": "backoff-jitter",
+      "question": "How should the retry policy wait between attempts?",
+      "answer": "**Exponential backoff with jitter**: double the base delay each attempt and pick a random point up to it. Backoff gives a struggling provider time to recover; jitter spreads clients out, so they don't all retry at the same instant after an outage. I'd model it as a strategy, an `IRetryPolicy`, so it can be swapped, tuned per provider and tested. In production I'd use the Polly-based resilience pipeline instead of hand-written loops.",
+      "followUps": [
+        {
+          "question": "Why model the policy as an interface?",
+          "answer": "Different providers and operations need different rules, and tests can inject a policy with no delays."
+        },
+        {
+          "question": "What caps the total time?",
+          "answer": "A maximum attempt count and an overall timeout, so retries never outlast the caller's own deadline."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: with 3 attempts and full jitter, the gateway was called **1,230** times for 1,000 payments, and **6** still failed after all attempts. Module 27 measured jitter cutting a retry spike from **1,000** to **155** requests in 10 ms.",
+      "trap": "Retrying immediately in a tight loop."
+    },
+    {
+      "id": "idempotency-design",
+      "question": "How do you make sure a customer is never charged twice?",
+      "answer": "An **idempotency key** per logical payment, such as the order id. The service records the key before calling out, so a double-click or a client retry gets the same result instead of a second charge. The key is also sent to the provider, so when a call times out **after** the charge, the retry returns the original charge. The store needs an atomic check, like a unique index, and the key must stay the same across retries.",
+      "followUps": [
+        {
+          "question": "Why isn't the local store enough?",
+          "answer": "The service's store stops duplicate requests, but only the provider knows whether a timed-out call charged the card. Both layers need the key."
+        },
+        {
+          "question": "What if the key is per attempt, not per payment?",
+          "answer": "Then each retry looks new, and you're back to double charges."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: with 5 % of calls timing out after charging, retries **without** a key to the provider gave **1,058** charges and **53** orders charged twice; with the same key, **1,000** charges and **0** doubles. Five simultaneous submissions of one order made **1** gateway call.",
+      "trap": "\"We check whether the order is already paid before charging\", which is a race."
+    },
+    {
+      "id": "state-machine",
+      "question": "How do you stop a payment being captured twice or refunded before it's captured?",
+      "answer": "Make the **entity** enforce its own state machine: private setters, and methods like `Authorize`, `Capture` and `Refund` that check the current state and throw on an illegal transition. Then no caller, controller or background job can put it into an impossible state. In the database, back it with optimistic concurrency, so two processes can't both move it from Authorized to Captured.",
+      "followUps": [
+        {
+          "question": "Why not an enum property with a public setter?",
+          "answer": "Every caller then has to remember the rules, and one will forget. The rules belong with the data."
+        },
+        {
+          "question": "When would you use a state pattern with classes per state?",
+          "answer": "When behaviour differs a lot per state. For a handful of transitions, guarded methods are simpler."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: `Capture` on a pending payment was **rejected**; Authorize, Capture and Refund **succeeded** in order; a second `Capture` after the refund was **rejected**.",
+      "trap": "Status as a settable string that any code can change."
+    },
+    {
+      "id": "circuit-breaker",
+      "question": "Where does a circuit breaker fit, and what does it buy you?",
+      "answer": "Around the gateway, as a **decorator**. After a number of consecutive failures it **opens** and fails calls immediately for a while, then lets a trial call through (half-open) and closes if it succeeds. During an outage, that stops every request waiting on timeouts and retries, protects the provider while it recovers, and gives users a fast, clear error, or lets you queue the payment for later.",
+      "followUps": [
+        {
+          "question": "Breaker or retries: which wraps which?",
+          "answer": "Retries outside, breaker inside: each attempt goes through the breaker, and an open breaker returns immediately instead of being retried."
+        },
+        {
+          "question": "What do you do while it's open?",
+          "answer": "Fail fast with a clear message, or accept the order and process the payment later from a queue."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: 600 payments over 60 s, provider down for the first 30 s: without a breaker the gateway took **233** calls during the outage; with a breaker (5 failures, open for 10 s) it took **7**, and **77** payments failed fast.",
+      "trap": "Retrying harder during an outage."
+    },
+    {
+      "id": "decorator",
+      "question": "How do you add logging, metrics or caching to a class without changing it?",
+      "answer": "The **decorator** pattern: a class that implements the same interface, wraps the real one and adds behaviour before or after delegating. The service still depends on `IPaymentGateway` and doesn't know it's wrapped. That keeps each class single-purpose, and decorators stack: metrics around a circuit breaker around the real gateway. In .NET, DI registration composes them, and HttpClient's DelegatingHandler is the same idea.",
+      "followUps": [
+        {
+          "question": "Decorator or inheritance?",
+          "answer": "Inheritance fixes the combination at compile time and couples you to the base class. Decorators combine at runtime, in any order."
+        },
+        {
+          "question": "When is a decorator the wrong tool?",
+          "answer": "When the behaviour needs the inner class's private state, or the chain gets so long nobody can follow it."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: a `MetricsGateway` wrapped around the gateway counted **248** calls, **48** transient failures and **200** successes, with **no change** to PaymentService.",
+      "trap": "Copying logging code into every method."
+    },
+    {
+      "id": "single-responsibility",
+      "question": "Explain the single responsibility principle with a real trade-off.",
+      "answer": "A class should have one **reason to change**. In this design, the retry rules change when the provider's behaviour changes, the state rules when the business process changes, and the adapter when the provider's API changes, so they're separate classes. The trade-off is indirection: more types to navigate. I split when two parts change for different reasons or need separate tests, not to hit a line count.",
+      "followUps": [
+        {
+          "question": "How do you spot a violation?",
+          "answer": "Unrelated changes keep landing in the same file, tests need lots of setup for unrelated dependencies, or the name ends in Manager or Helper."
+        },
+        {
+          "question": "Can you take SRP too far?",
+          "answer": "Yes: one-method classes and interfaces for everything make simple code hard to follow."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: swapping the retry policy changed the outcome from **761** to **944** captured payments without touching PaymentService or the gateway, because the policy is its own class.",
+      "trap": "\"Every class should do only one thing\", reduced to tiny classes."
+    },
+    {
+      "id": "open-closed",
+      "question": "How would you add a new payment method without editing existing code?",
+      "answer": "Put payment methods behind `IPaymentGateway` and select them by key, so a new method is a **new class plus one registration**: open for extension, closed for modification. .NET 8's **keyed services** do this directly: `AddKeyedSingleton<IPaymentGateway, WalletGateway>(\"wallet\")`, resolved by key. Compare that with a switch statement on payment type in five places, each needing an edit and a retest.",
+      "followUps": [
+        {
+          "question": "When is a switch fine?",
+          "answer": "When the cases are few and stable, and in one place. Don't build plugin machinery for two options."
+        },
+        {
+          "question": "How else can you resolve by key?",
+          "answer": "Inject `IEnumerable<IPaymentGateway>` and pick by a property, or a factory that maps keys to types."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: three gateways registered as keyed services resolved to **CardGateway**, **BankTransferGateway** and **WalletGateway**; adding the wallet was one class and one line.",
+      "trap": "Adding another case to a switch in every class that handles payments."
+    },
+    {
+      "id": "liskov",
+      "question": "What's the Liskov substitution principle? Give an example from .NET itself.",
+      "answer": "A subtype must work wherever its base type is expected, without surprising the caller. .NET has a famous violation: `ReadOnlyCollection<T>` and arrays implement `ICollection<T>`, but `Add` throws **NotSupportedException**, so code written against the interface can fail at runtime. That's why `IReadOnlyCollection<T>` and `IReadOnlyList<T>` exist. In your own designs, watch for overrides that throw, do nothing, or demand stronger preconditions.",
+      "followUps": [
+        {
+          "question": "How would you design around it?",
+          "answer": "Smaller interfaces that only promise what every implementation can do: a read interface and a write interface."
+        },
+        {
+          "question": "Is the square–rectangle example relevant?",
+          "answer": "It's the classic: a Square that inherits Rectangle breaks code that sets width and height independently. The fix is not to model it as inheritance."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: `ICollection<int>.Add(3)` worked on `List<int>`, but threw **NotSupportedException** on `ReadOnlyCollection<int>` and on `int[]`.",
+      "trap": "Defining Liskov as \"subclasses can override methods\"."
+    },
+    {
+      "id": "isp-dip",
+      "question": "Explain interface segregation and dependency inversion together.",
+      "answer": "**Dependency inversion**: high-level policy, like PaymentService, depends on abstractions it owns, like `IPaymentGateway`, and low-level details implement them, so the provider can change without touching the policy. **Interface segregation**: keep those abstractions small and focused on what the client needs, here one `ChargeAsync` method, so implementations and test fakes stay simple. DI containers wire it up, but the principle is about direction of dependency, not the container.",
+      "followUps": [
+        {
+          "question": "Is DI the same as dependency inversion?",
+          "answer": "No. DI is a technique for supplying dependencies; inversion is about which way the dependency points. You can do either without the other."
+        },
+        {
+          "question": "Should every class have an interface?",
+          "answer": "No. Interfaces earn their place at boundaries: I/O, external services and swappable policies."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: the same PaymentService ran against the real-style simulated gateway, a metrics decorator, a circuit breaker and three keyed gateways, unchanged, because it depends only on a one-method interface.",
+      "trap": "An `IOrderService` interface with 40 methods and exactly one implementation."
+    },
+    {
+      "id": "composition-over-inheritance",
+      "question": "Why prefer composition over inheritance?",
+      "answer": "Inheritance couples a class to its parent's implementation: changes in the base ripple down, and you get one axis of variation. Composition builds behaviour from small parts behind interfaces, combined at runtime: the service **has** a policy, a store and a gateway, and each can be swapped independently. I use inheritance for genuine is-a relationships with a stable base, and for framework extension points like `DbContext` or `BackgroundService`.",
+      "followUps": [
+        {
+          "question": "What's the fragile base class problem?",
+          "answer": "A harmless-looking change to a base class breaks subclasses that relied on its internals."
+        },
+        {
+          "question": "How do you share code without inheritance?",
+          "answer": "Compose a helper, use extension methods, or default interface methods for small shared behaviour."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: retries, idempotency, circuit breaking and metrics were combined in **four** different ways in this run without a single subclass of PaymentService.",
+      "trap": "A deep hierarchy: BasePaymentProcessor → RetryingPaymentProcessor → LoggingRetryingPaymentProcessor."
+    },
+    {
+      "id": "value-objects",
+      "question": "What's a value object, and why model Money as one?",
+      "answer": "A value object is defined by its values, not an identity: two amounts of 10.00 EUR are equal, it's immutable, and it **validates itself** on creation. Money as a `decimal` lets someone add euros to dollars, pass a negative amount or round inconsistently. A `Money` type with a factory and operators makes those mistakes impossible, puts the rules in one place, and documents intent in signatures. A `readonly record struct` gives value equality for free.",
+      "followUps": [
+        {
+          "question": "What else makes a good value object?",
+          "answer": "Email addresses, date ranges, quantities with units, ids: anything with rules that a primitive can't express."
+        },
+        {
+          "question": "How do you store it with EF Core?",
+          "answer": "As an owned or complex type, which maps it to columns on the owning table."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: 10.00 EUR + 2.50 EUR = **12.50 EUR**; 10.00 EUR + 10.00 USD threw **\"can't add USD to EUR\"**; a negative amount threw ArgumentOutOfRangeException; 10m and 10.00m EUR were **equal**.",
+      "trap": "Passing `decimal amount, string currency` through every method."
+    },
+    {
+      "id": "testable-seams",
+      "question": "How do you make retry and timeout logic testable?",
+      "answer": "Inject the things that make tests slow or random: **time**, randomness and I/O. .NET 8's `TimeProvider` is the seam for time: production uses `TimeProvider.System`, tests use `FakeTimeProvider` and advance the clock, so a backoff schedule runs in microseconds, deterministically. The gateway is an interface, so a fake can fail on demand, and the retry policy takes a seeded Random. Then the test asserts on attempts, delays and outcomes.",
+      "followUps": [
+        {
+          "question": "Why not mock DateTime.Now?",
+          "answer": "You can't: it's static. Code that calls it directly can only be tested in real time."
+        },
+        {
+          "question": "Do you still need integration tests?",
+          "answer": "Yes, against the provider's sandbox, to check the adapter maps real error codes correctly."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: a gateway that always failed: **4** attempts, result Failed, **390 ms** of virtual backoff, **0 ms** of wall-clock time.",
+      "trap": "Tests that call Thread.Sleep and are flaky in CI."
+    },
+    {
+      "id": "patterns-judgement",
+      "question": "Which design patterns do you actually use, and when are they overkill?",
+      "answer": "The ones that remove a real problem: **strategy** for swappable rules like retries or pricing, **decorator** for cross-cutting concerns, **adapter** for external APIs, **factory** or keyed DI when construction varies, **state** when behaviour depends on status, and **outbox** for reliable events. They're overkill when there's only one implementation and no plan for another, or when the pattern adds more code than the problem. I'd name the pattern in review only if it helps people read the code.",
+      "followUps": [
+        {
+          "question": "What about the repository pattern over EF Core?",
+          "answer": "DbContext already is a unit of work with repositories. A thin repository helps if it hides complex queries or a domain boundary, not to wrap every DbSet."
+        },
+        {
+          "question": "Singleton?",
+          "answer": "As a DI lifetime, yes. As a hand-written static instance, rarely: it hides dependencies and makes tests share state."
+        }
+      ],
+      "proof": "Simulation with fixed seeds, local run on .NET 10: this design used strategy (retry policies), decorator (breaker, metrics), adapter (gateway), state (Payment) and keyed services, and each one was exercised by a measurement above.",
+      "trap": "Listing all 23 patterns, or applying them before the problem exists."
+    }
+  ]
+}
