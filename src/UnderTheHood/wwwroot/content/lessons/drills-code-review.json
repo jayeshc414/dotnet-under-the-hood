@@ -1,0 +1,1050 @@
+{
+  "id": "drills-code-review",
+  "title": "Code review round",
+  "intro": "In a code review round you're handed realistic code and asked what's wrong. The bugs that matter are rarely syntax: they're **races, lost exceptions, disposal, time zones, money, culture, security and hashing**. This lesson has **16 drills**: fifteen pieces of code to review, each run locally on .NET 10 to show what the bug actually does next to the fix, plus one on giving review feedback. Answer out loud first: what's wrong, why it matters, and what you'd write instead.",
+  "caseStudy": {
+    "title": "A small pull request with four bugs",
+    "question": "A pull request adds a \"recent searches\" feature and a welcome email: a static `List<string>` of searches, `_ = Task.Run(SendWelcomeEmail)`, a `ConcurrentDictionary.GetOrAdd` around an HTTP call for exchange rates, and `Skip(page * size)` paging. Tests pass. What do you say in the review?",
+    "answer": "Every one of those passes a single-user test and fails under real traffic:\n\n- the static List lost about **40,000** of 100,000 concurrent adds, with no exception\n- the background email swallowed its exception; the caller saw **no error**\n- `GetOrAdd` ran the 50 ms factory **4** times under 64 concurrent requests, so the rates API gets a stampede\n- 1-based paging skipped the first page: **75 of 95** items were ever shown\n\nThe review should say this with the evidence, suggest the fixes (a cache with expiry, a queue and background service, `Lazy<T>` or HybridCache, `(page - 1) * size`), mark them as blocking, and ask for a concurrency test and a paging boundary test."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "code or context"
+      },
+      {
+        "tone": "violet",
+        "label": "subtle"
+      },
+      {
+        "tone": "green",
+        "label": "fix"
+      },
+      {
+        "tone": "amber",
+        "label": "wasteful"
+      },
+      {
+        "tone": "red",
+        "label": "bug"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Async bugs",
+      "kind": "setup",
+      "text": "Two async bugs that pass every simple test:\n\n- **Fire-and-forget**: `_ = Task.Run(SendEmail)` threw, and the caller saw **no error**. `UnobservedTaskException` fired only after a forced GC, and only because a handler was attached. Await it, or hand it to a queue and a BackgroundService.\n- **Returning a task from inside `using`**: the context was disposed while the save was still running, and it threw **ObjectDisposedException**. With `await` it returned **1**.\n\nDrills: *fire-and-forget*, *return-task-in-using*.",
+      "metrics": [
+        {
+          "label": "Lost exception",
+          "value": "no error seen",
+          "tone": "risk"
+        },
+        {
+          "label": "No await in using",
+          "value": "Disposed",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "_ = Task.Run(...);   using var db = ...; return db.SaveAsync();",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "Async bugs",
+            "kind": "grid",
+            "columns": [
+              "Code under review",
+              "What the run showed",
+              "Fix"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "_ = Task.Run(SendEmail) throws",
+                  "caller saw no error",
+                  "await, or queue + BackgroundService"
+                ],
+                "id": "r0",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "return db.SaveAsync() inside using",
+                  "ObjectDisposedException",
+                  "async + await"
+                ],
+                "id": "r1",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.3,
+              1.2,
+              1.1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Shared state",
+      "kind": "insight",
+      "text": "- **Static List**: 100,000 concurrent Adds kept about **60,000** items and threw **nothing**; a ConcurrentQueue kept all 100,000.\n- **GetOrAdd**: 64 concurrent misses ran a 50 ms factory **4** times; with `Lazy<T>` values, **1**.\n- **Shared Random**: a seeded `Random` used by 4 threads got stuck: value 1 came up **millions** of times instead of about 8,000, then it returned only one value. `Random.Shared` was fine.\n- **Timer**: a `Timer` nobody referenced ticked **7** times, then **0** after a GC.\n\nDrills: *static-list*, *getoradd-factory*, *shared-random*, *timer-gc*.",
+      "metrics": [
+        {
+          "label": "List<T> adds",
+          "value": "~60,000 / 100,000",
+          "tone": "risk"
+        },
+        {
+          "label": "GetOrAdd factory",
+          "value": "4 runs",
+          "tone": "warn"
+        },
+        {
+          "label": "Timer after GC",
+          "value": "0 ticks",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "64 threads call ConcurrentDictionary.GetOrAdd for the same missing key. How many times can the factory run?",
+        "options": [
+          "Exactly once",
+          "More than once; only one result is kept",
+          "Never",
+          "Once per bucket"
+        ],
+        "answer": 1,
+        "explanation": "It ran 4 times in the run. Store Lazy<T> values, or use a cache with stampede protection."
+      },
+      "scene": {
+        "code": "private static readonly List<string> RecentSearches = new();",
+        "nodes": [
+          {
+            "id": "b",
+            "title": "Shared state",
+            "kind": "grid",
+            "columns": [
+              "Code under review",
+              "What the run showed",
+              "Fix"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "static List<string>, 100,000 adds",
+                  "~60,000 kept, no exception",
+                  "cache / concurrent collection"
+                ],
+                "id": "r0",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "GetOrAdd + 50 ms factory, 64 threads",
+                  "factory ran 4 times",
+                  "Lazy<T> or HybridCache"
+                ],
+                "id": "r1",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "new Random(42) shared by 4 threads",
+                  "stuck on one value",
+                  "Random.Shared"
+                ],
+                "id": "r2",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "new Timer(...) not referenced",
+                  "7 ticks, then 0 after a GC",
+                  "field + dispose, PeriodicTimer"
+                ],
+                "id": "r3",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.3,
+              1.2,
+              1.1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Time, money and culture",
+      "kind": "insight",
+      "text": "- **Local time**: a shift from 00:30 to 03:30 in London on 30 March 2025 was **3 h** by subtracting local times and **2 h** in UTC. Store instants as UTC or DateTimeOffset.\n- **double for money**: adding 0.01 a million times gave **10000.000000171856**; decimal gave **10000.00**.\n- **Culture**: under tr-TR, `\"file\".ToUpper()` gave **\"FİLE\"**; under de-DE, `double.Parse(\"1.5\")` gave **15**. Use ordinal comparisons and InvariantCulture for machine data.\n\nDrills: *local-time*, *double-money*, *culture-strings*.",
+      "metrics": [
+        {
+          "label": "DST shift",
+          "value": "3 h vs 2 h",
+          "tone": "risk"
+        },
+        {
+          "label": "double sum",
+          "value": "…000171856",
+          "tone": "warn"
+        },
+        {
+          "label": "de-DE \"1.5\"",
+          "value": "15",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "(shift.EndLocal - shift.StartLocal).TotalHours",
+        "nodes": [
+          {
+            "id": "c",
+            "title": "Time, money, culture",
+            "kind": "grid",
+            "columns": [
+              "Code under review",
+              "What the run showed",
+              "Fix"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "local 00:30 → 03:30, 30 Mar 2025, London",
+                  "3 h (really 2 h)",
+                  "UTC / DateTimeOffset"
+                ],
+                "id": "r0",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "double += 0.01 × 1,000,000",
+                  "10000.000000171856",
+                  "decimal → 10000.00"
+                ],
+                "id": "r1",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "\"file\".ToUpper() under tr-TR",
+                  "\"FİLE\" ≠ \"FILE\"",
+                  "OrdinalIgnoreCase"
+                ],
+                "id": "r2",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "double.Parse(\"1.5\") under de-DE",
+                  "15",
+                  "InvariantCulture"
+                ],
+                "id": "r3",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.3,
+              1.2,
+              1.1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Security in review",
+      "kind": "insight",
+      "text": "- **Path traversal**: `Path.Combine(\"/srv/uploads\", \"../../etc/passwd\")` resolved to **/etc/passwd**, and an absolute name replaced the root entirely. Resolve the full path and check it stays under the root, or never use user input in paths.\n- **Logging secrets**: logging the login request wrote `Password = Sup3r-secret!` to the log. A type that hides it in ToString wrote `***`.\n\nThese pass every functional test. Reviewers are often the only check.\n\nDrills: *path-traversal*, *logging-secrets*.",
+      "metrics": [
+        {
+          "label": "../../etc/passwd",
+          "value": "escapes",
+          "tone": "risk"
+        },
+        {
+          "label": "Logged password",
+          "value": "plain text",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "What does Path.Combine(\"/srv/uploads\", \"/etc/passwd\") return?",
+        "options": [
+          "/srv/uploads/etc/passwd",
+          "/etc/passwd",
+          "It throws",
+          "/srv/uploads"
+        ],
+        "answer": 1,
+        "explanation": "An absolute second argument replaces the first, so the root check has to happen on the resolved full path."
+      },
+      "scene": {
+        "code": "Path.GetFullPath(Path.Combine(root, name)).StartsWith(root + \"/\")",
+        "nodes": [
+          {
+            "id": "d",
+            "title": "Security",
+            "kind": "grid",
+            "columns": [
+              "Code under review",
+              "What the run showed",
+              "Fix"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Path.Combine(root, \"../../etc/passwd\")",
+                  "/etc/passwd",
+                  "resolve + check prefix"
+                ],
+                "id": "r0",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "Path.Combine(root, \"/etc/passwd\")",
+                  "/etc/passwd (root dropped)",
+                  "never trust the name"
+                ],
+                "id": "r1",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "LogInformation(\"{Request}\", login)",
+                  "Password = Sup3r-secret!",
+                  "log ids, redact"
+                ],
+                "id": "r2",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.3,
+              1.2,
+              1.1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Correctness traps",
+      "kind": "insight",
+      "text": "- **Paging**: `Skip(page * size)` with 1-based pages started at item **21**, and paging through showed only **75 of 95** items.\n- **throw ex**: the stack trace started at the rethrow; `throw;` kept **Inner ← Middle ← RethrowWithThrow**.\n- **Multiple enumeration**: `Any`, `Count` and `foreach` on one IEnumerable ran the query **3** times; after ToList, **1**.\n- **Equals without GetHashCode**: a HashSet kept **2** equal SKUs and couldn't find either; a record kept **1**.\n\nDrills: *paging-bug*, *throw-ex*, *multiple-enumeration*, *equals-hashcode*.",
+      "metrics": [
+        {
+          "label": "Items shown",
+          "value": "75 of 95",
+          "tone": "risk"
+        },
+        {
+          "label": "Query runs",
+          "value": "3 vs 1",
+          "tone": "warn"
+        },
+        {
+          "label": "\"Equal\" SKUs",
+          "value": "2 in a set",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "items.Skip(page * pageSize).Take(pageSize)   // page starts at 1",
+        "nodes": [
+          {
+            "id": "e",
+            "title": "Correctness",
+            "kind": "grid",
+            "columns": [
+              "Code under review",
+              "What the run showed",
+              "Fix"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Skip(page * size), 1-based",
+                  "75 of 95 items ever shown",
+                  "Skip((page - 1) * size)"
+                ],
+                "id": "r0",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "catch (Exception ex) { throw ex; }",
+                  "trace starts at the rethrow",
+                  "throw;"
+                ],
+                "id": "r1",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "Any(), Count(), foreach on IEnumerable",
+                  "query ran 3 times",
+                  "ToList() once"
+                ],
+                "id": "r2",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "Equals without GetHashCode",
+                  "HashSet kept 2 equal SKUs",
+                  "record, or override both"
+                ],
+                "id": "r3",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.3,
+              1.2,
+              1.1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Giving the review",
+      "kind": "insight",
+      "text": "Finding bugs is half of the round; the other half is how you say it. Review correctness, security and maintainability before style, and leave style to analyzers. Explain why, with evidence: each bug in this lesson has a number that ends the argument. Suggest the fix. Mark comments as blocking or optional, ask when unsure, and say what's good. With a junior developer, pair on the big issues instead of leaving twenty comments; with a senior one, the same evidence works.\n\nDrill: *review-feedback*.",
+      "metrics": [
+        {
+          "label": "Order",
+          "value": "bugs before style"
+        },
+        {
+          "label": "Every comment",
+          "value": "why + fix",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Which review comment is most useful?",
+        "options": [
+          "\"This is wrong.\"",
+          "\"Nit: rename this variable.\" on a PR with a race condition",
+          "\"Blocking: List<T> isn't thread-safe; 100,000 concurrent adds kept about 60,000. Suggest IMemoryCache with expiry.\"",
+          "Approving because the tests pass"
+        ],
+        "answer": 2,
+        "explanation": "It says what's wrong, why, the evidence and a fix, and marks it blocking."
+      },
+      "scene": {
+        "code": "bugs before style; style belongs to analyzers",
+        "nodes": [
+          {
+            "id": "fb",
+            "title": "A useful review comment",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "severity",
+                "value": "Blocking",
+                "tone": "red",
+                "id": "a"
+              },
+              {
+                "text": "what",
+                "value": "List<T> is not thread-safe",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "evidence",
+                "value": "100,000 adds kept ~60,000",
+                "tone": "amber",
+                "id": "c"
+              },
+              {
+                "text": "fix",
+                "value": "IMemoryCache with expiry",
+                "tone": "green",
+                "state": "new",
+                "id": "d"
+              },
+              {
+                "text": "tone",
+                "value": "about the code, not the person",
+                "tone": "violet",
+                "id": "e"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Look for the bugs tests don't catch. **Async**: fire-and-forget loses exceptions; returning a task inside `using` disposes too early. **Shared state**: static lists, GetOrAdd factories, shared Random and unreferenced timers all fail silently. **Time, money, culture**: UTC instants, decimal, ordinal and invariant. **Security**: resolve and check paths, never log secrets. **Correctness**: off-by-one paging, `throw;`, materialize once, Equals with GetHashCode. Give feedback with the why, the evidence and the fix. Practise the 16 drills below.",
+      "metrics": [
+        {
+          "label": "Drills",
+          "value": "16"
+        },
+        {
+          "label": "Bugs run",
+          "value": "15"
+        }
+      ],
+      "scene": {
+        "code": "read for behaviour under real traffic, not just the happy path",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "Code review drills",
+            "kind": "grid",
+            "columns": [
+              "Area",
+              "Look for"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "async",
+                  "lost exceptions, early disposal"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "shared state",
+                  "statics, GetOrAdd, Random, Timer"
+                ],
+                "id": "b",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "data",
+                  "UTC, decimal, invariant culture"
+                ],
+                "id": "c",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "security",
+                  "paths, logged secrets"
+                ],
+                "id": "d",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "correctness",
+                  "paging, throw;, ToList, GetHashCode"
+                ],
+                "id": "e",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "feedback",
+                  "why, evidence, fix, severity"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              0.8,
+              2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "In a code review I read for behaviour under real conditions, not just whether the happy path works. I look first at concurrency and shared state: statics, non-thread-safe collections, ConcurrentDictionary factories that can run twice, shared Random instances and timers nobody holds. Then async correctness: fire-and-forget work that loses exceptions, returning tasks from inside using blocks, blocking on async code. Then data correctness: time zones and daylight saving, double for money, culture-sensitive parsing and comparison, off-by-one paging, repeated enumeration of deferred queries, and Equals without GetHashCode. And security: user input in file paths or SQL, secrets or personal data in logs, missing authorization checks.\n\nWhen I find something, I say why it matters, ideally with evidence such as a failing test or a quick measurement, suggest a concrete fix, and mark whether it's blocking. I leave style to analyzers, keep the tone about the code rather than the person, and point out what's good too. For larger issues I'd rather talk or pair than write a long thread.",
+    "codeCaption": "Fifteen review bugs, each run on .NET 10 to show its effect beside the fix: fire-and-forget, disposal, races, GetOrAdd, daylight saving, double, culture, paging, path traversal, logged secrets, throw ex, multiple enumeration, a collected Timer, a shared Random and Equals without GetHashCode.",
+    "code": "// review.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//   </Project>\n\n// Code review round: fifteen realistic bugs, each run to show what it does, next to the fix (.NET 10, one local run).\nusing System.Collections.Concurrent;\nusing System.Globalization;\nusing System.Runtime.CompilerServices;\n\n// 1. Fire-and-forget: the exception vanishes\n{\n    var unobserved = 0;\n    TaskScheduler.UnobservedTaskException += (_, e) => { Interlocked.Increment(ref unobserved); e.SetObserved(); };\n    Bugs.SendWelcomeEmailInBackground(); // _ = Task.Run(...) that throws\n    await Task.Delay(200); GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();\n    Console.WriteLine($\"1) _ = Task.Run(SendEmail) that throws: caller saw no error; UnobservedTaskException fired {unobserved} time(s), only after a GC, and only because a handler was attached\");\n}\n\n// 2. Returning a task from inside a using block without awaiting it\n{\n    string Try(Func<Task<int>> f) { try { return $\"returned {f().GetAwaiter().GetResult()}\"; } catch (ObjectDisposedException) { return \"ObjectDisposedException\"; } }\n    Console.WriteLine($\"2) using (var db = ...) return db.SaveAsync();  -> {Try(Bugs.SaveWithoutAwait)}; with await -> {Try(Bugs.SaveWithAwait)}\");\n}\n\n// 3. A static List shared by concurrent requests\n{\n    var lost = new List<string>(); int errors = 0;\n    try { Parallel.For(0, 100_000, i => { try { Bugs.RecentSearches.Add($\"q{i}\"); } catch { Interlocked.Increment(ref errors); } }); } catch (AggregateException) { }\n    var safe = new ConcurrentQueue<string>(); Parallel.For(0, 100_000, i => safe.Enqueue($\"q{i}\"));\n    Console.WriteLine($\"3) 100,000 concurrent Add calls on a static List<string>: {Bugs.RecentSearches.Count:N0} items, {errors:N0} exceptions; ConcurrentQueue: {safe.Count:N0}\");\n}\n\n// 4. ConcurrentDictionary.GetOrAdd runs the factory more than once\n{\n    var calls = 0; var cache = new ConcurrentDictionary<string, string>();\n    Parallel.For(0, 64, n => { _ = cache.GetOrAdd(\"rates\", k => { Interlocked.Increment(ref calls); Thread.Sleep(50); return \"loaded\"; }); });\n    var lazyCalls = 0; var lazyCache = new ConcurrentDictionary<string, Lazy<string>>();\n    Parallel.For(0, 64, n => { _ = lazyCache.GetOrAdd(\"rates\", k => new Lazy<string>(() => { Interlocked.Increment(ref lazyCalls); Thread.Sleep(50); return \"loaded\"; })).Value; });\n    Console.WriteLine($\"4) 64 threads GetOrAdd the same key with a 50 ms factory: factory ran {calls} times; with Lazy<T> values: {lazyCalls}\");\n}\n\n// 5. Local time across a daylight-saving change\n{\n    var london = TimeZoneInfo.FindSystemTimeZoneById(\"Europe/London\");\n    var startLocal = new DateTime(2025, 3, 30, 0, 30, 0); var endLocal = new DateTime(2025, 3, 30, 3, 30, 0); // clocks go forward at 01:00\n    var naive = endLocal - startLocal;\n    var real = TimeZoneInfo.ConvertTimeToUtc(endLocal, london) - TimeZoneInfo.ConvertTimeToUtc(startLocal, london);\n    var dto = new DateTimeOffset(endLocal, london.GetUtcOffset(endLocal)) - new DateTimeOffset(startLocal, london.GetUtcOffset(startLocal));\n    Console.WriteLine($\"5) a shift from 00:30 to 03:30 local on 30 March 2025 in London: subtracting local DateTimes gives {naive.TotalHours} h; in UTC it was {real.TotalHours} h (DateTimeOffset: {dto.TotalHours} h)\");\n}\n\n// 6. double for money\n{\n    double d = 0; decimal m = 0;\n    for (var i = 0; i < 1_000_000; i++) { d += 0.01; m += 0.01m; }\n    Console.WriteLine($\"6) adding 0.01 a million times: double {d:R}, decimal {m}; 0.1 + 0.2 == 0.3 as double: {0.1 + 0.2 == 0.3}, as decimal: {0.1m + 0.2m == 0.3m}\");\n}\n\n// 7. Culture-sensitive string handling\n{\n    var tr = new CultureInfo(\"tr-TR\"); var de = new CultureInfo(\"de-DE\");\n    var upper = \"file\".ToUpper(tr); var parsed = double.Parse(\"1.5\", de);\n    var cmp = string.Equals(\"FILE\", \"file\".ToUpper(tr));\n    Console.WriteLine($\"7) under tr-TR, \\\"file\\\".ToUpper() = \\\"{upper}\\\", equals \\\"FILE\\\": {cmp}; ToUpperInvariant: \\\"{\"file\".ToUpperInvariant()}\\\". double.Parse(\\\"1.5\\\") under de-DE = {parsed.ToString(CultureInfo.InvariantCulture)}; with InvariantCulture = {double.Parse(\"1.5\", CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)}\");\n}\n\n// 8. Paging off by one\n{\n    var items = Enumerable.Range(1, 95).ToList();\n    var bug = Bugs.Page(items, page: 1, size: 20); var fix = items.Skip((1 - 1) * 20).Take(20).ToList();\n    var seenBug = Enumerable.Range(1, 5).SelectMany(p => Bugs.Page(items, p, 20)).ToHashSet();\n    Console.WriteLine($\"8) 1-based page 1 with Skip(page * size): items {bug.First()}..{bug.Last()} (should start at 1); paging pages 1-5 shows {seenBug.Count} of 95 items; fixed Skip((page - 1) * size): {fix.First()}..{fix.Last()}\");\n}\n\n// 9. Path traversal\n{\n    var root = \"/srv/uploads\";\n    foreach (var name in new[] { \"invoice.pdf\", \"../../etc/passwd\", \"/etc/passwd\" })\n        Console.WriteLine($\"9) Path.Combine(root, \\\"{name}\\\") = {Path.Combine(root, name)}  ->  full path {Path.GetFullPath(Path.Combine(root, name))}; safe check allows it: {Bugs.IsInsideRoot(root, name)}\");\n}\n\n// 10. Logging a whole request object\n{\n    var req = new LoginRequest(\"ana@example.test\", \"Sup3r-secret!\");\n    Console.WriteLine($\"10) logger.LogInformation(\\\"Login {{Request}}\\\", request) writes: {req}\");\n    Console.WriteLine($\"10) with the secret left out of ToString: {new SafeLoginRequest(\"ana@example.test\", \"Sup3r-secret!\")}\");\n}\n\n// 11. throw ex vs throw\n{\n    string Top(Action a) { try { a(); return \"no error\"; } catch (Exception e) { var frames = new System.Diagnostics.StackTrace(e).GetFrames().Select(f => f.GetMethod()?.Name).Where(n => n is not null); return string.Join(\" <- \", frames); } }\n    Console.WriteLine($\"11) catch (Exception ex) {{ throw ex; }} stack: {Top(Bugs.RethrowWithThrowEx)}\");\n    Console.WriteLine($\"11) catch {{ throw; }} stack:              {Top(Bugs.RethrowWithThrow)}\");\n}\n\n// 12. Enumerating a deferred query twice\n{\n    Bugs.QueriesRun = 0;\n    var orders = Bugs.LoadOrders(); // IEnumerable from a \"database\"\n    if (orders.Any()) { var total = orders.Count(); foreach (var o in orders) { } }\n    var runsBug = Bugs.QueriesRun; Bugs.QueriesRun = 0;\n    var list = Bugs.LoadOrders().ToList(); if (list.Count > 0) { foreach (var o in list) { } }\n    Console.WriteLine($\"12) Any(), Count() and foreach on the same IEnumerable: the query ran {runsBug} times; after ToList(): {Bugs.QueriesRun}\");\n}\n\n// 13. A Timer nobody holds on to\n{\n    var ticks = Bugs.StartHeartbeat(); // creates new Timer(...) and drops the reference\n    await Task.Delay(300); var before = ticks.Count;\n    GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();\n    await Task.Delay(300);\n    Console.WriteLine($\"13) new Timer(callback, null, 0, 50) with no reference kept: {before} ticks in the first 300 ms, {ticks.Count - before} in the 300 ms after a GC (the timer was collected)\");\n}\n\n// 14. One seeded Random shared across threads (its legacy algorithm isn't thread-safe)\n{\n    var shared = new Random(42); var ones = 0;\n    Parallel.For(0, 4, n => { for (var i = 0; i < 2_000_000; i++) if (shared.Next(1, 1000) == 1) Interlocked.Increment(ref ones); });\n    var tail = Enumerable.Range(0, 1000).Select(_ => shared.Next(1, 1000)).Distinct().Count();\n    var onesSafe = 0;\n    Parallel.For(0, 4, n => { for (var i = 0; i < 2_000_000; i++) if (Random.Shared.Next(1, 1000) == 1) Interlocked.Increment(ref onesSafe); });\n    Console.WriteLine($\"14) a seeded new Random(42) shared by 4 threads, 8,000,000 calls to Next(1, 1000): value 1 came up {ones:N0} times (about 8,008 expected); its next 1,000 values had {tail} distinct value(s). Random.Shared: {onesSafe:N0}\");\n}\n\n// 15. Equals without GetHashCode\n{\n    var set = new HashSet<SkuBad> { new(\"K-200\"), new(\"K-200\") };\n    var set2 = new HashSet<SkuGood> { new(\"K-200\"), new(\"K-200\") };\n    Console.WriteLine($\"15) HashSet with two equal SKUs: Equals overridden, GetHashCode not -> {set.Count} items; Contains(new(\\\"K-200\\\")) {set.Contains(new SkuBad(\"K-200\"))}; record -> {set2.Count} item\");\n}\nConsole.WriteLine($\"runtime {Environment.Version}\");\n\nsealed record LoginRequest(string Email, string Password);\nsealed record SafeLoginRequest(string Email, [property: System.Text.Json.Serialization.JsonIgnore] string Password)\n{\n    public override string ToString() => $\"SafeLoginRequest {{ Email = {Email}, Password = *** }}\";\n}\nsealed class SkuBad(string code)\n{\n    public string Code { get; } = code;\n    public override bool Equals(object? obj) => obj is SkuBad s && s.Code == Code;\n#pragma warning disable CS0659\n}\n#pragma warning restore CS0659\nsealed record SkuGood(string Code);\nsealed class FakeDb : IDisposable\n{\n    private bool _disposed;\n    public async Task<int> SaveAsync() { await Task.Delay(20); ObjectDisposedException.ThrowIf(_disposed, this); return 1; }\n    public void Dispose() => _disposed = true;\n}\n\nstatic class Bugs\n{\n    public static List<string> RecentSearches = [];\n    public static int QueriesRun;\n\n    public static void SendWelcomeEmailInBackground() => _ = Task.Run(() => throw new InvalidOperationException(\"SMTP down\"));\n\n    public static Task<int> SaveWithoutAwait() { using var db = new FakeDb(); return db.SaveAsync(); }\n    public static async Task<int> SaveWithAwait() { using var db = new FakeDb(); return await db.SaveAsync(); }\n\n    public static List<int> Page(List<int> items, int page, int size) => items.Skip(page * size).Take(size).ToList();\n\n    public static bool IsInsideRoot(string root, string name)\n    {\n        var full = Path.GetFullPath(Path.Combine(root, name));\n        return full.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.Ordinal);\n    }\n\n    [MethodImpl(MethodImplOptions.NoInlining)] static void Inner() => throw new InvalidOperationException(\"boom\");\n    [MethodImpl(MethodImplOptions.NoInlining)] static void Middle() => Inner();\n    public static void RethrowWithThrowEx() { try { Middle(); } catch (Exception ex) { throw ex; } }\n#pragma warning disable CA2200\n    public static void RethrowWithThrow() { try { Middle(); } catch (Exception) { throw; } }\n#pragma warning restore CA2200\n\n    public static IEnumerable<int> LoadOrders() { QueriesRun++; for (var i = 0; i < 3; i++) yield return i; }\n\n    public static List<DateTime> StartHeartbeat()\n    {\n        var ticks = new List<DateTime>();\n        _ = new Timer(_ => { lock (ticks) ticks.Add(DateTime.UtcNow); }, null, 0, 50);\n        return ticks;\n    }\n}",
+    "codeStandalone": false,
+    "traps": [
+      "Approving because the tests pass, when the bug only shows under concurrency.",
+      "Treating ConcurrentDictionary.GetOrAdd as run-once.",
+      "Subtracting local DateTimes across daylight-saving changes.",
+      "Using double for money.",
+      "Comparing identifiers with culture-sensitive ToUpper or ToLower.",
+      "Building file paths from user input.",
+      "Logging whole request objects.",
+      "Leaving twenty style nits while missing the race condition."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "100,000 concurrent Add calls hit a static List<string>. What happened in the run?",
+      "options": [
+        "It threw InvalidOperationException",
+        "About 40,000 items were lost, with no exception",
+        "All 100,000 were kept",
+        "The process crashed"
+      ],
+      "answer": 1,
+      "explanation": "Races in List<T> often corrupt silently. A ConcurrentQueue kept all 100,000."
+    },
+    {
+      "prompt": "A shift runs from 00:30 to 03:30 local time on the night the clocks go forward. How long was it?",
+      "options": [
+        "3 hours",
+        "2 hours",
+        "4 hours",
+        "It depends on the server"
+      ],
+      "answer": 1,
+      "explanation": "Subtracting local times gave 3 h; the real duration in UTC was 2 h."
+    },
+    {
+      "prompt": "What does `throw ex;` do that `throw;` doesn't?",
+      "options": [
+        "Adds the inner exception",
+        "Resets the stack trace to the rethrow point",
+        "Logs the exception",
+        "Nothing"
+      ],
+      "answer": 1,
+      "explanation": "The trace started at RethrowWithThrowEx instead of Inner."
+    },
+    {
+      "prompt": "Why did the heartbeat Timer stop?",
+      "options": [
+        "It threw an exception",
+        "Nothing referenced it, so a GC collected it",
+        "Its period was too long",
+        "Timers stop after 7 ticks"
+      ],
+      "answer": 1,
+      "explanation": "7 ticks before the GC, 0 after. Keep a reference, or use a BackgroundService with PeriodicTimer."
+    }
+  ],
+  "drills": [
+    {
+      "id": "fire-and-forget",
+      "question": "Review: `public void Register(User u) { _repo.Add(u); _ = Task.Run(() => _email.SendWelcomeAsync(u)); }`",
+      "answer": "The email is **fire-and-forget**: if it throws, nobody sees the exception, the user gets no email, and nothing is logged. In ASP.NET Core the work can also be cut off when the app shuts down, and if it uses scoped services like a DbContext, they may already be disposed. Fix it by awaiting it, or, if it really must not block the request, by putting a message on a queue or a `Channel` consumed by a `BackgroundService` that logs and retries.",
+      "followUps": [
+        {
+          "question": "Isn't UnobservedTaskException a safety net?",
+          "answer": "Only if someone attached a handler, and it fires late, when the GC finalizes the task, if at all."
+        },
+        {
+          "question": "What about IHostedService with a Channel?",
+          "answer": "That's the in-process answer: bounded, observable, and it stops gracefully. For durability across restarts, use a real queue."
+        }
+      ],
+      "proof": "Local run, .NET 10: the caller saw **no error**. `UnobservedTaskException` fired once, only after a forced GC and only because a handler was attached.",
+      "trap": "Approving `_ = Task.Run(...)` because \"it's faster for the user\"."
+    },
+    {
+      "id": "return-task-in-using",
+      "question": "Review: `public Task<int> SaveAsync() { using var db = _factory.Create(); return db.SaveChangesAsync(); }`",
+      "answer": "It returns the task **without awaiting it**, so the `using` disposes the context as soon as the method returns, while the save is still running. Sometimes it works, because the operation finished first, and sometimes it throws ObjectDisposedException, which makes it a flaky bug. Add `async` and `await`. Eliding await is only safe when nothing needs to happen after the call: no using, no try/catch, no lock.",
+      "followUps": [
+        {
+          "question": "Why do people elide await?",
+          "answer": "To save a state machine allocation. It's a micro-optimization that changes behaviour around disposal and exceptions."
+        },
+        {
+          "question": "How does it change exceptions?",
+          "answer": "Without await, a synchronous exception before the first await escapes directly, and the method disappears from async stack traces."
+        }
+      ],
+      "proof": "Local run, .NET 10: the version without await threw **ObjectDisposedException**; with `await` it returned **1**.",
+      "trap": "\"Returning the task directly is more efficient.\""
+    },
+    {
+      "id": "static-list",
+      "question": "Review: `private static readonly List<string> RecentSearches = new(); ... RecentSearches.Add(query);` in a controller.",
+      "answer": "Static state in a web app is **shared by every request on every thread**, and `List<T>` isn't thread-safe. Concurrent Adds overwrite each other or corrupt the list, often without any exception, so data just goes missing. It also grows forever. Use a concurrent collection, or better, keep this state out of process, in a cache with expiry or a database. `readonly` only protects the reference, not the contents.",
+      "followUps": [
+        {
+          "question": "Would a lock fix it?",
+          "answer": "Yes, for correctness, but you still have unbounded growth and per-instance data behind a load balancer."
+        },
+        {
+          "question": "What else goes wrong with statics in web apps?",
+          "answer": "Per-user data leaking between users, and tests that pass alone but fail together because they share state."
+        }
+      ],
+      "proof": "Local run, .NET 10: 100,000 concurrent `Add` calls on a static `List<string>` kept about **60,000** items and threw **no exceptions**. A ConcurrentQueue kept **100,000**.",
+      "trap": "\"It's readonly, so it's thread-safe.\""
+    },
+    {
+      "id": "getoradd-factory",
+      "question": "Review: `var rates = _cache.GetOrAdd(\"rates\", _ => LoadRatesFromApi());` with a ConcurrentDictionary.",
+      "answer": "`GetOrAdd` is thread-safe for the **dictionary**, but the factory isn't run under a lock: several threads that miss at the same time each run it, and only one result is kept. With an expensive or side-effecting factory, like an HTTP call, that's a stampede. Store `Lazy<T>` values so only one factory runs, or use a real cache: `HybridCache` and output caching protect against stampedes, and `IMemoryCache` adds expiry.",
+      "followUps": [
+        {
+          "question": "Why doesn't ConcurrentDictionary just lock around the factory?",
+          "answer": "Running user code under its internal lock could deadlock or stall other keys. It chose to allow duplicate work instead."
+        },
+        {
+          "question": "Is Lazy<T> enough?",
+          "answer": "For a one-off value, yes. Add expiry and failure handling for anything that should refresh, or a failed load stays cached forever."
+        }
+      ],
+      "proof": "Local run, .NET 10: 64 threads called GetOrAdd for the same key with a 50 ms factory: it ran **4** times. With `Lazy<T>` values: **1**.",
+      "trap": "Assuming the factory runs once because the dictionary is \"concurrent\"."
+    },
+    {
+      "id": "local-time",
+      "question": "Review: `var hours = (shift.EndLocal - shift.StartLocal).TotalHours;` for payroll.",
+      "answer": "Subtracting **local** DateTimes ignores daylight-saving changes, so a night shift across the spring change is paid an hour too much, and one in autumn an hour too little. Store instants as UTC or `DateTimeOffset`, convert to local only for display, and do the arithmetic on instants. Keep the user's IANA time zone id with the data when local time matters, and test with a fixed TimeProvider around the change dates.",
+      "followUps": [
+        {
+          "question": "DateTime or DateTimeOffset?",
+          "answer": "DateTimeOffset for instants: it carries the offset, so it's unambiguous. DateOnly and TimeOnly for dates and times of day without a zone."
+        },
+        {
+          "question": "What about DateTime.Now in code?",
+          "answer": "Avoid it on servers: the server's zone is arbitrary. Use TimeProvider and UTC."
+        }
+      ],
+      "proof": "Local run, .NET 10: a shift from 00:30 to 03:30 in London on 30 March 2025: local subtraction gave **3 h**; in UTC it was **2 h**.",
+      "trap": "\"The servers are in UTC, so it's fine.\""
+    },
+    {
+      "id": "double-money",
+      "question": "Review: `double total = 0; foreach (var line in lines) total += line.Price * line.Qty;`",
+      "answer": "`double` is **binary floating point**: values like 0.1 can't be represented exactly, so errors accumulate and comparisons fail. For money, use `decimal`, which is base 10, round explicitly at the points the business defines, and store it as `decimal(p, s)` in the database. Better still, a `Money` value object that carries the currency. `double` is right for measurements and science, where tiny relative errors are acceptable.",
+      "followUps": [
+        {
+          "question": "Is decimal slower?",
+          "answer": "Yes, several times slower than double, and it doesn't matter for money calculations at business volumes."
+        },
+        {
+          "question": "Where does rounding go?",
+          "answer": "In one place with an explicit MidpointRounding, such as per line or per invoice, as the business and tax rules say."
+        }
+      ],
+      "proof": "Local run, .NET 10: adding 0.01 a million times gave **10000.000000171856** as double and **10000.00** as decimal. `0.1 + 0.2 == 0.3` was **false** as double and **true** as decimal.",
+      "trap": "\"We round at the end, so double is fine.\""
+    },
+    {
+      "id": "culture-strings",
+      "question": "Review: `if (role.ToUpper() == \"ADMIN\")` and `var price = double.Parse(input);`",
+      "answer": "Both depend on the **current culture**. In Turkish, `\"i\".ToUpper()` is a dotted capital İ, so the role check fails; under German culture, `\"1.5\"` parses as 15, because the dot is a thousands separator. For identifiers and protocol values, use ordinal comparisons, `string.Equals(a, b, StringComparison.OrdinalIgnoreCase)`, and `CultureInfo.InvariantCulture` for parsing and formatting machine data. Use the user's culture only for text shown to people.",
+      "followUps": [
+        {
+          "question": "Why not ToUpperInvariant?",
+          "answer": "It works, but it allocates a new string; OrdinalIgnoreCase compares without allocating, and says what you mean."
+        },
+        {
+          "question": "How do you catch these early?",
+          "answer": "The CA1304, CA1305 and CA1309 analyzers, and running tests under a different culture in CI."
+        }
+      ],
+      "proof": "Local run, .NET 10: under tr-TR, `\"file\".ToUpper()` gave **\"FİLE\"**, not equal to \"FILE\". Under de-DE, `double.Parse(\"1.5\")` gave **15**; with InvariantCulture, **1.5**.",
+      "trap": "\"Our users are all in one country.\""
+    },
+    {
+      "id": "paging-bug",
+      "question": "Review: `items.Skip(page * pageSize).Take(pageSize)` where page numbers start at 1.",
+      "answer": "It's off by one: page 1 skips the first page, so the first 20 items are **never shown**, and nobody notices because every page looks full. The fix is `Skip((page - 1) * pageSize)`, plus validation: page at least 1 and a maximum page size, so nobody asks for a million rows. Add a test for the first and last page. On large tables, prefer keyset paging anyway.",
+      "followUps": [
+        {
+          "question": "What validation would you add?",
+          "answer": "Reject or clamp page < 1, cap pageSize at something like 100, and return 400 for nonsense rather than silently fixing it."
+        },
+        {
+          "question": "What test catches this?",
+          "answer": "The boundary cases: first page starts at item 1, last page holds the remainder, and the pages together cover every item exactly once."
+        }
+      ],
+      "proof": "Local run, .NET 10: page 1 returned items **21 to 40**; paging through pages 1 to 5 showed **75 of 95** items. The fix returned **1 to 20**.",
+      "trap": "Approving it because \"the page shows 20 items\"."
+    },
+    {
+      "id": "path-traversal",
+      "question": "Review: `var path = Path.Combine(_root, request.FileName); return File.OpenRead(path);`",
+      "answer": "**Path traversal.** A name like `../../etc/passwd` walks out of the folder, and `Path.Combine` with an absolute path such as `/etc/passwd` throws the root away entirely. Never build paths from user input. Map a stored id to a file name you generated, or, if you must, take `Path.GetFileName`, resolve the full path with `Path.GetFullPath`, and check it still starts with the root followed by a separator. Serve files with the right content type and no directory listing.",
+      "followUps": [
+        {
+          "question": "Why add the separator to the prefix check?",
+          "answer": "Otherwise a root of /srv/uploads also matches /srv/uploads-old."
+        },
+        {
+          "question": "What about the upload side?",
+          "answer": "Generate the stored name, check size and type, store outside the web root, and scan files if users can download each other's."
+        }
+      ],
+      "proof": "Local run, .NET 10: `Path.Combine(\"/srv/uploads\", \"../../etc/passwd\")` resolved to **/etc/passwd**, and `Path.Combine(\"/srv/uploads\", \"/etc/passwd\")` returned **/etc/passwd** directly. The root check rejected both and allowed `invoice.pdf`.",
+      "trap": "\"Path.Combine makes it safe.\""
+    },
+    {
+      "id": "logging-secrets",
+      "question": "Review: `_logger.LogInformation(\"Login attempt {Request}\", request);` where request has Email and Password.",
+      "answer": "That logs the **password** in plain text, to every log sink, where it's kept for months and readable by more people than the database. Log only what you need: an id, and the outcome. Mark sensitive types so they can't be logged by accident: override ToString, use the redaction support in Microsoft.Extensions.Compliance, or log a DTO built for logging. Also treat emails as personal data under GDPR and similar laws.",
+      "followUps": [
+        {
+          "question": "What if it already happened?",
+          "answer": "Treat the passwords as compromised: force resets, purge or restrict the logs, and add a test or analyzer so it can't happen again."
+        },
+        {
+          "question": "Is the log message template itself a risk?",
+          "answer": "Interpolating values into it breaks structured logging and can leak data. Use placeholders and decide which properties are safe."
+        }
+      ],
+      "proof": "Local run, .NET 10: logging the request record wrote `LoginRequest { Email = ana@example.test, Password = Sup3r-secret! }`. A type with a custom ToString wrote `Password = ***`.",
+      "trap": "\"Our logs are internal, so it's fine.\""
+    },
+    {
+      "id": "throw-ex",
+      "question": "Review: `catch (Exception ex) { _logger.LogError(ex, \"failed\"); throw ex; }`",
+      "answer": "`throw ex` **resets the stack trace** to this line, so the log from whoever catches it later can't show where the error started. Use `throw;` to rethrow with the original trace, or wrap it with context: `throw new OrderException(\"...\", ex)`. Also, logging and rethrowing at every layer logs the same error many times: log where it's handled, once.",
+      "followUps": [
+        {
+          "question": "What if you need to rethrow later, outside the catch?",
+          "answer": "`ExceptionDispatchInfo.Capture(ex)` then `.Throw()` keeps the original trace."
+        },
+        {
+          "question": "When should you catch at all?",
+          "answer": "When you can handle it, add context, or translate it at a boundary. Otherwise let it propagate."
+        }
+      ],
+      "proof": "Local run, .NET 10: with `throw ex`, the stack trace started at **RethrowWithThrowEx**; with `throw;`, it kept **Inner ← Middle ← RethrowWithThrow**.",
+      "trap": "Thinking `throw ex` and `throw` are the same."
+    },
+    {
+      "id": "multiple-enumeration",
+      "question": "Review: `var orders = repo.Query(); if (orders.Any()) { log(orders.Count()); foreach (var o in orders) ... }`",
+      "answer": "`orders` is a deferred `IEnumerable`, so `Any`, `Count` and `foreach` each **run the query again**: three database round trips, and the results can differ between them. Materialize once with `ToList()` or `ToArray()` when you need it more than once, or have the repository return `IReadOnlyList<T>`. Rider and Visual Studio flag this as possible multiple enumeration.",
+      "followUps": [
+        {
+          "question": "Should repositories return IQueryable?",
+          "answer": "Only inside a data layer that composes queries. Returning it from an API hands query execution, and N+1 risks, to every caller."
+        },
+        {
+          "question": "Is ToList always the fix?",
+          "answer": "For a known, bounded size. For huge results, stream once with a single foreach or IAsyncEnumerable."
+        }
+      ],
+      "proof": "Local run, .NET 10: `Any()`, `Count()` and `foreach` on the same IEnumerable ran the query **3** times; after `ToList()`, **1**.",
+      "trap": "Assuming a variable holding a query holds its results."
+    },
+    {
+      "id": "timer-gc",
+      "question": "Review: `public void Start() { new Timer(_ => SendHeartbeat(), null, 0, 5000); }`",
+      "answer": "Nothing keeps a reference to the timer, so it's eligible for **garbage collection**, and when a GC runs it stops: heartbeats silently stop, at an unpredictable time, often only in production under memory pressure. Keep the timer in a field and dispose it on shutdown. In ASP.NET Core, prefer a `BackgroundService` with `PeriodicTimer`, which is awaitable, doesn't overlap ticks, and stops with the host's cancellation token.",
+      "followUps": [
+        {
+          "question": "Why does it work in development?",
+          "answer": "GCs are rare in a small, idle process. Under real load they happen constantly."
+        },
+        {
+          "question": "What's wrong with overlapping ticks?",
+          "answer": "A Timer callback fires on schedule even if the previous one is still running, so slow work piles up. PeriodicTimer waits."
+        }
+      ],
+      "proof": "Local run, .NET 10: a `Timer` with no reference kept ticked **7** times in 300 ms, then **0** times in the 300 ms after a GC.",
+      "trap": "\"Timers keep themselves alive.\""
+    },
+    {
+      "id": "shared-random",
+      "question": "Review: `private static readonly Random Rng = new(42);` used by every request to pick discount codes.",
+      "answer": "`Random` instances **aren't thread-safe**. Concurrent calls can corrupt the internal state, after which it returns the same value forever, without any exception. Use `Random.Shared`, which is thread-safe, for general use. For anything security-related, like codes, tokens or passwords, use `RandomNumberGenerator`, because Random is predictable, especially with a fixed seed.",
+      "followUps": [
+        {
+          "question": "Why did a fixed seed make it worse?",
+          "answer": "A seeded Random uses the legacy algorithm, whose state corrupts under races, and anyone who knows the seed can predict every value."
+        },
+        {
+          "question": "What about tests that need repeatable randomness?",
+          "answer": "Inject a seeded Random into the code under test, used from one thread."
+        }
+      ],
+      "proof": "Local run, .NET 10: a seeded `Random(42)` shared by 4 threads, 8 million calls to `Next(1, 1000)`: the value 1 came up **millions** of times, against about **8,008** expected, and afterwards it returned only **one** distinct value. `Random.Shared` gave about **8,000**.",
+      "trap": "Using Random for anything a user could guess and exploit."
+    },
+    {
+      "id": "equals-hashcode",
+      "question": "Review: a `Sku` class that overrides `Equals` but not `GetHashCode`, used as a HashSet and dictionary key.",
+      "answer": "Hash-based collections look up the **hash first**, then call Equals. Two equal objects with different default hash codes land in different buckets, so the set keeps duplicates and lookups for an equal key fail. The compiler even warns about it (CS0659). Override both together, from the same fields, or use a `record`, which generates them. And keep key fields immutable.",
+      "followUps": [
+        {
+          "question": "What if a key's fields change after insertion?",
+          "answer": "Its hash changes, so the collection looks in the wrong bucket and can't find or remove it."
+        },
+        {
+          "question": "Should entities override Equals?",
+          "answer": "Usually not by all fields. EF Core tracks identity itself; if you must, compare by id."
+        }
+      ],
+      "proof": "Local run, .NET 10: a HashSet given two equal SKUs kept **2** items, and `Contains(new(\"K-200\"))` returned **false**. As a record: **1** item.",
+      "trap": "Suppressing warning CS0659."
+    },
+    {
+      "id": "review-feedback",
+      "question": "How do you give code review feedback, especially to someone more senior or more junior?",
+      "answer": "I review for correctness, security and maintainability first, and style last, ideally leaving style to analyzers and formatters. I explain the **why** with evidence, like a failing test or the numbers from a quick run, and suggest a fix rather than just objecting. I label comments as blocking or optional, ask questions when I'm not sure, and praise good decisions too. For a junior, I'd pair on the bigger issues rather than leave twenty comments.",
+      "followUps": [
+        {
+          "question": "What do you do when the author disagrees?",
+          "answer": "Talk it through, ideally in person, with evidence. If it's preference, defer to the author; if it's correctness or security, escalate or agree on a test that decides."
+        },
+        {
+          "question": "How big should a pull request be?",
+          "answer": "Small enough to review properly in one sitting, a few hundred lines. Large changes go in stacked PRs or behind feature flags."
+        }
+      ],
+      "proof": "Every bug in this lesson came with a run that showed its effect, such as **75 of 95** items shown, or **ObjectDisposedException**. That's the kind of evidence that turns a review argument into a quick fix.",
+      "trap": "Comments like \"this is wrong\" with no reason, or nitpicking style while missing the race condition."
+    }
+  ]
+}
