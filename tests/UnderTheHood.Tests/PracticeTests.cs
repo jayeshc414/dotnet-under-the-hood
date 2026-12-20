@@ -90,8 +90,7 @@ public class PracticeTests : BunitTestBase
         await Progress.MarkDrillAsync("clr-basics", "first", DrillMark.Again);
         await Progress.MarkDrillAsync("clr-basics", "second", DrillMark.Knew);
 
-        var cut = RenderComponent<PracticePage>();
-        cut.WaitForState(() => cut.FindAll(".spinner").Count == 0);
+        var cut = RenderPractice();
 
         var cards = cut.FindAll(".practice-list .drill");
         Assert.Single(cards);
@@ -108,20 +107,20 @@ public class PracticeTests : BunitTestBase
     {
         UseDrills("clr-basics");
         await Progress.MarkDrillAsync("clr-basics", "first", DrillMark.Again);
-        var cut = RenderComponent<PracticePage>();
-        cut.WaitForState(() => cut.FindAll(".spinner").Count == 0);
+        var cut = RenderPractice();
 
-        cut.Find(".drill-reveal").Click();
-        cut.Find(".drill-knew").Click();
+        cut.WaitForElement(".drill-reveal").Click();
+        cut.WaitForElement(".drill-knew").Click();
+        cut.WaitForAssertion(() => Assert.Contains("Again (0)", cut.Find(".practice-filter").TextContent));
 
         Assert.Single(cut.FindAll(".practice-list .drill"));   // stays until you switch filter
         Assert.Contains("Again (0)", cut.Find(".practice-filter").TextContent);
         Assert.Equal(DrillMark.Knew, await new ProgressService(Store).GetDrillMarkAsync("clr-basics", "first"));
 
         cut.FindAll(".practice-filter button").Single(b => b.TextContent.StartsWith("All")).Click();
-        Assert.Equal(3, cut.FindAll(".practice-list .drill").Count);
+        cut.WaitForAssertion(() => Assert.Equal(3, cut.FindAll(".practice-list .drill").Count));
         cut.FindAll(".practice-filter button").Single(b => b.TextContent.StartsWith("Again")).Click();
-        Assert.Empty(cut.FindAll(".practice-list .drill"));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll(".practice-list .drill")));
         Assert.Contains("Nothing to practise again", cut.Find(".practice-empty").TextContent);
     }
 
@@ -129,9 +128,15 @@ public class PracticeTests : BunitTestBase
     public void Practice_page_starts_with_untried_drills_when_nothing_is_marked()
     {
         UseDrills("clr-basics");
-        var cut = RenderComponent<PracticePage>();
-        cut.WaitForState(() => cut.FindAll(".spinner").Count == 0);
+        var cut = RenderPractice();
         Assert.StartsWith("Not tried", cut.Find(".practice-filter button[aria-pressed=true]").TextContent);
         Assert.Equal(3, cut.FindAll(".practice-list .drill").Count);
+    }
+
+    private IRenderedComponent<PracticePage> RenderPractice()
+    {
+        var cut = RenderComponent<PracticePage>();
+        cut.WaitForState(() => cut.FindAll(".practice-filter").Count > 0, TimeSpan.FromSeconds(5));
+        return cut;
     }
 }
