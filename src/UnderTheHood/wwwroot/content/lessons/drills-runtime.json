@@ -1,0 +1,1215 @@
+{
+  "id": "drills-runtime",
+  "title": "C# and runtime internals",
+  "intro": "Senior C# questions are about **what the runtime does** with your code: the async state machine, the thread pool, the GC, spans, value types, and the hidden costs of closures, exceptions, locks and hashing. This lesson has **16 drills**. Each has a 30-second spoken answer (hidden until you tap), the follow-ups an interviewer digs with, a **proof** measured locally on .NET 10, and the **trap**: the answer that sounds mid-level. Mark each drill *Knew it* or *Again*; the practice page brings back the ones you marked *Again*.",
+  "caseStudy": {
+    "title": "The API that got slower as it got busier",
+    "question": "An order API is fine at 50 requests a second. At 400, p99 latency goes from 80 ms to 9 seconds, but CPU sits at 30 %. A colleague suggests a bigger VM. What do you check, and what do you say?",
+    "answer": "Low CPU with rising latency points at **waiting, not work**: most likely **thread pool starvation** from sync over async. Check `dotnet-counters` for the thread pool queue length and thread count, then take a `dotnet-stack` snapshot and look for threads blocked in `.Result` or `.Wait()`.\n\nIn a local reproduction, 100 requests that each waited 200 ms took **3,036 ms** when they blocked with `.Wait()`, and the pool had to grow to **36** threads. With `await` they took **214 ms** on **5** threads. A bigger VM adds cores, and the pool would start with more threads, but blocking still caps throughput. The fix is async all the way down, then measuring allocations if gen 0 collections are high."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "runtime step"
+      },
+      {
+        "tone": "violet",
+        "label": "mechanism"
+      },
+      {
+        "tone": "green",
+        "label": "cheap or correct"
+      },
+      {
+        "tone": "amber",
+        "label": "cost"
+      },
+      {
+        "tone": "red",
+        "label": "expensive or wrong"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Async under the hood",
+      "kind": "setup",
+      "text": "An async method becomes a **state machine**. Each await is a state, and locals that cross an await become fields. If everything it awaits is already complete, it never leaves the stack; it's boxed onto the heap only when it actually suspends.\n\nThe result type matters on hot paths. An `async Task<int>` that completed synchronously with 1000 allocated **72 bytes** per call for the Task; returning 1 allocated **0**, because small results use cached tasks; `ValueTask<int>` allocated **0**. ValueTask comes with rules: await it once, never concurrently.\n\n`ConfigureAwait(false)` controls where the continuation resumes. ASP.NET Core has **no SynchronizationContext**, so it changes nothing in app code; libraries still use it.\n\nDrills: *async-state-machine*, *valuetask*, *configureawait*.",
+      "metrics": [
+        {
+          "label": "Task<int>, sync",
+          "value": "72 B",
+          "tone": "warn"
+        },
+        {
+          "label": "ValueTask<int>",
+          "value": "0 B",
+          "tone": "ok"
+        },
+        {
+          "label": "Sync context",
+          "value": "null",
+          "icon": "check"
+        }
+      ],
+      "scene": {
+        "code": "await only suspends when the awaited work is not finished yet",
+        "nodes": [
+          {
+            "id": "sm",
+            "title": "async Task<int> GetAsync() becomes",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "state -1",
+                "value": "run until the first await",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "awaited task already done?",
+                "value": "keep going on the stack",
+                "tone": "green",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "not done",
+                "value": "box the state machine, return",
+                "tone": "amber",
+                "id": "c"
+              },
+              {
+                "text": "resumed",
+                "value": "MoveNext() runs the next state",
+                "tone": "violet",
+                "id": "d"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "al",
+            "title": "Bytes per call when it completes synchronously",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "async Task<int>, returns 1000",
+                "value": "72 B",
+                "tone": "amber",
+                "state": "hot",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "async Task<int>, returns 1",
+                "value": "0 B (cached task)",
+                "tone": "green",
+                "fill": 0.02,
+                "id": "b"
+              },
+              {
+                "text": "async ValueTask<int>",
+                "value": "0 B",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.02,
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 288,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 288,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Thread pool starvation and async flow",
+      "kind": "insight",
+      "text": "Sync over async blocks pool threads while they wait. The pool adds threads gradually, so requests queue up. 100 requests waiting 200 ms each, in a fresh process:\n\n- blocking with `.Wait()`: **3,036 ms**, the pool grew to **36** threads\n- `await`: **214 ms** on **5** threads\n\n`Task.WhenAll` runs independent calls together: five 100 ms calls took **508 ms** one by one and **105 ms** together. But `await` rethrows only **one** exception; `Exception.InnerExceptions` held all **3**.\n\nRequest context flows through the **ExecutionContext**: an `AsyncLocal` value set on one thread was still **order-42** inside `Task.Run` after an await; a `[ThreadStatic]` value was **null**.\n\nDrills: *threadpool-starvation*, *whenall*, *asynclocal*.",
+      "metrics": [
+        {
+          "label": ".Wait()",
+          "value": "3,036 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "await",
+          "value": "214 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "WhenAll",
+          "value": "105 ms",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Latency climbs under load, CPU is low, and the thread count keeps growing. What's the most likely cause?",
+        "options": [
+          "The GC is in workstation mode",
+          "Blocking waits such as .Result on thread pool threads",
+          "Too many async methods",
+          "The JIT hasn't tiered up yet"
+        ],
+        "answer": 1,
+        "explanation": "Blocked threads can't pick up queued work, and the pool adds threads slowly: 3,036 ms against 214 ms in the run."
+      },
+      "scene": {
+        "code": "dotnet-counters monitor System.Runtime   // queue length up, threads climbing, CPU low",
+        "nodes": [
+          {
+            "id": "pl",
+            "title": "100 requests, each waits 200 ms (fresh process, 4 cores)",
+            "kind": "grid",
+            "columns": [
+              "Code",
+              "Total",
+              "Pool threads"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Task.Delay(200).Wait()",
+                  "3,036 ms",
+                  "0 → 36"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1,
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "await Task.Delay(200)",
+                  "214 ms",
+                  "0 → 5"
+                ],
+                "id": "b",
+                "tone": "green",
+                "state": "new"
+              }
+            ],
+            "widths": [
+              1.4,
+              0.8,
+              0.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "wa",
+            "title": "Five 100 ms calls",
+            "kind": "grid",
+            "columns": [
+              "Code",
+              "Total",
+              "Exceptions seen by await"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "await one by one",
+                  "508 ms",
+                  "-"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "await Task.WhenAll",
+                  "105 ms",
+                  "1 of 3 (all 3 in .Exception)"
+                ],
+                "id": "b",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.1,
+              0.6,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 248,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 248,
+              "w": 576
+            }
+          },
+          {
+            "id": "fl",
+            "title": "Set on one thread, read in Task.Run after an await",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "AsyncLocal<string>",
+                "value": "order-42",
+                "tone": "green",
+                "id": "a"
+              },
+              {
+                "text": "[ThreadStatic] string",
+                "value": "null",
+                "tone": "red",
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 406,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 406,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "The GC and finalizers",
+      "kind": "insight",
+      "text": "The GC is generational. Allocation is a pointer bump in gen 0; a collection marks what's reachable from roots, compacts the survivors and promotes them. Gen 0 is cheap, gen 2 is a full collection, and objects of 85,000 bytes or more go to the large object heap.\n\n**Finalizers** cost more than they look. After one gen 0 collection, 10,000 unreachable plain objects were **all gone**, but 10,000 finalizable ones were **all still in memory**: the finalization queue kept them alive and they were promoted. They went only after the finalizer thread ran and another GC. Allocating one cost **68 ns** against **16 ns**, about **4×**. Use SafeHandle and IDisposable, and call `GC.SuppressFinalize` in Dispose.\n\nDrills: *gc-generations*, *finalizers*.",
+      "metrics": [
+        {
+          "label": "Plain, after gen0",
+          "value": "0 left",
+          "tone": "ok"
+        },
+        {
+          "label": "Finalizable",
+          "value": "10,000 left",
+          "tone": "risk"
+        },
+        {
+          "label": "Allocation",
+          "value": "4× slower",
+          "tone": "warn"
+        }
+      ],
+      "scene": {
+        "code": "protected virtual void Dispose(bool disposing) { ... }  GC.SuppressFinalize(this);",
+        "nodes": [
+          {
+            "id": "gn",
+            "title": "A gen 0 collection",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "roots",
+                "value": "stacks, statics, handles, finalization queue",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "mark",
+                "value": "what is reachable",
+                "tone": "violet",
+                "id": "b"
+              },
+              {
+                "text": "compact and promote",
+                "value": "survivors move to gen 1",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "fz",
+            "title": "10,000 unreachable objects",
+            "kind": "grid",
+            "columns": [
+              "Kind",
+              "After one gen 0 GC",
+              "Allocate + store"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "plain class",
+                  "0 left",
+                  "16 ns"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "class with ~Finalizer()",
+                  "10,000 left, promoted",
+                  "68 ns"
+                ],
+                "id": "b",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  1,
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.1,
+              1.2,
+              0.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 254,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 254,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Span, stackalloc and pooling",
+      "kind": "insight",
+      "text": "`Span<T>` is a ref struct over arrays, stack memory or native memory, so slicing and parsing don't allocate. It must stay on the stack: no class fields, no boxing, and it can't live across an await. `Memory<T>` is the version you can store.\n\nSumming 100 numbers from a CSV line:\n\n- `string.Split`: **3,952 bytes**, about **3.6 µs**\n- `ReadOnlySpan<char>.Split`: **0 bytes**, about **1.1 µs**\n\nA 128-byte scratch buffer cost **152 bytes** per call with `new` and **0** with `stackalloc`. Keep stackalloc small and bounded, because the stack is about 1 MB; above a threshold, rent from `ArrayPool` and return the buffer in a finally block.\n\nDrills: *span-memory*, *stackalloc*.",
+      "metrics": [
+        {
+          "label": "string.Split",
+          "value": "3,952 B",
+          "tone": "warn"
+        },
+        {
+          "label": "span Split",
+          "value": "0 B",
+          "tone": "ok"
+        },
+        {
+          "label": "stackalloc 128",
+          "value": "0 B",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why can't a Span<T> local live across an await?",
+        "options": [
+          "Spans are too slow for async code",
+          "Locals across an await become fields of a heap object, and a span may point at stack memory",
+          "Spans are not thread-safe",
+          "await copies every local"
+        ],
+        "answer": 1,
+        "explanation": "A ref struct must stay on the stack. Use Memory<T> across awaits and take .Span between them."
+      },
+      "scene": {
+        "code": "Span<byte> buf = len <= 256 ? stackalloc byte[len] : (rented = ArrayPool<byte>.Shared.Rent(len));",
+        "nodes": [
+          {
+            "id": "sp",
+            "title": "Sum 100 numbers from one CSV line",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "csv.Split(',') + int.Parse(string)",
+                "value": "3,952 B, ~3.6 µs",
+                "tone": "amber",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "span.Split(',') + int.Parse(span[range])",
+                "value": "0 B, ~1.1 µs",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.02,
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "sk",
+            "title": "128-byte scratch buffer",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "new byte[128]",
+                "value": "152 B per call",
+                "tone": "amber",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "stackalloc byte[128]",
+                "value": "0 B",
+                "tone": "green",
+                "fill": 0.02,
+                "id": "b"
+              },
+              {
+                "text": "> ~512 bytes or across await",
+                "value": "ArrayPool.Rent / Return",
+                "tone": "violet",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 220,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 220,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Value types and hidden allocations",
+      "kind": "insight",
+      "text": "A million two-int points took **31.3 MB** as classes and **8.1 MB** as structs: no object headers and no references to trace. Structs need equality, though. A dictionary lookup with a plain struct key allocated **72 bytes** and took about **38 ns**; with a `readonly record struct` key, **0 bytes** and about **5 ns**. Each boxed int cost **24 bytes**.\n\nLambdas allocate when they capture. `list.Count(x => x > limit)` with `limit` as a parameter cost **88 bytes** per call; a `static` lambda cost **0**. A `Where`, `Select`, `Sum` chain over 100 ints cost **152 bytes** and about **200 ns**; the same loop cost **0 bytes** and about **70 ns**. That matters only on a measured hot path.\n\nDrills: *struct-vs-class*, *closures-linq*.",
+      "metrics": [
+        {
+          "label": "Classes",
+          "value": "31.3 MB",
+          "tone": "warn"
+        },
+        {
+          "label": "Structs",
+          "value": "8.1 MB",
+          "tone": "ok"
+        },
+        {
+          "label": "Capturing lambda",
+          "value": "88 B/call",
+          "tone": "warn"
+        }
+      ],
+      "scene": {
+        "code": "readonly record struct Money(decimal Amount, string Currency);   // equality without boxing",
+        "nodes": [
+          {
+            "id": "ms",
+            "title": "1,000,000 points of two ints",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "record PointC (class)",
+                "value": "31.3 MB",
+                "tone": "amber",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "readonly record struct PointS",
+                "value": "8.1 MB",
+                "tone": "green",
+                "state": "new",
+                "fill": 0.26,
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "hd",
+            "title": "Hidden allocations per call",
+            "kind": "grid",
+            "columns": [
+              "Code",
+              "Bytes"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "plain struct as dictionary key",
+                  "72"
+                ],
+                "id": "a",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "readonly record struct key",
+                  "0"
+                ],
+                "id": "b",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "list.Count(x => x > limit)",
+                  "88"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "list.Count(static x => x > 50)",
+                  "0"
+                ],
+                "id": "d",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "Where().Select().Sum()",
+                  "152"
+                ],
+                "id": "e",
+                "tone": "amber"
+              }
+            ],
+            "widths": [
+              2,
+              0.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 220,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 220,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Costs you can measure",
+      "kind": "insight",
+      "text": "Four costs that come up in reviews, each measured locally:\n\n- **Exceptions**: invalid input through `int.Parse` and a catch took about **2.0 µs**; `int.TryParse` about **12 ns**.\n- **Locks**: 8 million increments on 4 threads took **0.7–2.9 s** with a contended `lock`, about **0.3 s** with `Interlocked`, and about **4 ms** with per-thread totals combined at the end.\n- **Hashing**: with a `GetHashCode` that always returned 1, a lookup among 5,000 keys took about **13 µs**, against about **5 ns** with a good hash.\n- **Strings**: 1,000 numbers built with `+=` allocated about **2.8 MB**; with StringBuilder, **14 KB**.\n\nDrills: *exceptions-cost*, *locking*, *hashing*, *string-building*.",
+      "metrics": [
+        {
+          "label": "throw + catch",
+          "value": "~2 µs",
+          "tone": "risk"
+        },
+        {
+          "label": "Per-thread totals",
+          "value": "~4 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "Bad hash",
+          "value": "~13 µs",
+          "tone": "risk"
+        }
+      ],
+      "question": {
+        "prompt": "Four threads increment one shared counter 2 million times each. Which is fastest and still correct?",
+        "options": [
+          "lock around count++",
+          "Interlocked.Increment",
+          "A volatile field with count++",
+          "Each thread counts locally and the totals are added once at the end"
+        ],
+        "answer": 3,
+        "explanation": "Not sharing beats any synchronization: about 4 ms, against about 0.3 s for Interlocked. volatile doesn't make ++ atomic."
+      },
+      "scene": {
+        "code": "Interlocked.Add(ref total, localSum);   // combine once, not 8 million times",
+        "nodes": [
+          {
+            "id": "cs",
+            "title": "Measured costs",
+            "kind": "grid",
+            "columns": [
+              "Question",
+              "Slow",
+              "Fast"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "invalid number",
+                  "Parse + catch ~2 µs",
+                  "TryParse ~12 ns"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "8 M shared increments",
+                  "lock 0.7–2.9 s",
+                  "per-thread ~4 ms"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  2
+                ]
+              },
+              {
+                "cells": [
+                  "lookup in 5,000 keys",
+                  "hash = 1: ~13 µs",
+                  "good hash ~5 ns"
+                ],
+                "id": "c",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "1,000 numbers to a string",
+                  "+= 2.8 MB",
+                  "StringBuilder 14 KB"
+                ],
+                "id": "d",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.1,
+              1.1,
+              1.1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "**Async** is a state machine: it allocates only when it suspends or needs a Task (72 bytes against 0 for ValueTask). Blocking on async work starves the pool (3,036 ms against 214 ms). **WhenAll** runs calls together but rethrows one exception. **AsyncLocal** flows; ThreadStatic doesn't. The **GC** is generational, and finalizers keep dead objects alive through a collection. **Span** and stackalloc avoid allocations (3,952 bytes to 0). Structs shrink memory (31.3 MB to 8.1 MB) if they implement equality. Capturing lambdas, exceptions, contended locks, bad hashes and `+=` all have costs you can measure. Practise the 16 drills below, and mark the ones to repeat.",
+      "metrics": [
+        {
+          "label": "Drills",
+          "value": "16"
+        },
+        {
+          "label": "Runtime",
+          "value": ".NET 10"
+        }
+      ],
+      "scene": {
+        "code": "measure in Release, warm up, then explain what the runtime did",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "C# and runtime drills",
+            "kind": "grid",
+            "columns": [
+              "Topic",
+              "Say this"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "async",
+                  "state machine; allocates when it suspends"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "thread pool",
+                  "blocking starves it: 3,036 vs 214 ms"
+                ],
+                "id": "b",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "GC",
+                  "generations; finalizers survive a GC"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "span",
+                  "0 B parsing; stackalloc small only"
+                ],
+                "id": "d",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "structs",
+                  "8.1 vs 31.3 MB; implement equality"
+                ],
+                "id": "e",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "costs",
+                  "exceptions, locks, hashes, strings"
+                ],
+                "id": "f",
+                "tone": "violet"
+              }
+            ],
+            "widths": [
+              0.8,
+              2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I explain runtime behaviour by what the runtime actually does, and I back it with measurements. An async method is a state machine: it costs nothing extra if it completes synchronously, except the Task for its result, and that's where ValueTask helps on hot paths. Await frees the thread; blocking on async work starves the thread pool, which shows up as rising latency with low CPU, and I'd confirm it with dotnet-counters and a stack dump before fixing it with async all the way down.\n\nFor memory, the GC is generational, so I keep short-lived garbage low on hot paths: spans and stackalloc for parsing and scratch buffers, ArrayPool for larger ones, structs with proper equality for small values, static lambdas or loops where allocation shows up in a profile. I avoid finalizers in favour of SafeHandle and IDisposable.\n\nFor concurrency, I prefer not sharing state, then Interlocked or concurrent collections, then short locks, and SemaphoreSlim in async code. I keep exceptions for the unexpected, check hash quality on custom keys, and build strings with StringBuilder or interpolation handlers. And I measure in Release builds with warm-up, because the JIT and tiered compilation change the numbers.",
+    "codeCaption": "Every proof in this lesson, measured in one .NET 10 console app: async allocations, thread pool starvation, finalizers, spans, structs, closures, exceptions, locks, hashing and strings.",
+    "code": "// runtime.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk\">\n//     <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>\n//   </Project>\n\n// Senior C# and runtime drills, answered by measuring on .NET 10 (Release build, numbers from one local run).\nusing System.Collections.Frozen;\nusing System.Diagnostics;\nusing System.Text;\n\nstatic long Alloc(Action a, int n)\n{\n    a(); // warm up (JIT, tiering)\n    var before = GC.GetAllocatedBytesForCurrentThread();\n    for (var i = 0; i < n; i++) a();\n    return (GC.GetAllocatedBytesForCurrentThread() - before) / n;\n}\nstatic double Ns(Action a, int n)\n{\n    // Warm up, give tiered compilation time to install optimized code, then warm up again.\n    for (var i = 0; i < Math.Min(n, 10_000); i++) a();\n    Thread.Sleep(200);\n    for (var i = 0; i < Math.Min(n, 10_000); i++) a();\n    var sw = Stopwatch.StartNew();\n    for (var i = 0; i < n; i++) a();\n    return sw.Elapsed.TotalNanoseconds / n;\n}\n\nif (args is [\"pool\", var how])\n{\n    var blocking = how == \"block\"; var sw = Stopwatch.StartNew(); var start = ThreadPool.ThreadCount;\n    await Task.WhenAll(Enumerable.Range(0, 100).Select(_ => Task.Run(async () =>\n    {\n        if (blocking) Task.Delay(200).Wait(); else await Task.Delay(200);\n    })));\n    Console.WriteLine($\"100 requests that each wait 200 ms, {(blocking ? \"blocking with .Wait()\" : \"with await\")}: {sw.ElapsedMilliseconds:N0} ms, pool threads {start} -> {ThreadPool.ThreadCount}\");\n    return;\n}\n\n// 1. async state machines: what a synchronously completing call allocates\nConsole.WriteLine($\"1) async Task<int> returning 1000 synchronously: {Alloc(() => Async.TaskBig().GetAwaiter().GetResult(), 100_000)} bytes per call\");\nConsole.WriteLine($\"1) async Task<int> returning 1 synchronously: {Alloc(() => Async.TaskSmall().GetAwaiter().GetResult(), 100_000)} bytes per call (small results use cached tasks)\");\nConsole.WriteLine($\"1) async ValueTask<int> returning 1000 synchronously: {Alloc(() => Async.ValueBig().GetAwaiter().GetResult(), 100_000)} bytes per call\");\n\n// 2. SynchronizationContext\nConsole.WriteLine($\"2) SynchronizationContext.Current in a console app: {(SynchronizationContext.Current is null ? \"null\" : SynchronizationContext.Current.GetType().Name)}\");\n\n// 3. ThreadPool starvation: sync over async, each mode in a fresh process so the pool starts cold\nforeach (var mode in new[] { \"block\", \"await\" })\n{\n    var psi = new ProcessStartInfo(Environment.ProcessPath!, $\"pool {mode}\") { RedirectStandardOutput = true };\n    using var p = Process.Start(psi)!; Console.WriteLine($\"3) {p.StandardOutput.ReadToEnd().Trim()}\"); p.WaitForExit();\n}\n\n// 4. WhenAll: concurrency and exceptions\n{\n    var sw = Stopwatch.StartNew();\n    for (var i = 0; i < 5; i++) await Task.Delay(100);\n    var seq = sw.ElapsedMilliseconds; sw.Restart();\n    await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => Task.Delay(100)));\n    Console.WriteLine($\"4) five 100 ms calls: awaited one by one {seq} ms, with Task.WhenAll {sw.ElapsedMilliseconds} ms\");\n    var all = Task.WhenAll(Task.Run(() => throw new InvalidOperationException(\"a\")), Task.Run(() => throw new TimeoutException(\"b\")), Task.Run(() => throw new ArgumentException(\"c\")));\n    try { await all; }\n    catch (Exception ex) { Console.WriteLine($\"4) await Task.WhenAll with 3 failures throws {ex.GetType().Name} only; all.Exception holds {all.Exception!.InnerExceptions.Count}\"); }\n}\n\n// 5. AsyncLocal vs ThreadStatic\n{\n    string? local = null, stat = null;\n    var t = new Thread(() =>\n    {\n        Ctx.Local.Value = \"order-42\"; Ctx.Static = \"order-42\";\n        Task.Run(async () => { await Task.Yield(); local = Ctx.Local.Value; stat = Ctx.Static; }).Wait();\n    });\n    t.Start(); t.Join();\n    Console.WriteLine($\"5) set on one thread, read inside Task.Run after an await: AsyncLocal = {local ?? \"null\"}, [ThreadStatic] = {stat ?? \"null\"}\");\n}\n\n// 6. Finalizers\n{\n    var (plain, fin) = Helpers.MakeGarbage(10_000);\n    GC.Collect(0); // one gen 0 collection\n    Console.WriteLine($\"6) 10,000 unreachable objects after one gen0 GC: plain still in memory {plain.Count(w => w.IsAlive):N0}; with a finalizer {fin.Count(w => w.IsAlive):N0} (kept for the finalizer thread, promoted to gen 1)\");\n    GC.WaitForPendingFinalizers(); GC.Collect();\n    Console.WriteLine($\"6) after the finalizers ran and another full GC: with a finalizer {fin.Count(w => w.IsAlive):N0}\");\n    var t2 = Ns(() => Helpers.Keep = new Finalizable(), 2_000_000);\n    GC.WaitForPendingFinalizers();\n    var t3 = Ns(() => Helpers.Keep = new Plain(), 2_000_000);\n    Console.WriteLine($\"6) allocate and store in a field: plain {t3:0.0} ns, with a finalizer {t2:0.0} ns ({t2 / t3:0}× slower)\");\n}\n\n// 7. Span: parsing without allocating\n{\n    var csv = string.Join(',', Enumerable.Range(1, 100));\n    int SumSplit() { var s = 0; foreach (var p in csv.Split(',')) s += int.Parse(p); return s; }\n    int SumSpan()\n    {\n        var s = 0; ReadOnlySpan<char> rest = csv;\n        foreach (var r in rest.Split(',')) s += int.Parse(rest[r]);\n        return s;\n    }\n    Console.WriteLine($\"7) sum 100 numbers from a CSV line: string.Split {Alloc(() => SumSplit(), 20_000):N0} bytes, {Ns(() => SumSplit(), 200_000):0} ns; span Split {Alloc(() => SumSpan(), 20_000)} bytes, {Ns(() => SumSpan(), 200_000):0} ns (sum {SumSpan()})\");\n}\n\n// 8. stackalloc vs new for a small scratch buffer\n{\n    static int WithNew() { var b = new byte[128]; b[0] = 1; return b[0]; }\n    static int WithStack() { Span<byte> b = stackalloc byte[128]; b[0] = 1; return b[0]; }\n    Console.WriteLine($\"8) 128-byte scratch buffer: new byte[128] {Alloc(() => WithNew(), 100_000)} bytes per call; stackalloc {Alloc(() => WithStack(), 100_000)}\");\n}\n\n// 9. struct vs class, and boxing\n{\n    var b0 = GC.GetTotalMemory(true);\n    var classes = new PointC[1_000_000]; for (var i = 0; i < classes.Length; i++) classes[i] = new PointC(i, i);\n    var b1 = GC.GetTotalMemory(true);\n    var structs = new PointS[1_000_000]; for (var i = 0; i < structs.Length; i++) structs[i] = new PointS(i, i);\n    var b2 = GC.GetTotalMemory(true);\n    Console.WriteLine($\"9) 1,000,000 points (two ints): class {(b1 - b0) / 1e6:0.0} MB, struct {(b2 - b1) / 1e6:0.0} MB\");\n    GC.KeepAlive(classes); GC.KeepAlive(structs);\n    var key = new PointS(3, 4); var keyNoEq = new KeyNoEq(3, 4);\n    var d1 = new Dictionary<PointS, int> { [key] = 1 }; var d2 = new Dictionary<KeyNoEq, int> { [keyNoEq] = 1 };\n    Console.WriteLine($\"9) dictionary lookup with a struct key: IEquatable<T> record struct {Alloc(() => _ = d1[key], 100_000)} bytes; plain struct (ValueType.Equals) {Alloc(() => _ = d2[keyNoEq], 100_000)} bytes, {Ns(() => _ = d1[key], 1_000_000):0.0} vs {Ns(() => _ = d2[keyNoEq], 1_000_000):0.0} ns\");\n    object boxed = 0; Console.WriteLine($\"9) int stored as object: {Alloc(() => boxed = 1000, 100_000)} bytes per box\");\n}\n\n// 10. Closures and LINQ\n{\n    var list = Enumerable.Range(0, 100).ToList();\n    Console.WriteLine($\"10) per call: list.Count(x => x > limit) capturing a parameter {Alloc(() => Helpers.CountCapturing(list, 50), 100_000)} bytes; static lambda {Alloc(() => Helpers.CountStatic(list), 100_000)} bytes; foreach loop {Alloc(() => Helpers.CountLoop(list, 50), 100_000)} bytes\");\n    Console.WriteLine($\"10) Where(...).Select(...).Sum() over 100 ints: {Alloc(() => Helpers.Linq(list), 100_000)} bytes, {Ns(() => Helpers.Linq(list), 500_000):0} ns; the same as a loop: {Alloc(() => Helpers.Loop(list), 100_000)} bytes, {Ns(() => Helpers.Loop(list), 500_000):0} ns\");\n}\n\n// 11. Exceptions as control flow\n{\n    var bad = \"12x\";\n    var tThrow = Ns(() => { try { int.Parse(bad); } catch (FormatException) { } }, 20_000);\n    var tTry = Ns(() => int.TryParse(bad, out _), 2_000_000);\n    Console.WriteLine($\"11) invalid input: int.Parse + catch {tThrow / 1000:0.0} µs; int.TryParse {tTry:0.0} ns ({tThrow / tTry:N0}× slower)\");\n}\n\n// 12. lock vs Interlocked vs System.Threading.Lock\n{\n    const int per = 2_000_000; long counter = 0; var gate = new object(); var newLock = new Lock();\n    double Run(Action body) { counter = 0; var sw = Stopwatch.StartNew(); Parallel.For(0, 4, _ => { for (var i = 0; i < per; i++) body(); }); return sw.Elapsed.TotalMilliseconds; }\n    var tLock = Run(() => { lock (gate) counter++; });\n    var tNew = Run(() => { lock (newLock) counter++; });\n    var tInter = Run(() => Interlocked.Increment(ref counter));\n    long local = 0; var sw2 = Stopwatch.StartNew();\n    Parallel.For(0, 4, () => 0L, (_, _, acc) => { for (var i = 0; i < per; i++) acc++; return acc; }, acc => Interlocked.Add(ref local, acc));\n    Console.WriteLine($\"12) 4 threads × 2,000,000 increments: lock(object) {tLock:0} ms, lock(Lock) {tNew:0} ms, Interlocked {tInter:0} ms, per-thread totals {sw2.Elapsed.TotalMilliseconds:0.0} ms (total {local:N0})\");\n}\n\n// 13. Hash quality, and FrozenDictionary\n{\n    var good = Enumerable.Range(0, 5000).ToDictionary(i => new GoodKey(i), i => i);\n    var badKeys = Enumerable.Range(0, 5000).Select(i => new BadKey(i)).ToArray();\n    var sw = Stopwatch.StartNew(); var bad = badKeys.ToDictionary(k => k, k => k.V); var build = sw.ElapsedMilliseconds;\n    var probeG = new GoodKey(0); var probeB = new BadKey(0);\n    Console.WriteLine($\"13) 5,000 keys whose GetHashCode always returns 1: building took {build} ms; a lookup {Ns(() => _ = bad[probeB], 2_000) / 1000:0.0} µs vs {Ns(() => _ = good[probeG], 1_000_000):0} ns with a good hash\");\n    var words = Enumerable.Range(0, 200).Select(i => $\"feature-{i}\").ToArray();\n    var dict = words.ToDictionary(w => w, w => true); var frozen = words.ToFrozenDictionary(w => w, w => true);\n    Console.WriteLine($\"13) 200 string keys, read-mostly: Dictionary lookup {Ns(() => _ = dict[\"feature-150\"], 5_000_000):0.0} ns, FrozenDictionary {Ns(() => _ = frozen[\"feature-150\"], 5_000_000):0.0} ns\");\n}\n\n// 14. Building strings\n{\n    string Concat() { var s = \"\"; for (var i = 0; i < 1000; i++) s += i; return s; }\n    string Builder() { var sb = new StringBuilder(); for (var i = 0; i < 1000; i++) sb.Append(i); return sb.ToString(); }\n    Console.WriteLine($\"14) 1,000 numbers into one string: += {Alloc(() => Concat(), 200) / 1024:N0} KB allocated, {Ns(() => Concat(), 2_000) / 1000:0} µs; StringBuilder {Alloc(() => Builder(), 200) / 1024:N0} KB, {Ns(() => Builder(), 2_000) / 1000:0} µs\");\n}\n\nConsole.WriteLine($\"runtime {Environment.Version}, {Environment.ProcessorCount} cores, server GC {System.Runtime.GCSettings.IsServerGC}\");\n\nstatic class Async\n{\n    public static async Task<int> TaskBig() { await Task.CompletedTask; return 1000; }\n    public static async Task<int> TaskSmall() { await Task.CompletedTask; return 1; }\n    public static async ValueTask<int> ValueBig() { await Task.CompletedTask; return 1000; }\n    public static async Task Yielding() => await Task.Yield();\n}\nstatic class Helpers\n{\n    public static object? Keep;\n    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]\n    public static (WeakReference[] Plain, WeakReference[] Fin) MakeGarbage(int n) =>\n        (Enumerable.Range(0, n).Select(_ => new WeakReference(new Plain())).ToArray(),\n         Enumerable.Range(0, n).Select(_ => new WeakReference(new Finalizable(), trackResurrection: true)).ToArray());\n    public static int CountCapturing(List<int> list, int limit) => list.Count(x => x > limit);\n    public static int CountStatic(List<int> list) => list.Count(static x => x > 50);\n    public static int CountLoop(List<int> list, int limit) { var c = 0; foreach (var x in list) if (x > limit) c++; return c; }\n    public static int Linq(List<int> list) => list.Where(static x => x > 50).Select(static x => x * 2).Sum();\n    public static int Loop(List<int> list) { var s = 0; foreach (var x in list) if (x > 50) s += x * 2; return s; }\n}\nstatic class Ctx { public static readonly AsyncLocal<string?> Local = new(); [ThreadStatic] public static string? Static; }\nsealed class Plain { public long A; }\nsealed class Finalizable { public long A; ~Finalizable() { } }\nsealed record PointC(int X, int Y);\nreadonly record struct PointS(int X, int Y);\nreadonly struct KeyNoEq(int x, int y) { public readonly int X = x; public readonly int Y = y; }\nreadonly record struct GoodKey(int V);\nsealed class BadKey(int v) { public int V = v; public override int GetHashCode() => 1; public override bool Equals(object? o) => o is BadKey b && b.V == V; }",
+    "codeStandalone": false,
+    "traps": [
+      "Saying async runs the method on another thread.",
+      "Using ValueTask everywhere, or awaiting one twice.",
+      "Fixing thread pool starvation by raising the minimum thread count instead of removing blocking waits.",
+      "Assuming await Task.WhenAll surfaces every exception.",
+      "Writing a finalizer to clean up managed objects.",
+      "Saying structs always live on the stack.",
+      "Rewriting LINQ for speed without a profile that points at it.",
+      "Measuring a Debug build, or without warming up the JIT."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "An async Task<int> completes synchronously and returns 1000. What did it allocate per call in the run?",
+      "options": [
+        "Nothing",
+        "72 bytes, for the Task",
+        "About 1 kB for the state machine",
+        "A thread"
+      ],
+      "answer": 1,
+      "explanation": "The state machine stayed on the stack; only the Task for the result was allocated. ValueTask<int> allocated 0."
+    },
+    {
+      "prompt": "In ASP.NET Core application code, what does ConfigureAwait(false) change?",
+      "options": [
+        "It moves work to a background thread",
+        "Almost nothing, because there is no SynchronizationContext to return to",
+        "It disables AsyncLocal flow",
+        "It prevents exceptions"
+      ],
+      "answer": 1,
+      "explanation": "Libraries still use it, because their callers may have a context."
+    },
+    {
+      "prompt": "10,000 finalizable objects become unreachable. What happens at the next gen 0 collection?",
+      "options": [
+        "They are freed",
+        "They survive, kept alive for the finalizer thread, and are promoted",
+        "They move to the large object heap",
+        "They are finalized on the GC thread immediately"
+      ],
+      "answer": 1,
+      "explanation": "In the run, all 10,000 were still in memory after the gen 0 GC; plain objects were all gone."
+    },
+    {
+      "prompt": "A plain struct (no IEquatable<T>) is used as a dictionary key. What did a lookup cost in the run?",
+      "options": [
+        "0 bytes, about 5 ns",
+        "72 bytes, about 38 ns",
+        "The same as a class key",
+        "It doesn't compile"
+      ],
+      "answer": 1,
+      "explanation": "Without IEquatable<T>, equality falls back to ValueType.Equals, which boxed. A readonly record struct took 0 bytes and about 5 ns."
+    }
+  ],
+  "drills": [
+    {
+      "id": "async-state-machine",
+      "question": "What does the compiler generate for an async method, and what does it cost?",
+      "answer": "The compiler rewrites the method into a **state machine** with a `MoveNext` method, and each `await` becomes a state. Locals that live across an await become fields. If everything it awaits has already completed, the method runs to the end synchronously and never leaves the stack. Only when it really suspends is the state machine boxed onto the heap. A `Task<int>` result still needs a Task object, unless it's a cached one: small integers and booleans are cached.",
+      "followUps": [
+        {
+          "question": "What happens to exceptions inside an async method?",
+          "answer": "They are stored in the returned Task and rethrown when it's awaited. An `async void` method has no Task, so the exception goes to the thread pool and crashes the process."
+        },
+        {
+          "question": "Does async make the code run on another thread?",
+          "answer": "No. Code runs on the calling thread until the first incomplete await. The await frees the thread while it waits; the continuation runs wherever the scheduler puts it."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: an `async Task<int>` that completed synchronously and returned 1000 allocated **72 bytes** per call (the Task). Returning 1 allocated **0** (a cached task). The `ValueTask<int>` version allocated **0**.",
+      "trap": "Saying \"async runs the method on a background thread\". It doesn't: it releases the thread while waiting."
+    },
+    {
+      "id": "valuetask",
+      "question": "When would you return ValueTask instead of Task?",
+      "answer": "When a hot method **usually completes synchronously**: a cache hit, or a read from a buffer that already has data. `ValueTask` avoids allocating a Task in that case. Backed by a pooled `IValueTaskSource`, it can avoid allocating even when it suspends, which is how sockets and channels do it. The cost is rules: await it **exactly once**, never concurrently, and don't read `.Result` before it completes. If a caller needs to store it or await it twice, they call `AsTask()`. I default to Task unless a measurement says otherwise.",
+      "followUps": [
+        {
+          "question": "What goes wrong if you await a ValueTask twice?",
+          "answer": "If it's backed by a pooled source, the source may already be reused for another operation, so you can read someone else's result or get an exception. The behaviour is undefined."
+        },
+        {
+          "question": "Is ValueTask always cheaper?",
+          "answer": "No. It's a bigger struct to copy and adds a branch. For methods that usually suspend, a Task is just as good and simpler."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: `async Task<int>` returning 1000 synchronously: **72 bytes** per call. `async ValueTask<int>`: **0 bytes**.",
+      "trap": "\"ValueTask is a faster Task, so use it everywhere.\""
+    },
+    {
+      "id": "configureawait",
+      "question": "Do you still need ConfigureAwait(false) in ASP.NET Core?",
+      "answer": "In ASP.NET Core application code there is **no SynchronizationContext**, so an await resumes on a thread pool thread either way, and `ConfigureAwait(false)` changes nothing. In **library** code it still matters, because a library can be called from a UI app or legacy ASP.NET, which do have a context. There it avoids posting back to that context, which saves a hop and prevents the classic `.Result` deadlock. So: always in libraries, optional in ASP.NET Core apps. .NET 8 added `ConfigureAwaitOptions`, such as `SuppressThrowing`.",
+      "followUps": [
+        {
+          "question": "Why does .Result deadlock under a UI context?",
+          "answer": "The blocked thread is the only one the continuation is allowed to run on, so the continuation waits for the thread and the thread waits for the continuation."
+        },
+        {
+          "question": "Does ConfigureAwait(false) stop AsyncLocal values flowing?",
+          "answer": "No. The ExecutionContext still flows. Only the SynchronizationContext and TaskScheduler are not captured."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: `SynchronizationContext.Current` was **null** in a console app. Module 27's run reproduced the `.Result` deadlock on a single-threaded context.",
+      "trap": "\"ConfigureAwait(false) moves the work to a background thread.\" It only controls where the continuation resumes."
+    },
+    {
+      "id": "threadpool-starvation",
+      "question": "Latency climbs under load but CPU stays low. What do you suspect, and how do you confirm it?",
+      "answer": "**Thread pool starvation**, usually from sync over async: `.Result`, `.Wait()` or `Thread.Sleep` on pool threads. Each blocked thread waits for work that needs another pool thread, and the pool only adds threads gradually, so requests queue up. I'd confirm it with `dotnet-counters`: the thread pool queue length rises, the thread count climbs, and completed work items stay flat. A `dotnet-stack` snapshot or a dump shows many threads parked in `Wait`. The fix is async all the way down.",
+      "followUps": [
+        {
+          "question": "How quickly does the pool add threads?",
+          "answer": "Gradually. It starts at the core count, uses hill climbing, and injects faster when it detects blocking waits. That's still far slower than a burst of requests arrives."
+        },
+        {
+          "question": "Is there a stopgap?",
+          "answer": "`ThreadPool.SetMinThreads` buys time, at the cost of memory and context switching. It treats the symptom, not the blocking."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: 100 requests that each wait 200 ms, each mode in a fresh process. Blocking with `.Wait()`: **3,036 ms**, and the pool grew from 0 to **36** threads. With `await`: **214 ms** and **5** threads.",
+      "trap": "\"Just raise the thread pool size.\""
+    },
+    {
+      "id": "whenall",
+      "question": "How do you run independent async calls concurrently, and what happens to their failures?",
+      "answer": "Start all the tasks first, then `await Task.WhenAll`. The total time is the slowest call, not the sum. But `await` rethrows only **one** exception; the Task's `Exception` property holds all of them in an AggregateException, so read it there if every failure matters. For large sets, bound the concurrency with `Parallel.ForEachAsync` or a `SemaphoreSlim`, and pass a CancellationToken so one failure can cancel the rest.",
+      "followUps": [
+        {
+          "question": "When would you use Task.WhenAny?",
+          "answer": "For first-wins cases: a timeout, or a hedged request sent to two replicas. Cancel the losers afterwards."
+        },
+        {
+          "question": "Why not Parallel.ForEach for HTTP calls?",
+          "answer": "It blocks a thread per item while waiting. `Parallel.ForEachAsync` with MaxDegreeOfParallelism awaits instead."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: five 100 ms calls took **508 ms** awaited one by one and **105 ms** with `Task.WhenAll`. With three failing tasks, `await` threw **one** exception; `Exception.InnerExceptions` held **3**.",
+      "trap": "Writing `foreach (var t in tasks) await t;` and calling it parallel, or assuming the caught exception is the only failure."
+    },
+    {
+      "id": "asynclocal",
+      "question": "How does per-request context flow through async code?",
+      "answer": "Through the **ExecutionContext**, which captures `AsyncLocal<T>` values and flows them across awaits and into `Task.Run`. That's how `Activity.Current` for tracing and `IHttpContextAccessor` work. `[ThreadStatic]` doesn't flow, because after an await you may be on a different thread. Changes made inside a called async method don't flow back to the caller. AsyncLocal isn't free: every change copies the context, so keep few values and keep them small.",
+      "followUps": [
+        {
+          "question": "Why might you prefer passing context explicitly?",
+          "answer": "It's visible in signatures and easy to test. AsyncLocal is ambient and hidden, so bugs are harder to find."
+        },
+        {
+          "question": "How do you stop the context flowing into a background loop?",
+          "answer": "Start it inside `ExecutionContext.SuppressFlow()`, so a long-running loop doesn't keep a request's context alive."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: a value set on one thread and read inside `Task.Run` after an await: AsyncLocal returned **order-42**, ThreadStatic returned **null**.",
+      "trap": "Keeping per-request state in `[ThreadStatic]` fields or keyed by thread id in async code."
+    },
+    {
+      "id": "gc-generations",
+      "question": "Walk me through how the .NET GC decides what to collect.",
+      "answer": "It's a generational, mark-and-compact collector. Allocating is a pointer bump in **gen 0**. When the gen 0 budget runs out, the GC marks everything reachable from roots (stacks, statics, GC handles), compacts the survivors and promotes them. Most objects die young, so gen 0 collections are cheap. **Gen 2** collections are full and expensive. Objects of **85,000 bytes** or more go to the large object heap, which is collected with gen 2 and not compacted by default. Background GC runs gen 2 alongside your threads.",
+      "followUps": [
+        {
+          "question": "What counts as a root?",
+          "answer": "Locals and arguments in active stack frames, static fields, GC handles (including pinned ones) and the finalization queue."
+        },
+        {
+          "question": "What's the pinned object heap for?",
+          "answer": "Since .NET 5, buffers allocated with `GC.AllocateArray(pinned: true)` live there, so long-lived pinned memory doesn't fragment gen 0."
+        }
+      ],
+      "proof": "Module 27's local run: `new byte[84,000]` started in gen **0**, `new byte[85,000]` in gen **2**. 200,000 buffers of 4 kB caused **314** gen 0 collections; ArrayPool caused **0**.",
+      "trap": "\"The GC runs on a timer\", or \"call GC.Collect() to fix memory\"."
+    },
+    {
+      "id": "finalizers",
+      "question": "When would you write a finalizer, and what does one cost?",
+      "answer": "Almost never. Wrap unmanaged handles in a **SafeHandle**, which already has a reliable finalizer, and implement IDisposable for deterministic cleanup. A finalizable object is registered when it's allocated. When it becomes unreachable, the finalization queue keeps it alive through its first collection, so it gets promoted, and it's only freed after the finalizer thread runs and a later GC. That means slower allocation, more promotion and more gen 1 and gen 2 work. If you do have one, call `GC.SuppressFinalize(this)` in Dispose.",
+      "followUps": [
+        {
+          "question": "What does GC.SuppressFinalize do?",
+          "answer": "It removes the object from the finalization queue, so it can be collected in a single GC like any other object."
+        },
+        {
+          "question": "Which thread runs finalizers?",
+          "answer": "A single finalizer thread. If one finalizer blocks, nothing else is finalized and memory keeps growing."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: 10,000 unreachable objects after one gen 0 GC: the plain ones were **all gone**; the finalizable ones were **all still in memory**, promoted to gen 1. Allocating and storing one: **16 ns** plain, **68 ns** with a finalizer, about **4×** slower.",
+      "trap": "Using a finalizer to clean up managed objects, or thinking it runs when the variable goes out of scope."
+    },
+    {
+      "id": "span-memory",
+      "question": "What are Span<T> and Memory<T>, and why can't a Span cross an await?",
+      "answer": "`Span<T>` is a **ref struct**: a reference and a length over an array, stack memory or native memory, so slicing and parsing don't allocate. Because it can point at the stack, it must stay on the stack: it can't be a field of a class, can't be boxed and can't live across an await, since locals there become heap fields. `Memory<T>` is the heap-safe version you can store and pass across awaits, then call `.Span` on synchronously. Since C# 13, async methods can use spans between awaits.",
+      "followUps": [
+        {
+          "question": "How do you split a string without allocating?",
+          "answer": "Work on `ReadOnlySpan<char>`. `MemoryExtensions.Split` (.NET 9) gives you the ranges, and `int.Parse` accepts spans."
+        },
+        {
+          "question": "When do you need ArrayPool instead?",
+          "answer": "When the buffer is too big for the stack, or must survive an await. Rent it, and return it in a finally block."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: summing 100 numbers from a CSV line: `string.Split` allocated **3,952 bytes** and took about **3.6 µs**. `ReadOnlySpan<char>.Split` allocated **0 bytes** and took about **1.1 µs**.",
+      "trap": "\"Span is just a faster array.\" The win is fewer allocations and copies, and the rules come with it."
+    },
+    {
+      "id": "stackalloc",
+      "question": "When is stackalloc a good idea, and when is it dangerous?",
+      "answer": "For **small, bounded** scratch buffers in hot code: formatting, hashing, parsing. Assigned to a `Span<byte>`, it's safe code and puts nothing on the heap. The danger is size. A thread's stack is about **1 MB** by default, so a length that comes from input can overflow it, and a StackOverflowException kills the process with no chance to catch it. The usual pattern is stackalloc under a threshold such as 256 or 512 bytes, and otherwise rent from ArrayPool.",
+      "followUps": [
+        {
+          "question": "Is stackalloc memory zeroed?",
+          "answer": "Yes, by default. `[SkipLocalsInit]` skips the zeroing for speed when you overwrite the buffer anyway."
+        },
+        {
+          "question": "Why not stackalloc inside a loop?",
+          "answer": "The memory isn't released until the method returns, so a loop keeps growing the stack."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: a 128-byte scratch buffer per call: `new byte[128]` allocated **152 bytes** (including the array header); `stackalloc` allocated **0**.",
+      "trap": "`stackalloc byte[request.Length]`, with a size taken straight from input."
+    },
+    {
+      "id": "struct-vs-class",
+      "question": "When do you choose a struct over a class?",
+      "answer": "For **small, immutable values** with value semantics, such as points, money or ids, typically up to about 16 bytes. An array of structs is one contiguous block, with no object headers and no references for the GC to trace. Make them `readonly` and implement `IEquatable<T>`, or use a `readonly record struct`; otherwise dictionary lookups fall back to `ValueType.Equals`, which can box. Large or mutable structs hurt: every copy copies all of it, and changing a copy is a classic bug.",
+      "followUps": [
+        {
+          "question": "Where does boxing hide?",
+          "answer": "Converting a value type to object or an interface: non-generic collections, `params object[]` methods, and calling interface members on a struct through the interface type."
+        },
+        {
+          "question": "What's a defensive copy?",
+          "answer": "Calling a non-readonly member on a struct held in a readonly field makes the compiler copy it first. A `readonly struct` avoids that."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: 1,000,000 two-int points: **31.3 MB** as classes, **8.1 MB** as structs. A dictionary lookup with a plain struct key allocated **72 bytes** and took about **38 ns**; with a `readonly record struct`, **0 bytes** and about **5 ns**. Each boxed int cost **24 bytes**.",
+      "trap": "\"Structs live on the stack.\" They live where they're declared: in an array or a class field, they're on the heap."
+    },
+    {
+      "id": "closures-linq",
+      "question": "Is LINQ OK in hot paths?",
+      "answer": "Usually yes, for readability. In a **measured** hot path, watch for hidden allocations. A lambda that captures a local or a parameter allocates a closure object and a delegate **on every call**; a `static` lambda can't capture, so its delegate is cached. Each `Where` or `Select` adds an iterator object and a delegate call per element. .NET has made LINQ much faster, but a plain loop over a list or span allocates nothing. I rewrite only where the profiler points.",
+      "followUps": [
+        {
+          "question": "What does the static keyword on a lambda do?",
+          "answer": "It makes capturing a compile error, which guarantees the delegate is cached and nothing is allocated per call."
+        },
+        {
+          "question": "What's the other LINQ trap?",
+          "answer": "Deferred execution: enumerating an IEnumerable twice runs the query twice, which may mean two database round trips."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: `list.Count(x => x > limit)` capturing a parameter: **88 bytes** per call; a static lambda: **0**. `Where(...).Select(...).Sum()` over 100 ints: **152 bytes** and about **200 ns**; the same work as a loop: **0 bytes** and about **70 ns**.",
+      "trap": "Banning LINQ everywhere, or rewriting code for speed without measuring it."
+    },
+    {
+      "id": "exceptions-cost",
+      "question": "Why shouldn't you use exceptions for control flow?",
+      "answer": "Throwing captures a stack trace and unwinds frames, which costs **microseconds**, not nanoseconds, and it hides the expected path from readers. For expected failures, like bad input or a missing record, use `TryParse`-style methods, result types or validation. Keep exceptions for the unexpected. In ASP.NET Core, translate them once, in exception-handling middleware or an `IExceptionHandler`, into ProblemDetails responses.",
+      "followUps": [
+        {
+          "question": "What's the difference between throw and throw ex?",
+          "answer": "`throw ex` resets the stack trace to the current frame. Use `throw;`, or `ExceptionDispatchInfo.Capture(ex).Throw()` to rethrow later."
+        },
+        {
+          "question": "When is catching Exception acceptable?",
+          "answer": "At boundaries: the top of a request, a background loop, a message handler, where you log and decide whether to continue."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: invalid input: `int.Parse` plus a catch took about **2.0 µs**; `int.TryParse` about **12 ns**, roughly **170×** faster.",
+      "trap": "Throwing a NotFoundException from the repository for every missing record on a busy endpoint."
+    },
+    {
+      "id": "locking",
+      "question": "How do you protect shared state across threads?",
+      "answer": "First, avoid sharing it: give each thread its own partial result and combine them at the end, use immutable data, or pass messages through a Channel. When you must share, use `Interlocked` for single values, `ConcurrentDictionary` for maps, and `lock` for invariants that span several fields, keeping the critical section short. .NET 9 added `System.Threading.Lock`, which the lock statement uses. In async code, use `SemaphoreSlim.WaitAsync`, because you can't await inside a lock.",
+      "followUps": [
+        {
+          "question": "Why can't you await inside a lock?",
+          "answer": "A Monitor lock belongs to a thread, and the continuation after an await may run on another one. The compiler rejects it."
+        },
+        {
+          "question": "What's a lock convoy?",
+          "answer": "Threads queue up on one hot lock, so adding cores lowers throughput instead of raising it."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: 4 threads × 2,000,000 increments of one counter: `lock` took **0.7–2.9 s** across runs (with `object` or the new `Lock` type, both heavily contended), `Interlocked` about **0.25–0.39 s**, and per-thread totals added once at the end about **4 ms**.",
+      "trap": "Marking a field `volatile` and believing `count++` is now safe."
+    },
+    {
+      "id": "hashing",
+      "question": "Why does GetHashCode matter, and when would you use FrozenDictionary?",
+      "answer": "A Dictionary puts keys in buckets by hash. A bad hash puts many keys in the same bucket, so a lookup becomes a linear scan: **O(n)** instead of O(1). Override `Equals` and `GetHashCode` together, use `HashCode.Combine` or a record, and never hash fields that can change while the object is a key. `FrozenDictionary` (.NET 8) spends more time building so reads can be faster, for data built once and read constantly, like configuration or feature flags. Measure with your own keys.",
+      "followUps": [
+        {
+          "question": "What happens if a key's hash changes after it's added?",
+          "answer": "The dictionary looks in the wrong bucket, so you can't find or remove the entry any more."
+        },
+        {
+          "question": "Is string hashing safe with user-supplied keys?",
+          "answer": "The default string hash is randomized per process, which defends against hash-flooding attacks."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: 5,000 keys whose `GetHashCode` always returned 1: a lookup took about **13 µs**, against about **5 ns** with a good hash. 200 string keys: Dictionary **6–8 ns**, FrozenDictionary about **6 ns** on this machine.",
+      "trap": "\"Dictionary lookups are always O(1).\""
+    },
+    {
+      "id": "string-building",
+      "question": "How do you build strings efficiently?",
+      "answer": "Strings are immutable, so `+=` in a loop copies the whole string every time: quadratic work and lots of garbage. Use `StringBuilder` in loops, `string.Join` or `string.Concat` for collections, and interpolation for a few parts; since C# 10, interpolation uses handlers that format without boxing. On the hottest paths, `string.Create` or `TryFormat` into a `Span<char>` avoids intermediate strings. For logging, use message templates, so nothing is formatted when the level is off.",
+      "followUps": [
+        {
+          "question": "Does a + b + c allocate three strings?",
+          "answer": "No. The compiler turns it into one `string.Concat` call, which allocates the result once."
+        },
+        {
+          "question": "Why is logger.LogInformation($\"Order {id}\") a problem?",
+          "answer": "The string is built even when Information is disabled, and structured logging loses the `id` property. Use `\"Order {Id}\", id`."
+        }
+      ],
+      "proof": "Local run, .NET 10, 4 cores: 1,000 numbers into one string: `+=` allocated about **2.8 MB** and took about **0.4 ms**; StringBuilder allocated **14 KB** and took about **30 µs**.",
+      "trap": "Interpolating strings in log calls on a hot path."
+    }
+  ]
+}
