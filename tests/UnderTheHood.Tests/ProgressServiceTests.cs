@@ -1,3 +1,4 @@
+using UnderTheHood.Models;
 using UnderTheHood.Services;
 
 namespace UnderTheHood.Tests;
@@ -94,5 +95,44 @@ public class ProgressServiceTests
         await progress.RecordStepAsync("keep", 2);
         Assert.False(await progress.ImportAsync(json));
         Assert.Equal(2, (await progress.GetLessonAsync("keep")).MaxStep);
+    }
+
+    [Fact]
+    public async Task Drill_marks_persist_and_can_change()
+    {
+        var store = new MemoryKeyValueStore();
+        var progress = new ProgressService(store);
+        Assert.Null(await progress.GetDrillMarkAsync("drills-runtime", "gc-modes"));
+
+        await progress.MarkDrillAsync("drills-runtime", "gc-modes", DrillMark.Again);
+        await progress.MarkDrillAsync("drills-runtime", "span", DrillMark.Knew);
+        await progress.MarkDrillAsync("drills-runtime", "span", DrillMark.Again);
+
+        var reloaded = new ProgressService(store);
+        Assert.Equal(DrillMark.Again, await reloaded.GetDrillMarkAsync("DRILLS-RUNTIME", "gc-modes"));
+        Assert.Equal(DrillMark.Again, await reloaded.GetDrillMarkAsync("drills-runtime", "span"));
+        Assert.NotNull((await reloaded.GetAsync()).Drills["drills-runtime/span"].UpdatedAt);
+
+        await reloaded.ClearDrillMarkAsync("drills-runtime", "span");
+        Assert.Null(await new ProgressService(store).GetDrillMarkAsync("drills-runtime", "span"));
+    }
+
+    [Fact]
+    public async Task Drill_marks_reject_unknown_values()
+    {
+        var progress = new ProgressService(new MemoryKeyValueStore());
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => progress.MarkDrillAsync("a", "b", "maybe"));
+    }
+
+    [Fact]
+    public async Task Old_progress_without_drills_still_loads()
+    {
+        var store = new MemoryKeyValueStore();
+        await store.SetAsync(ProgressService.StorageKey, """{"version":1,"lessons":{"clr-basics":{"maxStep":3}}}""");
+        var progress = new ProgressService(store);
+        Assert.Equal(3, (await progress.GetLessonAsync("clr-basics")).MaxStep);
+        Assert.Empty((await progress.GetAsync()).Drills);
+        await progress.MarkDrillAsync("clr-basics", "x", DrillMark.Knew);
+        Assert.Equal(DrillMark.Knew, await progress.GetDrillMarkAsync("clr-basics", "x"));
     }
 }

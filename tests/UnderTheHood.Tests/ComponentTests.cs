@@ -265,11 +265,11 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void HomePage_lists_all_modules_and_marks_planned_ones()
     {
-        UsePlannedModule("interview-drills");
+        UsePlannedModule("interview-drills-2");
         var cut = RenderComponent<HomePage>();
         cut.WaitForState(() => cut.FindAll(".module-card").Count > 0);
 
-        Assert.Equal(27, cut.FindAll(".module-card").Count);
+        Assert.Equal(28, cut.FindAll(".module-card").Count);
         Assert.Contains("Under the Hood .NET", cut.Markup);
         Assert.DoesNotContain("Coming soon", cut.FindAll(".module-card")[0].TextContent);
         Assert.Contains("Coming soon", cut.FindAll(".module-card")[^1].TextContent);
@@ -303,11 +303,11 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void ModulePage_planned_lessons_are_not_links()
     {
-        UsePlannedModule("interview-drills");
-        var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "interview-drills"));
+        UsePlannedModule("interview-drills-2");
+        var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "interview-drills-2"));
         cut.WaitForState(() => cut.FindAll(".lesson-row").Count > 0);
         Assert.Empty(cut.FindAll("a.lesson-row"));
-        Assert.Equal(5, cut.FindAll(".badge.soon").Count);
+        Assert.Equal(8, cut.FindAll(".badge.soon").Count);
     }
 
     [Fact]

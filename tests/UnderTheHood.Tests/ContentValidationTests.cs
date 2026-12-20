@@ -34,12 +34,12 @@ public class ContentValidationTests
     }
 
     [Fact]
-    public async Task Course_has_twenty_seven_numbered_modules()
+    public async Task Course_has_twenty_eight_numbered_modules()
     {
         var course = await Content.GetCourseAsync();
         Assert.Equal("Under the Hood .NET", course.Title);
-        Assert.Equal(27, course.Modules.Count);
-        Assert.Equal(Enumerable.Range(1, 27), course.Modules.Select(m => m.Number));
+        Assert.Equal(28, course.Modules.Count);
+        Assert.Equal(Enumerable.Range(1, 28), course.Modules.Select(m => m.Number));
         Assert.All(course.Modules, m =>
         {
             Assert.False(string.IsNullOrWhiteSpace(m.Title));
@@ -124,6 +124,15 @@ public class ContentValidationTests
     }
 
     [Fact]
+    public async Task Interview_drills_II_lessons_each_carry_drills()
+    {
+        var course = await Content.GetCourseAsync();
+        var module = course.FindModule("interview-drills-2")!;
+        Assert.All(module.Lessons.Where(l => l.Available), l => Assert.InRange(l.Drills, 12, 18));
+        Assert.All(course.Modules.Where(m => m.Id != module.Id).SelectMany(m => m.Lessons), l => Assert.Equal(0, l.Drills));
+    }
+
+    [Fact]
     public async Task Lesson_files_match_the_outline()
     {
         var course = await Content.GetCourseAsync();
@@ -158,6 +167,21 @@ public class ContentValidationTests
         Assert.False(string.IsNullOrWhiteSpace(lesson.WrapUp.Code));
         Assert.InRange(lesson.WrapUp.Traps.Count, 3, 8);
         Assert.InRange(lesson.Quiz.Count, 3, 5);
+
+        Assert.Equal(info.Drills, lesson.Drills.Count);
+        Assert.Equal(lesson.Drills.Count, lesson.Drills.Select(d => d.Id).Distinct().Count());
+        Assert.All(lesson.Drills, d =>
+        {
+            Assert.Matches("^[a-z0-9]+(-[a-z0-9]+)*$", d.Id);
+            Assert.False(string.IsNullOrWhiteSpace(d.Question), d.Id);
+            Assert.False(string.IsNullOrWhiteSpace(d.Answer), d.Id);
+            Assert.False(string.IsNullOrWhiteSpace(d.Trap), d.Id);
+            Assert.InRange(d.FollowUps.Count, 2, 3);
+            Assert.All(d.FollowUps, f => Assert.False(string.IsNullOrWhiteSpace(f.Question) || string.IsNullOrWhiteSpace(f.Answer), d.Id));
+            // About 30 seconds spoken: roughly 50 to 110 words.
+            var words = InlineText.Plain(d.Answer).Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+            Assert.True(words is >= 35 and <= 130, $"{id}/{d.Id}: answer is {words} words");
+        });
 
         foreach (var q in lesson.Steps.Select(s => s.Question).OfType<Question>().Concat(lesson.Quiz))
         {

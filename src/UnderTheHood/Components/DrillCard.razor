@@ -1,0 +1,93 @@
+@* One interview drill: say your answer out loud, then reveal the model answer and mark whether you knew it. *@
+@inject ProgressService Progress
+<article class="drill @(_mark is null ? "" : $"is-{_mark}")" aria-labelledby="@($"{IdPrefix}-q")">
+    <div class="drill-head">
+        @if (!string.IsNullOrEmpty(Label))
+        {
+            <span class="q-label">@Label</span>
+        }
+        @if (_mark is not null)
+        {
+            <span class="drill-badge">@(_mark == DrillMark.Knew ? "Knew it" : "Again")</span>
+        }
+    </div>
+    <h3 class="drill-q" id="@($"{IdPrefix}-q")"><InlineRich Text="@Drill.Question" /></h3>
+
+    @if (!_open)
+    {
+        <p class="faint drill-hint">Say your answer out loud first, in about 30 seconds.</p>
+        <button type="button" class="btn drill-reveal" aria-expanded="false" aria-controls="@($"{IdPrefix}-a")"
+                @onclick="Reveal">Show answer</button>
+    }
+    else
+    {
+        <div class="drill-body" id="@($"{IdPrefix}-a")">
+            <div class="drill-answer"><RichText Text="@Drill.Answer" /></div>
+
+            @if (Drill.FollowUps.Count > 0)
+            {
+                <h4>They will dig with</h4>
+                <ol class="drill-followups">
+                    @foreach (var f in Drill.FollowUps)
+                    {
+                        <li><b><InlineRich Text="@f.Question" /></b> <span><InlineRich Text="@f.Answer" /></span></li>
+                    }
+                </ol>
+            }
+            @if (!string.IsNullOrWhiteSpace(Drill.Proof))
+            {
+                <h4>Proof</h4>
+                <div class="drill-proof"><RichText Text="@Drill.Proof" /></div>
+            }
+            @if (!string.IsNullOrWhiteSpace(Drill.Trap))
+            {
+                <h4>The trap</h4>
+                <div class="drill-trap"><InlineRich Text="@Drill.Trap" /></div>
+            }
+
+            <div class="drill-marks" role="group" aria-label="How did you do?">
+                <button type="button" class="btn drill-knew" aria-pressed="@(_mark == DrillMark.Knew ? "true" : "false")"
+                        @onclick="() => MarkAsync(DrillMark.Knew)"><Icon Name="check" />Knew it</button>
+                <button type="button" class="btn drill-again" aria-pressed="@(_mark == DrillMark.Again ? "true" : "false")"
+                        @onclick="() => MarkAsync(DrillMark.Again)"><Icon Name="replay" />Again</button>
+                <button type="button" class="btn drill-hide" aria-expanded="true" @onclick="Hide">Hide answer</button>
+            </div>
+            <p class="sr-only" role="status">@(_mark is null ? "" : _mark == DrillMark.Knew ? "Marked as known." : "Marked to practise again.")</p>
+        </div>
+    }
+</article>
+
+@code {
+    [Parameter, EditorRequired] public string LessonId { get; set; } = "";
+    [Parameter, EditorRequired] public Drill Drill { get; set; } = new();
+    /// <summary>The saved mark when the card is first shown: knew, again or null.</summary>
+    [Parameter] public string? InitialMark { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public EventCallback<string> OnMarked { get; set; }
+
+    private string IdPrefix => $"drill-{LessonId}-{Drill.Id}";
+    private bool _open;
+    private string? _mark;
+    private string? _seededFor;
+
+    protected override void OnParametersSet()
+    {
+        var key = ProgressService.DrillKey(LessonId, Drill.Id);
+        if (_seededFor != key)
+        {
+            _seededFor = key;
+            _mark = InitialMark;
+            _open = false;
+        }
+    }
+
+    private void Reveal() => _open = true;
+    private void Hide() => _open = false;
+
+    private async Task MarkAsync(string mark)
+    {
+        _mark = mark;
+        await Progress.MarkDrillAsync(LessonId, Drill.Id, mark);
+        await OnMarked.InvokeAsync(mark);
+    }
+}

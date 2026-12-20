@@ -175,8 +175,8 @@ public class LessonPageTests : BunitTestBase
     [Fact]
     public void Planned_lesson_says_coming_later()
     {
-        UsePlannedModule("interview-drills");
-        var cut = RenderLesson("questions-junior");
+        UsePlannedModule("interview-drills-2");
+        var cut = RenderLesson("drills-runtime");
         Assert.Contains("planned but not written yet", cut.Markup);
     }
 
@@ -277,12 +277,12 @@ public class LessonPageTests : BunitTestBase
     [Fact]
     public void Below_the_lesson_comes_the_curriculum_and_faq()
     {
-        UsePlannedModule("interview-drills");
+        UsePlannedModule("interview-drills-2");
         var cut = RenderLesson("boxing", 1);
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("section#curriculum")));
         var cur = cut.Find("section#curriculum");
-        Assert.StartsWith("27 modules · ", cur.QuerySelector(".eyebrow")!.TextContent);
-        Assert.Equal(27, cur.QuerySelectorAll(".cur-card").Length);
+        Assert.StartsWith("28 modules · ", cur.QuerySelector(".eyebrow")!.TextContent);
+        Assert.Equal(28, cur.QuerySelectorAll(".cur-card").Length);
         Assert.Equal("page", cur.QuerySelector("a[href='#/boxing/1']")!.GetAttribute("aria-current"));
         Assert.True(cur.QuerySelectorAll(".cur-lessons .planned").Length > 0);
         Assert.True(cur.QuerySelectorAll(".faq details summary h3").Length >= 4);

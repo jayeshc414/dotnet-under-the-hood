@@ -46,6 +46,35 @@ public sealed class ProgressService(IKeyValueStore store, TimeProvider? clock = 
     public Task MarkCompletedAsync(string lessonId) =>
         UpdateAsync(lessonId, p => p with { Completed = true });
 
+    public static string DrillKey(string lessonId, string drillId) => $"{lessonId}/{drillId}";
+
+    /// <summary>The learner's mark for a drill: <see cref="DrillMark.Knew"/>, <see cref="DrillMark.Again"/>, or null.</summary>
+    public async Task<string?> GetDrillMarkAsync(string lessonId, string drillId)
+    {
+        var data = await GetAsync();
+        return data.Drills.TryGetValue(DrillKey(lessonId, drillId), out var m) ? m.Mark : null;
+    }
+
+    public async Task MarkDrillAsync(string lessonId, string drillId, string mark)
+    {
+        if (mark is not (DrillMark.Knew or DrillMark.Again))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mark), mark, "Use DrillMark.Knew or DrillMark.Again.");
+        }
+        var data = await GetAsync();
+        data.Drills[DrillKey(lessonId, drillId)] = new DrillMark { Mark = mark, UpdatedAt = _clock.GetUtcNow() };
+        await SaveAsync();
+    }
+
+    public async Task ClearDrillMarkAsync(string lessonId, string drillId)
+    {
+        var data = await GetAsync();
+        if (data.Drills.Remove(DrillKey(lessonId, drillId)))
+        {
+            await SaveAsync();
+        }
+    }
+
     public async Task ResetAsync()
     {
         _data = new ProgressData();
@@ -112,5 +141,9 @@ public sealed class ProgressService(IKeyValueStore store, TimeProvider? clock = 
     }
 
     private static ProgressData Normalize(ProgressData data) =>
-        data with { Lessons = new Dictionary<string, LessonProgress>(data.Lessons, StringComparer.OrdinalIgnoreCase) };
+        data with
+        {
+            Lessons = new Dictionary<string, LessonProgress>(data.Lessons ?? [], StringComparer.OrdinalIgnoreCase),
+            Drills = new Dictionary<string, DrillMark>(data.Drills ?? [], StringComparer.OrdinalIgnoreCase),
+        };
 }

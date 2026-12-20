@@ -5,6 +5,19 @@ public sealed record ProgressData
 {
     public int Version { get; set; } = 1;
     public Dictionary<string, LessonProgress> Lessons { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Practice marks for interview drills, keyed by <c>lesson-id/drill-id</c>.</summary>
+    public Dictionary<string, DrillMark> Drills { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed record DrillMark
+{
+    /// <summary><see cref="Knew"/> or <see cref="Again"/>.</summary>
+    public string Mark { get; set; } = "";
+    public DateTimeOffset? UpdatedAt { get; set; }
+
+    public const string Knew = "knew";
+    public const string Again = "again";
 }
 
 public sealed record LessonProgress

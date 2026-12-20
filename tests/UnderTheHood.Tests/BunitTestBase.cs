@@ -24,5 +24,9 @@ public abstract class BunitTestBase : TestContext
     protected void UsePlannedModule(string moduleId) =>
         Services.AddSingleton<IContentSource>(new PlannedContentSource(new FileContentSource(TestContent.WwwRoot), moduleId));
 
+    /// <summary>Serves the content with three test drills added to one lesson. Call before rendering.</summary>
+    protected void UseDrills(string lessonId) =>
+        Services.AddSingleton<IContentSource>(new DrillContentSource(new FileContentSource(TestContent.WwwRoot), lessonId));
+
     protected ProgressService Progress => Services.GetRequiredService<ProgressService>();
 }

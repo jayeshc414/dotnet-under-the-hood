@@ -44,6 +44,7 @@ public class HashRouteTests
     [InlineData("#/about", RouteKind.About)]
     [InlineData("#/search", RouteKind.Search)]
     [InlineData("#/ABOUT", RouteKind.About)]
+    [InlineData("#/practice", RouteKind.Practice)]
     public void Fixed_pages(string uri, RouteKind kind) => Assert.Equal(kind, HashRoute.Parse(uri).Kind);
 
     [Fact]
@@ -70,11 +71,13 @@ public class HashRouteTests
         Assert.Equal("c# & f#", HashRoute.Parse(HashRoute.ForSearch("c# & f#")).Query);
         Assert.Equal(RouteKind.Module, HashRoute.Parse(HashRoute.ForModule("platform")).Kind);
         Assert.Equal("#/search", HashRoute.ForSearch("  "));
+        Assert.Equal(RouteKind.Practice, HashRoute.Parse(HashRoute.ForPractice()).Kind);
     }
 
     [Theory]
     [InlineData("module")]
     [InlineData("Search")]
     [InlineData("progress")]
+    [InlineData("practice")]
     public void Reserved_words(string word) => Assert.True(HashRoute.IsReserved(word));
 }

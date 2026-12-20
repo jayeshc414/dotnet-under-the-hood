@@ -55,4 +55,6 @@ public sealed record LessonInfo
     public bool Available { get; set; }
     /// <summary>Key subtopics the lesson covers, shown in the module's lesson list.</summary>
     public List<string> Topics { get; set; } = [];
+    /// <summary>How many interview drills the lesson file holds, so the practice page loads only those lessons.</summary>
+    public int Drills { get; set; }
 }

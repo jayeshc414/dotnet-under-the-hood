@@ -16,6 +16,38 @@ public sealed record Lesson
     public List<LessonStep> Steps { get; set; } = [];
     public WrapUp WrapUp { get; set; } = new();
     public List<Question> Quiz { get; set; } = [];
+
+    /// <summary>Spoken-answer interview drills for practice mode. Empty for most lessons.</summary>
+    public List<Drill> Drills { get; set; } = [];
+}
+
+/// <summary>
+/// One interview question to practise out loud: the answer stays hidden until the learner asks for it,
+/// then they mark whether they knew it.
+/// </summary>
+public sealed record Drill
+{
+    /// <summary>Unique within the lesson, kebab-case. Progress is stored under lesson id + drill id.</summary>
+    public string Id { get; set; } = "";
+    public string Question { get; set; } = "";
+
+    /// <summary>A short answer you could say in about 30 seconds.</summary>
+    public string Answer { get; set; } = "";
+
+    /// <summary>What the interviewer asks next.</summary>
+    public List<FollowUp> FollowUps { get; set; } = [];
+
+    /// <summary>Evidence from a run, with numbers, or empty.</summary>
+    public string Proof { get; set; } = "";
+
+    /// <summary>The answer that sounds less senior than you are.</summary>
+    public string Trap { get; set; } = "";
+}
+
+public sealed record FollowUp
+{
+    public string Question { get; set; } = "";
+    public string Answer { get; set; } = "";
 }
 
 public sealed record LessonStep
