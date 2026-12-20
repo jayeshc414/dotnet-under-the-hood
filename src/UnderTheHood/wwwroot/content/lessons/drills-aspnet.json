@@ -1,0 +1,1146 @@
+{
+  "id": "drills-aspnet",
+  "title": "ASP.NET Core and API design",
+  "intro": "Senior ASP.NET Core questions test whether you can **reason about the pipeline** and design APIs that survive real clients: middleware order, errors, authentication and authorization, versioning, rate limits, caching and resilience. This lesson has **16 drills**, each with a spoken answer, follow-ups, a proof measured locally on .NET 10, and the trap. Most proofs run in an in-memory TestServer; the HttpClient and cancellation ones use Kestrel on loopback.",
+  "caseStudy": {
+    "title": "The endpoint that leaked other customers' orders",
+    "question": "A penetration test finds that any signed-in customer can read any order by changing the id in `GET /orders/{id}`. The endpoint has `[Authorize]`. What went wrong, and how do you fix it so it can't happen again?",
+    "answer": "`[Authorize]` only proves **who** the caller is (401 if not). It says nothing about **which** orders they may see. That's broken object-level authorization, the most common API flaw.\n\nFix it per resource: load the order, then check ownership, either in the query (`WHERE Id = @id AND OwnerId = @user`) or with `IAuthorizationService.AuthorizeAsync(user, order, requirement)` and a handler. In the local run, the owner got **200**, another customer **403**, and a missing order **404**. Then make it hard to forget: put the check in a shared handler or a route group filter, and add a test that calls every `{id}` endpoint as the wrong user."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "request path"
+      },
+      {
+        "tone": "violet",
+        "label": "framework feature"
+      },
+      {
+        "tone": "green",
+        "label": "correct or cheap"
+      },
+      {
+        "tone": "amber",
+        "label": "limit or cost"
+      },
+      {
+        "tone": "red",
+        "label": "failure or leak"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "The pipeline and errors",
+      "kind": "setup",
+      "text": "Middleware runs in registration order on the way in and in reverse on the way out. The exception handler goes first so it wraps everything; **authentication must come before authorization**. With a valid token, the right order returned **200**; swapped, it returned **401**, because authorization ran before anything set the user.\n\nErrors belong in one place: `AddProblemDetails()` and `UseExceptionHandler()`, plus `IExceptionHandler` to map specific exceptions. An exception whose message contained a password came back as **500** `application/problem+json` with a traceId, and the message did **not** leak.\n\nDrills: *middleware-order*, *exception-handling*.",
+      "metrics": [
+        {
+          "label": "AuthN → AuthZ",
+          "value": "200",
+          "tone": "ok"
+        },
+        {
+          "label": "AuthZ → AuthN",
+          "value": "401",
+          "tone": "risk"
+        },
+        {
+          "label": "Errors",
+          "value": "ProblemDetails",
+          "icon": "check"
+        }
+      ],
+      "scene": {
+        "code": "builder.Services.AddProblemDetails();  app.UseExceptionHandler();   // 500 as problem+json, no message leaked",
+        "nodes": [
+          {
+            "id": "pp",
+            "title": "Request pipeline, in registration order",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "UseExceptionHandler",
+                "value": "wraps everything",
+                "tone": "violet",
+                "id": "a"
+              },
+              {
+                "text": "UseRouting",
+                "value": "picks the endpoint",
+                "tone": "blue",
+                "id": "b"
+              },
+              {
+                "text": "UseAuthentication",
+                "value": "sets HttpContext.User",
+                "tone": "green",
+                "state": "new",
+                "id": "c"
+              },
+              {
+                "text": "UseAuthorization",
+                "value": "checks User against policy",
+                "tone": "green",
+                "state": "new",
+                "id": "d"
+              },
+              {
+                "text": "UseRateLimiter / UseOutputCache",
+                "value": "may short-circuit",
+                "tone": "amber",
+                "id": "e"
+              },
+              {
+                "text": "endpoint",
+                "value": "your handler",
+                "tone": "blue",
+                "id": "f"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "od",
+            "title": "Valid token",
+            "kind": "grid",
+            "columns": [
+              "Order",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "Authentication, then Authorization",
+                  "200"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "Authorization, then Authentication",
+                  "401"
+                ],
+                "id": "b",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              2,
+              0.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 356,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 356,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Authentication and authorization",
+      "kind": "insight",
+      "text": "**401** means unknown caller; **403** means known caller, not allowed. JWT bearer validation checks signature, issuer, audience and lifetime (with a 5-minute default clock skew). On `/admin/report`: no token **401**, customer **403**, admin **200**, tampered signature **401**.\n\nRoles aren't enough when the rule depends on the data. A resource-based handler let the owner read order 1 (**200**), refused another customer's order 2 (**403**), and returned **404** for a missing one.\n\nToken design: short-lived access tokens, rotated and revocable refresh tokens, and for browsers a backend-for-frontend with HttpOnly cookies.\n\nDrills: *auth-401-403*, *resource-authorization*, *jwt-design*.",
+      "metrics": [
+        {
+          "label": "No token",
+          "value": "401",
+          "tone": "warn"
+        },
+        {
+          "label": "Wrong role",
+          "value": "403",
+          "tone": "warn"
+        },
+        {
+          "label": "Other's order",
+          "value": "403",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "A signed-in customer requests another customer's order. Which check stops it?",
+        "options": [
+          "[Authorize] on the endpoint",
+          "A role policy",
+          "A resource-based check of the order's owner",
+          "HTTPS"
+        ],
+        "answer": 2,
+        "explanation": "[Authorize] only checks identity. The owner check returned 403 for the other customer's order."
+      },
+      "scene": {
+        "code": "await auth.AuthorizeAsync(user, order, new OwnerRequirement())",
+        "nodes": [
+          {
+            "id": "au",
+            "title": "Who are you, and may you?",
+            "kind": "grid",
+            "columns": [
+              "Request",
+              "Status",
+              "Why"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "no token",
+                  "401",
+                  "unknown caller"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "tampered signature",
+                  "401",
+                  "signature check failed"
+                ],
+                "id": "b",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "customer → /admin/report",
+                  "403",
+                  "known, wrong role"
+                ],
+                "id": "c",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "admin → /admin/report",
+                  "200",
+                  "policy satisfied"
+                ],
+                "id": "d",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "ana → /orders/1 (hers)",
+                  "200",
+                  "owner handler succeeds"
+                ],
+                "id": "e",
+                "tone": "green",
+                "state": "new"
+              },
+              {
+                "cells": [
+                  "ana → /orders/2 (ben's)",
+                  "403",
+                  "owner handler fails"
+                ],
+                "id": "f",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              1.4,
+              0.5,
+              1.2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Versioning and contracts",
+      "kind": "insight",
+      "text": "Version only for breaking changes, and run versions side by side: `/api/v1/products/7` and `/api/v2/products/7` came from two route groups, v2 adding `currency`.\n\nThe danger is that breaks are **silent**. A v1 client reading a response with an **added** field still got Name=Kettle. Reading one where `name` was **renamed** to `title`, it got **Name=null**, with no error. Catch this in CI by diffing the OpenAPI document, and rename by adding the new field, migrating clients, then removing the old one.\n\nDrills: *api-versioning*, *breaking-changes*.",
+      "metrics": [
+        {
+          "label": "Added field",
+          "value": "fine",
+          "tone": "ok"
+        },
+        {
+          "label": "Renamed field",
+          "value": "null, no error",
+          "tone": "risk"
+        }
+      ],
+      "scene": {
+        "code": "var v1 = app.MapGroup(\"/api/v1\");  var v2 = app.MapGroup(\"/api/v2\");",
+        "nodes": [
+          {
+            "id": "vr",
+            "title": "A v1 client reads...",
+            "kind": "grid",
+            "columns": [
+              "Response",
+              "Name it sees"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "{\"id\":7,\"name\":\"Kettle\",\"price\":24.5,\"currency\":\"EUR\"}",
+                  "Kettle"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "{\"id\":7,\"title\":\"Kettle\",\"price\":24.5}",
+                  "null, no error"
+                ],
+                "id": "b",
+                "tone": "red",
+                "state": "hot",
+                "hotCells": [
+                  1
+                ]
+              }
+            ],
+            "widths": [
+              2.4,
+              0.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "sb",
+            "title": "Side by side",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "/api/v1/products/7",
+                "value": "id, name, price",
+                "tone": "blue",
+                "id": "a"
+              },
+              {
+                "text": "/api/v2/products/7",
+                "value": "+ currency",
+                "tone": "violet",
+                "state": "new",
+                "id": "b"
+              },
+              {
+                "text": "CI",
+                "value": "diff the OpenAPI document",
+                "tone": "green",
+                "id": "c"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 248,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 248,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Protecting and speeding up endpoints",
+      "kind": "insight",
+      "text": "The built-in rate limiter, with a fixed window of 10 per 10 seconds, let **10** of 30 requests through and returned **429** for **20**. Partition by user or API key, and remember in-process limits are per instance.\n\nOutput caching ran a 20 ms handler **once** for 100 requests (79 ms in total). By default it skips authenticated requests, so one user's data can't leak to another.\n\n500 products as JSON were **31,213 bytes**; **4,345** with gzip and **3,368** with Brotli. Compress at the proxy if there is one.\n\nSource-generated JSON serialized a product in about **680 ns** against **1,160 ns** with reflection, and its first call in a fresh process took **32 ms** against **59 ms**.\n\nDrills: *rate-limiting*, *output-caching*, *compression*, *json-source-gen*.",
+      "metrics": [
+        {
+          "label": "Rate limit",
+          "value": "10 ok, 20 × 429",
+          "tone": "ok"
+        },
+        {
+          "label": "Cached handler",
+          "value": "1 of 100",
+          "tone": "ok"
+        },
+        {
+          "label": "Brotli",
+          "value": "31 KB → 3.4 KB",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "Why does output caching skip authenticated requests by default?",
+        "options": [
+          "Authenticated requests are too slow to cache",
+          "A cached response for one user could be served to another",
+          "Tokens expire",
+          "Cookies can't be cached"
+        ],
+        "answer": 1,
+        "explanation": "Caching per-user data without varying by user leaks it. Opt in deliberately and vary by user."
+      },
+      "scene": {
+        "code": "app.MapGet(\"/catalog\", ...).CacheOutput().RequireRateLimiting(\"per-client\");",
+        "nodes": [
+          {
+            "id": "pr",
+            "title": "Protect and speed up",
+            "kind": "grid",
+            "columns": [
+              "Feature",
+              "Measured"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "fixed window 10 per 10 s, 30 requests",
+                  "10 × 200, 20 × 429"
+                ],
+                "id": "a",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "output cache, 100 requests, 20 ms handler",
+                  "handler ran 1 time, 79 ms total"
+                ],
+                "id": "b",
+                "tone": "green",
+                "state": "new"
+              },
+              {
+                "cells": [
+                  "500 products as JSON",
+                  "31,213 B → gzip 4,345 → br 3,368"
+                ],
+                "id": "c",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "serialize one product (warm)",
+                  "reflection 1,160 ns, generated 680 ns"
+                ],
+                "id": "d",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "first call, fresh process",
+                  "reflection 59 ms, generated 32 ms"
+                ],
+                "id": "e",
+                "tone": "violet"
+              }
+            ],
+            "widths": [
+              1.4,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Calling out and letting go",
+      "kind": "insight",
+      "text": "**HttpClient**: 200 calls, each with a new disposed client, left **200** connections in TIME_WAIT. One shared client used one pooled connection and left **0**. Use `IHttpClientFactory`, or a long-lived client with `PooledConnectionLifetime`, and add the standard resilience handler.\n\n**Cancellation**: a client gave up after 350 ms on a 5-second report. Ignoring cancellation, the server kept going for **5,017 ms**; passing the request's CancellationToken, it stopped at **349 ms**.\n\n**Idempotency keys**: one payment sent 3 times created **3** payments without a key and **1** with the same Idempotency-Key.\n\nDrills: *httpclient-factory*, *request-cancellation*, *idempotency*.",
+      "metrics": [
+        {
+          "label": "New client each call",
+          "value": "200 TIME_WAIT",
+          "tone": "risk"
+        },
+        {
+          "label": "Cancelled",
+          "value": "349 ms vs 5 s",
+          "tone": "ok"
+        },
+        {
+          "label": "Idempotency key",
+          "value": "1 of 3",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "builder.Services.AddHttpClient<StockClient>().AddStandardResilienceHandler();",
+        "nodes": [
+          {
+            "id": "hc",
+            "title": "Calling out, giving up, retrying",
+            "kind": "grid",
+            "columns": [
+              "Case",
+              "Naive",
+              "Better"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "200 outgoing calls",
+                  "new HttpClient: 200 TIME_WAIT",
+                  "shared handler: 0"
+                ],
+                "id": "a",
+                "tone": "red",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "client gives up at 350 ms",
+                  "server runs 5,017 ms",
+                  "RequestAborted: 349 ms"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ]
+              },
+              {
+                "cells": [
+                  "payment POST sent 3 times",
+                  "3 payments",
+                  "Idempotency-Key: 1"
+                ],
+                "id": "c",
+                "tone": "green",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              1.1,
+              1.3,
+              1.2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Running it in production",
+      "kind": "insight",
+      "text": "**Health checks**: liveness says *restart me*; readiness says *don't send me traffic*. With the database down, `/health/live` returned **200** and `/health/ready` **503**, so the orchestrator stopped routing traffic without restarting pods. A database check in the liveness probe would restart every pod during a database outage.\n\n**Minimal APIs or controllers**: 20,000 in-process requests took **56.9 µs** with a minimal API and **53.9 µs** with a controller. Choose by structure and team, not by this difference. Minimal APIs support Native AOT and organise with route groups and endpoint filters.\n\nDrills: *health-checks*, *minimal-vs-controllers*.",
+      "metrics": [
+        {
+          "label": "Live, DB down",
+          "value": "200",
+          "tone": "ok"
+        },
+        {
+          "label": "Ready, DB down",
+          "value": "503",
+          "tone": "warn"
+        },
+        {
+          "label": "Minimal vs MVC",
+          "value": "57 vs 54 µs"
+        }
+      ],
+      "question": {
+        "prompt": "The database goes down. What should the liveness probe return?",
+        "options": [
+          "503, so the pod restarts",
+          "200, because the process itself is fine; readiness returns 503",
+          "It should time out",
+          "404"
+        ],
+        "answer": 1,
+        "explanation": "Restarting pods can't fix the database. Readiness takes the instance out of rotation instead."
+      },
+      "scene": {
+        "code": "app.MapHealthChecks(\"/health/ready\", new() { Predicate = r => r.Tags.Contains(\"ready\") });",
+        "nodes": [
+          {
+            "id": "hl",
+            "title": "Database down",
+            "kind": "grid",
+            "columns": [
+              "Probe",
+              "Checks",
+              "Result"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "/health/live",
+                  "the process only",
+                  "200"
+                ],
+                "id": "a",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "/health/ready",
+                  "database",
+                  "503: out of rotation"
+                ],
+                "id": "b",
+                "tone": "amber",
+                "state": "new",
+                "hotCells": [
+                  2
+                ]
+              }
+            ],
+            "widths": [
+              0.9,
+              1,
+              1.2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "mc",
+            "title": "20,000 in-process requests",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "minimal API",
+                "value": "56.9 µs each",
+                "tone": "blue",
+                "fill": 1.0,
+                "id": "a"
+              },
+              {
+                "text": "controller",
+                "value": "53.9 µs each",
+                "tone": "violet",
+                "fill": 0.95,
+                "id": "b"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 248,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 248,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Order the **pipeline** carefully (swapping authentication and authorization gave 401). Return **ProblemDetails** from one handler and never leak exception messages. **401** is unknown caller, **403** is not allowed, and ownership needs a resource-based check. **Version** only for breaking changes, and watch for silent renames (Name=null). **Rate limit** by caller, **cache** shared responses, **compress** at the edge, and use **source-generated** JSON. Use **IHttpClientFactory**, pass **CancellationToken**, and make POSTs safe with **idempotency keys**. Separate **liveness** from **readiness**. Practise the 16 drills below.",
+      "metrics": [
+        {
+          "label": "Drills",
+          "value": "16"
+        },
+        {
+          "label": "Runtime",
+          "value": ".NET 10"
+        }
+      ],
+      "scene": {
+        "code": "an API is a pipeline plus a contract",
+        "nodes": [
+          {
+            "id": "rc",
+            "title": "ASP.NET Core drills",
+            "kind": "grid",
+            "columns": [
+              "Topic",
+              "Say this"
+            ],
+            "items": [
+              {
+                "cells": [
+                  "pipeline",
+                  "authentication before authorization"
+                ],
+                "id": "a",
+                "tone": "blue"
+              },
+              {
+                "cells": [
+                  "errors",
+                  "one handler, ProblemDetails"
+                ],
+                "id": "b",
+                "tone": "violet"
+              },
+              {
+                "cells": [
+                  "auth",
+                  "401 unknown, 403 forbidden, check owners"
+                ],
+                "id": "c",
+                "tone": "red"
+              },
+              {
+                "cells": [
+                  "contracts",
+                  "version breaking changes; renames are silent"
+                ],
+                "id": "d",
+                "tone": "amber"
+              },
+              {
+                "cells": [
+                  "performance",
+                  "rate limit, cache, compress, source-gen"
+                ],
+                "id": "e",
+                "tone": "green"
+              },
+              {
+                "cells": [
+                  "resilience",
+                  "factory, cancellation, idempotency keys"
+                ],
+                "id": "f",
+                "tone": "green"
+              }
+            ],
+            "widths": [
+              0.8,
+              2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ],
+        "edges": []
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I think of an ASP.NET Core API as a pipeline plus a contract. The pipeline order matters: exception handling first, then routing, CORS, authentication before authorization, rate limiting and caching, then endpoints. Errors go through one handler that returns ProblemDetails with a trace id and never leaks internals.\n\nFor security, authentication answers who the caller is, giving 401 when it fails, and authorization answers what they may do, giving 403. Roles cover coarse rules, but ownership needs a resource-based check, which is where most real API vulnerabilities are. I keep access tokens short-lived, refresh tokens rotated and revocable, and tokens out of browser JavaScript.\n\nFor the contract, I version only for breaking changes, run versions side by side, and diff the OpenAPI document in CI, because renames fail silently. For performance and resilience, I rate limit by caller, cache shared responses, use source-generated JSON, call other services through IHttpClientFactory with the standard resilience handler, pass cancellation tokens all the way down, and make retried POSTs safe with idempotency keys. In production I separate liveness from readiness so a dependency outage doesn't restart everything.",
+    "codeCaption": "Every proof in this lesson: middleware order, ProblemDetails, 401 against 403, resource authorization, versioning, rate limiting, output caching, compression, JSON source generation, HttpClient sockets, cancellation, idempotency keys and health checks, on .NET 10.",
+    "code": "// aspnet.csproj:\n//   <Project Sdk=\"Microsoft.NET.Sdk.Web\">\n//     <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n//     <ItemGroup>\n//       <PackageReference Include=\"Microsoft.AspNetCore.TestHost\" Version=\"10.0.16\" />\n//       <PackageReference Include=\"Microsoft.AspNetCore.Authentication.JwtBearer\" Version=\"10.0.16\" />\n//     </ItemGroup>\n//   </Project>\n\n// ASP.NET Core and API design drills, answered by measuring on .NET 10 (in-memory TestServer unless noted).\nusing System.Collections.Concurrent;\nusing System.Diagnostics;\nusing System.IdentityModel.Tokens.Jwt;\nusing System.IO.Compression;\nusing System.Net;\nusing System.Net.NetworkInformation;\nusing System.Security.Claims;\nusing System.Text;\nusing System.Text.Json;\nusing System.Text.Json.Serialization;\nusing System.Threading.RateLimiting;\nusing Microsoft.AspNetCore.Authentication.JwtBearer;\nusing Microsoft.AspNetCore.Authorization;\nusing Microsoft.AspNetCore.Diagnostics.HealthChecks;\nusing Microsoft.AspNetCore.Mvc;\nusing Microsoft.AspNetCore.RateLimiting;\nusing Microsoft.AspNetCore.TestHost;\nusing Microsoft.Extensions.Diagnostics.HealthChecks;\nusing Microsoft.IdentityModel.Tokens;\n\nif (args is [\"cold\", var how])\n{\n    var sw = Stopwatch.StartNew(); var item = new ProductV2(7, \"Kettle\", 24.5m, \"EUR\");\n    _ = how == \"reflection\" ? JsonSerializer.Serialize(item, JsonSerializerOptions.Web) : JsonSerializer.Serialize(item, ApiJson.Default.ProductV2);\n    Console.Write($\"{sw.Elapsed.TotalMilliseconds:0.0} ms\"); return;\n}\n\nvar key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(\"a-local-demo-signing-key-of-32+bytes!!\"));\nstring Token(string user, string role) => new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(\"shop\", \"shop-api\",\n    [new Claim(ClaimTypes.Name, user), new Claim(ClaimTypes.Role, role)], expires: DateTime.UtcNow.AddHours(1),\n    signingCredentials: new SigningCredentials(key, SecurityAlgorithms.HmacSha256)));\n\nasync Task<WebApplication> Start(Action<WebApplicationBuilder> services, Action<WebApplication> pipeline)\n{\n    var b = WebApplication.CreateBuilder(); b.Logging.ClearProviders(); b.WebHost.UseTestServer();\n    services(b); var app = b.Build(); pipeline(app); await app.StartAsync(); return app;\n}\nvoid Jwt(WebApplicationBuilder b)\n{\n    b.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o => o.TokenValidationParameters = new()\n    { ValidIssuer = \"shop\", ValidAudience = \"shop-api\", IssuerSigningKey = key });\n    b.Services.AddAuthorization();\n}\nasync Task<string> Get(HttpClient c, string url, string? token = null)\n{\n    using var req = new HttpRequestMessage(HttpMethod.Get, url);\n    if (token is not null) req.Headers.Authorization = new(\"Bearer\", token);\n    return ((int)(await c.SendAsync(req)).StatusCode).ToString();\n}\n\n// 1. Middleware order: authentication must run before authorization\nforeach (var right in new[] { true, false })\n{\n    await using var app = await Start(Jwt, a =>\n    {\n        if (right) { a.UseAuthentication(); a.UseAuthorization(); } else { a.UseAuthorization(); a.UseAuthentication(); }\n        a.MapGet(\"/orders\", () => \"ok\").RequireAuthorization();\n    });\n    Console.WriteLine($\"1) valid token, {(right ? \"UseAuthentication then UseAuthorization\" : \"UseAuthorization then UseAuthentication\")}: {await Get(app.GetTestClient(), \"/orders\", Token(\"ana\", \"customer\"))}\");\n}\n\n// 2. Exceptions become ProblemDetails in one place\n{\n    await using var app = await Start(b => b.Services.AddProblemDetails(), a =>\n    {\n        a.UseExceptionHandler(); a.UseStatusCodePages();\n        a.MapGet(\"/boom\", string () => throw new InvalidOperationException(\"db password is hunter2\"));\n    });\n    var res = await app.GetTestClient().GetAsync(\"/boom\"); var body = await res.Content.ReadAsStringAsync();\n    Console.WriteLine($\"2) unhandled exception: {(int)res.StatusCode} {res.Content.Headers.ContentType}; body {body}; leaks the message: {body.Contains(\"hunter2\")}\");\n}\n\n// 3. Authorization: roles, and resource-based checks\n{\n    var orders = new Dictionary<int, string> { [1] = \"ana\", [2] = \"ben\" };\n    await using var app = await Start(b => { Jwt(b); b.Services.AddAuthorizationBuilder().AddPolicy(\"admin\", p => p.RequireRole(\"admin\")); b.Services.AddSingleton<IAuthorizationHandler, OwnerHandler>(); }, a =>\n    {\n        a.UseAuthentication(); a.UseAuthorization();\n        a.MapGet(\"/admin/report\", () => \"report\").RequireAuthorization(\"admin\");\n        a.MapGet(\"/orders/{id:int}\", async (int id, ClaimsPrincipal user, IAuthorizationService auth) =>\n        {\n            if (!orders.TryGetValue(id, out var owner)) return Results.NotFound();\n            var ok = await auth.AuthorizeAsync(user, new Order(id, owner), new OwnerRequirement());\n            return ok.Succeeded ? Results.Ok(new Order(id, owner)) : Results.Forbid();\n        }).RequireAuthorization();\n    });\n    var c = app.GetTestClient(); var ana = Token(\"ana\", \"customer\");\n    var tampered = ana[..^4] + (ana[^4] == 'A' ? \"B\" : \"A\") + ana[^3..];\n    Console.WriteLine($\"3) /admin/report: no token {await Get(c, \"/admin/report\")}, customer {await Get(c, \"/admin/report\", ana)}, admin {await Get(c, \"/admin/report\", Token(\"zoe\", \"admin\"))}, tampered signature {await Get(c, \"/admin/report\", tampered)}\");\n    Console.WriteLine($\"3) GET /orders/1 (owned by ana): as ana {await Get(c, \"/orders/1\", ana)}; GET /orders/2 (ben's) as ana {await Get(c, \"/orders/2\", ana)}; /orders/9 {await Get(c, \"/orders/9\", ana)}\");\n}\n\n// 4. Versioning: what breaks an old client\n{\n    var v2Json = JsonSerializer.Serialize(new ProductV2(7, \"Kettle\", 24.5m, \"EUR\"), JsonSerializerOptions.Web);\n    var v2Renamed = JsonSerializer.Serialize(new ProductV2Renamed(7, \"Kettle\", 24.5m), JsonSerializerOptions.Web);\n    var oldClient = JsonSerializer.Deserialize<ProductV1>(v2Json, JsonSerializerOptions.Web)!;\n    var broken = JsonSerializer.Deserialize<ProductV1>(v2Renamed, JsonSerializerOptions.Web)!;\n    Console.WriteLine($\"4) v1 client reading a response with an added field {v2Json}: Name={oldClient.Name}, Price={oldClient.Price} (fine)\");\n    Console.WriteLine($\"4) v1 client reading a response where name was renamed to title {v2Renamed}: Name={(broken.Name ?? \"null\")}, no error raised\");\n    await using var app = await Start(_ => { }, a =>\n    {\n        var v1 = a.MapGroup(\"/api/v1\"); var v2 = a.MapGroup(\"/api/v2\");\n        v1.MapGet(\"/products/{id}\", (int id) => new ProductV1(id, \"Kettle\", 24.5m));\n        v2.MapGet(\"/products/{id}\", (int id) => new ProductV2(id, \"Kettle\", 24.5m, \"EUR\"));\n    });\n    var c = app.GetTestClient();\n    Console.WriteLine($\"4) side by side: /api/v1/products/7 -> {await c.GetStringAsync(\"/api/v1/products/7\")}; /api/v2/products/7 -> {await c.GetStringAsync(\"/api/v2/products/7\")}\");\n}\n\n// 5. Rate limiting\n{\n    await using var app = await Start(b => b.Services.AddRateLimiter(o =>\n    {\n        o.RejectionStatusCode = 429;\n        o.AddFixedWindowLimiter(\"per-client\", w => { w.PermitLimit = 10; w.Window = TimeSpan.FromSeconds(10); w.QueueLimit = 0; });\n    }), a => { a.UseRateLimiter(); a.MapGet(\"/search\", () => \"results\").RequireRateLimiting(\"per-client\"); });\n    var c = app.GetTestClient(); var codes = new List<int>();\n    for (var i = 0; i < 30; i++) codes.Add((int)(await c.GetAsync(\"/search\")).StatusCode);\n    Console.WriteLine($\"5) 30 requests against a fixed window of 10 per 10 s: {codes.Count(x => x == 200)} × 200, {codes.Count(x => x == 429)} × 429\");\n}\n\n// 6. Output caching\n{\n    var hits = 0;\n    await using var app = await Start(b => b.Services.AddOutputCache(), a =>\n    {\n        a.UseOutputCache();\n        a.MapGet(\"/catalog\", async () => { Interlocked.Increment(ref hits); await Task.Delay(20); return \"catalog\"; }).CacheOutput(p => p.Expire(TimeSpan.FromSeconds(30)));\n    });\n    var c = app.GetTestClient(); var sw = Stopwatch.StartNew();\n    for (var i = 0; i < 100; i++) await c.GetStringAsync(\"/catalog\");\n    Console.WriteLine($\"6) 100 GET /catalog with output caching (handler takes 20 ms): handler ran {hits} time(s), total {sw.ElapsedMilliseconds} ms\");\n}\n\n// 7. Compression\n{\n    var items = Enumerable.Range(1, 500).Select(i => new ProductV2(i, $\"Product {i}\", i * 1.5m, \"EUR\")).ToArray();\n    await using var app = await Start(b => b.Services.AddResponseCompression(o => o.EnableForHttps = true), a => { a.UseResponseCompression(); a.MapGet(\"/products\", () => items); });\n    var c = app.GetTestClient();\n    var raw = (await c.GetByteArrayAsync(\"/products\")).Length;\n    using var req = new HttpRequestMessage(HttpMethod.Get, \"/products\"); req.Headers.AcceptEncoding.ParseAdd(\"br\");\n    var res = await c.SendAsync(req); var br = (await res.Content.ReadAsByteArrayAsync()).Length;\n    using var req2 = new HttpRequestMessage(HttpMethod.Get, \"/products\"); req2.Headers.AcceptEncoding.ParseAdd(\"gzip\");\n    var gz = (await (await c.SendAsync(req2)).Content.ReadAsByteArrayAsync()).Length;\n    Console.WriteLine($\"7) 500 products as JSON: {raw:N0} bytes uncompressed, gzip {gz:N0}, brotli {br:N0} ({res.Content.Headers.ContentEncoding.FirstOrDefault()})\");\n}\n\n// 8. System.Text.Json: reflection vs source generation\n{\n    var p = new ProductV2(7, \"Kettle\", 24.5m, \"EUR\");\n    var reflection = new JsonSerializerOptions(JsonSerializerOptions.Web);\n    for (var i = 0; i < 20_000; i++) { JsonSerializer.Serialize(p, reflection); JsonSerializer.Serialize(p, ApiJson.Default.ProductV2); }\n    Thread.Sleep(200);\n    (double ns, long bytes) Measure(Func<string> f) { for (var i = 0; i < 20_000; i++) f(); var b = GC.GetAllocatedBytesForCurrentThread(); var sw = Stopwatch.StartNew(); for (var i = 0; i < 500_000; i++) f(); return (sw.Elapsed.TotalNanoseconds / 500_000, (GC.GetAllocatedBytesForCurrentThread() - b) / 500_000); }\n    var r = Measure(() => JsonSerializer.Serialize(p, reflection)); var s = Measure(() => JsonSerializer.Serialize(p, ApiJson.Default.ProductV2));\n    string Cold(string how) { var pr = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $\"cold {how}\") { RedirectStandardOutput = true })!; var o = pr.StandardOutput.ReadToEnd().Trim(); pr.WaitForExit(); return o; }\n    var coldOut = $\"reflection {Cold(\"reflection\")}, source generated {Cold(\"generated\")}\";\n    Console.WriteLine($\"8) serialize one product, warm: reflection {r.ns:0} ns / {r.bytes} B, source generated {s.ns:0} ns / {s.bytes} B; first call in a fresh process: {coldOut}\");\n}\n\n// 9. HttpClient: new client per call vs one shared handler (real sockets, Kestrel on loopback)\n{\n    var b = WebApplication.CreateSlimBuilder(); b.Logging.ClearProviders(); b.WebHost.UseUrls(\"http://127.0.0.1:5611\");\n    var app = b.Build(); app.MapGet(\"/ping\", () => \"pong\"); await app.StartAsync();\n    int Sockets() => IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections().Count(t => t.LocalEndPoint.Port == 5611 || t.RemoteEndPoint.Port == 5611);\n    int TimeWait() => IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpConnections().Count(t => (t.LocalEndPoint.Port == 5611 || t.RemoteEndPoint.Port == 5611) && t.State == TcpState.TimeWait);\n    for (var i = 0; i < 200; i++) { using var c = new HttpClient(); await c.GetStringAsync(\"http://127.0.0.1:5611/ping\"); }\n    Console.WriteLine($\"9) 200 calls, new HttpClient each time (disposed): {TimeWait()} connections left in TIME_WAIT, {Sockets()} entries in the TCP table\");\n    var shared = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) });\n    var before = TimeWait();\n    for (var i = 0; i < 200; i++) await shared.GetStringAsync(\"http://127.0.0.1:5611/ping\");\n    Console.WriteLine($\"9) 200 calls through one shared client: {TimeWait() - before} new TIME_WAIT connections, {Sockets() - before} entries added (one pooled connection, two ends)\");\n    await app.StopAsync();\n}\n\n// 10. Cancellation: the client gives up, does the server stop?\n{\n    var b = WebApplication.CreateSlimBuilder(); b.Logging.ClearProviders(); b.WebHost.UseUrls(\"http://127.0.0.1:5612\");\n    var app = b.Build(); var log = new ConcurrentQueue<string>(); var done = new TaskCompletionSource();\n    app.MapGet(\"/report\", async (bool honour, CancellationToken ct) =>\n    {\n        var sw = Stopwatch.StartNew(); var steps = 0;\n        try { for (; steps < 50; steps++) await Task.Delay(100, honour ? ct : CancellationToken.None); log.Enqueue($\"ran all {steps} steps ({sw.ElapsedMilliseconds} ms)\"); }\n        catch (OperationCanceledException) { log.Enqueue($\"stopped after {steps} steps ({sw.ElapsedMilliseconds} ms)\"); }\n        done.TrySetResult(); return \"report\";\n    });\n    await app.StartAsync();\n    foreach (var honour in new[] { false, true })\n    {\n        done = new TaskCompletionSource();\n        using var c = new HttpClient { Timeout = TimeSpan.FromMilliseconds(350) };\n        try { await c.GetStringAsync($\"http://127.0.0.1:5612/report?honour={honour}\"); } catch (TaskCanceledException) { }\n        await done.Task; log.TryDequeue(out var line);\n        Console.WriteLine($\"10) client timed out after 350 ms; server {(honour ? \"passing the request's CancellationToken\" : \"ignoring cancellation\")}: {line}\");\n    }\n    await app.StopAsync();\n}\n\n// 11. Idempotency keys on POST\n{\n    var created = 0; var seen = new ConcurrentDictionary<string, Lazy<Task<IResult>>>();\n    await using var app = await Start(_ => { }, a => a.MapPost(\"/payments\", (HttpRequest req) =>\n    {\n        var k = req.Headers[\"Idempotency-Key\"].ToString();\n        Task<IResult> Create() { var id = Interlocked.Increment(ref created); return Task.FromResult(Results.Created($\"/payments/{id}\", new { id })); }\n        if (string.IsNullOrEmpty(k)) return Create();\n        return seen.GetOrAdd(k, _ => new Lazy<Task<IResult>>(Create)).Value;\n    }));\n    var c = app.GetTestClient();\n    async Task Post(string? k) { using var r = new HttpRequestMessage(HttpMethod.Post, \"/payments\"); if (k != null) r.Headers.Add(\"Idempotency-Key\", k); await c.SendAsync(r); }\n    await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Post(null)));\n    var without = created; created = 0;\n    await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => Post(\"9f1c\")));\n    Console.WriteLine($\"11) a client retries one payment 3 times: without a key {without} payments created; with the same Idempotency-Key {created}\");\n}\n\n// 12. Health checks: liveness vs readiness\n{\n    var dbUp = false;\n    await using var app = await Start(b => b.Services.AddHealthChecks().AddCheck(\"self\", () => HealthCheckResult.Healthy(), [\"live\"]).AddCheck(\"database\", () => dbUp ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy(\"db unreachable\"), [\"ready\"]), a =>\n    {\n        a.MapHealthChecks(\"/health/live\", new HealthCheckOptions { Predicate = r => r.Tags.Contains(\"live\") });\n        a.MapHealthChecks(\"/health/ready\", new HealthCheckOptions { Predicate = r => r.Tags.Contains(\"ready\") });\n    });\n    var c = app.GetTestClient();\n    Console.WriteLine($\"12) database down: /health/live {await Get(c, \"/health/live\")}, /health/ready {await Get(c, \"/health/ready\")}; database back: ready {(dbUp = true) switch { _ => await Get(c, \"/health/ready\") }}\");\n}\n\n// 13. Minimal API vs controller: per-request overhead in process\n{\n    await using var app = await Start(b => b.Services.AddControllers(), a => { a.MapControllers(); a.MapGet(\"/minimal/{id:int}\", (int id) => new ProductV1(id, \"Kettle\", 24.5m)); });\n    var c = app.GetTestClient();\n    async Task<double> Time(string url) { for (var i = 0; i < 2000; i++) await c.GetStringAsync(url); await Task.Delay(200); for (var i = 0; i < 2000; i++) await c.GetStringAsync(url); var sw = Stopwatch.StartNew(); for (var i = 0; i < 20_000; i++) await c.GetStringAsync(url); return sw.Elapsed.TotalMicroseconds / 20_000; }\n    var m = await Time(\"/minimal/7\"); var ctl = await Time(\"/controller/7\");\n    Console.WriteLine($\"13) GET returning one product, in-memory TestServer, 20,000 calls: minimal API {m:0.0} µs, controller {ctl:0.0} µs per request\");\n}\nConsole.WriteLine($\"runtime {Environment.Version}, {Environment.ProcessorCount} cores\");\n\npublic record ProductV1(int Id, string? Name, decimal Price);\npublic record ProductV2(int Id, string Name, decimal Price, string Currency);\nrecord ProductV2Renamed(int Id, string Title, decimal Price);\nrecord Order(int Id, string Owner);\nclass OwnerRequirement : IAuthorizationRequirement { }\nclass OwnerHandler : AuthorizationHandler<OwnerRequirement, Order>\n{\n    protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, OwnerRequirement requirement, Order order)\n    {\n        if (context.User.Identity?.Name == order.Owner || context.User.IsInRole(\"admin\")) context.Succeed(requirement);\n        return Task.CompletedTask;\n    }\n}\n[ApiController, Route(\"controller\")]\npublic class ProductsController : ControllerBase\n{\n    [HttpGet(\"{id:int}\")] public ActionResult<ProductV1> Get(int id) => new ProductV1(id, \"Kettle\", 24.5m);\n}\n[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]\n[JsonSerializable(typeof(ProductV2))]\npartial class ApiJson : JsonSerializerContext { }",
+    "codeStandalone": false,
+    "traps": [
+      "Registering UseAuthorization before UseAuthentication.",
+      "Returning exception messages or stack traces to clients.",
+      "Treating [Authorize] as a check that the caller owns the resource.",
+      "Renaming a response field without a new version or a migration period.",
+      "Caching responses that differ per user.",
+      "Creating a new HttpClient per request.",
+      "Ignoring the request's CancellationToken in long-running work.",
+      "Checking the database in the liveness probe."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Authorization is registered before authentication, and a client sends a valid token. What did the run return?",
+      "options": [
+        "200",
+        "401",
+        "403",
+        "500"
+      ],
+      "answer": 1,
+      "explanation": "Authorization ran before the token was read, so there was no user."
+    },
+    {
+      "prompt": "A v1 client reads a response in which name was renamed to title. What happened?",
+      "options": [
+        "A JsonException",
+        "Name was null and no error was raised",
+        "The request returned 400",
+        "The client got title as name"
+      ],
+      "answer": 1,
+      "explanation": "Unknown properties are ignored and missing ones stay at default: a silent break."
+    },
+    {
+      "prompt": "200 calls each create and dispose a new HttpClient. What was left behind?",
+      "options": [
+        "Nothing",
+        "200 connections in TIME_WAIT",
+        "One pooled connection",
+        "200 open connections that are still in use"
+      ],
+      "answer": 1,
+      "explanation": "Each client opened and closed its own connection. One shared client left 0."
+    },
+    {
+      "prompt": "What does an idempotency key let the server do?",
+      "options": [
+        "Encrypt the request",
+        "Return the stored result for a repeated request instead of acting twice",
+        "Skip authentication",
+        "Cache GET responses"
+      ],
+      "answer": 1,
+      "explanation": "3 retries with the same key created 1 payment instead of 3."
+    }
+  ],
+  "drills": [
+    {
+      "id": "middleware-order",
+      "question": "Walk me through the ASP.NET Core request pipeline. Why does middleware order matter?",
+      "answer": "Each middleware is a delegate that can act on the request, call `next`, then act on the response, so the order you register them is the order they run in, and the reverse on the way out. A typical order: exception handler first, so it wraps everything; HSTS and HTTPS redirection; static files; routing; CORS; **authentication, then authorization**; rate limiting and output caching; then the endpoints. Get it wrong and the failure is quiet: authorization runs before anything has set the user.",
+      "followUps": [
+        {
+          "question": "What's the difference between middleware and an endpoint filter?",
+          "answer": "Middleware runs for every request before routing picks an endpoint. Endpoint filters (and MVC action filters) run only for their endpoint, and can see its arguments."
+        },
+        {
+          "question": "How does a middleware short-circuit?",
+          "answer": "It writes a response and doesn't call `next`. Static files, health checks and the rate limiter all do this."
+        }
+      ],
+      "proof": "Local run, .NET 10: with a valid token, `UseAuthentication()` then `UseAuthorization()` returned **200**. Swapping them returned **401**: authorization ran before the token was read.",
+      "trap": "\"Order doesn't matter, the framework sorts it out.\""
+    },
+    {
+      "id": "exception-handling",
+      "question": "How do you handle exceptions globally in an API?",
+      "answer": "In one place, at the start of the pipeline: `AddProblemDetails()` plus `UseExceptionHandler()`, and an `IExceptionHandler` where specific exceptions map to specific status codes. Every error then comes back as an RFC 9457 **ProblemDetails** body, with a trace id so support can find the logs. Never return exception messages or stack traces to clients outside development; they leak internals. Expected failures, like validation or not found, should be normal results, not exceptions.",
+      "followUps": [
+        {
+          "question": "What does IExceptionHandler add?",
+          "answer": "You register handlers in DI; each can claim an exception type, such as a concurrency conflict to 409, and the first one that returns true wins."
+        },
+        {
+          "question": "Where does the developer exception page fit?",
+          "answer": "Only in the Development environment. It shows the stack trace, which is exactly what production must not do."
+        }
+      ],
+      "proof": "Local run, .NET 10: an endpoint threw an exception whose message contained a password. The response was **500** `application/problem+json` with a title, status and traceId, and the message did **not** appear in the body.",
+      "trap": "Wrapping every action in try/catch and returning `ex.Message`."
+    },
+    {
+      "id": "auth-401-403",
+      "question": "What's the difference between 401 and 403, and how does JWT bearer validation decide?",
+      "answer": "**401** means *I don't know who you are*: no token, an expired one, or a bad signature. **403** means *I know who you are, and you can't do this*. The JWT handler checks the signature against the signing key, the issuer, the audience and the lifetime, with a default **clock skew of 5 minutes**. If any check fails, there's no user, so a protected endpoint returns 401. Then authorization policies run against the claims, and failing a policy returns 403.",
+      "followUps": [
+        {
+          "question": "Why might an expired token still work?",
+          "answer": "The default ClockSkew allows 5 minutes. Module 27's run accepted a token expired 2 minutes earlier and rejected one expired 6 minutes earlier. Lower it if short-lived tokens matter."
+        },
+        {
+          "question": "Where do signing keys come from in production?",
+          "answer": "Usually from the identity provider's metadata (the Authority and its JWKS endpoint), so keys rotate without redeploying."
+        }
+      ],
+      "proof": "Local run, .NET 10: `/admin/report` returned **401** with no token, **403** with a customer token, **200** with an admin token and **401** with a tampered signature.",
+      "trap": "Returning 403 for a missing token, or 401 when the user is known but lacks the role."
+    },
+    {
+      "id": "resource-authorization",
+      "question": "How do you make sure a user can only read their own orders?",
+      "answer": "Roles and policies on the endpoint aren't enough: the rule depends on the **resource**. Load the order, then call `IAuthorizationService.AuthorizeAsync(user, order, requirement)` with a handler that checks the owner, or an admin role. That keeps the rule in one testable place, instead of scattered `if` statements. Return 404 rather than 403 when even confirming the order exists would leak information. Skipping this check is the most common API vulnerability, known as broken object-level authorization (BOLA).",
+      "followUps": [
+        {
+          "question": "Why not just filter by user id in the query?",
+          "answer": "That works too, and is often the best defence: `WHERE Id = @id AND OwnerId = @user`. The handler is useful when the rule is more complex, such as shared or delegated access."
+        },
+        {
+          "question": "403 or 404 for someone else's order?",
+          "answer": "404 if the existence of the resource is itself sensitive; 403 if the caller is allowed to know it exists."
+        }
+      ],
+      "proof": "Local run, .NET 10: `GET /orders/1` as its owner returned **200**; `GET /orders/2`, another user's order, returned **403**; a missing order returned **404**.",
+      "trap": "Trusting the id in the URL because the user is authenticated."
+    },
+    {
+      "id": "jwt-design",
+      "question": "How would you design token lifetimes and refresh for a web and mobile client?",
+      "answer": "Short-lived **access tokens**, minutes not days, because a JWT can't be revoked once issued, and long-lived **refresh tokens** that are stored server-side, rotated on every use and revocable. On the web, prefer a backend-for-frontend with an HttpOnly, Secure, SameSite cookie, so JavaScript never sees tokens. Mobile apps use the platform's secure storage. Validate issuer, audience, signature and lifetime, keep claims small, and never put secrets in a JWT, because it's only signed, not encrypted.",
+      "followUps": [
+        {
+          "question": "How do you log a user out everywhere?",
+          "answer": "Revoke their refresh tokens. Existing access tokens live until they expire, which is why they're short."
+        },
+        {
+          "question": "What's refresh token rotation for?",
+          "answer": "Each use returns a new refresh token and invalidates the old one. If an old one is presented again, it was stolen, so revoke the whole family."
+        }
+      ],
+      "proof": "Local run, .NET 10: a token with one changed character in its signature was rejected with **401**. Module 27's run showed the 5-minute default clock skew in action.",
+      "trap": "Storing a 30-day access token in localStorage."
+    },
+    {
+      "id": "api-versioning",
+      "question": "How do you version an API, and when do you need a new version?",
+      "answer": "Only for **breaking** changes: removing or renaming a field, changing a type or meaning, tightening validation. Adding an optional field or a new endpoint is not breaking, if clients ignore unknown fields. When I must break, I run versions **side by side**, with a URL segment like `/api/v2` or a header (the Asp.Versioning package supports both), publish an OpenAPI document for each, announce a deprecation date, and watch traffic on the old version before removing it.",
+      "followUps": [
+        {
+          "question": "URL segment or header?",
+          "answer": "URL segments are visible, cacheable and easy to test; headers keep URLs stable. Either is fine if it's consistent."
+        },
+        {
+          "question": "How do you know when v1 can go?",
+          "answer": "Metrics or logs per version and per client, a Deprecation or Sunset header, and direct contact with the remaining callers."
+        }
+      ],
+      "proof": "Local run, .NET 10: `/api/v1/products/7` and `/api/v2/products/7` ran side by side from two route groups, returning `{\"id\":7,\"name\":\"Kettle\",\"price\":24.5}` and the same with `\"currency\":\"EUR\"` added.",
+      "trap": "Bumping the version for every change, or never versioning and breaking clients."
+    },
+    {
+      "id": "breaking-changes",
+      "question": "Which API changes break clients, and how would you catch them?",
+      "answer": "Renames and removals are the dangerous ones, because they often **fail silently**: System.Text.Json ignores unknown properties and leaves missing ones at their defaults, so an old client just sees null. Changing a type, making an optional field required, or changing an enum's values breaks clients too. I'd catch it with a contract test that diffs the generated OpenAPI document against the published one in CI, plus consumer-driven contract tests for important clients.",
+      "followUps": [
+        {
+          "question": "Is adding an enum value safe?",
+          "answer": "Not always. A client with an exhaustive switch, or strict deserialization, can fail on a value it doesn't know."
+        },
+        {
+          "question": "How do you rename a field safely?",
+          "answer": "Add the new field, keep sending the old one, migrate clients, then remove the old one in a new version."
+        }
+      ],
+      "proof": "Local run, .NET 10: a v1 client reading a response that **added** `currency` got Name=Kettle, Price=24.5. Reading one where `name` was **renamed** to `title`, it got **Name=null** and no error.",
+      "trap": "\"It's just a rename, the frontend will update.\""
+    },
+    {
+      "id": "rate-limiting",
+      "question": "How would you protect an endpoint from abuse with rate limiting?",
+      "answer": "With the built-in rate limiter middleware: `AddRateLimiter`, a policy such as fixed window, sliding window, token bucket or concurrency, partitioned by **user, API key or IP**, and `RequireRateLimiting` on the endpoints. Rejected requests get **429** with a Retry-After header. In-process limits are per instance, so behind a load balancer with several instances, either divide the budget or enforce it at the gateway or in a shared store like Redis.",
+      "followUps": [
+        {
+          "question": "Fixed window or token bucket?",
+          "answer": "A fixed window allows a burst at each window edge; a token bucket allows a controlled burst and then a steady rate. Lesson 6 compares them."
+        },
+        {
+          "question": "What does QueueLimit do?",
+          "answer": "It holds excess requests briefly instead of rejecting them, which suits short bursts from a well-behaved client."
+        }
+      ],
+      "proof": "Local run, .NET 10: 30 requests against a fixed window of 10 per 10 seconds: **10** returned 200 and **20** returned 429.",
+      "trap": "Partitioning by IP only, so a whole office behind one NAT shares one limit."
+    },
+    {
+      "id": "output-caching",
+      "question": "How do you cache API responses, and what are the risks?",
+      "answer": "For responses that are the same for many callers, `AddOutputCache` and `CacheOutput` store the whole response on the server, with expiry, vary-by rules and tag-based eviction. Response caching headers let browsers and CDNs cache too. For data, `HybridCache` (the Microsoft.Extensions.Caching.Hybrid package) combines memory and a distributed cache with stampede protection. The risks are stale data and, worse, **leaking** one user's response to another: by default output caching skips authenticated requests for that reason.",
+      "followUps": [
+        {
+          "question": "How do you invalidate it?",
+          "answer": "Tag the cached entries and call `EvictByTagAsync` when the data changes, or keep the expiry short."
+        },
+        {
+          "question": "What's a cache stampede?",
+          "answer": "Many requests miss at once and all hit the database. Output cache and HybridCache let one request fill the entry while the others wait."
+        }
+      ],
+      "proof": "Local run, .NET 10: 100 requests to an endpoint whose handler took 20 ms: with output caching the handler ran **once**, and all 100 took **79 ms** in total.",
+      "trap": "Caching per-user responses without varying by user."
+    },
+    {
+      "id": "compression",
+      "question": "Would you enable response compression in the app?",
+      "answer": "It depends where the app runs. If a reverse proxy, gateway or CDN already compresses, do it there: it's cheaper and keeps CPU off the app. If Kestrel faces clients directly, `AddResponseCompression` with Brotli and gzip saves a lot on JSON. Be careful with HTTPS and secrets reflected in responses, because of the BREACH attack, which is why it's off for HTTPS until you opt in. And don't compress tiny responses or already-compressed formats like images.",
+      "followUps": [
+        {
+          "question": "Which algorithm wins?",
+          "answer": "Brotli usually compresses JSON a bit better than gzip; gzip is cheaper and universal. Clients state what they accept in Accept-Encoding."
+        },
+        {
+          "question": "What else cuts payload size?",
+          "answer": "Paging, returning only the fields clients need, and not indenting JSON."
+        }
+      ],
+      "proof": "Local run, .NET 10: 500 products as JSON: **31,213 bytes** uncompressed, **4,345** with gzip, **3,368** with Brotli.",
+      "trap": "Compressing in the app and again at the proxy, or compressing images."
+    },
+    {
+      "id": "json-source-gen",
+      "question": "What does System.Text.Json source generation buy you?",
+      "answer": "The serializer normally discovers your types with reflection at first use and builds metadata at runtime. A `JsonSerializerContext` with `[JsonSerializable]` generates that metadata at **compile time**, which cuts startup cost, makes serialization faster and is required for trimming and Native AOT. In ASP.NET Core you add the context to the JSON options' TypeInfoResolverChain. The cost is declaring every type you serialize.",
+      "followUps": [
+        {
+          "question": "What happens with Native AOT if you forget a type?",
+          "answer": "Reflection-based serialization is disabled, so you get a runtime error telling you to add the type to the context."
+        },
+        {
+          "question": "Why is first-call time important?",
+          "answer": "It's paid on every cold start: serverless functions, scale-out instances and container restarts."
+        }
+      ],
+      "proof": "Local run, .NET 10: serializing one product, warm: reflection about **1,160 ns**, source generated about **680 ns**, both 136 bytes. First call in a fresh process: **58.9 ms** with reflection, **32.2 ms** generated.",
+      "trap": "\"Source generation is only for AOT.\""
+    },
+    {
+      "id": "httpclient-factory",
+      "question": "How should an ASP.NET Core app call other HTTP APIs?",
+      "answer": "Through `IHttpClientFactory`, with a named or typed client. Creating and disposing an HttpClient per call opens a new connection every time and leaves sockets in **TIME_WAIT**, which can exhaust ports under load. A single static HttpClient fixes that but can keep stale DNS forever, unless you set `PooledConnectionLifetime`. The factory pools handlers, rotates them, and is where you add resilience: `AddStandardResilienceHandler` gives timeouts, retries with jitter and a circuit breaker.",
+      "followUps": [
+        {
+          "question": "Why not inject HttpClient into a singleton?",
+          "answer": "A typed client is transient; captured in a singleton, its handler never rotates, so DNS changes are missed."
+        },
+        {
+          "question": "What's in the standard resilience handler?",
+          "answer": "A total timeout, retries with exponential backoff and jitter, a circuit breaker, and a per-attempt timeout."
+        }
+      ],
+      "proof": "Local run, .NET 10: on loopback, 200 calls with a new, disposed HttpClient each left **200** connections in TIME_WAIT. 200 calls through one shared client added **0** TIME_WAIT connections and used one pooled connection.",
+      "trap": "`using var client = new HttpClient();` inside the request handler."
+    },
+    {
+      "id": "request-cancellation",
+      "question": "What happens to server work when the client gives up?",
+      "answer": "Unless you pass it on, nothing: the work keeps running. ASP.NET Core exposes `HttpContext.RequestAborted`, bound automatically to a `CancellationToken` parameter, which fires when the client disconnects. Pass it to EF Core, HttpClient and any long loops, so abandoned requests stop using the database and threads. Don't pass it into work that must finish once started, like a payment write; that should go to a queue or a background service instead.",
+      "followUps": [
+        {
+          "question": "How do you add a server-side time limit?",
+          "answer": "The request timeouts middleware (`AddRequestTimeouts`, .NET 8) sets a per-endpoint timeout that flows through the same token."
+        },
+        {
+          "question": "What does cancellation look like in logs?",
+          "answer": "An OperationCanceledException or TaskCanceledException. Filter it out of error alerts when the token is RequestAborted."
+        }
+      ],
+      "proof": "Local run, .NET 10: a client timed out after 350 ms on a 5-second report. Ignoring cancellation, the server ran all **50 steps** for **5,017 ms**. Passing the request's CancellationToken, it stopped after **3 steps** at **349 ms**.",
+      "trap": "Never passing CancellationToken because \"the client will wait\"."
+    },
+    {
+      "id": "idempotency",
+      "question": "How do you make a POST safe to retry?",
+      "answer": "With an **idempotency key**. The client generates a unique key per logical operation and sends it in a header; the server stores the key with the result, and a repeat with the same key returns the stored result instead of acting again. The store must be atomic, such as a unique index or a conditional insert, so two concurrent retries can't both win, and keys expire after a while. GET, PUT and DELETE are idempotent by design; POST isn't.",
+      "followUps": [
+        {
+          "question": "Where do you store keys in a scaled-out API?",
+          "answer": "In the database, in the same transaction as the operation, or in a shared store like Redis. Not in memory, which is per instance."
+        },
+        {
+          "question": "What if the same key arrives with a different body?",
+          "answer": "Reject it with 422 or 409: it's a client bug, not a retry."
+        }
+      ],
+      "proof": "Local run, .NET 10: a client sent one payment 3 times concurrently. Without a key, **3** payments were created; with the same Idempotency-Key, **1**.",
+      "trap": "\"POST can't be retried\", or deduplicating by comparing request bodies."
+    },
+    {
+      "id": "health-checks",
+      "question": "What's the difference between liveness and readiness checks?",
+      "answer": "**Liveness** asks: is this process healthy, or should it be restarted? It should check only the process itself. **Readiness** asks: should it receive traffic now? It checks dependencies like the database or a cache. If liveness checked the database, a database outage would make Kubernetes restart every pod, which makes things worse. Map them separately with tags, keep them fast, and don't expose detailed results publicly.",
+      "followUps": [
+        {
+          "question": "What's a startup probe for?",
+          "answer": "Slow-starting apps: it holds off liveness checks until startup finishes, so the app isn't killed while warming up."
+        },
+        {
+          "question": "Should readiness fail if a non-critical dependency is down?",
+          "answer": "No. Only fail for what the instance can't serve without; degrade gracefully for the rest."
+        }
+      ],
+      "proof": "Local run, .NET 10: with the database down, `/health/live` returned **200** and `/health/ready` returned **503**. With the database back, ready returned **200**.",
+      "trap": "Putting a database check in the liveness probe."
+    },
+    {
+      "id": "minimal-vs-controllers",
+      "question": "Minimal APIs or controllers?",
+      "answer": "Both run on the same routing, model binding and filters, so **performance is rarely the reason**. Minimal APIs are concise, work with Native AOT, and organise well with route groups and endpoint filters. Controllers bring conventions, which help large teams, and some MVC features like model-binding extensibility and partial content negotiation. For new services I default to minimal APIs with route groups and typed results, and I keep controllers in existing apps rather than mixing styles.",
+      "followUps": [
+        {
+          "question": "How do you keep minimal APIs organised?",
+          "answer": "An extension method per feature that maps a route group, with shared filters, auth and tags on the group."
+        },
+        {
+          "question": "What does TypedResults add?",
+          "answer": "Compile-time return types, so OpenAPI knows every response, and handlers are easy to unit test."
+        }
+      ],
+      "proof": "Local run, .NET 10: 20,000 in-process requests returning one product: minimal API **56.9 µs**, controller **53.9 µs** per request. The difference is noise next to the test host's own overhead.",
+      "trap": "\"Minimal APIs are for toy projects\", or choosing by a micro-benchmark."
+    }
+  ]
+}
