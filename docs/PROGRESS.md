@@ -512,6 +512,35 @@ Slips found along the way:
 - Server GC with DATAS (the default since .NET 9) used far less memory than workstation GC in this test.
 - All timings are from one 4-core container; throughput figures are local, not production numbers, and the lessons say so.
 
+## Module 28 complete: Interview drills II
+
+Eight lessons with **124 interview drills** for a senior .NET developer, and a practice mode. Each drill has a 30-second spoken-style answer hidden until tapped, 2–3 follow-ups, a proof from a local .NET 10 run where one helps, and the trap: the answer that sounds mid-level. Every lesson also has its own runner and structure scenes. No language model was involved.
+
+- **Practice mode:** each drill can be marked "knew it" or "again", saved in the progress store under `lesson/drill`. The recap lists the lesson's drills, and `#/practice` brings back the "again" drills (filters: Again, Not tried, All).
+- **C# and runtime internals (16):** async allocated 72 bytes against 0 for ValueTask; sync-over-async took 3,036 ms against 214 ms; Span and stackalloc took 3,952 bytes to 0; structs took 31.3 MB to 8.1 MB.
+- **ASP.NET Core and API design (16):** swapping authentication and authorization gave 401; 401 against 403; silent renames in versioning (Name=null); idempotency keys; liveness against readiness.
+- **EF Core and SQL Server tuning (16):** run on a real SQL Server 2022 container. Covering index 317 to 4 reads; sargable 452 to 17; matching parameter types 627 to 3; parameter sniffing 306,435 against 1,687 reads; 200 plans against 1; deadlock 1205 and RCSI.
+- **Low-level design (15):** a payment retry flow. Transient-only retries took captures from 761 to 944; the same idempotency key took double charges from 53 to 0; a circuit breaker took 233 calls to 7 during an outage.
+- **Code review round (16):** fire-and-forget, `using` with a returned task, shared Random, culture and money, path traversal, off-by-one paging, each with a measured failure.
+- **System design: rate limiter and notifications (15):**
+  - Rate limiter: a fixed window admitted 200 at a boundary; 4 instances admitted 400; GET-then-SET admitted 371 against 100 with an atomic increment; 1 M token buckets took 139 MB.
+  - Notifications: an urgent lane took login codes from 2,508 ms to 5 ms; dedupe took duplicates from 29 to 0; a bounded queue held at 1,000 where the unbounded one reached 19,950.
+- **Microservices, Azure and production (16):** two Kestrel services, Polly.Core 8.9.1 and HybridCache.
+  - Retries in three layers sent 27 calls to the database; a 300 ms timeout cut 100 requests in flight to 26.
+  - Retry, a circuit breaker and a timeout let only 10 of 200 requests reach a failing service.
+  - Ordering by key took out-of-order events from 842 to 0; a poison message was dead-lettered after 10 deliveries.
+  - A stampede took 100 database calls, against 1 with HybridCache; a leak grew 11 MB per 10,000 requests, against a flat 12 MB with a bounded cache.
+  - Spans traced a slow request: 331 ms, against 138 ms after the fix.
+- **Leadership and project stories (14):** a STAR template and a C# story checker. On a generic outage story, the draft got 5 flags (53 % situation, 0 "I" against 7 "we") and the rewrite got 0 (45 % action, about 50 s spoken). The lesson includes no employer details.
+
+The glossary gained 14 terms (539 in all), and modules 1 to 28 are now checked as complete. Content tests require each module 28 lesson to have 12–18 well-formed drills.
+
+Slips found along the way:
+- `Parallel.For(0, n, _ => { _ = ... })`: the `_` is the lambda's parameter, not a discard.
+- `Task.Delay(1)` takes about 4 ms here, so a delay per item made a channel test take 76 s.
+- SQL Server's parameter-sensitive plan optimization didn't trigger in this test, and the lesson says so.
+- All timings are from one 4-core container and are local numbers, not production ones.
+
 ## Next
 
-- All 27 modules are written. Further work only when asked.
+- All 28 modules are written. Further work only when asked.
