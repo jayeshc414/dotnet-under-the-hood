@@ -495,6 +495,23 @@ Slips found along the way:
 - An MCP server that wrote to stdout still worked with the C# client, which skipped the bad line.
 - In Agent Framework workflows, every streamed update is a WorkflowOutputEvent, so stopping on the first one ends the run early.
 
+## Module 27 complete: Interview drills
+
+All five lessons are written and measured on .NET 10. Each answers interview questions by running them, and each has structure scenes from its own run. No language model was involved.
+
+- **Junior-level questions:** override vs new (Woof vs "an animal"); struct copies (1 vs 99); boxing an int allocated 24 bytes, ArrayList 24,000 bytes for 1,000 ints; 20,000 string appends took 401 MB with += against 89 kB with StringBuilder; HashSet lookups 0.022 ms against 5.0 ms for List.Contains; LINQ re-ran a predicate 8 times for two counts; `throw e;` lost a stack frame; int.Parse with catch cost 1.7 µs per failure.
+- **Mid-level questions:** 200 waits took 511 ms with await and 21 s with Thread.Sleep (the pool grew from 4 to 18 threads); `.Result` deadlocked on a single-threaded context; count++ lost about 4.7 million of 8 million updates; DI lifetimes and a captive dependency caught by validation; EF Core on SQLite took 52 commands (N+1) against 1; concatenated SQL returned 51 rows against 0; TestServer served 100 requests in 16 ms; JWT 401/403 and a token 2 minutes past expiry still accepted (5-minute ClockSkew); PasswordHasher v3 with 100,000 PBKDF2 iterations.
+- **Senior-level questions:** the LOH starts at 85,000 bytes; ArrayPool removed 314 gen 0 collections; workstation 305 MB, server GC with DATAS 44 MB, without DATAS 1.3 GB; an HTTP hop cost about 800 times an in-process call; deterministic simulations of duplicate payments, outbox vs dual writes and retry jitter (155 against 1,000 retries in 10 ms); one W3C trace across two services; mean 61 ms vs p99 1,341 ms.
+- **System design walk-through:** a URL shortener built on a minimal API and SQLite. Estimates (39 writes/s, 3,858 redirects/s, 3 TB, 7-character base62 codes); 201 and 302 responses; a memory cache took database reads from 20,000 to 0; click events in 35 batched transactions, with 11,039 dropped by a too-slow writer; server-sent events; 429 from rate limiting; 302 from cache and 503 with the database down.
+- **Coding exercises:** 13 checks pass. Two-sum took 105 ms with nested loops and 0.80 ms with a dictionary; the same queries in LINQ and SQL (DENSE_RANK kept a tie); a bounded channel pipeline (2.4 s with 1 consumer, 0.16 s with 16); a thread-safe LRU cache at 69 ns per operation; a buggy snippet with double money, overflow, captured loop variables and async void (exit code 134).
+
+The glossary gained 17 module 27 terms (525 in all), and modules 1 to 27 are now checked as complete. The tests of planned-lesson states now mark module 27 as planned through a test content source, since every real lesson is written.
+
+Slips found along the way:
+- `BoundedChannelFullMode.DropWrite` makes `TryWrite` return true even when it drops the item, so drops can't be counted that way.
+- Server GC with DATAS (the default since .NET 9) used far less memory than workstation GC in this test.
+- All timings are from one 4-core container; throughput figures are local, not production numbers, and the lessons say so.
+
 ## Next
 
-- Module 27, when asked.
+- All 27 modules are written. Further work only when asked.

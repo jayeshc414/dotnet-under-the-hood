@@ -92,6 +92,7 @@ public class ContentValidationTests
     [InlineData(24)]
     [InlineData(25)]
     [InlineData(26)]
+    [InlineData(27)]
     public async Task Written_modules_are_complete(int number)
     {
         var course = await Content.GetCourseAsync();
@@ -426,9 +427,12 @@ public class ContentValidationTests
     [Fact]
     public async Task Planned_lesson_is_not_loaded()
     {
+        // Every lesson is written now; any lesson marked planned again must have no file, so nothing loads for it.
         var course = await Content.GetCourseAsync();
-        var planned = course.AllLessons.First(l => !l.Available);
-        Assert.Null(await Content.GetLessonAsync(planned.Id));
+        foreach (var planned in course.AllLessons.Where(l => !l.Available))
+        {
+            Assert.Null(await Content.GetLessonAsync(planned.Id));
+        }
         Assert.Null(await Content.GetLessonAsync("no-such-lesson"));
     }
 }
