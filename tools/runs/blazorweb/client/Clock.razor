@@ -1,0 +1,30 @@
+@* A clock, built in four ways. *@
+@implements IDisposable
+<p id="time">@_ticks</p>
+
+@code {
+    [Parameter] public string? Kind { get; set; }
+    private int _ticks;
+    private readonly CancellationTokenSource _gone = new();
+    private IDisposable? _timer;
+
+    protected override void OnInitialized()
+    {
+        switch (Kind)
+        {
+            case "threading": _timer = new Timer(_ => { _ticks++; StateHasChanged(); }, null, 200, 200); break;
+            case "timers": var t = new System.Timers.Timer(200); t.Elapsed += (_, _) => { _ticks++; StateHasChanged(); }; t.Start(); _timer = t; break;
+            case "invoke": _timer = new Timer(_ => { _ticks++; _ = InvokeAsync(StateHasChanged); }, null, 200, 200); break;
+            case "periodic": _ = TickAsync(); break;
+        }
+    }
+
+    // Started by the component, so everything after an await comes back to where components live.
+    private async Task TickAsync()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(200));
+        try { while (await timer.WaitForNextTickAsync(_gone.Token)) { _ticks++; StateHasChanged(); } } catch (OperationCanceledException) { }
+    }
+
+    public void Dispose() { _gone.Cancel(); _timer?.Dispose(); }
+}

@@ -8,6 +8,8 @@ builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Information);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents().AddInteractiveWebAssemblyComponents();
 builder.Services.AddScoped<IOrders, OrdersFromTheDatabase>();
 builder.Services.AddScoped<IDatabase, Database>();
+builder.Services.AddSingleton<Prices>();
+builder.Services.Configure<Microsoft.AspNetCore.Components.Server.CircuitOptions>(o => o.DisconnectedCircuitMaxRetained = 0); // for the runs on memory: closed pages go at once
 
 var app = builder.Build();
 app.UseAntiforgery();
@@ -15,6 +17,8 @@ app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode().AddInteractiveWebAssemblyRenderMode().AddAdditionalAssemblies(typeof(IOrders).Assembly);
 app.MapGet("/api/orders", (IOrders orders) => orders.GetAsync());
 app.MapGet("/loads", () => Interlocked.Exchange(ref OrdersFromTheDatabase.Loads, 0));
+app.MapGet("/log", Log.Take);
+app.MapGet("/listeners", (Prices prices, bool? change) => { if (change == true) { prices.Change(); } return prices.Listeners; });
 app.MapGet("/memory", () => { for (var i = 0; i < 3; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); } return GC.GetTotalMemory(true); });
 app.Run();
 

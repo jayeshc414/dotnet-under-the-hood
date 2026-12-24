@@ -7,10 +7,11 @@ const { slowly } = require('../browser/lib');
 const url = 'http://localhost:8095', wait = ms => new Promise(r => setTimeout(r, ms));
 const get = async p => (await fetch(url + p)).text();
 
+/** Publishes and starts the app; `work` gets the running process. */
 async function withServer(work) {
   if (!process.argv.includes('--no-publish')) execFileSync('dotnet', ['publish', 'server', '-c', 'Release', '-o', 'publish', '-v', 'q', '--nologo'], { cwd: __dirname, stdio: ['ignore', 'ignore', 'inherit'] });
   const app = spawn('dotnet', ['server.dll', '--urls', url], { cwd: path.join(__dirname, 'publish'), stdio: ['ignore', 'pipe', 'inherit'] });
-  try { await new Promise((resolve, reject) => { app.stdout.on('data', d => { if (String(d).includes('Now listening')) resolve(); }); app.on('exit', c => reject(new Error(`the app stopped with code ${c}`))); }); return await work(); }
+  try { await new Promise((resolve, reject) => { app.stdout.on('data', d => { if (String(d).includes('Now listening')) resolve(); }); app.on('exit', c => reject(new Error(`the app stopped with code ${c}`))); }); return await work(app); }
   finally { app.removeAllListeners('exit'); app.kill(); }
 }
 /** Notes in the page when the first text, the orders and the first counted click appear, and who renders. */
@@ -100,7 +101,8 @@ async function tunnel(browser) {
 }
 
 const jobs = { first, twice, stream, database, auto, again, clicks, memory, tunnel }, wanted = process.argv.slice(2).filter(a => !a.startsWith('--'));
-withServer(async () => { const browser = await chromium.launch(); try {
+if (require.main === module) withServer(async () => { const browser = await chromium.launch(); try {
   // The first request of a mode compiles its code on the server. That's not what we want to measure.
   for (const p of ['/static', '/server', '/server/kept', '/wasm', '/wasm/kept', '/auto']) { const c = await browser.newContext(); await visit(c, 8095, p, { clicks: p !== '/static' }); await c.close(); }
   for (const j of wanted.length ? wanted : Object.keys(jobs)) { console.log(`== ${j}`); await jobs[j](browser); } } finally { await browser.close(); } }).catch(e => { console.error(e); process.exitCode = 1; });
+module.exports = { withServer, url, wait, get };
