@@ -54,17 +54,29 @@ window.uth = (function () {
             });
         },
         isPortrait: function () { return matchMedia('(orientation: portrait)').matches; },
-        // While the stage is a full-screen overlay, the page behind it doesn't scroll and focus goes to its close button.
+        // While the stage is a full-screen overlay, the page behind it doesn't scroll and Tab stays in the stage.
+        // Focus goes to the play button of a simulation, or else to the button that closes the overlay.
         lockScroll: function (selector, on) {
             document.documentElement.classList.toggle('stage-full', !!on);
-            if (on) {
-                setTimeout(function () {
-                    var btn = document.querySelector(selector + ' .tool-full');
-                    if (btn) { btn.focus(); }
-                }, 0);
-            }
+            var stage = document.querySelector(selector);
+            if (!stage) { return; }
+            if (on) { setTimeout(function () { window.uth.trapFocus(selector, '.sim-play:not([disabled]), .tool-full'); }, 0); }
+            else if (stage.__trap) { stage.removeEventListener('keydown', stage.__trap); stage.__trap = null; }
         },
         scrollTop: function () { window.scrollTo({ top: 0, behavior: 'instant' }); },
+        // Another step of the same lesson. On wide screens the columns go back to their top. On smaller ones the page
+        // goes to the stage, so that the picture is in view and the text starts right below it.
+        showStep: function () {
+            if (document.documentElement.classList.contains('stage-full')) { return; }
+            Array.prototype.forEach.call(document.querySelectorAll('.shell-centre, .shell-right'), function (el) { el.scrollTop = 0; });
+            if (matchMedia('(min-width: 1100px)').matches) { window.scrollTo({ top: 0, behavior: 'instant' }); return; }
+            var stage = document.querySelector('.shell-centre > .stage'), bar = document.querySelector('.site-header');
+            if (!stage || !bar) { return; }
+            stage.style.position = 'static';   // where it stands when it isn't stuck to the header
+            var top = stage.getBoundingClientRect().top + window.scrollY;
+            stage.style.position = '';
+            window.scrollTo({ top: top - bar.offsetHeight - 12, behavior: 'instant' });
+        },
         focus: function (selector) {
             var el = document.querySelector(selector);
             if (el) { el.focus({ preventScroll: true }); }
@@ -76,7 +88,7 @@ window.uth = (function () {
             el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
             el.focus({ preventScroll: true });
         },
-        // Keep Tab inside an open dialog (the course drawer) and move focus into it.
+        // Keep Tab inside an open dialog (the course drawer, a full-screen stage) and move focus into it.
         trapFocus: function (selector, focusSelector) {
             var root = document.querySelector(selector);
             if (!root) { return; }
@@ -84,7 +96,7 @@ window.uth = (function () {
             root.__trap = function (e) {
                 if (e.key !== 'Tab') { return; }
                 var items = Array.prototype.filter.call(
-                    root.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+                    root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'),
                     function (el) { return el.offsetParent !== null; });
                 if (!items.length) { return; }
                 var first = items[0], last = items[items.length - 1];

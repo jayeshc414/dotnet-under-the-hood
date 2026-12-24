@@ -4,10 +4,12 @@
 @using System.Globalization
 @using UnderTheHood.Models
 @using UnderTheHood.Services
-@implements IDisposable
+@implements IAsyncDisposable
 @inject IJSRuntime JS
 
-<figure class="@($"stage sim-stage{(_full ? " full" : "")}")" id="@Uid" aria-label="@($"Simulation: {_spec.Title}")">
+<div class="@($"stage sim-stage{(_full ? " full" : "")}{(_fit.Height > HighDrawing ? " high" : "")}")" id="@Uid"
+     role="@(_full ? "dialog" : "figure")" aria-modal="@(_full ? "true" : null)" aria-label="@($"Simulation: {_spec.Title}")"
+     @onkeydown="OnStageKey">
     <div class="stage-top">
         @if (_frame.Counters.Count > 0)
         {
@@ -21,13 +23,7 @@
                 }
             </ul>
         }
-        <div class="stage-tools" role="toolbar" aria-label="Simulation controls">
-            <span class="@($"sim-source src-{_spec.Source}")" title="@_spec.Note">@(_spec.Source == "model" ? "Model" : "Local run")</span>
-            <button type="button" class="tool tool-full" @onclick="ToggleFull"
-                    aria-label="@(_full ? "Exit full screen" : "Show the simulation full screen")" title="@(_full ? "Exit full screen" : "Full screen")">
-                <Icon Name="@(_full ? "close" : "expand")" />
-            </button>
-        </div>
+        <span class="@($"sim-source src-{_spec.Source}")" title="@_spec.Note">@(_spec.Source == "model" ? "Model" : "Local run")</span>
     </div>
 
     <div class="sim-body@(_spec.Code.Length > 0 ? " with-code" : "")">
@@ -133,59 +129,65 @@
         }
     </div>
 
-    <p class="sim-caption" aria-live="polite"><span class="sim-step">@(_index + 1)/@_spec.Keys.Count</span> <InlineRich Text="@_frame.Caption" /></p>
+    <div class="sim-foot">
+        <p class="sim-caption" aria-live="polite"><span class="sim-step">@(_index + 1)/@_spec.Keys.Count</span> <span><InlineRich Text="@_frame.Caption" /></span></p>
 
-    @if (_revealed && _spec.Predict is { } rp)
-    {
-        var right = _guess == rp.Answer;
-        <div class="@($"sim-reveal {(_guess < 0 ? "neutral" : right ? "right" : "wrong")}")" role="status">
-            <strong>@(_guess < 0 ? "The answer:" : right ? "You called it:" : "Not quite.")</strong>@(" ")
-            @if (_guess >= 0 && !right)
-            {
-                <span>You said @rp.Options[_guess]; the answer is @rp.Options[rp.Answer].</span>
-            }
-            else
-            {
-                <span>@rp.Options[rp.Answer].</span>
-            }
-            @if (rp.Explanation.Length > 0)
-            {
-                @(" ")<span class="sim-reveal-why">@rp.Explanation</span>
-            }
+        @if (_revealed && _spec.Predict is { } rp)
+        {
+            var right = _guess == rp.Answer;
+            <div class="@($"sim-reveal {(_guess < 0 ? "neutral" : right ? "right" : "wrong")}")" role="status">
+                <strong>@(_guess < 0 ? "The answer:" : right ? "You called it:" : "Not quite.")</strong>@(" ")
+                @if (_guess >= 0 && !right)
+                {
+                    <span>You said @rp.Options[_guess]; the answer is @rp.Options[rp.Answer].</span>
+                }
+                else
+                {
+                    <span>@rp.Options[rp.Answer].</span>
+                }
+                @if (rp.Explanation.Length > 0)
+                {
+                    @(" ")<span class="sim-reveal-why">@rp.Explanation</span>
+                }
+            </div>
+        }
+
+        <div class="sim-controls" role="toolbar" aria-label="Timeline">
+            <button type="button" class="tool" @onclick="RestartAsync" title="Restart" aria-label="Restart"><Icon Name="replay" /></button>
+            <button type="button" class="tool" @onclick="BackAsync" disabled="@(_index == 0)" title="Previous step" aria-label="Previous step"><span aria-hidden="true">‹</span></button>
+            <button type="button" class="tool sim-play" @onclick="TogglePlayAsync" aria-pressed="@(_playing ? "true" : "false")" disabled="@_awaitingGuess"
+                    title="@(_playing ? "Pause" : "Play")"><Icon Name="@(_playing ? "pause" : "play")" /><span class="lbl">@(_playing ? "Pause" : AtEnd ? "Replay" : "Play")</span></button>
+            <button type="button" class="tool" @onclick="ForwardAsync" disabled="@(AtEnd || _awaitingGuess)" title="Next step" aria-label="Next step"><span aria-hidden="true">›</span></button>
+            <input type="range" class="sim-scrub" min="0" max="@(_spec.Keys.Count - 1)" step="1" value="@_index"
+                   aria-label="Timeline position" disabled="@_awaitingGuess" @oninput="ScrubAsync" />
+            <button type="button" class="tool sim-speed" @onclick="CycleSpeed" title="Speed" aria-label="@($"Speed {SpeedLabel}")">@SpeedLabel</button>
+            <button type="button" class="tool tool-full" @onclick="ToggleFullAsync"
+                    aria-label="@(_full ? "Exit full screen" : "Show the simulation full screen")" title="@(_full ? "Exit full screen" : "Full screen")">
+                <Icon Name="@(_full ? "close" : "expand")" />
+            </button>
         </div>
-    }
 
-    <div class="sim-controls" role="toolbar" aria-label="Timeline">
-        <button type="button" class="tool" @onclick="RestartAsync" title="Restart" aria-label="Restart"><Icon Name="replay" /></button>
-        <button type="button" class="tool" @onclick="BackAsync" disabled="@(_index == 0)" title="Previous step" aria-label="Previous step"><span aria-hidden="true">‹</span></button>
-        <button type="button" class="tool sim-play" @onclick="TogglePlayAsync" aria-pressed="@(_playing ? "true" : "false")" disabled="@_awaitingGuess"
-                title="@(_playing ? "Pause" : "Play")"><Icon Name="@(_playing ? "pause" : "play")" /><span class="lbl">@(_playing ? "Pause" : AtEnd ? "Play again" : "Play")</span></button>
-        <button type="button" class="tool" @onclick="ForwardAsync" disabled="@(AtEnd || _awaitingGuess)" title="Next step" aria-label="Next step"><span aria-hidden="true">›</span></button>
-        <input type="range" class="sim-scrub" min="0" max="@(_spec.Keys.Count - 1)" step="1" value="@_index"
-               aria-label="Timeline position" disabled="@_awaitingGuess" @oninput="ScrubAsync" />
-        <button type="button" class="tool sim-speed" @onclick="CycleSpeed" title="Speed" aria-label="@($"Speed {SpeedLabel}")">@SpeedLabel</button>
+        @if (_spec.Sliders.Count > 0)
+        {
+            <div class="sim-sliders" aria-label="Try it">
+                <span class="sim-sliders-title">Try it</span>
+                @foreach (var s in _spec.Sliders)
+                {
+                    var id = s.Id;
+                    <label class="sim-slider">
+                        <span>@s.Label <b>@N(_values[id])@s.Unit</b></span>
+                        <input type="range" min="@N(s.Min)" max="@N(s.Max)" step="@N(s.Step)" value="@N(_values[id])"
+                               @onchange="e => SetSliderAsync(id, e.Value)" />
+                    </label>
+                }
+            </div>
+        }
     </div>
-
-    @if (_spec.Sliders.Count > 0)
-    {
-        <div class="sim-sliders" aria-label="Try it">
-            <span class="sim-sliders-title">Try it</span>
-            @foreach (var s in _spec.Sliders)
-            {
-                var id = s.Id;
-                <label class="sim-slider">
-                    <span>@s.Label <b>@N(_values[id])@s.Unit</b></span>
-                    <input type="range" min="@N(s.Min)" max="@N(s.Max)" step="@N(s.Step)" value="@N(_values[id])"
-                           @onchange="e => SetSliderAsync(id, e.Value)" />
-                </label>
-            }
-        </div>
-    }
     @if (_spec.Note.Length > 0)
     {
-        <figcaption class="sim-note">@_spec.Note</figcaption>
+        <p class="sim-note">@_spec.Note</p>
     }
-</figure>
+</div>
 
 @code {
     /// <summary>The simulation as stored in the lesson.</summary>
@@ -213,6 +215,9 @@
     private int _guess = -1;
     private double _speed = 1;
     private CancellationTokenSource? _cts;
+
+    /// <summary>From this height (on a canvas 1,000 wide) a drawing gets more room with the text beside it than above it.</summary>
+    private const double HighDrawing = 330;
 
     private bool AtEnd => _index >= _spec.Keys.Count - 1;
     private string SpeedLabel => _speed switch { 0.5 => "0.5×", 2 => "2×", _ => "1×" };
@@ -340,9 +345,48 @@
         return _awaitingGuess ? Task.CompletedTask : PlayAsync();
     }
 
-    private void ToggleFull() => _full = !_full;
+    /// <summary>Full screen is a fixed overlay, like the diagrams' one.</summary>
+    private async Task ToggleFullAsync()
+    {
+        _full = !_full;
+        await LockScrollAsync(_full);
+    }
 
-    public void Dispose() => Stop();
+    private async Task OnStageKey(KeyboardEventArgs e)
+    {
+        if (_full && e.Key == "Escape") { await ToggleFullAsync(); }
+    }
+
+    /// <summary>The lesson's keys: Space plays and pauses, R restarts, and in full screen the arrows step through the simulation.</summary>
+    /// <returns>Whether the simulation used the key.</returns>
+    public async Task<bool> OnKeyAsync(string key)
+    {
+        switch (key)
+        {
+            case " " when _awaitingGuess: break;
+            case " ": _ = TogglePlayAsync(); break;
+            case "r" or "R": _ = RestartAsync(); break;
+            case "ArrowRight" when _full: if (!_awaitingGuess) { await ForwardAsync(); } break;
+            case "ArrowLeft" when _full: await BackAsync(); break;
+            default: return false;
+        }
+        StateHasChanged();
+        return true;
+    }
+
+    private async Task LockScrollAsync(bool on)
+    {
+        try { await JS.InvokeVoidAsync("uth.lockScroll", "#" + Uid, on); }
+        catch (JSException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Stop();
+        // Leaving the step while in full screen must give the page its scrolling back.
+        if (_full) { await LockScrollAsync(false); }
+    }
 
     private static string N(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 
@@ -353,7 +397,7 @@
         var kind = av.Actor.Kind;
         var round = kind is "token" or "request";
         var icon = SimIcons.PathFor(av.Actor.Icon);
-        var (labelMax, subMax) = tall ? (21.0, 16.0) : (15.0, 12.5);
+        var (labelMax, subMax) = tall ? (21.0, 17.0) : (15.0, 13.5);
         var seq = 0;
         void El(string name, params (string Attr, object Val)[] attrs)
         {
@@ -381,9 +425,9 @@
             var room = right - left;
             var mid = (left + right) / 2;
             var cy = top + (h - top) / 2;
-            var size = SimText.Fit(av.Label, room, av.Sub.Length > 0 ? Math.Min(labelMax, h * 0.36) : Math.Min(labelMax, h * 0.5), 8.5);
+            var size = SimText.Fit(av.Label, room, av.Sub.Length > 0 ? Math.Min(labelMax, h * 0.38) : Math.Min(labelMax, h * 0.62), 8.5);
             if (av.Sub.Length == 0) { Text("sim-label", mid, cy + size * 0.35, av.Label, size); return; }
-            var sub = SimText.Fit(av.Sub, room, Math.Min(subMax, h * 0.29), 8);
+            var sub = SimText.Fit(av.Sub, room, Math.Min(subMax, h * 0.35), 8);
             var block = size + sub + 2;
             Text("sim-label", mid, cy - block / 2 + size * 0.88, av.Label, size);
             Text("sim-sub", mid, cy + block / 2 - sub * 0.18, av.Sub, sub);

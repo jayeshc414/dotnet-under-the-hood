@@ -185,7 +185,7 @@ public class ComponentTests : BunitTestBase
         Assert.Equal(1, replays);
 
         cut.FindAll(".stage-tools .tool").Single(b => b.TextContent.Contains("Pause")).Click();
-        Assert.Contains("paused", cut.Find("figure.stage").ClassName);
+        Assert.Contains("paused", cut.Find(".stage").ClassName);
         Assert.Equal("true", cut.FindAll(".stage-tools .tool").Single(b => b.TextContent.Contains("Play")).GetAttribute("aria-pressed"));
         Assert.NotNull(cut.Find("[aria-label='Show the diagram full screen']"));
     }
@@ -450,13 +450,13 @@ public class ComponentTests : BunitTestBase
 
         Assert.Empty(cut.FindAll(".full-bar"));
         cut.InvokeAsync(() => cut.Find("[aria-label='Show the diagram full screen']").Click());
-        cut.WaitForAssertion(() => Assert.Contains("full", cut.Find("figure.stage").ClassName));
-        Assert.Equal("dialog", cut.Find("figure.stage").GetAttribute("role"));
+        cut.WaitForAssertion(() => Assert.Contains("full", cut.Find(".stage").ClassName));
+        Assert.Equal("dialog", cut.Find(".stage").GetAttribute("role"));
         Assert.Equal("STEP 2 / 8 · Boxing", cut.Find(".full-step").TextContent);
         cut.Find(".full-bar [aria-label='Next step']").Click();
         Assert.Equal(1, nexts);
 
-        cut.Find("figure.stage").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
-        cut.WaitForAssertion(() => Assert.DoesNotContain(" full", cut.Find("figure.stage").ClassName));
+        cut.Find(".stage").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
+        cut.WaitForAssertion(() => Assert.DoesNotContain(" full", cut.Find(".stage").ClassName));
     }
 }
