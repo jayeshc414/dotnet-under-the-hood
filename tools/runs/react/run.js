@@ -4,14 +4,14 @@ const esbuild = require('esbuild');
 const babel = require('@babel/core');
 const { withPage, median, ms } = require('../browser/lib');
 
-/** The production bundle of src/<entry>. compiled.tsx goes through the React Compiler first. */
+/** The production bundle of src/<entry>, or of a full path. compiled.tsx goes through the React Compiler first. */
 function bundle(entry = 'main.tsx', define = '"production"') {
   const compiler = { name: 'react-compiler', setup(build) { build.onLoad({ filter: /compiled\.tsx$/ }, async args => {
     const { code } = await babel.transformAsync(fs.readFileSync(args.path, 'utf8'), { filename: args.path, babelrc: false, configFile: false,
       presets: [[require('@babel/preset-react'), { runtime: 'automatic', development: false }], [require('@babel/preset-typescript')]], plugins: [[require('babel-plugin-react-compiler'), { target: '19' }]] });
     return { contents: code, loader: 'js', resolveDir: path.dirname(args.path) };
   }); } };
-  return esbuild.build({ entryPoints: [path.join(__dirname, 'src', entry)], bundle: true, write: false, minify: false, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': define }, plugins: [compiler], nodePaths: (process.env.NODE_PATH ?? '').split(path.delimiter).filter(Boolean) }).then(r => r.outputFiles[0].text);
+  return esbuild.build({ entryPoints: [path.resolve(__dirname, 'src', entry)], bundle: true, write: false, minify: false, format: 'iife', jsx: 'automatic', define: { 'process.env.NODE_ENV': define }, plugins: [compiler], nodePaths: (process.env.NODE_PATH ?? '').split(path.delimiter).filter(Boolean) }).then(r => r.outputFiles[0].text);
 }
 const open = async (page, js, name) => { page.removeAllListeners('pageerror'); page.on('pageerror', e => { console.error(`${name}: ${e.message}`); process.exit(1); }); await page.setContent('<!doctype html><title>t</title><div id="app"></div>'); await page.addScriptTag({ content: js }); await page.evaluate(n => { show(n); return new Promise(r => setTimeout(r, 50)); }, name); };
 /** Runs `act` and returns which component functions ran and how many texts and elements changed on the page. */

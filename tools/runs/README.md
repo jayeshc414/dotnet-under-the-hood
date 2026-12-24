@@ -23,6 +23,7 @@ solution, so CI does not build them.
 | `typescript` | `npm install`, then `node run.js` (jobs `erase`, `crash`, `shapes`, `narrow`, `any`, `edge`, `index`, `bundler`, `enum`, `openapi`); the last one starts `frontend` and calls `npx openapi-typescript@7` | What the TypeScript compiler says, and what it leaves behind |
 | `react` | `npm install`, then `node run.js` (jobs `cascade`, `big`, `keys`, `batching`, `identity`, `pushed`) or `node effects.js` (`race`, `strict`, `leak`, `stale`, `derived`, `waterfall`, `visits`, `same`, `invalidate`, `failing`) | Which React components run after a change, what reaches the page, and how data is loaded |
 | `blazor` | `node run.js` (jobs `wait`, `rows`, `keys`, `search`); starts the Blazor WebAssembly app in the folder and drives it with Playwright | How long a click waits while C# is working, which components render, and lists without `@key` |
+| `fullstack` | `npm install`, then `node run.js` (jobs `guard`, `errors`, `complain`, `twice`, `jump`); starts the API in the folder and drives its pages with Playwright | The lessons on full-stack web apps |
 | `flaky` | `dotnet build -c Release`, then `./run.sh 60 4 before` (also `after`) | Scenario: two builds in five are red |
 
 `leak` and `regex` also call `dotnet-gcdump` and `dotnet-stack`. Set `UTH_GCDUMP` and `UTH_STACK` to their paths.
