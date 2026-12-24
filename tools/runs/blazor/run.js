@@ -1,4 +1,4 @@
-// Runs behind the Blazor parts of the frontend lessons: node run.js wait|rows|keys
+// Runs behind the Blazor parts of the frontend lessons: node run.js wait|rows|keys|search
 // Starts the app in this folder, drives it with a headless Chromium and stops it again.
 const { spawn } = require('child_process');
 const { withPage, median, ms } = require('../browser/lib');
@@ -65,5 +65,13 @@ async function keys() {
   });
 }
 
-const jobs = { wait, rows, keys };
+// ---- two letters, 100 ms apart, and the slow answer comes last
+async function search() {
+  await withPage(null, async page => {
+    await page.goto(url + '?search'); await page.waitForSelector('#safe');
+    for (const id of ['plain', 'safe']) { await page.focus('#' + id); await page.keyboard.type('k'); await page.waitForTimeout(100); await page.keyboard.type('e'); await page.waitForTimeout(700); console.log(`${id}: the field says "${await page.inputValue('#' + id)}", the list says "${await page.textContent(`#${id}-list`)}"`); }
+  });
+}
+
+const jobs = { wait, rows, keys, search };
 withApp(async () => { for (const j of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(jobs)) { console.log(`== ${j}`); await jobs[j](); } }).catch(e => { console.error(e); process.exitCode = 1; });
