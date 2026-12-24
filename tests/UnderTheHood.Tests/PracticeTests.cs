@@ -20,7 +20,7 @@ public class PracticeTests : BunitTestBase
     [Fact]
     public void Drill_answer_is_hidden_until_revealed()
     {
-        var cut = RenderComponent<DrillCard>(p => p.Add(x => x.LessonId, "drills-runtime").Add(x => x.Drill, TestDrill()));
+        var cut = Render<DrillCard>(p => p.Add(x => x.LessonId, "drills-runtime").Add(x => x.Drill, TestDrill()));
         Assert.Contains("What does server GC change?", cut.Markup);
         Assert.DoesNotContain("One heap per core", cut.Markup);
         Assert.DoesNotContain("Server GC is always faster", cut.Markup);
@@ -40,7 +40,7 @@ public class PracticeTests : BunitTestBase
     public async Task Marking_a_drill_saves_it_and_raises_the_callback()
     {
         string? raised = null;
-        var cut = RenderComponent<DrillCard>(p => p
+        var cut = Render<DrillCard>(p => p
             .Add(x => x.LessonId, "drills-runtime").Add(x => x.Drill, TestDrill())
             .Add(x => x.OnMarked, m => raised = m));
         cut.Find(".drill-reveal").Click();
@@ -59,7 +59,7 @@ public class PracticeTests : BunitTestBase
     [Fact]
     public void Saved_mark_shows_on_the_card()
     {
-        var cut = RenderComponent<DrillCard>(p => p
+        var cut = Render<DrillCard>(p => p
             .Add(x => x.LessonId, "drills-runtime").Add(x => x.Drill, TestDrill()).Add(x => x.InitialMark, DrillMark.Knew));
         Assert.Equal("Knew it", cut.Find(".drill-badge").TextContent);
     }
@@ -68,7 +68,7 @@ public class PracticeTests : BunitTestBase
     public void Recap_lists_the_lessons_drills()
     {
         UseDrills("clr-basics");
-        var cut = RenderComponent<LessonPage>(p => p.Add(x => x.LessonId, "clr-basics").Add(x => x.Step, 1).Add(x => x.Recap, true));
+        var cut = Render<LessonPage>(p => p.Add(x => x.LessonId, "clr-basics").Add(x => x.Step, 1).Add(x => x.Recap, true));
         cut.WaitForState(() => cut.FindAll(".spinner").Count == 0);
         Assert.Equal(3, cut.FindAll(".drill-list .drill").Count);
         Assert.Contains("Q1", cut.Find(".drill").TextContent);
@@ -78,7 +78,7 @@ public class PracticeTests : BunitTestBase
     [Fact]
     public void Lessons_without_drills_have_no_drill_section()
     {
-        var cut = RenderComponent<LessonPage>(p => p.Add(x => x.LessonId, "clr-basics").Add(x => x.Step, 1).Add(x => x.Recap, true));
+        var cut = Render<LessonPage>(p => p.Add(x => x.LessonId, "clr-basics").Add(x => x.Step, 1).Add(x => x.Recap, true));
         cut.WaitForState(() => cut.FindAll(".spinner").Count == 0);
         Assert.Empty(cut.FindAll(".drills"));
     }
@@ -135,7 +135,7 @@ public class PracticeTests : BunitTestBase
 
     private IRenderedComponent<PracticePage> RenderPractice()
     {
-        var cut = RenderComponent<PracticePage>();
+        var cut = Render<PracticePage>();
         cut.WaitForState(() => cut.FindAll(".practice-filter").Count > 0, TimeSpan.FromSeconds(5));
         return cut;
     }

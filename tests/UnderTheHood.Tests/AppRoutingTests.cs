@@ -17,17 +17,17 @@ public class AppRoutingTests : BunitTestBase
     [InlineData("#/no/such/page", "Nothing here")]
     public void Hash_routes_render_the_right_page(string hash, string expected)
     {
-        var nav = Services.GetRequiredService<FakeNavigationManager>();
+        var nav = Services.GetRequiredService<BunitNavigationManager>();
         nav.NavigateTo(hash);
-        var cut = RenderComponent<App>();
+        var cut = Render<App>();
         cut.WaitForAssertion(() => Assert.Contains(expected, cut.Markup), TimeSpan.FromSeconds(5));
     }
 
     [Fact]
     public void Navigating_updates_the_page()
     {
-        var nav = Services.GetRequiredService<FakeNavigationManager>();
-        var cut = RenderComponent<App>();
+        var nav = Services.GetRequiredService<BunitNavigationManager>();
+        var cut = Render<App>();
         cut.WaitForAssertion(() => Assert.Contains("Course outline", cut.Markup));
 
         nav.NavigateTo("#/il-and-jit/2");

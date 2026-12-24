@@ -4,7 +4,7 @@ using UnderTheHood.Services;
 namespace UnderTheHood.Tests;
 
 /// <summary>A bUnit context wired with the real content and in-memory storage.</summary>
-public abstract class BunitTestBase : TestContext
+public abstract class BunitTestBase : BunitContext
 {
     protected MemoryKeyValueStore Store { get; } = new();
 

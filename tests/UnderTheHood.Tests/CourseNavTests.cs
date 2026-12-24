@@ -10,7 +10,7 @@ public class CourseNavTests : BunitTestBase
     public async Task Only_the_current_module_starts_expanded_and_the_current_lesson_is_marked()
     {
         var course = await TestContent.CreateService().GetCourseAsync();
-        var cut = RenderComponent<CourseNav>(p => p.Add(x => x.Course, course).Add(x => x.CurrentLessonId, "boxing"));
+        var cut = Render<CourseNav>(p => p.Add(x => x.Course, course).Add(x => x.CurrentLessonId, "boxing"));
 
         var buttons = cut.FindAll(".cn-module-btn");
         Assert.Equal(28, buttons.Count);
@@ -30,7 +30,7 @@ public class CourseNavTests : BunitTestBase
         await Progress.RecordQuizAsync("clr-basics", 3, 4);
         var course = await TestContent.CreateService().GetCourseAsync();
         var live = course.AllLessons.Count(l => l.Available);
-        var cut = RenderComponent<CourseNav>(p => p.Add(x => x.Course, course).Add(x => x.CurrentLessonId, "clr-basics"));
+        var cut = Render<CourseNav>(p => p.Add(x => x.Course, course).Add(x => x.CurrentLessonId, "clr-basics"));
 
         cut.WaitForAssertion(() => Assert.Contains($"1 / {live}", cut.Find(".cn-progress-value").TextContent));
         cut.Find(".cn-progress-btn").Click();
@@ -40,7 +40,7 @@ public class CourseNavTests : BunitTestBase
     [Fact]
     public void Drawer_opens_and_closes_with_escape()
     {
-        var cut = RenderComponent<MainLayout>(p => p.Add(x => x.Route, new HashRoute(RouteKind.Lesson, "boxing")));
+        var cut = Render<MainLayout>(p => p.Add(x => x.Route, new HashRoute(RouteKind.Lesson, "boxing")));
         var drawer = cut.Find("#course-drawer");
         Assert.True(drawer.HasAttribute("inert"));
 

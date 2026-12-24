@@ -23,7 +23,7 @@ public class ComponentTests : BunitTestBase
     public void QuestionCard_reveals_the_answer_after_a_pick()
     {
         int? picked = null;
-        var cut = RenderComponent<QuestionCard>(p => p
+        var cut = Render<QuestionCard>(p => p
             .Add(x => x.Question, SampleQuestion)
             .Add(x => x.SelectedChanged, v => picked = v));
 
@@ -40,7 +40,7 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void QuestionCard_without_reveal_only_marks_the_pick()
     {
-        var cut = RenderComponent<QuestionCard>(p => p
+        var cut = Render<QuestionCard>(p => p
             .Add(x => x.Question, SampleQuestion)
             .Add(x => x.RevealAnswer, false)
             .Add(x => x.LockAfterAnswer, false));
@@ -58,7 +58,7 @@ public class ComponentTests : BunitTestBase
     {
         (int Score, int Total)? result = null;
         var questions = new List<Question> { SampleQuestion, SampleQuestion with { Answer = 0 } };
-        var cut = RenderComponent<Quiz>(p => p
+        var cut = Render<Quiz>(p => p
             .Add(x => x.Questions, questions)
             .Add(x => x.OnFinished, r => result = r));
 
@@ -80,7 +80,7 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void CodeBlock_highlights_tokens()
     {
-        var cut = RenderComponent<CodeBlock>(p => p.Add(x => x.Code, "var s = \"hi\"; // note"));
+        var cut = Render<CodeBlock>(p => p.Add(x => x.Code, "var s = \"hi\"; // note"));
         Assert.Equal("var", cut.Find(".tok-k").TextContent);
         Assert.Equal("\"hi\"", cut.Find(".tok-s").TextContent);
         Assert.Equal("// note", cut.Find(".tok-c").TextContent);
@@ -90,7 +90,7 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void RichText_never_renders_raw_html()
     {
-        var cut = RenderComponent<RichText>(p => p.Add(x => x.Text, "<script>alert(1)</script> and **bold**\n\nSecond"));
+        var cut = Render<RichText>(p => p.Add(x => x.Text, "<script>alert(1)</script> and **bold**\n\nSecond"));
         Assert.Empty(cut.FindAll("script"));
         Assert.Equal(2, cut.FindAll("p").Count);
         Assert.Equal("bold", cut.Find("strong").TextContent);
@@ -106,7 +106,7 @@ public class ComponentTests : BunitTestBase
             new() { Title = "Three" },
         };
         int? selected = null;
-        var cut = RenderComponent<StepTimeline>(p => p
+        var cut = Render<StepTimeline>(p => p
             .Add(x => x.Steps, steps)
             .Add(x => x.Current, 2)
             .Add(x => x.OnSelect, n => selected = n));
@@ -137,7 +137,7 @@ public class ComponentTests : BunitTestBase
         {
             Diagram = new Diagram { Elements = [new DiagramElement { Id = "a", Label = "A", Visible = true }] },
         };
-        var cut = RenderComponent<DiagramView>(p => p
+        var cut = Render<DiagramView>(p => p
             .Add(x => x.Diagram, lesson.Diagram)
             .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0))
             .Add(x => x.Caption, "Test"));
@@ -163,7 +163,7 @@ public class ComponentTests : BunitTestBase
             Diagram = new Diagram { Elements = [new DiagramElement { Id = "a", Label = "A", Visible = true }] },
         };
         var replays = 0;
-        var cut = RenderComponent<DiagramView>(p => p
+        var cut = Render<DiagramView>(p => p
             .Add(x => x.Diagram, lesson.Diagram)
             .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0))
             .Add(x => x.Metrics, [new StageMetric { Label = "Heap objects", Value = "1", Tone = "risk" }, new StageMetric { Label = "Copies", Value = "0" }])
@@ -206,13 +206,13 @@ public class ComponentTests : BunitTestBase
             },
             Steps = [new LessonStep { Show = ["b"], Flow = ["ab"] }],
         };
-        var cut = RenderComponent<DiagramView>(p => p
+        var cut = Render<DiagramView>(p => p
             .Add(x => x.Diagram, lesson.Diagram)
             .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0)));
         Assert.Contains("off", cut.Find("[data-id=ab] path").ClassName);
         Assert.Empty(cut.FindAll(".dg-packet"));
 
-        cut.SetParametersAndRender(p => p.Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 1)));
+        cut.Render(p => p.Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 1)));
         Assert.DoesNotContain("off", cut.Find("[data-id=ab] path").ClassName);
         Assert.NotNull(cut.Find(".dg-packet animateMotion"));
     }
@@ -233,12 +233,12 @@ public class ComponentTests : BunitTestBase
             },
             Steps = [new LessonStep { Show = ["b"] }, new LessonStep()],
         };
-        var cut = RenderComponent<DiagramView>(p => p
+        var cut = Render<DiagramView>(p => p
             .Add(x => x.Diagram, lesson.Diagram)
             .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0)));
 
         // Step 1: "b" appears, and the arrow appears with it because both ends are now shown.
-        cut.SetParametersAndRender(p => p.Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 1)));
+        cut.Render(p => p.Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 1)));
         Assert.Contains("enter", cut.Find("[data-id=b]").ClassName);
         Assert.DoesNotContain("enter", cut.Find("[data-id=a]").ClassName);
         Assert.Contains("enter", cut.Find("[data-id=ab]").ClassName);
@@ -247,7 +247,7 @@ public class ComponentTests : BunitTestBase
         Assert.NotNull(cut.Find("[data-id=ab] mask .dg-reveal"));
 
         // Step 2 changes nothing, so nothing enters again.
-        cut.SetParametersAndRender(p => p.Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 2)));
+        cut.Render(p => p.Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 2)));
         Assert.Empty(cut.FindAll(".enter"));
     }
 
@@ -255,7 +255,7 @@ public class ComponentTests : BunitTestBase
     public async Task DiagramView_can_rewind_without_transitions()
     {
         var lesson = (await TestContent.CreateService().GetLessonAsync("clr-basics"))!;
-        var cut = RenderComponent<DiagramView>(p => p
+        var cut = Render<DiagramView>(p => p
             .Add(x => x.Diagram, lesson.Diagram)
             .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 1))
             .Add(x => x.Instant, true));
@@ -266,7 +266,7 @@ public class ComponentTests : BunitTestBase
     public void HomePage_lists_all_modules_and_marks_planned_ones()
     {
         UsePlannedModule("interview-drills-2");
-        var cut = RenderComponent<HomePage>();
+        var cut = Render<HomePage>();
         cut.WaitForState(() => cut.FindAll(".module-card").Count > 0);
 
         Assert.Equal(28, cut.FindAll(".module-card").Count);
@@ -280,7 +280,7 @@ public class ComponentTests : BunitTestBase
     public async Task HomePage_offers_to_continue()
     {
         await Progress.RecordStepAsync("il-and-jit", 3);
-        var cut = RenderComponent<HomePage>();
+        var cut = Render<HomePage>();
         cut.WaitForState(() => cut.FindAll(".module-card").Count > 0);
         var cta = cut.Find(".hero .btn.primary");
         Assert.Contains("Continue", cta.TextContent);
@@ -291,7 +291,7 @@ public class ComponentTests : BunitTestBase
     public async Task ModulePage_shows_lessons_with_status()
     {
         await Progress.RecordQuizAsync("clr-basics", 4, 4);
-        var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "platform"));
+        var cut = Render<ModulePage>(p => p.Add(x => x.ModuleId, "platform"));
         cut.WaitForState(() => cut.FindAll(".lesson-row").Count > 0);
 
         Assert.Equal(5, cut.FindAll(".lesson-row").Count);
@@ -304,7 +304,7 @@ public class ComponentTests : BunitTestBase
     public void ModulePage_planned_lessons_are_not_links()
     {
         UsePlannedModule("interview-drills-2");
-        var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "interview-drills-2"));
+        var cut = Render<ModulePage>(p => p.Add(x => x.ModuleId, "interview-drills-2"));
         cut.WaitForState(() => cut.FindAll(".lesson-row").Count > 0);
         Assert.Empty(cut.FindAll("a.lesson-row"));
         Assert.Equal(8, cut.FindAll(".badge.soon").Count);
@@ -313,7 +313,7 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void ModulePage_lists_each_lessons_key_topics()
     {
-        var cut = RenderComponent<ModulePage>(p => p.Add(x => x.ModuleId, "realtime"));
+        var cut = Render<ModulePage>(p => p.Add(x => x.ModuleId, "realtime"));
         cut.WaitForState(() => cut.FindAll(".lesson-row").Count > 0);
         var lists = cut.FindAll(".lesson-row .topics");
         Assert.Equal(cut.FindAll(".lesson-row").Count, lists.Count);
@@ -325,7 +325,7 @@ public class ComponentTests : BunitTestBase
     {
         await Progress.RecordQuizAsync("clr-basics", 3, 4);
         await Progress.RecordStepAsync("il-and-jit", 2);
-        var cut = RenderComponent<ProgressPage>();
+        var cut = Render<ProgressPage>();
         cut.WaitForState(() => cut.FindAll(".module-progress li").Count > 0);
 
         var live = (await TestContent.CreateService().GetCourseAsync()).AllLessons.Count(l => l.Available);
@@ -341,7 +341,7 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void GlossaryPage_filters_terms()
     {
-        var cut = RenderComponent<GlossaryPage>(p => p.Add(x => x.Query, "hostfxr"));
+        var cut = Render<GlossaryPage>(p => p.Add(x => x.Query, "hostfxr"));
         cut.WaitForState(() => cut.FindAll(".spinner").Count == 0);
         var terms = cut.FindAll("dt").Select(t => t.TextContent).ToList();
         Assert.Contains("hostfxr", terms);
@@ -352,7 +352,7 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void SearchPage_shows_highlighted_results()
     {
-        var cut = RenderComponent<SearchPage>(p => p.Add(x => x.Query, "metadata"));
+        var cut = Render<SearchPage>(p => p.Add(x => x.Query, "metadata"));
         cut.WaitForState(() => cut.FindAll(".result").Count > 0);
         Assert.NotEmpty(cut.FindAll(".result mark"));
         Assert.All(cut.FindAll(".result"), r => Assert.StartsWith("#/", r.GetAttribute("href")));
@@ -361,8 +361,8 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void SearchPage_typing_updates_the_url()
     {
-        var nav = Services.GetRequiredService<FakeNavigationManager>();
-        var cut = RenderComponent<SearchPage>();
+        var nav = Services.GetRequiredService<BunitNavigationManager>();
+        var cut = Render<SearchPage>();
         cut.Find("input").Input("jit");
         cut.WaitForAssertion(() => Assert.EndsWith("#/search?q=jit", nav.Uri));
     }
@@ -370,7 +370,7 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void Layout_toggles_the_theme()
     {
-        var cut = RenderComponent<MainLayout>(p => p.AddChildContent("<p>child</p>"));
+        var cut = Render<MainLayout>(p => p.AddChildContent("<p>child</p>"));
         var toggle = cut.Find(".theme-toggle");
         Assert.Equal("Switch to dark theme", toggle.GetAttribute("aria-label"));
 
@@ -384,7 +384,7 @@ public class ComponentTests : BunitTestBase
     [Fact]
     public void Layout_highlights_the_active_section()
     {
-        var cut = RenderComponent<MainLayout>(p => p.Add(x => x.Route, new HashRoute(RouteKind.Glossary)));
+        var cut = Render<MainLayout>(p => p.Add(x => x.Route, new HashRoute(RouteKind.Glossary)));
         var active = cut.FindAll(".site-nav a.active");
         Assert.Single(active);
         Assert.Equal("Glossary", active[0].TextContent);
@@ -409,7 +409,7 @@ public class ComponentTests : BunitTestBase
                 ],
             },
         };
-        var cut = RenderComponent<DiagramView>(p => p
+        var cut = Render<DiagramView>(p => p
             .Add(x => x.Diagram, lesson.Diagram)
             .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0))
             .Add(x => x.LessonTitle, "Boxing")
@@ -441,7 +441,7 @@ public class ComponentTests : BunitTestBase
     {
         var lesson = new Lesson { Diagram = new Diagram { Elements = [new DiagramElement { Id = "a", Label = "A", Visible = true }] } };
         var nexts = 0;
-        var cut = RenderComponent<DiagramView>(p => p
+        var cut = Render<DiagramView>(p => p
             .Add(x => x.Diagram, lesson.Diagram)
             .Add(x => x.Frame, DiagramEngine.FrameAt(lesson, 0))
             .Add(x => x.StepLabel, "STEP 2 / 8 · Boxing")

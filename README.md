@@ -5,7 +5,7 @@ that builds up as you press **Next**: the host starting the runtime, IL turning 
 between GC generations, requests flowing through middleware. Each lesson ends with how to answer the topic in an
 interview, a C# sample, common traps and a short quiz.
 
-- **Stack:** Blazor WebAssembly on .NET 9, published as a static site to GitHub Pages by GitHub Actions.
+- **Stack:** Blazor WebAssembly on .NET 10, published as a static site to GitHub Pages by GitHub Actions.
 - **No backend, no login.** Progress and theme live in the browser's `localStorage`.
 - **Linkable steps:** hash routing, so any step has its own URL, e.g. `#/clr-basics/3` or `#/clr-basics/recap`.
 - **Data-driven:** lessons are JSON files. Adding one needs no UI code.
@@ -23,12 +23,12 @@ See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
 
 ## Run it on a Mac
 
-1. Install the .NET 9 SDK, either from <https://dotnet.microsoft.com/download/dotnet/9.0> (pick the Arm64
+1. Install the .NET 10 SDK, either from <https://dotnet.microsoft.com/download/dotnet/10.0> (pick the Arm64
    installer on Apple silicon, x64 on Intel) or with Homebrew:
 
    ```sh
-   brew install --cask dotnet-sdk@9   # or: brew install --cask dotnet-sdk
-   dotnet --list-sdks                 # should show a 9.0.x SDK
+   brew install --cask dotnet-sdk
+   dotnet --list-sdks                 # should show a 10.0.x SDK
    ```
 
 2. Clone and run:

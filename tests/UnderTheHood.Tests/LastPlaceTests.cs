@@ -22,7 +22,7 @@ public class LastPlaceTests : BunitTestBase
     [Fact]
     public void Lesson_page_remembers_the_step()
     {
-        var cut = RenderComponent<UnderTheHood.Pages.LessonPage>(p => p.Add(x => x.LessonId, "boxing").Add(x => x.Step, 3));
+        var cut = Render<UnderTheHood.Pages.LessonPage>(p => p.Add(x => x.LessonId, "boxing").Add(x => x.Step, 3));
         cut.WaitForAssertion(() => Assert.Equal("#/boxing/3", Store.Items[LastPlace.Key]));
     }
 }

@@ -7,11 +7,11 @@ namespace UnderTheHood.Tests;
 
 public class LessonPageTests : BunitTestBase
 {
-    private FakeNavigationManager Nav => Services.GetRequiredService<FakeNavigationManager>();
+    private BunitNavigationManager Nav => Services.GetRequiredService<BunitNavigationManager>();
 
     private IRenderedComponent<LessonPage> RenderLesson(string id, int step = 1, bool recap = false)
     {
-        var cut = RenderComponent<LessonPage>(p => p
+        var cut = Render<LessonPage>(p => p
             .Add(x => x.LessonId, id)
             .Add(x => x.Step, step)
             .Add(x => x.Recap, recap));
@@ -38,7 +38,7 @@ public class LessonPageTests : BunitTestBase
         Assert.DoesNotContain("hidden", cut.Find("[data-id=cmd]").ClassName);
         Assert.Contains("hidden", cut.Find("[data-id=gc]").ClassName);
 
-        cut.SetParametersAndRender(p => p.Add(x => x.Step, 7));
+        cut.Render(p => p.Add(x => x.Step, 7));
         Assert.DoesNotContain("hidden", cut.Find("[data-id=gc]").ClassName);
         Assert.Contains("focus", cut.Find("[data-id=gc]").ClassName);
     }
