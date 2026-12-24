@@ -21,11 +21,13 @@ See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
 
 ## Screenshots
 
-| Home | Lesson step |
+| Home | A lesson step: the stack and the heap after an `await` |
 | --- | --- |
-| ![Home page](docs/screenshots/home.png) | ![Lesson step with diagram](docs/screenshots/lesson-step.png) |
-| **Recap** | **Phone, dark theme** |
-| ![Lesson recap](docs/screenshots/recap.png) | ![Phone in dark mode](docs/screenshots/phone-dark.png) |
+| ![Home page](docs/screenshots/home.png) | ![Lesson step with the stack, the heap and the references between them](docs/screenshots/lesson-step.png) |
+| **A simulation with sliders** | **A scenario: read the evidence, then decide** |
+| ![Kafka simulation: four consumers share three partitions](docs/screenshots/simulation.png) | ![Scenario stage with a chart, a log, a table and four choices](docs/screenshots/scenario.png) |
+| **Daily practice** | **On a phone, dark theme** |
+| ![Daily practice with an interview question and its answer](docs/screenshots/daily-practice.png) | ![Circuit breaker simulation on a phone](docs/screenshots/phone-dark.png) |
 
 ## Run it on a Mac
 
@@ -63,7 +65,7 @@ See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
    cd publish/wwwroot && python3 -m http.server 8080   # then open http://localhost:8080
    ```
 
-`global.json` asks for a 9.0 SDK but allows a newer one (`rollForward: latestMajor`), so a .NET 10 SDK also builds it.
+`global.json` asks for a .NET 10 SDK and accepts a newer one (`rollForward: latestMajor`).
 
 ## Visual checks
 
@@ -91,9 +93,11 @@ src/UnderTheHood/            Blazor WebAssembly app
   Pages/                     Home, Module, Lesson (player + recap), Scenarios, Scenario, Practice, Daily (today's
                              practice), Progress, Glossary, Search, About
   Components/                DiagramView, SimPlayer, EvidenceView, StepTimeline, QuestionCard, Quiz, CodeBlock…
+  Components/Scenes/         drawings of one kind of thing: stack and heap, hash table, joins, boxes and sequences
   Services/                  HashRoute, DiagramEngine, SimEngine, SimModels, ScenarioRules, ContentService,
                              ProgressService, PracticeService, ReviewSchedule, SearchService, BrowserClock,
-                             CSharpHighlighter, InlineText, ThemeService, INavigator
+                             CSharpHighlighter, InlineText, ThemeService, INavigator; SceneText, SceneFit,
+                             EdgeRoutes and PointerRoute lay out the scenes
   Models/                    Course, Lesson, Diagram, Sim, Scenario, ProgressData (+ source-generated JSON context)
   wwwroot/content/
     course.json              the outline: 28 modules and every planned lesson
@@ -167,6 +171,12 @@ tools/runs/                  the programs behind the simulations and scenarios, 
 
    Step changes are cumulative (`show`, `hide`, `change`); `focus` and `flow` apply only to their own step.
    Positions animate with CSS transitions, so moving a chip is all it takes to animate an object.
+
+   Instead of a diagram a lesson can have a **scene** (`"scene"` with a type, and a frame in each step; see
+   `Models/Scene.cs`, and `stack-and-heap.json` or `sql-joins.json` for examples). Any step can carry a **simulation**
+   (`"sim"`; see `Models/Sim.cs`, and `gc-generations.json`). Both give a position for wide and for tall screens. Long
+   code and long table cells break into lines, lines between boxes find their own way, and the tests fail when a text
+   has too little room, two boxes touch or a line runs over a box.
 
 3. **Glossary (optional).** Add terms to `content/glossary.json` with the lesson id in `lessons`.
 

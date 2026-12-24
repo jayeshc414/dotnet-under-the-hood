@@ -552,12 +552,18 @@ The plan is in [`OVERHAUL_PLAN.md`](OVERHAUL_PLAN.md). The programs behind the n
 - **22 scenarios**, 8 to 12 minutes each: slow after a deploy, thread-pool starvation, a memory leak, a regex at 100% CPU, a CPU limit, deadlocks, a blocking migration, parameter sniffing, double charges, stale prices, hourly expiry, a growing queue, duplicate and out-of-order messages, a hanging dependency, a rollout that breaks the old version, a restart loop, a flaky pipeline and more. Every chart, log and table comes from a local run, and each debrief shows the part of the program that matters.
 - **Daily practice** (`#/practice/today`): five questions a day, due ones first. "Again" comes back tomorrow. "Knew it" comes back after 7 days, then after 16, 35 and 90; after an "Again" it starts with 3. A finished scenario returns the next day as a two-minute story to tell. The plan, the marks and the finished days stay in the browser.
 - The scenario pages show the evidence and the decision side by side on wide screens and below each other on phones.
+- **The player**: full screen on every screen size, with a side layout for phones held sideways, for simulations and diagrams alike. Space plays and pauses, R restarts, the arrow keys step in full screen and Escape leaves it.
+- **Readable scenes**: code above a scene breaks into lines where a reader would break it, long table cells use two lines, and labels share the room by need. A picture ends where its drawing ends. References and arrows keep to the gaps between boxes. 2,025 tests, among them checks of all this for every scene in both layouts.
 
 Slips found along the way:
 - In the three pilot scenarios the best choice was always listed first. The order is mixed now, and a test checks it.
 - The first CPU-limit run measured the warm-up, not the limit. With one processor .NET waits ten times as long before it optimises busy code, so a service limited to half a CPU stayed slow for 18 seconds after each start.
 - Liveness checks that ask the database restart healthy pods. Moving the check to readiness brought the restarts from 6 to 0, although more requests failed while the database was away.
 - Reading the whole table beat the covering index on the clock (27 against 44 ms) and lost on CPU time (74 against 41 ms), so the scenario shows both.
+- On phones, pictures taller than the screen stuck to its top and covered the text below them, since redesign step D12. Only plain diagrams stick now, and they always leave room to read.
+- Going in full screen from a diagram to a simulation left the page unable to scroll until a reload.
+- Code and labels in scenes were squeezed on phones, in 181 steps to two thirds of their width or less, and 49 pairs of boxes overlapped. One note in the dictionary lesson ran under the buckets on wide screens.
+- The circuit breaker simulation kept the label "closed" while the breaker was open.
 
 ## Next
 
