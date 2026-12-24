@@ -16,5 +16,10 @@ solution, so CI does not build them.
 | `backplane` | `dotnet run -c Release` (needs `redis-server` and `redis-cli` on the PATH) | Scenario: live updates froze |
 | `claim` | `dotnet run -c Release -- 200` | Scenario: two agents took the same ticket |
 | `p99` | `dotnet run -c Release -- serve`, then in a second terminal `dotnet run -c Release -- load 1000 45` | Scenario: p99 after a deploy |
+| `incidents` | `dotnet run -c Release -- slow-deploy` (also `leak`, `double-charge`, `wrong-user`, `everyone-401`, `regex`; with SQL Server: `sniffing`, `deadlocks`, `migration`, `pool`, `rollout`; with SQL Server and Redis: `expiry`; with Redis: `stale-price`; with RabbitMQ: `backlog`, `shipped-twice`, `out-of-order`; with Docker and the image from `cluster`: `cpu-limit`) | Most of the scenarios. Each one names its file at the end |
+| `cluster` | `dotnet publish -c Release -o bin/publish && docker build -t uth-shop:1 .`, then `./probes.sh` (needs `kind`, `kubectl` and Docker) | Scenario: pods restart in a loop |
+| `flaky` | `dotnet build -c Release`, then `./run.sh 60 4 before` (also `after`) | Scenario: two builds in five are red |
+
+`leak` and `regex` also call `dotnet-gcdump` and `dotnet-stack`. Set `UTH_GCDUMP` and `UTH_STACK` to their paths.
 
 Timings vary by machine; counts (allocations, resize points, calls) should match exactly.
