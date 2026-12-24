@@ -78,13 +78,14 @@ public static class SimModels
         string[] names = ["Gateway", "Orders", "Stock", "Database"];
         string[] subs = ["receives 1 request", "service", "service", "down: every call fails"];
         string[] tones = ["blue", "violet", "violet", "red"];
+        string[] icons = ["exchange", "gear", "gear", "db"];
 
         var spec = new SimSpec();
         for (var i = 0; i < 4; i++)
         {
             spec.Zones.Add(new SimZone
             {
-                Id = $"z{i}", Label = names[i], Sub = subs[i], Tone = tones[i], CellW = cell, CellH = cell,
+                Id = $"z{i}", Icon = icons[i], Label = names[i], Sub = subs[i], Tone = tones[i], CellW = cell, CellH = cell,
                 X = 20 + i * 250, Y = 70, W = 210, H = 500,
                 TX = 10, TY = 80 + i * 184, TW = 580, TH = 168,
             });
@@ -158,9 +159,9 @@ public static class SimModels
         {
             Zones =
             [
-                new SimZone { Id = "arr", Label = "ArrayList", Sub = "each add boxes the int", Tone = "amber", CellW = 34, CellH = 34,
+                new SimZone { Id = "arr", Icon = "heap", Label = "ArrayList", Sub = "each add boxes the int", Tone = "amber", CellW = 37, CellH = 37, Lead = 58,
                               X = 20, Y = 70, W = 470, H = 500, TX = 10, TY = 80, TW = 580, TH = 330 },
-                new SimZone { Id = "gen", Label = "List<int>", Sub = "values stored in its own array", Tone = "teal", CellW = 34, CellH = 34,
+                new SimZone { Id = "gen", Icon = "layers", Label = "List<int>", Sub = "values stored in its own array", Tone = "teal", CellW = 34, CellH = 34,
                               X = 510, Y = 70, W = 470, H = 500, TX = 10, TY = 430, TW = 580, TH = 330 },
             ],
             Counters =
@@ -184,8 +185,7 @@ public static class SimModels
         {
             var id = $"box{i}";
             spec.Actors.Add(new SimActor { Id = id, Kind = "token", Tone = "amber" });
-            // start below the slots array on both canvases (13 or 16 cells a row)
-            boxes.Set[id] = new SimState { In = "arr", Slot = i + 32, State = "hot" };
+            boxes.Set[id] = new SimState { In = "arr", Slot = i, State = "hot" };
         }
         boxes.Counters["boxed"] = Fmt((long)adds * BoxBytes);
         boxes.Tones["boxed"] = "risk";
@@ -220,9 +220,9 @@ public static class SimModels
         {
             Zones =
             [
-                new SimZone { Id = "ix", Label = "Index on CreatedAt", Sub = "key and Id only", Tone = "blue", CellW = 30, CellH = 30,
+                new SimZone { Id = "ix", Icon = "tree", Label = "Index on CreatedAt", Sub = "key and Id only", Tone = "blue", CellW = 30, CellH = 30,
                               X = 20, Y = 70, W = 300, H = 500, TX = 10, TY = 80, TW = 285, TH = 400 },
-                new SimZone { Id = "ci", Label = "Clustered index: the table", Sub = $"{Fmt(TablePages)} pages", Tone = "amber", CellW = 30, CellH = 30,
+                new SimZone { Id = "ci", Icon = "table", Label = "Clustered index: the table", Sub = $"{Fmt(TablePages)} pages", Tone = "amber", CellW = 34, CellH = 34, Lead = 58,
                               X = 340, Y = 70, W = 640, H = 500, TX = 305, TY = 80, TW = 285, TH = 400 },
             ],
             Counters =
@@ -255,8 +255,7 @@ public static class SimModels
         {
             var id = $"lk{i}";
             spec.Actors.Add(new SimActor { Id = id, Kind = "token", Tone = "amber" });
-            // below the table label on both canvases (20 or 9 cells a row)
-            lookups.Set[id] = new SimState { In = "ci", Slot = i + (60), State = "hot" };
+            lookups.Set[id] = new SimState { In = "ci", Slot = i, State = "hot" };
         }
         lookups.Counters["seek"] = Fmt(seek) + " reads";
         lookups.Tones["seek"] = seek > TablePages ? "risk" : "warn";

@@ -43,12 +43,22 @@ public sealed record SimZone
     public string Sub { get; set; } = "";
     public string Tone { get; set; } = "slate";
 
+    /// <summary>Optional icon beside the label, one of <see cref="Services.SimIcons.Names"/>.</summary>
+    public string Icon { get; set; } = "";
+
     /// <summary>How slots flow inside the zone: "row" (left to right, wrapping) or "column" (top to bottom, wrapping).</summary>
     public string Layout { get; set; } = "row";
 
     /// <summary>The size of one slot.</summary>
     public double CellW { get; set; } = 72;
     public double CellH { get; set; } = 52;
+
+    /// <summary>The size of one slot on the tall canvas; zero means the same as on the wide one.</summary>
+    public double TCellW { get; set; }
+    public double TCellH { get; set; }
+
+    /// <summary>Space kept free between the header and the first slot, for something placed by hand.</summary>
+    public double Lead { get; set; }
 
     public double X { get; set; }
     public double Y { get; set; }
@@ -74,6 +84,9 @@ public sealed record SimActor
     public string Label { get; set; } = "";
     public string Sub { get; set; } = "";
     public string Tone { get; set; } = "blue";
+
+    /// <summary>Optional icon inside the drawing, one of <see cref="Services.SimIcons.Names"/>.</summary>
+    public string Icon { get; set; } = "";
 
     /// <summary>Optional size; zero means the kind's default, shrunk to fit the slot.</summary>
     public double W { get; set; }

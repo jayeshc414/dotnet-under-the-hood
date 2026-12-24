@@ -41,11 +41,11 @@ public static class SimEngine
     /// <summary>The drawing size of an actor kind before it is fitted to a slot.</summary>
     public static (double W, double H) DefaultSize(string kind) => kind switch
     {
-        "object" => (60, 36),
-        "thread" => (112, 30),
-        "request" => (34, 34),
-        "message" => (44, 30),
-        "token" => (26, 26),
+        "object" => (60, 40),
+        "thread" => (120, 34),
+        "request" => (40, 40),
+        "message" => (50, 36),
+        "token" => (34, 34),
         "lock" => (30, 36),
         "service" => (150, 60),
         "db" => (110, 64),
@@ -55,18 +55,25 @@ public static class SimEngine
         _ => (60, 36),
     };
 
-    /// <summary>The rectangle of slot <paramref name="slot"/> inside a zone.</summary>
-    /// <summary>Whether a zone's subtitle fits beside its label in a zone this wide (estimated glyph widths for the zone fonts).</summary>
-    public static bool SubFits(string label, string sub, double width) =>
-        sub.Length > 0 && label.Length * 8.8 + sub.Length * 6.8 + 36 <= width;
+    /// <summary>Font sizes on each canvas. The tall canvas is drawn at about 0.6 scale on a phone, so its type is larger.</summary>
+    public static double ZoneLabelSize(bool tall) => tall ? 20 : 16;
+    public static double ZoneSubSize(bool tall) => tall ? 16 : 13;
 
+    /// <summary>Whether a zone's subtitle fits beside its label (and icon) in a zone this wide.</summary>
+    public static bool SubFits(SimZone z, double width, bool tall) =>
+        z.Sub.Length > 0
+        && SimText.Ems(z.Label) * ZoneLabelSize(tall) + SimText.Ems(z.Sub) * ZoneSubSize(tall) + (z.Icon.Length > 0 ? 24 : 0) + 38 <= width;
+
+    /// <summary>The rectangle of slot <paramref name="slot"/> inside a zone.</summary>
     public static SimRect SlotRect(SimZone z, int slot, bool tall)
     {
         var r = ZoneRect(z, tall);
-        var cw = tall && z.TW <= 0 ? z.CellW * TallScale : z.CellW;
-        var ch = tall && z.TW <= 0 ? z.CellH * TallScale : z.CellH;
+        var scale = tall && z.TW <= 0 ? TallScale : 1;
+        var cw = (tall && z.TCellW > 0 ? z.TCellW : z.CellW) * scale;
+        var ch = (tall && z.TCellH > 0 ? z.TCellH : z.CellH) * scale;
+        var top = ZoneHead + z.Lead * scale;
         var innerW = Math.Max(cw, r.W - 2 * ZonePad);
-        var innerH = Math.Max(ch, r.H - ZoneHead - ZonePad);
+        var innerH = Math.Max(ch, r.H - top - ZonePad);
         int col, row;
         if (z.Layout == "column")
         {
@@ -80,7 +87,7 @@ public static class SimEngine
             col = slot % cols;
             row = slot / cols;
         }
-        return new(r.X + ZonePad + col * cw, r.Y + ZoneHead + row * ch, cw, ch);
+        return new(r.X + ZonePad + col * cw, r.Y + top + row * ch, cw, ch);
     }
 
     /// <summary>The simulation at keyframe <paramref name="index"/>, laid out for the wide or tall canvas.</summary>
@@ -132,10 +139,14 @@ public static class SimEngine
             new HashSet<string>(key0.Focus, StringComparer.Ordinal));
     }
 
-    /// <summary>The centre of a zone or actor, for drawing a link.</summary>
-    public static SimRect? Anchor(SimSpec spec, SimFrame frame, string id, bool tall)
+    /// <summary>The box of a zone or actor, for drawing a link. Give the fit the frame was mapped with, so zones match it.</summary>
+    public static SimRect? Anchor(SimSpec spec, SimFrame frame, string id, bool tall, SimFit? fit = null)
     {
-        if (spec.Zones.FirstOrDefault(z => z.Id == id) is { } zone) { return ZoneRect(zone, tall); }
+        if (spec.Zones.FirstOrDefault(z => z.Id == id) is { } zone)
+        {
+            var r = ZoneRect(zone, tall);
+            return fit?.Map(r) ?? r;
+        }
         // A link to an actor shows only while the actor is on stage.
         return frame.Actors.FirstOrDefault(a => a.Actor.Id == id) is { Visible: true } a ? a.Box : null;
     }
@@ -191,8 +202,10 @@ public static class SimEngine
         if (st.In is { } zid && zones.TryGetValue(zid, out var zone))
         {
             var cell = SlotRect(zone, st.Slot ?? 0, tall);
-            w = Math.Min(w, cell.W - 6);
-            h = Math.Min(h, cell.H - 6);
+            // Actors may grow a little on the tall canvas, where everything is drawn smaller.
+            var grow = tall && zone.TW > 0 ? 1.2 : 1;
+            w = Math.Min(w * grow, cell.W - 6);
+            h = Math.Min(h * grow, cell.H - 6);
             return new SimRect(cell.Cx - w / 2, cell.Cy - h / 2, w, h);
         }
         var cx = tall ? st.TX ?? (st.X ?? WideW / 2) * TallScale : st.X ?? WideW / 2;
@@ -236,7 +249,9 @@ public static class SimEngine
         {
             Check(SimZone.Layouts.Contains(z.Layout), $"zone '{z.Id}' has unknown layout '{z.Layout}'");
             Check(DiagramElement.Tones.Contains(z.Tone), $"zone '{z.Id}' has unknown tone '{z.Tone}'");
-            Check(z.CellW >= 20 && z.CellH >= 20, $"zone '{z.Id}' has cells smaller than 20");
+            Check(z.CellW >= 20 && z.CellH >= 20 && (z.TCellW is 0 or >= 20) && (z.TCellH is 0 or >= 20), $"zone '{z.Id}' has cells smaller than 20");
+            Check(z.Lead >= 0, $"zone '{z.Id}' has a negative lead");
+            Check(z.Icon.Length == 0 || SimIcons.Has(z.Icon), $"zone '{z.Id}' has unknown icon '{z.Icon}'");
             foreach (var tall in new[] { false, true })
             {
                 var r = ZoneRect(z, tall);
@@ -255,6 +270,7 @@ public static class SimEngine
         {
             Check(SimActor.Kinds.Contains(a.Kind), $"actor '{a.Id}' has unknown kind '{a.Kind}'");
             Check(DiagramElement.Tones.Contains(a.Tone), $"actor '{a.Id}' has unknown tone '{a.Tone}'");
+            Check(a.Icon.Length == 0 || SimIcons.Has(a.Icon), $"actor '{a.Id}' has unknown icon '{a.Icon}'");
         }
         foreach (var l in spec.Links)
         {

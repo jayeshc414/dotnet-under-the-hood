@@ -35,7 +35,8 @@
             @foreach (var tall in new[] { false, true })
             {
                 var f = tall ? _tallFrame : _frame;
-                <svg viewBox="@(tall ? "0 0 600 820" : "0 0 1000 620")" class="@($"scene sim {(tall ? "scene-tall" : "scene-wide")}")"
+                var fit = tall ? _tallFit : _fit;
+                <svg viewBox="@($"0 0 {(tall ? "600" : "1000")} {N(Math.Ceiling(fit.Height))}")" class="@($"scene sim {(tall ? "scene-tall" : "scene-wide")}")"
                      role="@(tall ? null : "img")" aria-hidden="@(tall ? "true" : null)" aria-label="@(tall ? null : _spec.Title)">
                     @if (!tall)
                     {
@@ -48,20 +49,27 @@
                     </defs>
                     @foreach (var z in _spec.Zones)
                     {
-                        var r = SimEngine.ZoneRect(z, tall);
+                        var r = fit.Map(SimEngine.ZoneRect(z, tall));
+                        var labelX = z.Icon.Length > 0 ? 36 : 12;
+                        var labelSize = SimText.Fit(z.Label, r.W - labelX - 10, SimEngine.ZoneLabelSize(tall), 10);
                         <g @key="@("z-" + z.Id)" class="@($"sim-zone tone-{z.Tone}{(f.Focus.Contains(z.Id) ? " focus" : "")}")">
                             <rect x="@N(r.X)" y="@N(r.Y)" width="@N(r.W)" height="@N(r.H)" rx="12" />
-                            <text class="sim-zone-label" x="@N(r.X + 12)" y="@N(r.Y + 21)">@z.Label</text>
-                            @if (SimEngine.SubFits(z.Label, z.Sub, r.W))
+                            <path class="sim-zone-head" d="@($"M {N(r.X + 1)} {N(r.Y + SimEngine.ZoneHead)} V {N(r.Y + 12)} a 11 11 0 0 1 11 -11 H {N(r.X + r.W - 12)} a 11 11 0 0 1 11 11 V {N(r.Y + SimEngine.ZoneHead)} Z")" />
+                            @if (SimIcons.PathFor(z.Icon) is { } icon)
                             {
-                                <g><text class="sim-zone-sub" x="@N(r.X + r.W - 12)" y="@N(r.Y + 21)" text-anchor="end">@z.Sub</text></g>
+                                <path class="sim-icon" d="@icon" transform="@($"translate({N(r.X + 11)} {N(r.Y + 6)}) scale(0.78)")" />
+                            }
+                            <text class="sim-zone-label" x="@N(r.X + labelX)" y="@N(r.Y + 21)" style="@($"font-size: {N(labelSize)}px")">@z.Label</text>
+                            @if (SimEngine.SubFits(z, r.W, tall))
+                            {
+                                <g><text class="sim-zone-sub" x="@N(r.X + r.W - 12)" y="@N(r.Y + 20.5)" text-anchor="end" style="@($"font-size: {N(SimEngine.ZoneSubSize(tall))}px")">@z.Sub</text></g>
                             }
                         </g>
                     }
                     @foreach (var l in _spec.Links)
                     {
-                        var a = SimEngine.Anchor(_spec, f, l.From, tall);
-                        var b = SimEngine.Anchor(_spec, f, l.To, tall);
+                        var a = SimEngine.Anchor(_spec, f, l.From, tall, fit);
+                        var b = SimEngine.Anchor(_spec, f, l.To, tall, fit);
                         if (a is null || b is null) { continue; }
                         var (x1, y1, x2, y2) = SimEngine.LinkLine(a.Value, b.Value);
                         var flowing = f.Flow.Contains(l.Id);
@@ -70,13 +78,15 @@
                             <path d="@path" marker-end="@($"url(#{Uid}-arrow{(tall ? "-t" : "")})")" />
                             @if (l.Label.Length > 0)
                             {
-                                <g><text class="sim-link-label" x="@N((x1 + x2) / 2)" y="@N((y1 + y2) / 2 - 8)" text-anchor="middle">@l.Label</text></g>
+                                var steep = Math.Abs(y2 - y1) > Math.Abs(x2 - x1);
+                                <g><text class="sim-link-label" x="@N((x1 + x2) / 2 + (steep ? 10 : 0))" y="@N((y1 + y2) / 2 + (steep ? 5 : -8))" text-anchor="@(steep ? "start" : "middle")">@l.Label</text></g>
                             }
                             @if (flowing)
                             {
-                                <circle @key="@("p" + f.Index)" class="sim-packet" r="5">
-                                    <animateMotion dur="0.9s" repeatCount="indefinite" path="@path" />
-                                </circle>
+                                <g @key="@("p" + f.Index)">
+                                    <circle class="sim-packet" r="6"><animateMotion dur="1.1s" repeatCount="indefinite" path="@path" /></circle>
+                                    <circle class="sim-packet late" r="4.5"><animateMotion dur="1.1s" begin="0.55s" repeatCount="indefinite" path="@path" /></circle>
+                                </g>
                             }
                         </g>
                     }
@@ -85,7 +95,7 @@
                         var bx = av.Box;
                         <g @key="@("a-" + av.Actor.Id)" class="@($"sim-actor kind-{av.Actor.Kind} state-{av.State} tone-{av.Tone}{(av.Visible ? "" : " off")}")"
                            style="@($"transform: translate({N(bx.X)}px, {N(bx.Y)}px)")">
-                            @DrawActor(av)
+                            @DrawActor(av, tall)
                         </g>
                     }
                 </svg>
@@ -191,6 +201,8 @@
     private SimSpec _spec = new();
     private SimFrame _frame = SimEngine.At(new SimSpec(), 0, false);
     private SimFrame _tallFrame = SimEngine.At(new SimSpec(), 0, true);
+    private SimFit _fit = SimFit.For(new SimSpec(), false);
+    private SimFit _tallFit = SimFit.For(new SimSpec(), true);
     private string[] _codeLines = [];
     private readonly Dictionary<string, double> _values = new(StringComparer.Ordinal);
     private int _index;
@@ -230,14 +242,16 @@
     {
         _spec = SimModels.Resolve(_base, _values);
         _codeLines = _spec.Code.Length == 0 ? [] : _spec.Code.Replace("\r", "").Split('\n');
+        _fit = SimFit.For(_spec, false);
+        _tallFit = SimFit.For(_spec, true);
         Show(0);
     }
 
     private void Show(int index)
     {
         _index = Math.Clamp(index, 0, Math.Max(0, _spec.Keys.Count - 1));
-        _frame = SimEngine.At(_spec, _index, false);
-        _tallFrame = SimEngine.At(_spec, _index, true);
+        _frame = _fit.Map(SimEngine.At(_spec, _index, false));
+        _tallFrame = _tallFit.Map(SimEngine.At(_spec, _index, true));
         if (_spec.Predict is not null && !_awaitingGuess && _index >= RevealIndex) { _revealed = true; }
     }
 
@@ -332,10 +346,14 @@
 
     private static string N(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 
-    private static RenderFragment DrawActor(SimActorView av) => builder =>
+    private static RenderFragment DrawActor(SimActorView av, bool tall) => builder =>
     {
         var w = av.Box.W;
         var h = av.Box.H;
+        var kind = av.Actor.Kind;
+        var round = kind is "token" or "request";
+        var icon = SimIcons.PathFor(av.Actor.Icon);
+        var (labelMax, subMax) = tall ? (21.0, 16.0) : (15.0, 12.5);
         var seq = 0;
         void El(string name, params (string Attr, object Val)[] attrs)
         {
@@ -343,7 +361,7 @@
             foreach (var (a, v) in attrs) { builder.AddAttribute(seq++, a, v is double d ? N(d) : v); }
             builder.CloseElement();
         }
-        void Text(string cls, double x, double y, string text, string anchor = "middle")
+        void Text(string cls, double x, double y, string text, double size, string anchor = "middle")
         {
             if (text.Length == 0) { return; }
             builder.OpenElement(seq++, "text");
@@ -351,25 +369,61 @@
             builder.AddAttribute(seq++, "x", N(x));
             builder.AddAttribute(seq++, "y", N(y));
             builder.AddAttribute(seq++, "text-anchor", anchor);
+            builder.AddAttribute(seq++, "style", $"font-size: {N(size)}px");
             builder.AddContent(seq++, text);
             builder.CloseElement();
         }
+        void DrawIcon(string path, double x, double y, double size, string cls = "sim-icon") =>
+            El("path", ("class", cls), ("d", path), ("transform", $"translate({N(x)} {N(y)}) scale({N(size / 24)})"));
+        // A label with an optional second line, sized to fit and centred in the space from left to right.
+        void Lines(double left, double right, double top = 0)
+        {
+            var room = right - left;
+            var mid = (left + right) / 2;
+            var cy = top + (h - top) / 2;
+            var size = SimText.Fit(av.Label, room, av.Sub.Length > 0 ? Math.Min(labelMax, h * 0.36) : Math.Min(labelMax, h * 0.5), 8.5);
+            if (av.Sub.Length == 0) { Text("sim-label", mid, cy + size * 0.35, av.Label, size); return; }
+            var sub = SimText.Fit(av.Sub, room, Math.Min(subMax, h * 0.29), 8);
+            var block = size + sub + 2;
+            Text("sim-label", mid, cy - block / 2 + size * 0.88, av.Label, size);
+            Text("sim-sub", mid, cy + block / 2 - sub * 0.18, av.Sub, sub);
+        }
+        // The ring that spreads once when an actor becomes the one to watch, and the soft shadow under solid things.
+        void Halo(double rx) => El("rect", ("class", "sim-halo"), ("x", -3.0), ("y", -3.0), ("width", w + 6), ("height", h + 6), ("rx", rx + 3));
+        void Shadow(double rx) => El("rect", ("class", "sim-shadow"), ("x", 1.0), ("y", 2.5), ("width", w), ("height", h), ("rx", rx));
 
-        switch (av.Actor.Kind)
+        switch (kind)
         {
             case "request":
             case "token":
-                El("circle", ("class", "sim-shape"), ("cx", w / 2), ("cy", h / 2), ("r", Math.Min(w, h) / 2));
-                Text("sim-label small", w / 2, h / 2 + 4, av.Label);
+                var rad = Math.Min(w, h) / 2;
+                El("circle", ("class", "sim-halo"), ("cx", w / 2), ("cy", h / 2), ("r", rad + 3));
+                El("circle", ("class", "sim-shape"), ("cx", w / 2), ("cy", h / 2), ("r", rad));
+                if (icon is not null && av.Label.Length == 0) { DrawIcon(icon, w / 2 - rad * 0.6, h / 2 - rad * 0.6, rad * 1.2); }
+                else
+                {
+                    var ts = SimText.Fit(av.Label, rad * 2 - 6, tall ? 17 : 14, 8);
+                    Text("sim-label small", w / 2, h / 2 + ts * 0.36, av.Label, ts);
+                }
                 break;
             case "thread":
+                Halo(h / 2);
+                Shadow(h / 2);
                 El("rect", ("class", "sim-shape"), ("width", w), ("height", h), ("rx", h / 2));
-                El("circle", ("class", "sim-gear"), ("cx", h / 2), ("cy", h / 2), ("r", h / 2 - 7));
-                Text("sim-label", h + (w - h) / 2 - 4, h / 2 + 4, av.Label);
+                El("circle", ("class", "sim-gear"), ("cx", h / 2), ("cy", h / 2), ("r", h / 2 - 5));
+                DrawIcon(SimIcons.PathFor("thread")!, h / 2 - h * 0.24, h / 2 - h * 0.26, h * 0.48, "sim-icon on-dark");
+                Lines(h + 2, w - 10);
                 break;
             case "message":
+                Halo(4);
+                Shadow(4);
                 El("rect", ("class", "sim-shape"), ("width", w), ("height", h), ("rx", 4));
-                El("path", ("class", "sim-flap"), ("d", $"M 2 3 L {N(w / 2)} {N(h * 0.55)} L {N(w - 2)} 3"));
+                El("path", ("class", "sim-flap"), ("d", $"M 2 3 L {N(w / 2)} {N(h * (av.Label.Length > 0 ? 0.42 : 0.55))} L {N(w - 2)} 3"));
+                if (av.Label.Length > 0)
+                {
+                    var ms = SimText.Fit(av.Label, w - 8, tall ? 15 : 12, 8);
+                    Text("sim-label small", w / 2, h - 5, av.Label, ms);
+                }
                 break;
             case "lock":
                 El("path", ("class", "sim-shackle"), ("d", $"M {N(w * 0.25)} {N(h * 0.45)} V {N(h * 0.3)} A {N(w * 0.25)} {N(w * 0.25)} 0 0 1 {N(w * 0.75)} {N(h * 0.3)} V {N(h * 0.45)}"));
@@ -379,41 +433,48 @@
                 var ry = Math.Min(10, h * 0.16);
                 El("path", ("class", "sim-shape"), ("d", $"M 0 {N(ry)} A {N(w / 2)} {N(ry)} 0 0 1 {N(w)} {N(ry)} V {N(h - ry)} A {N(w / 2)} {N(ry)} 0 0 1 0 {N(h - ry)} Z"));
                 El("path", ("class", "sim-rim"), ("d", $"M 0 {N(ry)} A {N(w / 2)} {N(ry)} 0 0 0 {N(w)} {N(ry)}"));
-                Text("sim-label", w / 2, h / 2 + 8, av.Label);
+                Lines(8, w - 8, ry);
                 break;
             case "user":
                 El("circle", ("class", "sim-shape"), ("cx", w / 2), ("cy", h * 0.3), ("r", h * 0.22));
                 El("path", ("class", "sim-shape"), ("d", $"M {N(w * 0.12)} {N(h)} Q {N(w * 0.12)} {N(h * 0.56)} {N(w / 2)} {N(h * 0.56)} Q {N(w * 0.88)} {N(h * 0.56)} {N(w * 0.88)} {N(h)} Z"));
                 break;
-            case "service":
-            case "cache":
-                El("rect", ("class", "sim-shape"), ("width", w), ("height", h), ("rx", 10));
-                El("rect", ("class", "sim-band"), ("width", w), ("height", 6), ("rx", 3));
-                Text("sim-label", w / 2, av.Sub.Length > 0 ? h / 2 : h / 2 + 5, av.Label);
-                Text("sim-sub", w / 2, h / 2 + 17, av.Sub);
-                break;
             case "note":
                 El("rect", ("class", "sim-shape sim-note-box"), ("width", w), ("height", h), ("rx", 8));
-                Text("sim-label", 12, h / 2 + 5, av.Label, "start");
+                var ns = SimText.Fit(av.Label, w - 22, labelMax, 8.5);
+                Text("sim-label", 12, h / 2 + ns * 0.35, av.Label, ns, "start");
                 break;
             default:
-                El("rect", ("class", "sim-shape"), ("width", w), ("height", h), ("rx", 7));
-                Text("sim-label", w / 2, av.Sub.Length > 0 ? h / 2 - 1 : h / 2 + 5, av.Label);
-                Text("sim-sub", w / 2, h / 2 + 12, av.Sub);
+                // object, service, cache: a card, with a coloured band for the bigger kinds
+                var rx = kind == "object" ? 7.0 : 10.0;
+                Halo(rx);
+                Shadow(rx);
+                El("rect", ("class", "sim-shape"), ("width", w), ("height", h), ("rx", rx));
+                var band = kind == "object" ? 0.0 : 6.0;
+                if (band > 0) { El("rect", ("class", "sim-band"), ("width", w), ("height", band), ("rx", 3)); }
+                var left = 7.0;
+                if (icon is not null)
+                {
+                    var size = Math.Min(tall ? 28 : 22, h - 12 - band);
+                    DrawIcon(icon, 9, band + (h - band - size) / 2, size);
+                    left = size + 15;
+                }
+                Lines(left, w - 7, band);
                 break;
         }
 
         // State marks: a tick for done or marked, a cross for failed or dead.
         if (av.State is "marked" or "done")
         {
-            El("path", ("class", "sim-tick"), ("d", $"M {N(w - 15)} -2 l 5 5 l 9 -10"));
+            var tx = round ? w / 2 + Math.Min(w, h) * 0.36 : w - 4;
+            El("circle", ("class", "sim-badge ok"), ("cx", tx), ("cy", 3.0), ("r", 8.0));
+            El("path", ("class", "sim-tick"), ("d", $"M {N(tx - 3.8)} 3.2 l 2.7 2.8 l 5 -5.6"));
         }
         else if (av.State is "failed" or "dead")
         {
-            var cx = av.Actor.Kind is "token" or "request" ? w / 2 : w - 8;
-            var cy = av.Actor.Kind is "token" or "request" ? h / 2 : 2;
-            var s = av.Actor.Kind is "token" or "request" ? Math.Min(w, h) * 0.22 : 5;
-            El("path", ("class", "sim-cross"), ("d", $"M {N(cx - s)} {N(cy - s)} L {N(cx + s)} {N(cy + s)} M {N(cx + s)} {N(cy - s)} L {N(cx - s)} {N(cy + s)}"));
+            var tx = round ? w / 2 + Math.Min(w, h) * 0.36 : w - 4;
+            El("circle", ("class", "sim-badge bad"), ("cx", tx), ("cy", 3.0), ("r", 8.0));
+            El("path", ("class", "sim-cross"), ("d", $"M {N(tx - 3.2)} -0.2 l 6.4 6.4 M {N(tx + 3.2)} -0.2 l -6.4 6.4"));
         }
     };
 }

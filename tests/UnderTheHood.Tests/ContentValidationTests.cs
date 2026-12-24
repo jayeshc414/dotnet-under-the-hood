@@ -146,13 +146,59 @@ public class ContentValidationTests
         }
     }
 
+    /// <summary>Every simulation written so far, as "lesson step step", so a regenerated lesson can't silently lose one.</summary>
+    private static readonly string[] Simulated =
+    [
+        "async-state-machine 3", "boxing 8", "change-tracking 3", "concurrent-collections 6", "deferred-execution 4", "di-lifetimes 5",
+        "dictionary-internals 7", "finalizers 2", "gc-generations 1 3 5", "il-and-jit 6 7", "lambdas-closures 4", "large-object-heap 1 4",
+        "locks-and-sync 2", "middleware-pipeline 3", "n-plus-one 2", "resilience-polly 2 4", "sql-indexes-in-depth 4",
+        "sync-context-deadlocks 4", "task-vs-valuetask 2", "transactions-isolation 6",
+    ];
+
     [Fact]
-    public async Task Pilot_lessons_have_simulations()
+    public async Task Lessons_keep_their_simulations()
     {
-        foreach (var (id, steps) in new[] { ("gc-generations", new[] { 1, 3, 5 }), ("async-state-machine", new[] { 3 }), ("resilience-polly", new[] { 2, 4 }), ("il-and-jit", new[] { 6, 7 }), ("dictionary-internals", new[] { 7 }), ("deferred-execution", new[] { 4 }), ("lambdas-closures", new[] { 4 }), ("boxing", new[] { 8 }), ("large-object-heap", new[] { 1, 4 }), ("finalizers", new[] { 2 }), ("locks-and-sync", new[] { 2 }), ("sync-context-deadlocks", new[] { 4 }), ("task-vs-valuetask", new[] { 2 }), ("concurrent-collections", new[] { 6 }), ("middleware-pipeline", new[] { 3 }), ("di-lifetimes", new[] { 5 }), ("n-plus-one", new[] { 2 }), ("change-tracking", new[] { 3 }), ("transactions-isolation", new[] { 6 }), ("sql-indexes-in-depth", new[] { 4 }) })
+        foreach (var entry in Simulated)
         {
-            var lesson = (await Content.GetLessonAsync(id))!;
-            foreach (var n in steps) { Assert.True(lesson.Steps[n - 1].Sim is not null, $"{id} step {n} has no simulation"); }
+            var parts = entry.Split(' ');
+            var lesson = (await Content.GetLessonAsync(parts[0]))!;
+            foreach (var n in parts.Skip(1)) { Assert.True(lesson.Steps[int.Parse(n) - 1].Sim is not null, $"{parts[0]} step {n} has no simulation"); }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(AvailableLessonIds))]
+    public async Task Fitted_simulations_keep_actors_inside_their_zones(string id)
+    {
+        var lesson = (await Content.GetLessonAsync(id))!;
+        foreach (var raw in lesson.Steps.Select(s => s.Sim).OfType<SimSpec>())
+        {
+            var spec = SimModels.Resolve(raw);
+            foreach (var tall in new[] { false, true })
+            {
+                var fit = SimFit.For(spec, tall);
+                Assert.InRange(fit.Height, tall ? SimFit.MinTall : SimFit.MinWide, tall ? SimEngine.TallH : SimEngine.WideH);
+                for (var k = 0; k < spec.Keys.Count; k++)
+                {
+                    var before = SimEngine.At(spec, k, tall);
+                    var after = fit.Map(before);
+                    for (var i = 0; i < before.Actors.Count; i++)
+                    {
+                        if (!before.Actors[i].Visible) { continue; }
+                        var (was, now) = (before.Actors[i].Box, after.Actors[i].Box);
+                        Assert.Equal((was.W, was.H), (now.W, now.H));
+                        Assert.InRange(now.Y + now.H, 0, fit.Height + 0.5);
+                        foreach (var z in spec.Zones)
+                        {
+                            var r = SimEngine.ZoneRect(z, tall);
+                            if (was.X < r.X || was.X + was.W > r.X + r.W || was.Y < r.Y || was.Y + was.H > r.Y + r.H) { continue; }
+                            var m = fit.Map(r);
+                            Assert.True(now.Y >= m.Y - 0.5 && now.Y + now.H <= m.Y + m.H + 0.5,
+                                $"{id} \"{spec.Title}\" keyframe {k + 1}: '{before.Actors[i].Actor.Id}' left zone '{z.Id}' on the {(tall ? "tall" : "wide")} canvas");
+                        }
+                    }
+                }
+            }
         }
     }
 
