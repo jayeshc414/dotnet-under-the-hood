@@ -13,6 +13,10 @@ public sealed class ProgressService(IKeyValueStore store, TimeProvider? clock = 
 
     public event Action? Changed;
 
+    /// <summary>The learner's distance from UTC, and their calendar day.</summary>
+    public TimeSpan Offset => _clock.GetLocalNow().Offset;
+    public DateOnly Today => ReviewSchedule.DayOf(_clock.GetUtcNow(), Offset);
+
     public async Task<ProgressData> GetAsync()
     {
         if (_data is not null)
@@ -55,14 +59,26 @@ public sealed class ProgressService(IKeyValueStore store, TimeProvider? clock = 
         return data.Drills.TryGetValue(DrillKey(lessonId, drillId), out var m) ? m.Mark : null;
     }
 
-    public async Task MarkDrillAsync(string lessonId, string drillId, string mark)
+    /// <summary>Saves how it went and returns the mark, which says when the item is due again.</summary>
+    public async Task<DrillMark> MarkDrillAsync(string lessonId, string drillId, string mark)
     {
         if (mark is not (DrillMark.Knew or DrillMark.Again))
         {
             throw new ArgumentOutOfRangeException(nameof(mark), mark, "Use DrillMark.Knew or DrillMark.Again.");
         }
         var data = await GetAsync();
-        data.Drills[DrillKey(lessonId, drillId)] = new DrillMark { Mark = mark, UpdatedAt = _clock.GetUtcNow() };
+        var key = DrillKey(lessonId, drillId);
+        var next = ReviewSchedule.Next(data.Drills.GetValueOrDefault(key), mark, _clock.GetUtcNow(), Offset);
+        data.Drills[key] = next;
+        await SaveAsync();
+        return next;
+    }
+
+    /// <summary>Changes today's practice plan.</summary>
+    public async Task UpdateDailyAsync(Func<DailyPlan, DailyPlan> update)
+    {
+        var data = await GetAsync();
+        data.Daily = update(data.Daily);
         await SaveAsync();
     }
 
@@ -109,6 +125,14 @@ public sealed class ProgressService(IKeyValueStore store, TimeProvider? clock = 
         ProgressData? data;
         try
         {
+            // Unknown fields are allowed, so any JSON object would do. An export always has its lessons.
+            using (var document = JsonDocument.Parse(json))
+            {
+                if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("lessons", out _))
+                {
+                    return false;
+                }
+            }
             data = JsonSerializer.Deserialize(json, ContentJsonContext.Default.ProgressData);
         }
         catch (JsonException)
@@ -161,8 +185,23 @@ public sealed class ProgressService(IKeyValueStore store, TimeProvider? clock = 
     private static ProgressData Normalize(ProgressData data) =>
         data with
         {
-            Lessons = new Dictionary<string, LessonProgress>(data.Lessons ?? [], StringComparer.OrdinalIgnoreCase),
-            Drills = new Dictionary<string, DrillMark>(data.Drills ?? [], StringComparer.OrdinalIgnoreCase),
-            Scenarios = new Dictionary<string, ScenarioResult>(data.Scenarios ?? [], StringComparer.OrdinalIgnoreCase),
+            Lessons = Clean(data.Lessons),
+            Drills = Clean(data.Drills),
+            Scenarios = Clean(data.Scenarios),
+            Daily = new DailyPlan
+            {
+                Day = data.Daily?.Day, Items = [.. (data.Daily?.Items ?? []).OfType<string>()], Finished = [.. (data.Daily?.Finished ?? []).Distinct().Order()],
+            },
         };
+
+    /// <summary>Case-insensitive keys, and no empty entries from a file that was edited by hand.</summary>
+    private static Dictionary<string, T> Clean<T>(Dictionary<string, T>? entries) where T : class
+    {
+        var clean = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in entries ?? [])
+        {
+            if (value is not null) { clean[key] = value; }
+        }
+        return clean;
+    }
 }

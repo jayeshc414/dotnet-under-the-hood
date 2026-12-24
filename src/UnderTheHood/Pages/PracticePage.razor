@@ -1,12 +1,14 @@
-@* Practice mode: brings back the interview drills you marked "Again", plus the ones you have not tried yet. *@
-@inject ContentService Content
+@* Practice: today's session on top, then every drill and incident story, filtered by what is due. *@
+@inject PracticeService Practice
 @inject ProgressService Progress
 
 <PageTitle>Practice · Under the Hood .NET</PageTitle>
 <div class="page-narrow practice">
     <h1>Practice</h1>
-    <p class="muted">Interview drills you marked <b>Again</b> come back here. Answer out loud, reveal, and mark again.
-        Marks live only in this browser.</p>
+    <p class="muted">Answer out loud, reveal, and mark it. <b>Again</b> brings a question back tomorrow. <b>Knew it</b> brings it back
+        later each time: after days, then weeks, then months. Marks live only in this browser.</p>
+
+    <DailyCard />
 
     @if (_items is null)
     {
@@ -18,14 +20,15 @@
     }
     else
     {
+        <h2>All questions</h2>
         <div class="progress-summary practice-summary">
-            <div class="card stat"><b>@_items.Count</b><span>drills in all</span></div>
+            <div class="card stat"><b>@_items.Count</b><span>questions in all</span></div>
             <div class="card stat"><b>@Count(DrillMark.Knew)</b><span>knew it</span></div>
             <div class="card stat"><b>@Count(DrillMark.Again)</b><span>to practise again</span></div>
             <div class="card stat"><b>@Count(null)</b><span>not tried yet</span></div>
         </div>
 
-        <div class="practice-filter" role="group" aria-label="Which drills">
+        <div class="practice-filter" role="group" aria-label="Which questions">
             @foreach (var (key, label) in Filters)
             {
                 <button type="button" class="btn @(key == _filter ? "primary" : "")" aria-pressed="@(key == _filter ? "true" : "false")"
@@ -36,9 +39,12 @@
         var shown = Shown().ToList();
         @if (shown.Count == 0)
         {
-            <p class="card practice-empty">@(_filter == "again"
-                ? "Nothing to practise again. Mark a drill \"Again\" when you stumble, and it comes back here."
-                : "Nothing here.")</p>
+            <p class="card practice-empty">@(_filter switch
+            {
+                "due" => "Nothing is due today.",
+                "again" => "Nothing to practise again. Mark a question \"Again\" when you stumble, and it comes back here.",
+                _ => "Nothing here.",
+            })</p>
         }
         else
         {
@@ -46,9 +52,9 @@
                 @foreach (var item in shown)
                 {
                     <li @key="item.Key">
-                        <a class="faint practice-from" href="@HashRoute.ForRecap(item.LessonId)">@item.LessonTitle</a>
-                        <DrillCard LessonId="@item.LessonId" Drill="item.Drill" InitialMark="@item.Mark"
-                                   OnMarked="m => item.Mark = m" />
+                        <a class="faint practice-from" href="@item.Item.FromHref">@item.Item.From</a>
+                        <DrillCard LessonId="@item.Item.Group" Drill="item.Item.Drill" InitialMark="@item.Mark" Story="item.Item.IsStory"
+                                   Label="@(item.Item.IsStory ? "Incident story" : null)" OnMarked="m => { item.Mark = m; item.Due = false; }" />
                     </li>
                 }
             </ol>
@@ -57,50 +63,40 @@
 </div>
 
 @code {
-    private sealed class Item
+    private sealed class Row
     {
-        public required string LessonId { get; init; }
-        public required string LessonTitle { get; init; }
-        public required Drill Drill { get; init; }
+        public required PracticeItem Item { get; init; }
         public string? Mark { get; set; }
-        public string Key => ProgressService.DrillKey(LessonId, Drill.Id);
+        public bool Due { get; set; }
+        public string Key => Item.Key;
     }
 
     private static readonly (string Key, string Label)[] Filters =
-        [("again", "Again"), ("new", "Not tried"), ("all", "All")];
+        [("due", "Due today"), ("again", "Again"), ("new", "Not tried"), ("all", "All")];
 
-    private List<Item>? _items;
-    private string _filter = "again";
+    private List<Row>? _items;
+    private string _filter = "due";
     // Items that matched the filter when it was chosen stay listed after you re-mark them, until you switch filter.
     private string? _snapshotFilter;
     private HashSet<string> _snapshot = [];
 
     protected override async Task OnInitializedAsync()
     {
-        var course = await Content.GetCourseAsync();
         var data = await Progress.GetAsync();
-        var infos = course.AllLessons.Where(l => l.Available && l.Drills > 0).ToList();
-        var lessons = await Task.WhenAll(infos.Select(l => Content.GetLessonAsync(l.Id)));
-        _items = [];
-        foreach (var lesson in lessons.OfType<Lesson>())
+        var today = Progress.Today;
+        _items = [.. (await Practice.GetItemsAsync()).Select(i => new Row
         {
-            foreach (var drill in lesson.Drills)
-            {
-                data.Drills.TryGetValue(ProgressService.DrillKey(lesson.Id, drill.Id), out var mark);
-                _items.Add(new Item { LessonId = lesson.Id, LessonTitle = lesson.Title, Drill = drill, Mark = mark?.Mark });
-            }
-        }
-        if (Count(DrillMark.Again) == 0)
-        {
-            _filter = "new";
-            if (Count(null) == 0) _filter = "all";
-        }
+            Item = i, Mark = data.Drills.GetValueOrDefault(i.Key)?.Mark, Due = Practice.DueDay(i, data) <= today,
+        })];
+        // Open on the first filter that has something to do.
+        _filter = Filters.Select(f => f.Key).FirstOrDefault(k => FilterCount(k) > 0) ?? "all";
     }
 
     private int Count(string? mark) => _items!.Count(i => i.Mark == mark);
 
-    private static bool Matches(Item i, string filter) => filter switch
+    private static bool Matches(Row i, string filter) => filter switch
     {
+        "due" => i.Due,
         "again" => i.Mark == DrillMark.Again,
         "new" => i.Mark is null,
         _ => true,
@@ -108,7 +104,7 @@
 
     private int FilterCount(string filter) => _items!.Count(i => Matches(i, filter));
 
-    private IEnumerable<Item> Shown()
+    private IEnumerable<Row> Shown()
     {
         if (_snapshotFilter != _filter)
         {

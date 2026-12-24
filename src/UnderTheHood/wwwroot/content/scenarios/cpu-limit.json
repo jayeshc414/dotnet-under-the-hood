@@ -1,0 +1,476 @@
+{
+  "id": "cpu-limit",
+  "title": "Slow, although the CPU isn't busy",
+  "setup": "The order page asks the price service for four things at the same moment. In the test environment the page has them after 30 ms. In production it takes 96 ms, and sometimes 210.\n\nIt's the same image on the same kind of machine, with the same traffic. The dashboard says the service uses 36% of the CPU it's allowed to use. So the team has crossed the CPU off the list.",
+  "stages": [
+    {
+      "title": "Off the list?",
+      "prompt": "Which number do you ask for next?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "The price service, ten seconds of ordinary traffic",
+          "caption": "",
+          "columns": [
+            "",
+            "Test",
+            "Production"
+          ],
+          "rows": [
+            [
+              "CPU used, on average",
+              "0.20 cores",
+              "0.18 cores"
+            ],
+            [
+              "CPU limit of the container",
+              "none",
+              "0.5 cores"
+            ],
+            [
+              "Prices for one page, median",
+              "30 ms",
+              "96 ms"
+            ],
+            [
+              "Prices for one page, slowest",
+              "47 ms",
+              "210 ms"
+            ]
+          ]
+        },
+        {
+          "kind": "trace",
+          "title": "One page in test",
+          "caption": "A typical page. The bars end when the answers arrive.",
+          "spans": [
+            {
+              "name": "GET /prices (1)",
+              "start": 0,
+              "ms": 25,
+              "depth": 0,
+              "tone": ""
+            },
+            {
+              "name": "GET /prices (2)",
+              "start": 0,
+              "ms": 26,
+              "depth": 0,
+              "tone": ""
+            },
+            {
+              "name": "GET /prices (3)",
+              "start": 0,
+              "ms": 28,
+              "depth": 0,
+              "tone": ""
+            },
+            {
+              "name": "GET /prices (4)",
+              "start": 0,
+              "ms": 30,
+              "depth": 0,
+              "tone": ""
+            }
+          ]
+        },
+        {
+          "kind": "trace",
+          "title": "One page in production",
+          "caption": "A typical page. The bars end when the answers arrive.",
+          "spans": [
+            {
+              "name": "GET /prices (1)",
+              "start": 0,
+              "ms": 95,
+              "depth": 0,
+              "tone": "slow"
+            },
+            {
+              "name": "GET /prices (2)",
+              "start": 0,
+              "ms": 95,
+              "depth": 0,
+              "tone": "slow"
+            },
+            {
+              "name": "GET /prices (3)",
+              "start": 0,
+              "ms": 95,
+              "depth": 0,
+              "tone": "slow"
+            },
+            {
+              "name": "GET /prices (4)",
+              "start": 0,
+              "ms": 100,
+              "depth": 0,
+              "tone": "slow"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "A trace of one slow page.",
+          "verdict": "ok",
+          "consequence": "You'd see four calls that take long, with nothing slow inside them: no query, no other service. That tells you the time goes missing in the process itself. The next question is still why."
+        },
+        {
+          "text": "The time the network takes between the page and the service.",
+          "verdict": "bad",
+          "consequence": "All four answers would be late by the same few milliseconds. Here 66 ms are missing, and only in the place that has a limit."
+        },
+        {
+          "text": "How often the kernel stopped the container because of its limit: `nr_throttled` in `/sys/fs/cgroup/cpu.stat`.",
+          "verdict": "best",
+          "consequence": "It was stopped in 20 of the 66 periods in which it had work, about every third one. The average can't show that. In Prometheus the same counter is called `container_cpu_cfs_throttled_periods_total`."
+        },
+        {
+          "text": "None. Add a second instance.",
+          "verdict": "ok",
+          "consequence": "Each instance gets fewer calls at once, so it would get better, and nobody would know why. A page with eight calls brings the problem back."
+        }
+      ]
+    },
+    {
+      "title": "Half a CPU",
+      "prompt": "A page needs about 88 ms of CPU time. What does a limit of 0.5 CPU do to it?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "cpu.stat, before and after the ten seconds",
+          "caption": "",
+          "columns": [
+            "Counter",
+            "Difference"
+          ],
+          "rows": [
+            [
+              "nr_periods: periods of 100 ms in which it had work",
+              "66"
+            ],
+            [
+              "nr_throttled: periods in which it was stopped",
+              "20"
+            ],
+            [
+              "time stopped, added up over all cores",
+              "1,271 ms"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The container runs at half speed all the time.",
+          "verdict": "bad",
+          "consequence": "It runs at full speed, and then it stands still. That's why a small request between two pages doesn't notice the limit at all."
+        },
+        {
+          "text": "The container may use one particular core, half of the time.",
+          "verdict": "bad",
+          "consequence": "It may use every core, even several at once. That uses up the 50 ms sooner."
+        },
+        {
+          "text": "It may use more than that if the machine has CPU to spare.",
+          "verdict": "bad",
+          "consequence": "That describes the CPU **request**, which only counts when the machine is full. The limit always applies, even on an idle machine."
+        },
+        {
+          "text": "In every 100 ms the container gets 50 ms of CPU time. When they're used up, all its threads stand still until the next 100 ms begin.",
+          "verdict": "best",
+          "consequence": "So a page runs for a moment, waits, runs again, and may wait once more. Over a whole second that adds up to a small average. The same page needs 30 ms when nobody stops it."
+        }
+      ]
+    },
+    {
+      "title": "Change one line",
+      "prompt": "You tried five settings with the same traffic. Which one do you choose?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "The same page, after the warm-up",
+          "caption": "",
+          "columns": [
+            "Setting",
+            "Median",
+            "Slowest",
+            "Stopped in"
+          ],
+          "rows": [
+            [
+              "limit 0.5 CPU",
+              "96 ms",
+              "210 ms",
+              "20 of 66 periods"
+            ],
+            [
+              "limit 1 CPU",
+              "64 ms",
+              "113 ms",
+              "3 of 53 periods"
+            ],
+            [
+              "limit 2 CPUs",
+              "50 ms",
+              "59 ms",
+              "0 of 53 periods"
+            ],
+            [
+              "no limit",
+              "30 ms",
+              "47 ms",
+              "never"
+            ],
+            [
+              "0.5 CPU and DOTNET_PROCESSOR_COUNT=4",
+              "131 ms",
+              "206 ms",
+              "32 of 75 periods"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Raise the limit to 2 CPUs.",
+          "verdict": "ok",
+          "consequence": "It wasn't stopped once in this run. Right if your platform insists on a limit. Then put an alert on the share of stopped periods, because the next heavier page can run into it again."
+        },
+        {
+          "text": "Remove the CPU limit. Keep the CPU request and the memory limit.",
+          "verdict": "best",
+          "consequence": "The request already protects the neighbours: when the machine is full, everybody gets a share according to their request. When it isn't, unused CPU does something useful. The memory limit stays, because memory can't be taken back by letting somebody wait."
+        },
+        {
+          "text": "Raise the limit to 1 CPU.",
+          "verdict": "ok",
+          "consequence": "Better, but it was still stopped in 3 periods. A page of 95 ms has no reserve in a share of 100 ms. And .NET still sees a single processor, which matters in the next step."
+        },
+        {
+          "text": "Set `DOTNET_PROCESSOR_COUNT=4`, so that .NET uses more threads.",
+          "verdict": "bad",
+          "consequence": "More threads use up the same 50 ms sooner. Then all of them wait."
+        }
+      ]
+    },
+    {
+      "title": "After each start",
+      "prompt": "There's a second effect. With the small limit the service also stays slow for 18 seconds after every start. Without a limit it's 5. Why?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "CPU time for one small request",
+          "caption": "20 requests a second since the start. The same work each time.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s"
+          ],
+          "series": [
+            {
+              "label": "Limit 0.5 CPU",
+              "points": [
+                14.8,
+                13.8,
+                14.5,
+                13.9,
+                17.3,
+                17.7,
+                13.7,
+                11.6,
+                15.1,
+                13.0,
+                16.4,
+                13.4,
+                11.4,
+                15.2,
+                8.7,
+                12.4,
+                6.0,
+                10.8,
+                2.6,
+                8.2,
+                3.7,
+                2.5,
+                12.2,
+                12.4,
+                2.5,
+                2.6,
+                3.1,
+                2.8,
+                2.8,
+                3.2,
+                3.0,
+                3.6
+              ]
+            },
+            {
+              "label": "No limit",
+              "points": [
+                36.7,
+                35.4,
+                19.3,
+                12.9,
+                8.3,
+                4.7,
+                4.3,
+                3.6,
+                4.0,
+                3.9,
+                3.9,
+                4.0,
+                4.5,
+                4.0,
+                4.1,
+                6.0,
+                4.3,
+                3.5,
+                3.7,
+                3.9,
+                4.2,
+                3.7,
+                3.3,
+                3.7,
+                3.8,
+                3.5,
+                3.8,
+                3.9,
+                3.9,
+                4.9,
+                9.2,
+                3.8
+              ]
+            }
+          ],
+          "unit": "ms",
+          "marks": []
+        },
+        {
+          "kind": "table",
+          "title": "What differs",
+          "caption": "",
+          "columns": [
+            "Setting",
+            "Processors .NET sees",
+            "At full speed",
+            "GC in these 32 s"
+          ],
+          "rows": [
+            [
+              "limit 0.5 CPU",
+              "1",
+              "after 18 s",
+              "95 ms"
+            ],
+            [
+              "limit 1 CPU",
+              "1",
+              "after 15 s",
+              "23 ms"
+            ],
+            [
+              "limit 2 CPUs",
+              "2",
+              "after 5 s",
+              "207 ms"
+            ],
+            [
+              "no limit",
+              "4",
+              "after 5 s",
+              "180 ms"
+            ],
+            [
+              "0.5 CPU and DOTNET_PROCESSOR_COUNT=4",
+              "4",
+              "after 7 s",
+              "333 ms"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Half a CPU is too little to compile the code any faster.",
+          "verdict": "bad",
+          "consequence": "The last row has the same half CPU, and there it takes 7 seconds."
+        },
+        {
+          "text": "The garbage collector has to find the right heap size first.",
+          "verdict": "bad",
+          "consequence": "All collections together took 95 ms in these 32 seconds. That's nothing."
+        },
+        {
+          "text": "With one processor, .NET waits longer before it replaces its quickly compiled code with fast code.",
+          "verdict": "best",
+          "consequence": "New code is compiled quickly and runs slowly. The methods that are used a lot get compiled again, properly. .NET waits for a quiet moment to do that: 100 ms, and **ten times** as long if it sees one processor. A limit of 1 CPU or less counts as one. The last row is the proof: the same half CPU, but told to expect four processors, is at full speed after 7 seconds."
+        },
+        {
+          "text": "The service loads its data on the first requests.",
+          "verdict": "bad",
+          "consequence": "Then the first request would be slow, not the first 360. And it does the same work in all of them."
+        }
+      ]
+    }
+  ],
+  "debrief": "A limit of 0.5 CPU doesn't mean \"half speed\". It means 50 ms of CPU time in every 100 ms, and after that everything stops. A page that needs 88 ms at once has to wait, even if the service does nothing for the rest of the second. The average says 36%, and the customer waits 96 ms instead of 30.\n\nSo look at the share of **throttled periods**, never only at the average. For most services: set a CPU request, set a memory limit, and leave the CPU limit away.\n\nThe second effect is .NET's own. It rounds a limit of up to 1 CPU to **one processor**. Then the thread pool starts with one thread, the garbage collector switches to workstation mode, and slow start-up code stays for longer: 18 seconds instead of 5 here. Each deployment and each new instance pays that again.\n\nIn an interview, explain the 100 ms period, name `nr_throttled`, and say what the request does and what the limit does. Many people mix those two up.",
+  "followUps": [
+    {
+      "question": "Don't you need a CPU limit to protect the other containers?",
+      "answer": "The request does that. When a machine is full, Linux divides the CPU in proportion to the requests. A limit adds one thing: it also stops you when there's CPU to spare. That can be what you want, for example if customers pay for a fixed size, or in a load test that must be repeatable."
+    },
+    {
+      "question": "How does .NET decide how many processors it has in a container?",
+      "answer": "It takes the CPU limit and rounds it up: 0.5 becomes 1, and 1.5 becomes 2. It ignores the request, so without a limit it's the number of cores of the machine. On a machine with 64 cores that may be more than you want: then set `DOTNET_PROCESSOR_COUNT`. The number decides the first size of the thread pool and how many heaps the server GC may use."
+    },
+    {
+      "question": "And if the platform team insists on small limits?",
+      "answer": "Then keep the work of one moment small: fewer calls at once, and smaller answers. Send the instance some traffic before it reports that it's ready. `DOTNET_TieredCompilation=0` is another way: your code is compiled properly the first time. In the run a request cost 6 ms almost from the start instead of 14. But it stayed at 6, while the normal mode came down to 3. The framework comes with precompiled code that is a bit slower, and only the normal mode replaces it."
+    }
+  ],
+  "proof": {
+    "title": "The same image on .NET 10 in Docker, with different CPU limits",
+    "note": "First a warm-up of 32 seconds, printed second by second. Then ten seconds with a page that makes four calls at once, twice a second. Each container is measured alone.",
+    "code": "// how often did the kernel stop this container? (cgroup v2; older hosts have it under /sys/fs/cgroup/cpu/)\nvar stat = File.ReadLines(\"/sys/fs/cgroup/cpu.stat\").Select(l => l.Split(' ')).ToDictionary(p => p[0], p => long.Parse(p[1]));\nConsole.WriteLine($\"stopped in {stat[\"nr_throttled\"]} of {stat[\"nr_periods\"]} periods\");\nConsole.WriteLine($\".NET sees {Environment.ProcessorCount} processors\");",
+    "output": "after a start: 20 small requests a second, milliseconds of CPU for each request, second by second\nlimit 0.5 CPU: 14.8 13.8 14.5 13.9 17.3 17.7 13.7 11.6 15.1 13.0 16.4 13.4 11.4 15.2 8.7 12.4 6.0 10.8 2.6 8.2 3.7 2.5 12.2 12.4 2.5 2.6 3.1 2.8 2.8 3.2 3.0 3.6\n  ProcessorCount 1, server GC False, 10 collections took 95 ms in all\nlimit 1 CPU: 14.2 12.0 13.3 22.8 18.0 22.1 17.6 23.8 11.7 13.6 15.0 19.8 12.2 15.0 23.5 3.3 4.5 3.2 3.3 6.1 3.6 4.9 3.3 3.2 3.9 3.4 3.6 3.5 3.6 3.6 3.7 4.7\n  ProcessorCount 1, server GC False, 10 collections took 23 ms in all\nlimit 2 CPUs: 33.5 26.9 20.5 13.2 8.2 4.4 4.5 4.1 3.3 3.6 3.6 4.4 4.5 4.0 4.1 6.1 3.4 4.2 3.9 3.9 4.0 3.7 3.6 3.3 4.0 3.5 4.0 3.7 5.2 4.1 11.7 4.0\n  ProcessorCount 2, server GC True, 188 collections took 207 ms in all\nno limit: 36.7 35.4 19.3 12.9 8.3 4.7 4.3 3.6 4.0 3.9 3.9 4.0 4.5 4.0 4.1 6.0 4.3 3.5 3.7 3.9 4.2 3.7 3.3 3.7 3.8 3.5 3.8 3.9 3.9 4.9 9.2 3.8\n  ProcessorCount 4, server GC True, 130 collections took 180 ms in all\nlimit 0.5 CPU, DOTNET_PROCESSOR_COUNT=4: 24.8 24.7 24.4 26.1 24.6 17.7 8.4 4.1 4.2 4.2 3.8 4.4 4.9 3.6 4.0 5.5 4.0 3.7 3.7 3.9 4.0 3.8 3.4 3.7 3.8 3.4 3.8 3.9 3.9 5.1 10.2 3.8\n  ProcessorCount 4, server GC True, 120 collections took 333 ms in all\nlimit 0.5 CPU, DOTNET_TieredCompilation=0: 9.7 5.9 6.2 5.4 6.3 5.9 5.8 6.4 6.1 6.5 6.7 5.3 6.7 6.6 6.7 5.6 6.0 6.2 6.2 6.3 5.7 5.5 4.8 6.7 6.6 5.7 5.5 5.9 6.0 6.6 5.9 6.3\n  ProcessorCount 1, server GC False, 10 collections took 18 ms in all\nafter the warm-up: a page that makes 4 calls at once, twice a second\nlimit 0.5 CPU: CPU used 0.18 cores, 88 ms a page, page p50 96 ms, slowest 210 ms, throttled in 20 of 66 periods, 1271 ms of waiting\n  a typical page: answers after 95, 95, 95, 100 ms\nlimit 1 CPU: CPU used 0.20 cores, 95 ms a page, page p50 64 ms, slowest 113 ms, throttled in 3 of 53 periods, 237 ms of waiting\n  a typical page: answers after 66, 66, 66, 66 ms\nlimit 2 CPUs: CPU used 0.20 cores, 98 ms a page, page p50 50 ms, slowest 59 ms, throttled in 0 of 53 periods, 0 ms of waiting\n  a typical page: answers after 29, 29, 35, 52 ms\nno limit: CPU used 0.20 cores, 94 ms a page, page p50 30 ms, slowest 47 ms, throttled in 0 of 0 periods, 0 ms of waiting\n  a typical page: answers after 25, 26, 28, 30 ms\nlimit 0.5 CPU, DOTNET_PROCESSOR_COUNT=4: CPU used 0.22 cores, 106 ms a page, page p50 131 ms, slowest 206 ms, throttled in 32 of 75 periods, 4105 ms of waiting\n  a typical page: answers after 39, 43, 129, 132 ms",
+    "source": "tools/runs/incidents/CpuLimit.cs"
+  },
+  "lessons": [
+    "kubernetes-for-dotnet",
+    "docker-basics",
+    "il-and-jit",
+    "metrics",
+    "azure-hosting"
+  ]
+}

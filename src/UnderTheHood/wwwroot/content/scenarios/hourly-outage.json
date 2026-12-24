@@ -1,0 +1,419 @@
+{
+  "id": "hourly-outage",
+  "title": "The database struggles every hour, on the hour",
+  "setup": "Every hour, at the full hour, the shop is slow for a few minutes and the database alert fires. Then it's quiet until the next hour.\n\nTraffic is steady. There's no scheduled job at that time, and nobody has found a pattern in the queries: they are all tiny lookups of a single price. In the replay, one \"hour\" takes ten seconds.",
+  "stages": [
+    {
+      "title": "Find the pattern",
+      "prompt": "What do you suspect?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Price queries reaching the database, per second",
+          "caption": "The shop serves a steady 1,000 price lookups a second. Almost all are answered by Redis.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s"
+          ],
+          "series": [
+            {
+              "label": "Queries",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                78,
+                749,
+                483,
+                308,
+                229,
+                134,
+                58,
+                10,
+                3,
+                2,
+                0,
+                714,
+                442,
+                262,
+                211,
+                87,
+                24,
+                7,
+                5,
+                1,
+                1,
+                699,
+                476
+              ]
+            }
+          ],
+          "unit": "queries",
+          "marks": [
+            {
+              "at": 10,
+              "label": "full hour"
+            },
+            {
+              "at": 20,
+              "label": "full hour"
+            },
+            {
+              "at": 30,
+              "label": "full hour"
+            }
+          ]
+        },
+        {
+          "kind": "chart",
+          "title": "Time to get a price (p99)",
+          "caption": "",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s"
+          ],
+          "series": [
+            {
+              "label": "p99",
+              "points": [
+                9,
+                7,
+                1,
+                1,
+                1,
+                1,
+                1,
+                3,
+                1,
+                382,
+                1701,
+                2216,
+                2259,
+                2197,
+                1873,
+                1220,
+                1,
+                1,
+                1,
+                1,
+                1291,
+                1691,
+                1709,
+                1476,
+                1090,
+                314,
+                2,
+                3,
+                2,
+                1,
+                1254,
+                1752
+              ]
+            }
+          ],
+          "unit": "ms",
+          "marks": [
+            {
+              "at": 10,
+              "label": "full hour"
+            },
+            {
+              "at": 20,
+              "label": "full hour"
+            },
+            {
+              "at": 30,
+              "label": "full hour"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Cached prices expire at the full hour, and all requests go to the database until they are loaded again.",
+          "verdict": "best",
+          "consequence": "Look at what happens **between** the peaks: hardly any queries, because Redis answers everything. At the full hour the same traffic suddenly needs up to 749 queries in a second. Nothing arrived that wasn't there before. Something stopped shielding the database."
+        },
+        {
+          "text": "A hidden job runs every hour.",
+          "verdict": "bad",
+          "consequence": "A job shows up as a few heavy queries. These are hundreds of tiny lookups a second, the same ones the shop always makes."
+        },
+        {
+          "text": "Customers come back at the full hour.",
+          "verdict": "bad",
+          "consequence": "The number of lookups is a steady 1,000 a second. Only the share that reaches the database changes."
+        },
+        {
+          "text": "The database is too small.",
+          "verdict": "bad",
+          "consequence": "It's nearly idle for most of the hour. Doubling it costs double all day for a peak that lasts minutes, and the peak grows with your traffic."
+        }
+      ]
+    },
+    {
+      "title": "Look in Redis",
+      "prompt": "You check how long six random keys have left. What is wrong?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "redis-cli TTL, at the same moment",
+          "caption": "One \"hour\" is 10 seconds in the replay.",
+          "columns": [
+            "Key",
+            "Time left"
+          ],
+          "rows": [
+            [
+              "price:7",
+              "9.9 s"
+            ],
+            [
+              "price:128",
+              "9.9 s"
+            ],
+            [
+              "price:333",
+              "9.9 s"
+            ],
+            [
+              "price:512",
+              "9.9 s"
+            ],
+            [
+              "price:790",
+              "9.9 s"
+            ],
+            [
+              "price:941",
+              "9.9 s"
+            ]
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "How the prices are cached",
+          "caption": "",
+          "code": "var topOfTheHour = DateTime.UtcNow.Date.AddHours(DateTime.UtcNow.Hour + 1);\nawait redis.StringSetAsync($\"price:{id}\", price,\n    expiry: topOfTheHour - DateTime.UtcNow);   // new prices come every hour",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "An hour is too short. The prices should be cached for a day.",
+          "verdict": "bad",
+          "consequence": "Then the same thing happens once a day, and customers see yesterday's prices until then."
+        },
+        {
+          "text": "They all expire at the same moment, so a thousand prices have to be loaded at once.",
+          "verdict": "best",
+          "consequence": "Whenever a price is loaded, it expires at the next full hour. A thousand keys are due at the same second, every hour, forever. The database can handle a steady trickle of reloads. It can't handle all of them together."
+        },
+        {
+          "text": "Redis is full and throws keys out.",
+          "verdict": "bad",
+          "consequence": "Eviction hits keys at random moments and shows up in Redis's `evicted_keys` counter. It doesn't follow the clock."
+        },
+        {
+          "text": "One popular price expires and everyone asks for it at the same time.",
+          "verdict": "bad",
+          "consequence": "That's the other kind of stampede, with a single hot key. Here a thousand **different** prices are missing at once."
+        }
+      ]
+    },
+    {
+      "title": "Choose the fix",
+      "prompt": "You measured four versions with the same traffic. New prices arrive from the supplier system every hour. Which one do you ship?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "32 seconds of the same traffic",
+          "caption": "The database works on 20 queries at a time, about 60 ms each.",
+          "columns": [
+            "Version",
+            "Queries in total",
+            "Most in one second",
+            "p99"
+          ],
+          "rows": [
+            [
+              "As it is",
+              "4,983",
+              "749",
+              "2,194 ms"
+            ],
+            [
+              "Load each key only once at a time (single flight)",
+              "2,753",
+              "519",
+              "723 ms"
+            ],
+            [
+              "A random expiry, half to one and a half hours",
+              "2,485",
+              "119",
+              "64 ms"
+            ],
+            [
+              "A job loads all prices before they expire",
+              "3",
+              "1",
+              "2 ms"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "A random expiry for each key.",
+          "verdict": "ok",
+          "consequence": "The best general answer, and one line of code: the peak fell from 749 to 119 queries a second. Use it when you can't list the keys in advance. Here some customers would see the last hour's price for up to half an hour."
+        },
+        {
+          "text": "Let each instance load a missing key only once, as `HybridCache` does.",
+          "verdict": "ok",
+          "consequence": "It stops thirty requests from loading the **same** price together, which helped with the popular ones. But a thousand different prices still need a query each: up to 519 in a second, and a p99 of 723 ms."
+        },
+        {
+          "text": "Let the app open 200 connections to the database, so the reloads run in parallel.",
+          "verdict": "bad",
+          "consequence": "The app's queue gets shorter and the database's gets longer. Ten times as many queries at once slow each other down, together with everything else that uses that database."
+        },
+        {
+          "text": "A job that loads all prices with one query each hour, with an expiry of three hours.",
+          "verdict": "best",
+          "consequence": "3 queries in total, and no customer ever waits for the database. It fits because you know all the keys, a thousand prices, and when they change. The long expiry isn't for freshness: it keeps the shop running if the job fails once or twice."
+        }
+      ]
+    },
+    {
+      "title": "When the job fails",
+      "prompt": "One night the refresh job crashes at 3:00 and nobody notices. What should happen?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "What you have built",
+          "caption": "",
+          "text": "The job runs at every full hour and overwrites all prices. Keys live for three hours. If a price is missing, a request still loads it from the database and stores it."
+        }
+      ],
+      "choices": [
+        {
+          "text": "The shop shows the last known prices, and an alert says that the job hasn't succeeded for over an hour.",
+          "verdict": "best",
+          "consequence": "Alert on the **missing success**, not on an error: a job that never started logs no error. The three-hour expiry gives you two hours to react before the first customer has to wait."
+        },
+        {
+          "text": "The prices expire after an hour, so nobody sees an old price.",
+          "verdict": "bad",
+          "consequence": "That brings back the flood at 4:00, at night, with the refresh job already broken. A price that's an hour old is the smaller problem, and checkout reads the current one from the database anyway."
+        },
+        {
+          "text": "The job tries again until it works.",
+          "verdict": "ok",
+          "consequence": "Yes, a retry with a pause belongs in there. But if it fails because the supplier's file is broken, it will never succeed by itself, and somebody has to know."
+        },
+        {
+          "text": "The app restarts, which loads the prices again.",
+          "verdict": "bad",
+          "consequence": "Several instances starting at the same time with an empty cache is one more way to flood the database."
+        }
+      ]
+    }
+  ],
+  "debrief": "A thousand cached prices had the **same expiry time**, so once an hour the cache was empty and the database got all the traffic: up to 749 queries in one second instead of almost none, and a p99 of 2,194 ms.\n\nYou can spot it in two steps: the peaks follow the clock while traffic doesn't change, and random keys in Redis all have the same time left.\n\nWhich fix is right depends on the keys. If you know them all, **load them ahead** in one query and let the expiry be a safety net. If you don't, add a **random part** to every expiry. Loading each key only once at a time solves a different problem: many requests for one hot key.\n\nIn an interview, keep those two stampedes apart: one hot key, or many keys at the same moment. The fixes are different, and mixing them up is the common mistake.",
+  "followUps": [
+    {
+      "question": "How much randomness should an expiry have?",
+      "answer": "Enough to spread the reloads to a rate the database doesn't notice. With 10,000 keys and an hour, plus or minus 10% spreads them over 12 minutes: about 14 reloads a second."
+    },
+    {
+      "question": "And after a deploy, when the cache is empty?",
+      "answer": "The same flood, at a time you choose. Warm the cache before the new version gets traffic, move traffic over gradually, and keep the cache outside the app (Redis) so that a deploy doesn't empty it."
+    },
+    {
+      "question": "What does \"stale while revalidate\" mean?",
+      "answer": "A key has two times: until when it's fresh, and until when it may still be used. In between, a request gets the old value at once and one background task loads the new one. Nobody waits. Libraries such as FusionCache offer it for .NET."
+    }
+  ],
+  "proof": {
+    "title": "Redis and SQL Server 2022 with a .NET 10 client, 1,000 price lookups a second",
+    "note": "1,000 prices; 30% of the lookups are for the 30 most popular ones. The connection pool allows 20 queries at a time, and each takes 60 ms. The last three versions ran side by side.",
+    "code": "// as it was: everything expires at the top of the hour\nTimeSpan Ttl() => TimeSpan.FromSeconds(Hour - clock.Elapsed.TotalSeconds % Hour);\n\n// a random expiry: half an hour to one and a half hours\nTimeSpan Ttl() => TimeSpan.FromMinutes(30 + Random.Shared.NextDouble() * 60);\n\n// a job that loads everything ahead of time, in one query\nprotected override async Task ExecuteAsync(CancellationToken stop)\n{\n    using var timer = new PeriodicTimer(TimeSpan.FromHours(1));\n    do\n    {\n        var prices = await LoadAllPricesAsync(stop);          // SELECT Id, Price FROM Products\n        var batch = redis.CreateBatch();\n        var writes = prices.Select(p => batch.StringSetAsync($\"price:{p.Id}\", p.Price, TimeSpan.FromHours(3))).ToList();\n        batch.Execute();\n        await Task.WhenAll(writes);\n        lastSuccess = timeProvider.GetUtcNow();               // what the alert looks at\n    }\n    while (await timer.WaitForNextTickAsync(stop));\n}",
+    "output": "TTL of six keys at 1 s: 7: 9.9 s, 128: 9.9 s, 333: 9.9 s, 512: 9.9 s, 790: 9.9 s, 941: 9.9 s\nas it is: 4,983 queries, most in one second 749, p99 2,194 ms, slowest 2,268 ms\nsecond queries p99-ms\n 0 0 9\n 1 0 7\n 2 0 1\n 3 0 1\n 4 0 1\n 5 0 1\n 6 0 1\n 7 0 3\n 8 0 1\n 9 78 382\n10 749 1701\n11 483 2216\n12 308 2259\n13 229 2197\n14 134 1873\n15 58 1220\n16 10 1\n17 3 1\n18 2 1\n19 0 1\n20 714 1291\n21 442 1691\n22 262 1709\n23 211 1476\n24 87 1090\n25 24 314\n26 7 2\n27 5 3\n28 1 2\n29 1 1\n30 699 1254\n31 476 1752\na job refreshes all prices before they expire: 3 queries, most in one second 1, p99 2 ms, slowest 30 ms\nrandom TTL, 5 to 15 s: 2,485 queries, most in one second 119, p99 64 ms, slowest 102 ms\none load per key at a time: 2,753 queries, most in one second 519, p99 723 ms, slowest 843 ms",
+    "source": "tools/runs/incidents/HourlyExpiry.cs"
+  },
+  "lessons": [
+    "cache-patterns",
+    "caching",
+    "redis-fundamentals",
+    "metrics",
+    "system-design-walkthrough"
+  ]
+}

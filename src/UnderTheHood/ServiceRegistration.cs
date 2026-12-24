@@ -11,7 +11,10 @@ public static class ServiceRegistration
         services.AddScoped<ContentService>();
         services.AddScoped<SearchService>();
         services.AddScoped<IKeyValueStore, LocalStorageStore>();
+        services.AddSingleton<BrowserClock>();
+        services.AddSingleton<TimeProvider>(sp => sp.GetRequiredService<BrowserClock>());
         services.AddScoped<ProgressService>();
+        services.AddScoped<PracticeService>();
         services.AddScoped<ThemeService>();
         services.AddScoped<INavigator, BrowserNavigator>();
         return services;

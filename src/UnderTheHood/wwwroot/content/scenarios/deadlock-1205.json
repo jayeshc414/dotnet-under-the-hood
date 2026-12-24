@@ -1,0 +1,254 @@
+{
+  "id": "deadlock-1205",
+  "title": "Error 1205 at busy times",
+  "setup": "A wallet service moves money between accounts. At quiet times it works perfectly. At peak hours about 9 transfers in every thousand fail, and the customer gets an error page.\n\nThe log is full of this: *\"Transaction (Process ID 63) was deadlocked on lock resources with another process and has been chosen as the deadlock victim. Rerun the transaction.\"*",
+  "stages": [
+    {
+      "title": "First step",
+      "prompt": "What do you do first?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "3,000 transfers between 40 busy accounts, 16 at a time",
+          "caption": "",
+          "columns": [
+            "",
+            "Measured"
+          ],
+          "rows": [
+            [
+              "Failed with error 1205",
+              "28"
+            ],
+            [
+              "Median time",
+              "17 ms"
+            ],
+            [
+              "p99",
+              "2,420 ms"
+            ],
+            [
+              "Slowest",
+              "6,075 ms"
+            ]
+          ]
+        },
+        {
+          "kind": "note",
+          "title": "Look at the p99, too",
+          "caption": "",
+          "text": "Most transfers take under 20 ms, but the slowest wait for **seconds**. Those aren't the failed ones only: everyone who needs one of the locked rows waits as well."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Raise the command timeout.",
+          "verdict": "bad",
+          "consequence": "Error 1205 isn't a timeout. The two transactions would wait for each other forever, so SQL Server ends one of them. More time wouldn't help either."
+        },
+        {
+          "text": "Read the deadlock report that SQL Server has already saved.",
+          "verdict": "best",
+          "consequence": "The built-in `system_health` session records every deadlock: which sessions, which statements, which locks each one held and which it wanted. You don't have to switch anything on or wait for the next one."
+        },
+        {
+          "text": "Add `WITH (NOLOCK)` to the queries.",
+          "verdict": "bad",
+          "consequence": "It only affects reads, and it lets them see half-finished transfers. In a wallet that means wrong balances. You also don't know yet whether a read is involved."
+        },
+        {
+          "text": "Set the isolation level to `SERIALIZABLE`.",
+          "verdict": "bad",
+          "consequence": "That takes more locks and holds them longer, which usually means **more** deadlocks."
+        }
+      ]
+    },
+    {
+      "title": "Read the report",
+      "prompt": "Both sessions run the same code. How can they block each other?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "The deadlock report from system_health",
+          "caption": "Simplified: the report names the rows by a hash of their key. Both sessions are in the same UPDATE statement.",
+          "columns": [
+            "Session",
+            "Holds",
+            "Waits for",
+            "Waited"
+          ],
+          "rows": [
+            [
+              "1 (the victim)",
+              "row lock on account 30",
+              "row lock on account 29",
+              "612 ms"
+            ],
+            [
+              "2",
+              "row lock on account 29",
+              "row lock on account 30",
+              "613 ms"
+            ]
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "The transfer",
+          "caption": "",
+          "code": "await using var tx = await con.BeginTransactionAsync();\nawait Execute(\"UPDATE Accounts SET Balance -= @amount WHERE Id = @from\");\nawait Execute(\"UPDATE Accounts SET Balance += @amount WHERE Id = @to\");\nawait tx.CommitAsync();",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "The `UPDATE` locks the whole table.",
+          "verdict": "bad",
+          "consequence": "The report shows locks on single rows. With a table lock, the second transfer would simply have waited its turn."
+        },
+        {
+          "text": "An index is missing, so each update scans the table.",
+          "verdict": "bad",
+          "consequence": "That's a very common cause elsewhere: a scan locks rows it doesn't need. Here each update finds one row through the primary key."
+        },
+        {
+          "text": "The same request was sent twice.",
+          "verdict": "bad",
+          "consequence": "A repeated request would touch the rows in the same order as the first, so it would wait behind it. The report shows them in **opposite** order."
+        },
+        {
+          "text": "One moves money from 30 to 29 while the other moves it from 29 to 30. Each holds its first row and wants the other's.",
+          "verdict": "best",
+          "consequence": "Every `UPDATE` keeps its row locked until the commit. Session 1 locked account 30 and asks for 29. Session 2 locked 29 and asks for 30. Neither can finish, and neither lets go. That circle is a **deadlock**."
+        }
+      ]
+    },
+    {
+      "title": "Fix it",
+      "prompt": "Three versions, 3,000 transfers each. Which one do you ship?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "The same transfers, measured",
+          "caption": "",
+          "columns": [
+            "Version",
+            "Deadlocks",
+            "Failed for the customer",
+            "p99",
+            "Slowest"
+          ],
+          "rows": [
+            [
+              "As it is",
+              "28",
+              "28",
+              "2,420 ms",
+              "6,075 ms"
+            ],
+            [
+              "Retry on error 1205",
+              "28",
+              "0",
+              "1,172 ms",
+              "1,886 ms"
+            ],
+            [
+              "Always update the lower account id first",
+              "0",
+              "0",
+              "77 ms",
+              "138 ms"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Catch error 1205 and run the transfer again.",
+          "verdict": "ok",
+          "consequence": "Customers see no errors. But 28 deadlocks still happened, and each one made others wait until SQL Server noticed it: the p99 is still 1,172 ms. Keep the retry as a safety net for deadlocks you haven't met, after fixing the one you have."
+        },
+        {
+          "text": "Put a C# `lock` around the transfer.",
+          "verdict": "bad",
+          "consequence": "It works for one process. With three instances of the service, transfers on different instances still meet in the database."
+        },
+        {
+          "text": "Always update the account with the lower id first.",
+          "verdict": "best",
+          "consequence": "If everybody takes locks in the same order, no circle can form: the second transfer waits at its **first** row while holding nothing. No deadlocks in 3,000 transfers, and the p99 fell from 2,420 ms to 77 ms, because nobody waits for a deadlock to be found."
+        },
+        {
+          "text": "Lock the whole table at the start of each transfer.",
+          "verdict": "bad",
+          "consequence": "No deadlocks, because only one transfer runs at a time. At peak hours the queue behind it is worse than the errors."
+        }
+      ]
+    },
+    {
+      "title": "The safety net",
+      "prompt": "The team wants the retry as well. Which version is right?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "What SQL Server did to the victim",
+          "caption": "",
+          "text": "It rolled back the **whole transaction**, not just the statement that was waiting. Nothing the victim wrote is left, and what it read may have changed since."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Start the whole transaction again after a short random pause: read, decide, write, commit.",
+          "verdict": "best",
+          "consequence": "The victim's work is gone, so all of it has to be done again, on fresh data. The random pause keeps the same two transfers from colliding at once. Stop after a few attempts and let the error out."
+        },
+        {
+          "text": "Run only the statement that failed again.",
+          "verdict": "bad",
+          "consequence": "The first update was rolled back along with it. You would add the money to one account without taking it from the other."
+        },
+        {
+          "text": "Turn on EF Core's `EnableRetryOnFailure()` and change nothing else.",
+          "verdict": "ok",
+          "consequence": "It does recognise 1205. But if you open the transaction yourself, EF Core throws and asks you to put the whole unit into `CreateExecutionStrategy().ExecuteAsync(...)`. That's the best answer again, written the EF Core way."
+        },
+        {
+          "text": "Give transfers `SET DEADLOCK_PRIORITY HIGH`.",
+          "verdict": "bad",
+          "consequence": "That only decides who loses. Here both sides are transfers, so one of them still does."
+        }
+      ]
+    }
+  ],
+  "debrief": "Two transfers took the same two locks in **opposite order** and waited for each other. SQL Server ended one of them with error 1205: 28 times in 3,000 transfers.\n\nThe report in `system_health` showed it without any extra logging: each session held the row the other one wanted.\n\nAlways taking the locks in the same order removed the deadlocks completely, and with them the long waits: the p99 went from 2,420 ms to 77 ms. A retry of the whole transaction is a good second layer, never the first answer.\n\nIn an interview, say these in order: read the report, name the circle, fix the order, then add the retry. Many candidates offer only the retry.",
+  "followUps": [
+    {
+      "question": "How does SQL Server choose the victim?",
+      "answer": "First by `DEADLOCK_PRIORITY`: the lower one loses. If they're equal, it ends the transaction that is cheapest to roll back, meaning the one that has written the least log."
+    },
+    {
+      "question": "Why did some transfers wait for seconds?",
+      "answer": "A background thread looks for deadlocks every 5 seconds by default, and more often while it keeps finding them. Until then both sessions wait, and so does everybody who needs one of their rows."
+    },
+    {
+      "question": "What other causes do you look for?",
+      "answer": "A missing index, so that updates scan and lock rows they don't need. A read that goes from a nonclustered to the clustered index while a write goes the other way; a covering index or `READ_COMMITTED_SNAPSHOT` ends that one. And long transactions that call other services while they hold locks."
+    }
+  ],
+  "proof": {
+    "title": "SQL Server 2022 and a .NET 10 client, 16 transfers at a time between 40 accounts",
+    "note": "Each transfer holds its locks for a few milliseconds longer than the updates need, as a real one does for its ledger entry. The total balance is checked after each run.",
+    "code": "var steps = new[] { (Id: from, Change: -amount), (Id: to, Change: amount) };\nif (ordered) { steps = [.. steps.OrderBy(s => s.Id)]; }   // the fix: everyone locks in the same order\n\nawait using var tx = await c.BeginTransactionAsync();\nforeach (var s in steps)\n{\n    // UPDATE dbo.Accounts SET Balance = Balance + @d WHERE Id = @id\n    await cmd.ExecuteNonQueryAsync();\n}\nawait tx.CommitAsync();\n\n// the safety net around the whole method\ncatch (SqlException e) when (e.Number == 1205 && attempt < 5)\n{\n    await Task.Delay(Random.Shared.Next(10, 50) * attempt);\n}",
+    "output": "as it is: 3,000 transfers in 17.7 s, 28 deadlocks, 28 failed for the user, p50 17 ms, p99 2,420 ms, slowest 6,075 ms, total balance 400,000\nretry on 1205: 3,000 transfers in 10.7 s, 28 deadlocks, 0 failed for the user, p50 17 ms, p99 1,172 ms, slowest 1,886 ms, total balance 400,000\nlowest id first: 3,000 transfers in 4.2 s, 0 deadlocks, 0 failed for the user, p50 17 ms, p99 77 ms, slowest 138 ms, total balance 400,000\nthe deadlock report from system_health:\n  process processe96491468 (victim): waited 612 ms for KEY: 6:72057594045726720 (29cf3326f583), lock mode X\n    (@d decimal(2,0),@id int)UPDATE dbo.Accounts SET Balance = Balance + @d WHERE Id = @id\n  process processe964908c8: waited 613 ms for KEY: 6:72057594045726720 (30b7763ed433), lock mode X\n    (@d decimal(2,0),@id int)UPDATE dbo.Accounts SET Balance = Balance + @d WHERE Id = @id\n  key lock on IncidentDeadlocks.dbo.Accounts PK__Ac…: owner processe964908c8, waiter processe96491468\n  key lock on IncidentDeadlocks.dbo.Accounts PK__Ac…: owner processe96491468, waiter processe964908c8",
+    "source": "tools/runs/incidents/Deadlocks.cs"
+  },
+  "lessons": [
+    "transactions-isolation",
+    "locks-and-sync",
+    "sql-indexes-in-depth",
+    "drills-sql",
+    "resilience-polly"
+  ]
+}

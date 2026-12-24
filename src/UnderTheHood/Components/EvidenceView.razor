@@ -2,7 +2,7 @@
 @using System.Globalization
 
 <section class="@($"evidence kind-{Item.Kind}")" aria-label="@Item.Title">
-    <h4 class="ev-title">@Item.Title</h4>
+    <h3 class="ev-title">@Item.Title</h3>
     @switch (Item.Kind)
     {
         case "chart":
@@ -32,17 +32,20 @@
             </ol>
             break;
         case "table":
-            <div class="ev-table-wrap">
+            <div class="ev-table-wrap" tabindex="0" role="group" aria-label="@Item.Title">
                 <table class="ev-table">
-                    <thead><tr>@foreach (var c in Item.Columns) { <th scope="col">@c</th> }</tr></thead>
+                    <thead><tr>@foreach (var c in Item.Columns) { @Head(c) }</tr></thead>
                     <tbody>
                         @foreach (var r in Item.Rows)
                         {
-                            <tr>@foreach (var c in r) { <td>@c</td> }</tr>
+                            <tr>@foreach (var c in r) { <td class="@(c.Length <= 16 ? "short" : null)">@c</td> }</tr>
                         }
                     </tbody>
                 </table>
             </div>
+            break;
+        case "code":
+            <CodeBlock Code="@Item.Code" Lang="@Item.Lang" Bare />
             break;
         default:
             <div class="ev-note"><RichText Text="@Item.Text" /></div>
@@ -60,16 +63,18 @@
     private int? _hover;
 
     // Chart geometry in viewBox units. Phones get a narrower canvas so text stays readable.
-    private const double H = 262, T = 28, B = 34;
+    private const double H = 262, B = 34;
     private double W => _narrow ? 380 : 640;
     private double L => _narrow ? 48 : 56;
-    private double R => _narrow ? 70 : 104;
+    // Room for the names at the end of the lines. On phones the legend has them.
+    private double R => _narrow ? 14 : Math.Clamp(16 + Item.Series.Max(s => s.Label.Length) * 7, 40, 170);
     private double PlotW => W - L - R;
-    private double PlotH => H - T - B;
     private bool _narrow;
 
     private static string Pct(double start, double ms, double total) =>
         FormattableString.Invariant($"left: {start / total * 100:0.##}%; width: {Math.Max(ms / total * 100, 0.6):0.##}%");
+
+    private static RenderFragment Head(string text) => text.Length == 0 ? @<td></td> : @<th scope="col">@text</th>;
 
     private static string N(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
 
@@ -79,9 +84,9 @@
     {
         var unit = Item.Unit.Length > 0 ? " " + Item.Unit : "";
 
-        @if (Item.Series.Count > 1)
+        @if (Item.Series.Count > 0)
         {
-            <ul class="ev-legend">
+            <ul class="@($"ev-legend{(Item.Series.Count == 1 ? " single" : "")}")">
                 @for (var k = 0; k < Item.Series.Count; k++)
                 {
                     <li><span class="@($"ev-key s{k + 1}")" aria-hidden="true"></span>@Item.Series[k].Label</li>
@@ -107,7 +112,7 @@
             <summary>Show as a table</summary>
             <div class="ev-table-wrap">
                 <table class="ev-table">
-                    <thead><tr><th scope="col"></th>@foreach (var s in Item.Series) { <th scope="col">@s.Label@unit</th> }</tr></thead>
+                    <thead><tr>@Head("")@foreach (var s in Item.Series) { <th scope="col">@s.Label@unit</th> }</tr></thead>
                     <tbody>
                         @for (var i = 0; i < Item.X.Count; i++)
                         {
@@ -124,7 +129,12 @@
     {
         _narrow = narrow;
         var max = ScenarioRules.NiceMax(Item.Series.SelectMany(s => s.Points).DefaultIfEmpty(0).Max());
-        double Py(double v) => T + PlotH - v / max * PlotH;
+        // The labels of the marked moments stand above the plot, where no line can run through them.
+        var marks = ScenarioRules.PlaceMarks([.. Item.Marks.Select(m => (Px(m.At), m.Label))], L, W - R);
+        var top = 28 + marks.Select(m => m.Row).DefaultIfEmpty(0).Max() * 15.0;
+        var plotH = H - top - B;
+        double LabelY(MarkLabel m) => top - 8 - m.Row * 15;
+        double Py(double v) => top + plotH - v / max * plotH;
         var ticks = Enumerable.Range(0, 5).Select(k => max * k / 4).ToList();
         var labelEvery = Math.Max(1, (int)Math.Ceiling(Item.X.Count / (narrow ? 5.0 : 8.0)));
         var ends = Item.Series.Select((s, k) => (k, y: Py(s.Points[^1]))).OrderBy(e => e.y).ToList();
@@ -146,27 +156,28 @@
                 }
                 @if (Item.Unit.Length > 0)
                 {
-                    <g><text class="ev-axis ev-unit" x="@N(L - 8)" y="@N(T - 14)" text-anchor="end">@Item.Unit</text></g>
+                    <g><text class="ev-axis ev-unit" x="@N(L - 8)" y="@N(top - 14)" text-anchor="end">@Item.Unit</text></g>
                 }
-                @foreach (var m in Item.Marks)
+                @foreach (var m in marks)
                 {
-                    <g class="ev-mark">
-                        <line x1="@N(Px(m.At))" x2="@N(Px(m.At))" y1="@N(T)" y2="@N(T + PlotH)" />
-                        <g><text x="@N(Px(m.At) + 5)" y="@N(T + 12)">@m.Label</text></g>
-                    </g>
+                    <line class="ev-mark" x1="@N(m.Line)" x2="@N(m.Line)" y1="@N(LabelY(m) - 9)" y2="@N(top + plotH)" />
+                    <g><text class="ev-mark-label" x="@N(m.X)" y="@N(LabelY(m))" text-anchor="@(m.Before ? "end" : "start")">@m.Text</text></g>
                 }
                 @for (var k = 0; k < Item.Series.Count; k++)
                 {
                     var pts = string.Join(" ", Item.Series[k].Points.Select((v, i) => $"{N(Px(i))},{N(Py(v))}"));
                     <polyline class="@($"ev-line s{k + 1}")" points="@pts" />
                 }
-                @foreach (var (k, y) in ends)
+                @if (!narrow)
                 {
-                    <g><text class="ev-end" x="@N(W - R + 8)" y="@N(y + 4)">@Item.Series[k].Label</text></g>
+                    @foreach (var (k, y) in ends)
+                    {
+                        <g><text class="ev-end" x="@N(W - R + 8)" y="@N(y + 4)">@Item.Series[k].Label</text></g>
+                    }
                 }
                 @if (_hover is int h)
                 {
-                    <line class="ev-cross" x1="@N(Px(h))" x2="@N(Px(h))" y1="@N(T)" y2="@N(T + PlotH)" />
+                    <line class="ev-cross" x1="@N(Px(h))" x2="@N(Px(h))" y1="@N(top)" y2="@N(top + plotH)" />
                     @for (var k = 0; k < Item.Series.Count; k++)
                     {
                         <circle class="@($"ev-dot s{k + 1}")" cx="@N(Px(h))" cy="@N(Py(Item.Series[k].Points[h]))" r="4.5" />
@@ -176,7 +187,7 @@
                 {
                     var idx = i;
                     var half = PlotW / Math.Max(1, Item.X.Count - 1) / 2;
-                    <rect class="ev-hit" x="@N(Px(i) - half)" y="@N(T)" width="@N(half * 2)" height="@N(PlotH)" @onmouseenter="() => _hover = idx" />
+                    <rect class="ev-hit" x="@N(Px(i) - half)" y="@N(top)" width="@N(half * 2)" height="@N(plotH)" @onmouseenter="() => _hover = idx" />
                 }
             </svg>
     };

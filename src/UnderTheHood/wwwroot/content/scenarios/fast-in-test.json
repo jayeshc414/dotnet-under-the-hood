@@ -1,0 +1,426 @@
+{
+  "id": "fast-in-test",
+  "title": "Fast in the query window, slow in the app",
+  "setup": "Every customer has a page with order totals. Since the early morning it's slow for one of them: your biggest **reseller**, whose dashboard asks for dozens of these totals at once and now times out.\n\nNobody deployed anything. A developer copies the query from the logs, puts in the reseller's id and runs it in SQL Server Management Studio (SSMS). It's fast. \"Works for me.\"",
+  "stages": [
+    {
+      "title": "Same query, two speeds",
+      "prompt": "What do you compare first?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Order-totals query, all customers",
+          "caption": "A replay of the night. One call in ten is for the reseller, who has 200,000 orders. The others have 10 each.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s",
+            "32s",
+            "33s",
+            "34s",
+            "35s",
+            "36s",
+            "37s",
+            "38s",
+            "39s"
+          ],
+          "series": [
+            {
+              "label": "p99",
+              "points": [
+                32.0,
+                34.0,
+                32.0,
+                34.0,
+                26.0,
+                30.0,
+                26.0,
+                26.0,
+                26.0,
+                26.0,
+                31.0,
+                25.0,
+                27.0,
+                26.0,
+                25.0,
+                418.0,
+                477.0,
+                456.0,
+                378.0,
+                419.0,
+                490.0,
+                384.0,
+                387.0,
+                483.0,
+                478.0,
+                406.0,
+                471.0,
+                467.0,
+                386.0,
+                484.0,
+                386.0,
+                473.0,
+                470.0,
+                531.0,
+                572.0,
+                376.0,
+                487.0,
+                400.0,
+                483.0,
+                491.0
+              ]
+            },
+            {
+              "label": "median",
+              "points": [
+                24.9,
+                25.1,
+                23.6,
+                26.6,
+                23.8,
+                22.8,
+                22.3,
+                22.2,
+                22.1,
+                22.4,
+                22.8,
+                22.2,
+                22.3,
+                22.5,
+                21.6,
+                2.8,
+                1.9,
+                1.8,
+                1.8,
+                1.9,
+                1.9,
+                1.8,
+                1.8,
+                2.0,
+                1.8,
+                1.9,
+                1.8,
+                1.8,
+                1.9,
+                1.9,
+                1.9,
+                1.8,
+                1.9,
+                1.8,
+                1.9,
+                1.8,
+                2.0,
+                2.0,
+                1.9,
+                1.9
+              ]
+            }
+          ],
+          "unit": "ms",
+          "marks": [
+            {
+              "at": 15,
+              "label": "nightly statistics job"
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "title": "The reseller's query, measured both ways",
+          "caption": "",
+          "columns": [
+            "Run from",
+            "Time"
+          ],
+          "rows": [
+            [
+              "the app",
+              "412 ms"
+            ],
+            [
+              "a query window in SSMS",
+              "36 ms"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The network between the app and the database.",
+          "verdict": "bad",
+          "consequence": "The chart rules it out. The median got **faster** at the same moment the p99 got slower. A network doesn't speed up nine customers and slow down the tenth."
+        },
+        {
+          "text": "The indexes, because one on `CustomerId` must be missing.",
+          "verdict": "bad",
+          "consequence": "There is one, and both runs are free to use it. As you'll see, using it is part of the problem."
+        },
+        {
+          "text": "The size of the database server.",
+          "verdict": "bad",
+          "consequence": "A server that's short of CPU or memory is slow for everybody. Here most calls went from 23 ms to 2 ms."
+        },
+        {
+          "text": "The plan the app is using with the plan SSMS got.",
+          "verdict": "best",
+          "consequence": "Same text, same value, same database, and 412 ms against 36 ms: the server has to be doing the work in two different ways. Both plans are in the plan cache and in Query Store, with the reads each of them needed."
+        }
+      ]
+    },
+    {
+      "title": "Two plans",
+      "prompt": "Both plans are for the same query. Why is the app's plan so bad for the reseller?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "What the plan cache says",
+          "caption": "From `sys.dm_exec_query_stats` and the plan XML. A page is 8 KB.",
+          "columns": [
+            "",
+            "The app's plan",
+            "The SSMS plan"
+          ],
+          "rows": [
+            [
+              "Compiled for customer",
+              "4914 (10 orders)",
+              "1 (the reseller)"
+            ],
+            [
+              "Rows it expected",
+              "10",
+              "200,000"
+            ],
+            [
+              "How it reads",
+              "find in the index, then look up each row",
+              "read the whole table once"
+            ],
+            [
+              "Most pages read in one run",
+              "600,350",
+              "13,180"
+            ],
+            [
+              "Slowest run",
+              "569 ms",
+              "24 ms"
+            ],
+            [
+              "ARITHABORT setting",
+              "OFF",
+              "ON"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "It was compiled for a customer with 10 orders and is being reused for one with 200,000.",
+          "verdict": "best",
+          "consequence": "This is **parameter sniffing**. SQL Server plans for the first value it sees and keeps the plan for everyone. For 10 rows, an index search plus 10 lookups is ideal: 33 pages. For 200,000 rows the same plan does 200,000 lookups: 600,350 pages. Reading the whole table takes 13,180."
+        },
+        {
+          "text": "The statistics are out of date.",
+          "verdict": "bad",
+          "consequence": "They were refreshed minutes earlier, and that's what set this off. New statistics throw out the cached plan. The next caller happened to be a small customer, so everyone got a small customer's plan."
+        },
+        {
+          "text": "`ARITHABORT` is off in the app, and turning it on makes the query fast.",
+          "verdict": "bad",
+          "consequence": "The setting doesn't speed up anything. It's part of the plan cache's **key**, and SSMS uses a different value than the app does, so SSMS gets a plan of its own. Turning it on in the app would compile a fresh plan, good until a small customer comes first again."
+        },
+        {
+          "text": "The query takes too many locks for a big customer.",
+          "verdict": "bad",
+          "consequence": "Waiting for locks costs time, not reads. This plan does 600,350 page reads, and that is the time."
+        }
+      ]
+    },
+    {
+      "title": "The next five minutes",
+      "prompt": "The reseller is on the phone. What do you do right now?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "What Query Store remembers about this query",
+          "caption": "",
+          "columns": [
+            "Plan",
+            "In use",
+            "Pages read for the reseller"
+          ],
+          "rows": [
+            [
+              "read the whole table",
+              "until 2 a.m.",
+              "13,180"
+            ],
+            [
+              "index search + lookups",
+              "since 2 a.m.",
+              "600,350"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Clear the whole plan cache with `DBCC FREEPROCCACHE`.",
+          "verdict": "bad",
+          "consequence": "Every query on the server has to be compiled again at once, which means a CPU spike in business hours. And who compiles **this** query next is still a matter of luck."
+        },
+        {
+          "text": "Remove only this plan from the cache.",
+          "verdict": "ok",
+          "consequence": "`DBCC FREEPROCCACHE` accepts a single plan handle, so nothing else is disturbed. The next caller then compiles a new plan. If it's the reseller, all is well. If it isn't, you're back here in a minute."
+        },
+        {
+          "text": "Force the plan from before 2 a.m. in Query Store.",
+          "verdict": "best",
+          "consequence": "One command, `sp_query_store_force_plan`, and no deployment. In the run the reseller was back to 13,180 reads and 24 ms. Small customers read the whole table again too, about 23 ms as they did yesterday. That's fine for a day, and it buys time for a real fix."
+        },
+        {
+          "text": "Run the statistics job again.",
+          "verdict": "bad",
+          "consequence": "That rolls the same dice: the plan is thrown out and the next caller decides. It may look like a fix this morning and fail again tomorrow."
+        }
+      ]
+    },
+    {
+      "title": "The lasting fix",
+      "prompt": "You tried five versions. In each, a small customer compiles the plan first. Which one do you ship?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Pages read per call, and what the reseller's call costs",
+          "caption": "500,000 orders, 200,000 of them for the reseller.",
+          "columns": [
+            "Version",
+            "Small customer",
+            "Reseller",
+            "Time",
+            "CPU"
+          ],
+          "rows": [
+            [
+              "As it is",
+              "33",
+              "600,350",
+              "397 ms",
+              "394 ms"
+            ],
+            [
+              "OPTION (OPTIMIZE FOR UNKNOWN)",
+              "33",
+              "600,350",
+              "359 ms",
+              "382 ms"
+            ],
+            [
+              "Compatibility level 160 (SQL Server 2022)",
+              "33",
+              "600,350",
+              "359 ms",
+              "354 ms"
+            ],
+            [
+              "OPTION (RECOMPILE)",
+              "33",
+              "13,180",
+              "27 ms",
+              "74 ms"
+            ],
+            [
+              "Index on CustomerId INCLUDE (Total)",
+              "3",
+              "473",
+              "44 ms",
+              "41 ms"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "`OPTION (RECOMPILE)`.",
+          "verdict": "ok",
+          "consequence": "Every call gets a plan for its own value: 33 pages and 13,180. The price is compiling on **every** call. For a report that runs now and then it's a good answer. For a query that runs hundreds of times a second it's wasted CPU."
+        },
+        {
+          "text": "`OPTION (OPTIMIZE FOR UNKNOWN)`.",
+          "verdict": "bad",
+          "consequence": "It plans for an average customer, and the average here is small. The reseller still gets 600,350 reads."
+        },
+        {
+          "text": "Compatibility level 160, since SQL Server 2022 handles this by itself.",
+          "verdict": "bad",
+          "consequence": "It can keep several plans for one query (Parameter Sensitive Plan optimization). It only does so when the values are uneven enough for its thresholds, and in this run it wasn't used: 600,350 reads, no change. Test it with your data before you count on it."
+        },
+        {
+          "text": "The index that also carries `Total`.",
+          "verdict": "best",
+          "consequence": "Everything the query needs is now in the index, so there are no lookups: 3 pages for a small customer and 473 for the reseller. The best plan is now the same for both, so it no longer matters who comes first. Reading the whole table looks faster on the clock (27 against 44 ms), but only because it keeps several cores busy: 74 ms of CPU against 41. The price is some disk space and a little time on each insert."
+        }
+      ]
+    }
+  ],
+  "debrief": "SQL Server compiles a plan for the **first** value it sees and reuses it for all the others. Usually that saves work. Here the nightly statistics job threw the plan out, a customer with 10 orders came first, and the reseller with 200,000 orders got a plan made for 10: 600,350 page reads where 13,180 would do.\n\nSSMS looked fast because it connects with `ARITHABORT ON`. That gives it a separate entry in the plan cache, compiled for the value you typed.\n\nForce the old plan to stop the pain, then remove the reason there are two good plans: an index that covers the query needs 3 pages for a small customer and 473 for the big one.\n\nIn an interview, the detail that shows experience is explaining **why** it was fast in SSMS. Then say how you proved it: same query, two plans, and the reads for each.",
+  "followUps": [
+    {
+      "question": "What else makes a query fast in SSMS and slow in the app?",
+      "answer": "A type mismatch: the app sends `nvarchar` for a `varchar` column, SQL Server converts the column and can't seek the index. Or blocking, when you test at a quiet moment. Compare the actual plans first; a plan that differs or a warning about `CONVERT_IMPLICIT` tells you which it is."
+    },
+    {
+      "question": "How do you find such queries before a customer does?",
+      "answer": "Look in Query Store for queries with several plans, or with a big gap between their smallest and largest reads. The \"Queries With High Variation\" report in SSMS lists them. Sort by total reads and start at the top."
+    },
+    {
+      "question": "Does EF Core avoid the problem?",
+      "answer": "No. EF Core sends parameters too, so plans are shared in the same way. `TagWith(\"order totals\")` makes the query easy to find in Query Store. From EF Core 8, `EF.Constant(value)` puts one value into the SQL text, which gives each value its own plan; use it only when there are few distinct values."
+    }
+  ],
+  "proof": {
+    "title": "SQL Server 2022 with 500,000 orders and a .NET 10 client, 20 queries a second for 40 seconds",
+    "note": "At 15 seconds the statistics are updated and the plan is dropped, and a customer with 10 orders calls first. `SET ARITHABORT ON` stands in for SSMS. The database runs at compatibility level 150 except where the output says otherwise.",
+    "code": "-- the query, and the index it started with\nSELECT COUNT(*), SUM(Total) FROM dbo.Orders WHERE CustomerId = @c;\nCREATE INDEX IX_Orders_CustomerId ON dbo.Orders (CustomerId);\n\n-- right now: go back to the plan that worked\nEXEC sp_query_store_force_plan @query_id, @plan_id;\n\n-- the lasting fix: the index carries everything the query reads\nCREATE INDEX IX_Orders_CustomerId ON dbo.Orders (CustomerId)\n    INCLUDE (Total) WITH (DROP_EXISTING = ON);",
+    "output": "reseller 1: 200,000 orders, customer 4: 10 orders\nsecond p50 p99\n 0 24.9 32\n 1 25.1 34\n 2 23.6 32\n 3 26.6 34\n 4 23.8 26\n 5 22.8 30\n 6 22.3 26\n 7 22.2 26\n 8 22.1 26\n 9 22.4 26\n10 22.8 31\n11 22.2 25\n12 22.3 27\n13 22.5 26\n14 21.6 25\n15 2.8 418\n16 1.9 477\n17 1.8 456\n18 1.8 378\n19 1.9 419\n20 1.9 490\n21 1.8 384\n22 1.8 387\n23 2.0 483\n24 1.8 478\n25 1.9 406\n26 1.8 471\n27 1.8 467\n28 1.9 386\n29 1.9 484\n30 1.9 386\n31 1.8 473\n32 1.9 470\n33 1.8 531\n34 1.9 572\n35 1.8 376\n36 2.0 487\n37 2.0 400\n38 1.9 483\n39 1.9 491\nreseller from the app: 412 ms; the same query and value from a query window: 36 ms\ncached plans for this query (sys.dm_exec_query_stats): executions, max logical reads, max ms, ARITHABORT, compiled for, estimated rows, operators\n  494, 600,350, 569, OFF, customer 4914, 10 rows, Index Seek + Clustered Index Seek\n  2, 13,180, 24, ON, customer 1, 200000 rows, Clustered Index Scan\nas it is: small customer 33 reads 1.4 ms; reseller 600,350 reads 397 ms, 394 ms of CPU\nyesterday's plan forced with Query Store: small customer 13,180 reads 25.9 ms; reseller 13,180 reads 24 ms, 74 ms of CPU\nOPTIMIZE FOR UNKNOWN: small customer 33 reads 1.0 ms; reseller 600,350 reads 359 ms, 382 ms of CPU\nOPTION (RECOMPILE): small customer 33 reads 3.0 ms; reseller 13,180 reads 27 ms, 74 ms of CPU\nSQL Server 2022 compatibility level (160): small customer 33 reads 1.2 ms; reseller 600,350 reads 359 ms, 354 ms of CPU\n  why level 160 kept one plan: not recorded\ncovering index: small customer 3 reads 1.0 ms; reseller 473 reads 44 ms, 41 ms of CPU",
+    "source": "tools/runs/incidents/Sniffing.cs"
+  },
+  "lessons": [
+    "sql-execution-plans",
+    "sql-indexes-in-depth",
+    "sql-procedures-in-depth",
+    "indexes",
+    "drills-sql"
+  ]
+}

@@ -89,12 +89,45 @@ public class ProgressServiceTests
     [InlineData("nope")]
     [InlineData("{\"unexpected\": 1}")]
     [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("")]
     public async Task Import_rejects_bad_input(string json)
     {
         var progress = new ProgressService(new MemoryKeyValueStore());
         await progress.RecordStepAsync("keep", 2);
         Assert.False(await progress.ImportAsync(json));
         Assert.Equal(2, (await progress.GetLessonAsync("keep")).MaxStep);
+    }
+
+    [Fact]
+    public async Task Fields_from_a_newer_version_do_not_lose_the_progress()
+    {
+        var store = new MemoryKeyValueStore();
+        store.Items[ProgressService.StorageKey] = """
+            {"version":1,"later":{"x":1},"lessons":{"clr-basics":{"maxStep":4,"completed":true,"later":2}},"drills":{"a/b":{"mark":"knew","later":3},"a/c":null},
+             "daily":{"day":"2026-03-02","items":["a/b",null],"finished":["2026-03-02","2026-03-01","2026-03-02"]}}
+            """;
+        var data = await new ProgressService(store).GetAsync();
+        Assert.True(data.Lessons["clr-basics"].Completed);
+        Assert.Equal("a/b", Assert.Single(data.Drills).Key);
+        Assert.Equal(["a/b"], data.Daily.Items);
+        Assert.Equal([new DateOnly(2026, 3, 1), new DateOnly(2026, 3, 2)], data.Daily.Finished);
+    }
+
+    [Fact]
+    public async Task Export_keeps_the_schedule_and_the_streak()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 3, 2, 9, 0, 0, TimeSpan.Zero));
+        var source = new ProgressService(new MemoryKeyValueStore(), clock);
+        var mark = await source.MarkDrillAsync("drills-runtime", "span", DrillMark.Knew);
+        await source.UpdateDailyAsync(d => d with { Day = source.Today, Items = ["drills-runtime/span"], Finished = [source.Today] });
+
+        var target = new ProgressService(new MemoryKeyValueStore(), clock);
+        Assert.True(await target.ImportAsync(await source.ExportAsync()));
+        var data = await target.GetAsync();
+        Assert.Equal(mark, data.Drills["drills-runtime/span"]);
+        Assert.Equal(new DateOnly(2026, 3, 2), data.Daily.Day);
+        Assert.Equal([new DateOnly(2026, 3, 2)], data.Daily.Finished);
     }
 
     [Fact]

@@ -10,6 +10,7 @@ public enum RouteKind
     Search,
     About,
     Practice,
+    Daily,
     Scenarios,
     Scenario,
     NotFound,
@@ -23,6 +24,7 @@ public enum RouteKind
 public sealed record HashRoute(RouteKind Kind, string Id = "", int Step = 1, bool Recap = false, string Query = "")
 {
     public const string RecapSegment = "recap";
+    public const string TodaySegment = "today";
 
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -65,7 +67,9 @@ public sealed record HashRoute(RouteKind Kind, string Id = "", int Step = 1, boo
             case "about":
                 return parts.Length == 1 ? new HashRoute(RouteKind.About) : NotFound;
             case "practice":
-                return parts.Length == 1 ? new HashRoute(RouteKind.Practice) : NotFound;
+                return parts.Length == 1 ? new HashRoute(RouteKind.Practice)
+                    : parts.Length == 2 && parts[1].Equals(TodaySegment, StringComparison.OrdinalIgnoreCase) ? new HashRoute(RouteKind.Daily)
+                    : NotFound;
             case "scenarios":
                 return parts.Length == 1 ? new HashRoute(RouteKind.Scenarios) : NotFound;
             case "scenario":
@@ -97,6 +101,7 @@ public sealed record HashRoute(RouteKind Kind, string Id = "", int Step = 1, boo
 
     public static string Home() => "#/";
     public static string ForPractice() => "#/practice";
+    public static string ForDaily() => "#/practice/" + TodaySegment;
     public static string ForScenarios() => "#/scenarios";
     public static string ForScenario(string id) => $"#/scenario/{Uri.EscapeDataString(id)}";
     public static string ForModule(string id) => $"#/module/{Uri.EscapeDataString(id)}";

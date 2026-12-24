@@ -1,0 +1,234 @@
+{
+  "id": "flaky-ci",
+  "title": "Two builds in five are red",
+  "setup": "Two out of five builds of the invoice service are red. It's not always the same test. Somebody presses \"run again\", the build turns green, and the change is merged.\n\nYesterday a real bug got through that way. The red build was right, and nobody looked.",
+  "stages": [
+    {
+      "title": "Is it the change or the test?",
+      "prompt": "You ran the tests of **one** commit 120 times. What does the result tell you?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "The same commit, 120 runs",
+          "caption": "The test rows add up to more than the red runs, because some runs have two failures.",
+          "columns": [
+            "",
+            "Red"
+          ],
+          "rows": [
+            [
+              "Runs, 60 of them one at a time",
+              "24"
+            ],
+            [
+              "Runs, 60 of them four at a time",
+              "24"
+            ],
+            [
+              "Test: the mail is sent",
+              "31"
+            ],
+            [
+              "Test: invoice numbers go up by one",
+              "10"
+            ],
+            [
+              "Test: the login code expires in ten minutes",
+              "11"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The build server is unreliable. Ask for a better one.",
+          "verdict": "bad",
+          "consequence": "An unreliable server would hit tests at random. Here the same three fail every time, and all the others never do."
+        },
+        {
+          "text": "Let the pipeline run failed tests again, up to three times.",
+          "verdict": "ok",
+          "consequence": "The builds turn green, and you learn nothing. If the fault is in the **code**, a customer meets it instead. As a bridge for a week it's fine, if every repeat is counted and somebody works on the list."
+        },
+        {
+          "text": "The change isn't the cause, and it's always the same three tests. Repair those.",
+          "verdict": "best",
+          "consequence": "Nothing changed between the runs, and still 48 of 120 were red. That's how you tell a flaky test from a broken change. And the mystery shrinks to three tests, each with a reason you can find."
+        },
+        {
+          "text": "Delete the three tests.",
+          "verdict": "bad",
+          "consequence": "Then nobody checks invoice numbers, login codes and order mails any more. The things they test are important. It's the way they test them that is wrong."
+        }
+      ]
+    },
+    {
+      "title": "The invoice numbers",
+      "prompt": "This test sometimes gets a number it didn't expect. Why, and what do you change?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "Two test classes",
+          "caption": "Shortened.",
+          "code": "public static class InvoiceNumbers          // the code under test\n{\n    static int _last;\n    public static void Reset() => _last = 0;\n    public static int Next() => ++_last;\n}\n\npublic class InvoiceTests\n{\n    [Fact] public async Task Numbers_go_up_by_one()\n    {\n        InvoiceNumbers.Reset();\n        await SaveSomethingAsync();         // a few milliseconds\n        Assert.Equal(1, InvoiceNumbers.Next());\n        Assert.Equal(2, InvoiceNumbers.Next());\n    }\n}\n\npublic class CreditNoteTests\n{\n    [Fact] public async Task Credit_note_takes_the_next_number()\n    {\n        var first = InvoiceNumbers.Next();\n        Assert.Equal(first + 1, InvoiceNumbers.Next());\n    }\n}",
+          "lang": "csharp"
+        },
+        {
+          "kind": "log",
+          "title": "One of the failures",
+          "caption": "",
+          "lines": [
+            {
+              "time": "",
+              "level": "error",
+              "text": "InvoiceTests.Numbers_go_up_by_one [FAIL]"
+            },
+            {
+              "time": "",
+              "level": "error",
+              "text": "Assert.Equal() Failure: Expected: 2, Actual: 4"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Put both classes into one `[Collection]`, so that they never run at the same time.",
+          "verdict": "ok",
+          "consequence": "The build turns green. But every test that touches the counter now has to wait its turn, the next class that somebody writes will forget the attribute, and the bug in the code is hidden again."
+        },
+        {
+          "text": "Call `Reset()` at the start of the test.",
+          "verdict": "bad",
+          "consequence": "It already does. The other class takes a number **after** the reset."
+        },
+        {
+          "text": "Turn off parallel tests for the whole project.",
+          "verdict": "bad",
+          "consequence": "That hides it, and every build gets slower. In production nobody turns off parallel requests."
+        },
+        {
+          "text": "xUnit runs the two classes at the same time, and they share the static counter. Give each test a counter of its own.",
+          "verdict": "best",
+          "consequence": "xUnit runs the tests of one class one after another, but different classes in parallel. The other class takes a number between this test's reset and its first `Next()`. With an object per test there's nothing left to share. It also points at a real bug: `++` on a shared field isn't safe, so two requests at the same moment can get the **same** invoice number."
+        }
+      ]
+    },
+    {
+      "title": "The login code",
+      "prompt": "This one fails in about 9% of the runs, always by one second. What do you change?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "The test",
+          "caption": "",
+          "code": "[Fact] public void Code_expires_in_ten_minutes()\n{\n    var expected = DateTimeOffset.UtcNow.AddMinutes(10).ToString(\"HH:mm:ss\");\n    var code = new LoginCodes().Create();   // takes 60 ms\n    Assert.Equal(expected, code.Expires.ToString(\"HH:mm:ss\"));\n}",
+          "lang": "csharp"
+        },
+        {
+          "kind": "log",
+          "title": "One of the failures",
+          "caption": "",
+          "lines": [
+            {
+              "time": "",
+              "level": "error",
+              "text": "LoginCodeTests.Code_expires_in_ten_minutes [FAIL]"
+            },
+            {
+              "time": "",
+              "level": "error",
+              "text": "Assert.Equal() Failure: Expected: \"16:19:27\", Actual: \"16:19:28\""
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Allow a difference of two seconds.",
+          "verdict": "ok",
+          "consequence": "It works most of the time, and for a quick repair it's acceptable. On a very busy build server two seconds can pass as well, and you still can't test what happens after ten minutes without waiting for them."
+        },
+        {
+          "text": "Let the code take a `TimeProvider`, and give it a clock in the test that doesn't move.",
+          "verdict": "best",
+          "consequence": "The test reads the clock, the code reads it 60 ms later, and now and then a second ends in between. With a `FakeTimeProvider` both see the same time, always. You can also move that clock ten minutes ahead and test what matters most: that the code really stops working."
+        },
+        {
+          "text": "Compare only hours and minutes.",
+          "verdict": "bad",
+          "consequence": "Then it fails when a **minute** ends in between. That's sixty times rarer, so the next person will need sixty times longer to find it."
+        },
+        {
+          "text": "Make `Create()` faster.",
+          "verdict": "bad",
+          "consequence": "The window gets smaller, but it never closes. And 60 ms is what a safe hash costs."
+        }
+      ]
+    },
+    {
+      "title": "The mail",
+      "prompt": "And the one that fails in 26% of the runs. What do you change?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "The test",
+          "caption": "",
+          "code": "[Fact] public async Task Order_mail_is_sent()\n{\n    var queue = new MailQueue();\n    queue.Enqueue(\"ana@example.com\");       // sent in the background\n    await Task.Delay(100);                  // \"that's always enough\"\n    Assert.Contains(\"ana@example.com\", queue.Sent);\n}",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Wait 5 seconds instead of 100 ms.",
+          "verdict": "ok",
+          "consequence": "It will hardly ever fail again. But every run now takes 5 seconds longer. With 100 tests like this one, that's up to 8 minutes of waiting in each build."
+        },
+        {
+          "text": "Try the test up to three times.",
+          "verdict": "bad",
+          "consequence": "It would fail less often, and it's still a guess about time. A mail that really arrives too late would look just like a flaky test."
+        },
+        {
+          "text": "Wait for the mail, not for a time: look every 10 ms, and give up after 10 seconds.",
+          "verdict": "best",
+          "consequence": "When the mail is there after 30 ms, the test goes on after 30 ms. When the server is busy, it waits as long as it has to. The 10 seconds only matter if the mail never comes, and then the test is right to fail."
+        },
+        {
+          "text": "Send the mail directly instead of in the background.",
+          "verdict": "bad",
+          "consequence": "Then customers wait for the mail server when they place an order. Don't make the app worse to please a test."
+        }
+      ]
+    }
+  ],
+  "debrief": "Three tests, three classic reasons: **shared state** between tests that run at the same time, **the real clock**, and **waiting for a time instead of an event**. Most flaky tests have one of these.\n\nAfter the repairs, 60 of 60 runs were green. The tests check the same things as before. And repairing the first one turned up a bug in the code.\n\nThe real damage wasn't the lost time. It was that people had learned to ignore red. So agree on a rule: a test that fails without a change gets repaired, or it leaves the build the same day, with a name and a date next to it.\n\nIn an interview, start with how you prove that a test is flaky: run the same commit many times. Then name the three reasons. Offer automatic repeats only as a bridge.",
+  "followUps": [
+    {
+      "question": "Is one failure in 10,000 runs a problem?",
+      "answer": "It depends on how many such tests you have. With 2,000 of them, 1 − 0.9999²⁰⁰⁰ is about 18%: nearly one build in five is red. That's why big teams treat a flaky test as a bug."
+    },
+    {
+      "question": "How do you find flaky tests before they annoy everyone?",
+      "answer": "Run the main branch at night, twenty times, without any change. Every failure is a flaky test. In the daily builds, look for tests that failed and then passed on the same commit; most build servers can list them."
+    },
+    {
+      "question": "What about tests against a real database or in a browser?",
+      "answer": "The same three reasons. Give each test its own data, or its own schema, instead of a shared set. In the browser, wait for what a user would see: Playwright's assertions such as `Expect(locator).ToBeVisibleAsync()` keep checking until it's there."
+    }
+  ],
+  "proof": {
+    "title": "Three xUnit v3 tests on .NET 10, run 60 times each way",
+    "note": "`run.sh` starts the same build again and again and counts what fails. The last block is the repaired suite.",
+    "code": "// 1. nothing shared: each test makes its own counter\nvar numbers = new InvoiceSequence();\nAssert.Equal(1, numbers.Next());\n\n// 2. a clock that only moves when the test says so\nvar time = new FakeTimeProvider(new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero));\nAssert.Equal(time.GetUtcNow().AddMinutes(10), new LoginCodes(time).Create().Expires);\n\n// 3. wait for the event, with a generous limit\nfor (var until = DateTime.UtcNow.AddSeconds(10); DateTime.UtcNow < until; await Task.Delay(10))\n{\n    lock (queue.Sent) { if (queue.Sent.Count > 0) { break; } }\n}\nAssert.Contains(\"ana@example.com\", queue.Sent);",
+    "output": "before: 60 runs, 1 at a time: 24 red (40%)\n     16 Flaky.MailTests.Order_mail_is_sent [FAIL]\n      7 Flaky.InvoiceTests.Numbers_go_up_by_one [FAIL]\n      3 Flaky.LoginCodeTests.Code_expires_in_ten_minutes [FAIL]\n    Flaky.InvoiceTests.Numbers_go_up_by_one [FAIL]\n      Assert.Equal() Failure: Values differ\n      Expected: 2\n      Actual:   4\n      Stack Trace:\n        Tests.cs(10,0): at Flaky.InvoiceTests.Numbers_go_up_by_one()\n    Flaky.LoginCodeTests.Code_expires_in_ten_minutes [FAIL]\n      Assert.Equal() Failure: Strings differ\n                        ↓ (pos 7)\n      Expected: \"16:19:27\"\n      Actual:   \"16:19:28\"\n                        ↑ (pos 7)\n    Flaky.MailTests.Order_mail_is_sent [FAIL]\n      Assert.Contains() Failure: Item not found in collection\n      Collection: []\n      Not found:  \"ana@example.com\"\n      Stack Trace:\n        Tests.cs(36,0): at Flaky.MailTests.Order_mail_is_sent()\nbefore: 60 runs, 4 at a time: 24 red (40%)\n     15 Flaky.MailTests.Order_mail_is_sent [FAIL]\n      8 Flaky.LoginCodeTests.Code_expires_in_ten_minutes [FAIL]\n      3 Flaky.InvoiceTests.Numbers_go_up_by_one [FAIL]\n    Flaky.InvoiceTests.Numbers_go_up_by_one [FAIL]\n      Assert.Equal() Failure: Values differ\n      Expected: 2\n      Actual:   4\n      Stack Trace:\n        Tests.cs(10,0): at Flaky.InvoiceTests.Numbers_go_up_by_one()\n    Flaky.LoginCodeTests.Code_expires_in_ten_minutes [FAIL]\n      Assert.Equal() Failure: Strings differ\n                        ↓ (pos 7)\n      Expected: \"16:20:02\"\n      Actual:   \"16:20:03\"\n                        ↑ (pos 7)\n    Flaky.MailTests.Order_mail_is_sent [FAIL]\n      Assert.Contains() Failure: Item not found in collection\n      Collection: []\n      Not found:  \"ana@example.com\"\n      Stack Trace:\n        Tests.cs(36,0): at Flaky.MailTests.Order_mail_is_sent()\nafter: 60 runs, 4 at a time: 0 red (0%)",
+    "source": "tools/runs/flaky/run.sh"
+  },
+  "lessons": [
+    "xunit-basics",
+    "integration-tests",
+    "ci-cd",
+    "locks-and-sync",
+    "mocking"
+  ]
+}

@@ -15,7 +15,13 @@
 
     @if (!_open)
     {
-        <p class="faint drill-hint">Say your answer out loud first, in about 30 seconds.</p>
+        <p class="faint drill-hint">
+            @if (Clock)
+            {
+                <svg class="@(Story ? "drill-clock long" : "drill-clock")" viewBox="0 0 36 36" aria-hidden="true" focusable="false"><circle cx="18" cy="18" r="15" /><circle class="run" cx="18" cy="18" r="15" pathLength="100" /></svg>
+            }
+            <span>Say your answer out loud first, in about @(Story ? "two minutes" : "30 seconds").</span>
+        </p>
         <button type="button" class="btn drill-reveal" aria-expanded="false" aria-controls="@($"{IdPrefix}-a")"
                 @onclick="Reveal">Show answer</button>
     }
@@ -52,7 +58,7 @@
                         @onclick="() => MarkAsync(DrillMark.Again)"><Icon Name="replay" />Again</button>
                 <button type="button" class="btn drill-hide" aria-expanded="true" @onclick="Hide">Hide answer</button>
             </div>
-            <p class="sr-only" role="status">@(_mark is null ? "" : _mark == DrillMark.Knew ? "Marked as known." : "Marked to practise again.")</p>
+            <p class="faint drill-when" role="status">@(_when is null ? "" : $"{(_mark == DrillMark.Knew ? "Good." : "No problem.")} It comes back {_when}.")</p>
         </div>
     }
 </article>
@@ -63,11 +69,16 @@
     /// <summary>The saved mark when the card is first shown: knew, again or null.</summary>
     [Parameter] public string? InitialMark { get; set; }
     [Parameter] public string? Label { get; set; }
+    /// <summary>Shows a ring that fills while the learner answers. It never blocks the answer.</summary>
+    [Parameter] public bool Clock { get; set; }
+    /// <summary>A story takes about two minutes instead of 30 seconds.</summary>
+    [Parameter] public bool Story { get; set; }
     [Parameter] public EventCallback<string> OnMarked { get; set; }
 
     private string IdPrefix => $"drill-{LessonId}-{Drill.Id}";
     private bool _open;
     private string? _mark;
+    private string? _when;
     private string? _seededFor;
 
     protected override void OnParametersSet()
@@ -77,6 +88,7 @@
         {
             _seededFor = key;
             _mark = InitialMark;
+            _when = null;
             _open = false;
         }
     }
@@ -87,7 +99,8 @@
     private async Task MarkAsync(string mark)
     {
         _mark = mark;
-        await Progress.MarkDrillAsync(LessonId, Drill.Id, mark);
+        var saved = await Progress.MarkDrillAsync(LessonId, Drill.Id, mark);
+        _when = ReviewSchedule.When(ReviewSchedule.Due(saved, Progress.Offset), Progress.Today);
         await OnMarked.InvokeAsync(mark);
     }
 }

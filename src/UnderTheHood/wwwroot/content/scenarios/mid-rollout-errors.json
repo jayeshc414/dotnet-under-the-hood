@@ -1,0 +1,494 @@
+{
+  "id": "mid-rollout-errors",
+  "title": "Errors come in steps during a release",
+  "setup": "Release day. Version 2 calls a customer's name `DisplayName` instead of `FullName`, in the code and in the database. The pipeline runs the database migration first. Then it replaces the four instances one after another.\n\nIn the test environment all was well. In production the error rate jumps to 75% the moment the release starts.",
+  "stages": [
+    {
+      "title": "Read the steps",
+      "prompt": "What do the steps tell you?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Requests that failed",
+          "caption": "100 requests a second, spread evenly over four instances.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s",
+            "32s",
+            "33s",
+            "34s",
+            "35s",
+            "36s",
+            "37s",
+            "38s",
+            "39s"
+          ],
+          "series": [
+            {
+              "label": "Failed",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                58,
+                75,
+                75,
+                75,
+                75,
+                50,
+                50,
+                50,
+                50,
+                50,
+                25,
+                25,
+                25,
+                25,
+                24,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "unit": "%",
+          "marks": [
+            {
+              "at": 10,
+              "label": "release starts"
+            }
+          ]
+        },
+        {
+          "kind": "log",
+          "title": "From the app's log",
+          "caption": "",
+          "lines": [
+            {
+              "time": "11s",
+              "level": "error",
+              "text": "SqlException 207: Invalid column name 'FullName'."
+            },
+            {
+              "time": "11s",
+              "level": "error",
+              "text": "SqlException 207: Invalid column name 'FullName'."
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "title": "Which version answered",
+          "caption": "",
+          "columns": [
+            "Version",
+            "Requests",
+            "Failed"
+          ],
+          "rows": [
+            [
+              "1",
+              "1,755",
+              "732"
+            ],
+            [
+              "2",
+              "2,245",
+              "0"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Version 2 has a bug.",
+          "verdict": "bad",
+          "consequence": "Not a single request to version 2 failed. All errors come from version 1, which was fine until the migration ran."
+        },
+        {
+          "text": "The old version can't work with the new database. With every instance that's replaced, fewer requests fail.",
+          "verdict": "best",
+          "consequence": "At first three of the four instances still run version 1: 75%. Then two, 50%. Then one, 25%. Version 1 asks for `FullName`, and since the migration that column is gone. Version 2 works."
+        },
+        {
+          "text": "The migration overloads the database.",
+          "verdict": "bad",
+          "consequence": "Then both versions would be slow. These errors are immediate, and they name a column."
+        },
+        {
+          "text": "The load balancer sends requests to instances that are still starting.",
+          "verdict": "bad",
+          "consequence": "That gives a short peak for each instance that starts, with connection errors. Here the rate is flat for five seconds at a time, and the error comes from the database."
+        }
+      ]
+    },
+    {
+      "title": "Seven seconds in",
+      "prompt": "What do you do?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "The state of the release",
+          "caption": "",
+          "columns": [
+            "Instance",
+            "Version",
+            "Requests"
+          ],
+          "rows": [
+            [
+              "1",
+              "2",
+              "work"
+            ],
+            [
+              "2",
+              "2",
+              "work"
+            ],
+            [
+              "3",
+              "1",
+              "fail"
+            ],
+            [
+              "4",
+              "1",
+              "fail"
+            ]
+          ]
+        },
+        {
+          "kind": "note",
+          "title": "Your options",
+          "caption": "",
+          "text": "The pipeline replaces an instance every five seconds. It has a button that puts version 1 back on all instances at once. It doesn't touch the database."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Press the button and go back to version 1.",
+          "verdict": "bad",
+          "consequence": "That's the trap. Version 1 is the one that fails. In a second run the button was pressed at this moment: from then on **every** request failed. The code was rolled back, the database wasn't."
+        },
+        {
+          "text": "Rename the column back first, then press the button.",
+          "verdict": "ok",
+          "consequence": "That works, and it's the way out if version 2 turns out to have another problem. But version 2 breaks as soon as you rename the column, so you'll have errors until it's gone. And the release is still ahead of you."
+        },
+        {
+          "text": "Restart the two instances that fail.",
+          "verdict": "bad",
+          "consequence": "They come back with the same code and ask for the same missing column."
+        },
+        {
+          "text": "Let the release finish, and speed it up if you can.",
+          "verdict": "best",
+          "consequence": "The new version fits the database, so every instance you replace takes errors away. Eight seconds later the error rate was zero. In the whole run 732 of 4,000 requests failed."
+        }
+      ]
+    },
+    {
+      "title": "Without a single error",
+      "prompt": "How should the next rename be released?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Requests that failed: the two ways this day could go",
+          "caption": "",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s",
+            "32s",
+            "33s",
+            "34s",
+            "35s",
+            "36s",
+            "37s",
+            "38s",
+            "39s"
+          ],
+          "series": [
+            {
+              "label": "Release finished",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                58,
+                75,
+                75,
+                75,
+                75,
+                50,
+                50,
+                50,
+                50,
+                50,
+                25,
+                25,
+                25,
+                25,
+                24,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "label": "Rolled back at 17 s",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                40,
+                75,
+                75,
+                75,
+                75,
+                50,
+                50,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100
+              ]
+            }
+          ],
+          "unit": "%",
+          "marks": [
+            {
+              "at": 10,
+              "label": "release starts"
+            },
+            {
+              "at": 17,
+              "label": "rollback"
+            }
+          ]
+        },
+        {
+          "kind": "note",
+          "title": "The rule behind it",
+          "caption": "",
+          "text": "During a rollout the old and the new version run at the same time, against **one** database. For as long as that lasts, the database has to fit both."
+        }
+      ],
+      "choices": [
+        {
+          "text": "In one release, with the shop in maintenance mode for a few minutes.",
+          "verdict": "ok",
+          "consequence": "Simple, and often fine for an internal tool. Customers see a closed shop, though, and you'd do it for every such change."
+        },
+        {
+          "text": "Replace the instances first and run the migration afterwards.",
+          "verdict": "bad",
+          "consequence": "Then version 2 asks for `DisplayName` before it exists. The same errors, in the opposite order."
+        },
+        {
+          "text": "In several releases: add the new column and write both, move the reads over, drop the old column at the end.",
+          "verdict": "best",
+          "consequence": "Each step fits the version before it and the one after it. In the run 0 of 4,000 requests failed. This is called **expand and contract**. It also makes the rollback button safe again, because `FullName` is still there and still up to date."
+        },
+        {
+          "text": "Start four new instances next to the old ones, and move all traffic over at once.",
+          "verdict": "bad",
+          "consequence": "That's blue-green deployment. It makes the switch quick, but old and new still share one database. Whichever version is running when the column is renamed breaks."
+        }
+      ]
+    },
+    {
+      "title": "Fill the new column",
+      "prompt": "Version 2 now adds `DisplayName`, writes both columns and still reads the old one. When do you copy the existing names into the new column?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "Version 2",
+          "caption": "",
+          "code": "-- the migration\nALTER TABLE dbo.Customers ADD DisplayName nvarchar(80) NULL;\n\n-- version 2 writes both and reads the old one\nUPDATE dbo.Customers\nSET FullName = @name, DisplayName = @name WHERE Id = @id;\nSELECT FullName FROM dbo.Customers WHERE Id = @id;",
+          "lang": "text"
+        },
+        {
+          "kind": "note",
+          "title": "Remember",
+          "caption": "",
+          "text": "Version 1 runs for another 15 seconds, next to version 2. It knows nothing about `DisplayName`."
+        }
+      ],
+      "choices": [
+        {
+          "text": "After the last instance of version 1 is gone.",
+          "verdict": "best",
+          "consequence": "Until then version 1 keeps changing `FullName` on its own, and whatever you have copied can go out of date. Copied at the end, not one of the 1,000 rows differed. The next release can now read `DisplayName`. With millions of rows, copy in batches of a few thousand, so that no lock lasts long."
+        },
+        {
+          "text": "Right after the column has been added, as part of the migration.",
+          "verdict": "bad",
+          "consequence": "70 customers changed their name through version 1 after the copy. They had an old name in `DisplayName`, and the next release would have shown it to them. No error anywhere, just wrong names."
+        },
+        {
+          "text": "Never. The next release reads the old column whenever the new one is empty.",
+          "verdict": "ok",
+          "consequence": "It works while both columns exist. But then you can never drop the old one, and every query has to know about both. That's how databases get two columns for everything."
+        },
+        {
+          "text": "While the release runs, instance by instance.",
+          "verdict": "bad",
+          "consequence": "The instances share one table. As long as a single old one is left, it can change any row."
+        }
+      ]
+    }
+  ],
+  "debrief": "The migration removed a column that the running version still needed. Each old instance failed until it was replaced: 75%, 50%, 25%, 0.\n\nThe rollback was the trap. It brings back the version that fails and leaves the database as it is, so every request fails. **Know what your rollback button doesn't undo.**\n\nThe rule for every release without downtime: the database must fit the version before and the version after. So a rename becomes three small steps: **add, switch, remove**. More releases, and none of them is exciting.\n\nIn an interview, say why both versions run at the same time, and the rest follows. Mention the backfill as well. That it has to wait for the last old instance is the detail most people miss.",
+  "followUps": [
+    {
+      "question": "Which other changes break a release in the same way?",
+      "answer": "Dropping a column or a table, changing its type, or making a column `NOT NULL` while the old version doesn't fill it. And outside the database: a renamed field in a message or an API response, or a cached object that the other version can't read. Each version has to understand what the other one writes."
+    },
+    {
+      "question": "Do you have to rename the column at all?",
+      "answer": "Often not. In EF Core you can rename the property and map it to the old column with `HasColumnName(\"FullName\")`. The code gets the better name today, without a migration. If you do rename a property without it, read the generated migration: EF Core may drop the column and add a new one, and the data is gone."
+    },
+    {
+      "question": "How do you catch this before the release?",
+      "answer": "Apply the new migration to a test database, then run the integration tests of the version that's in production **now** against it. If they fail, the release would have failed too. It's one extra job in the pipeline."
+    }
+  ],
+  "proof": {
+    "title": "Four instances behind a load balancer and SQL Server 2022, 100 requests a second for 40 seconds",
+    "note": "One request in five changes a customer's name, the others read it. All four plans ran side by side, each with a database of its own.",
+    "code": "-- release 1: the old version keeps working, the new one writes both columns\nALTER TABLE dbo.Customers ADD DisplayName nvarchar(80) NULL;\nUPDATE dbo.Customers SET FullName = @n, DisplayName = @n WHERE Id = @id;\n\n-- once the last old instance is gone\nUPDATE dbo.Customers SET DisplayName = FullName\n WHERE DisplayName IS NULL OR DisplayName <> FullName;\n\n-- release 2: read DisplayName, still write both\n-- release 3: write only DisplayName; when it's out everywhere:\nALTER TABLE dbo.Customers DROP COLUMN FullName;",
+    "output": "rename the column, then roll out: 732 of 4,000 requests failed; by version: v1 732 of 1755, v2 0 of 2245\n    10 s  migration: EXEC sp_rename 'dbo.Customers.FullName', 'DisplayName', 'COLUMN'\n    10 s  instance 1 runs version 2\n    15 s  instance 2 runs version 2\n    20 s  instance 3 runs version 2\n    25 s  instance 4 runs version 2\n  732 x v1: SqlException 207: Invalid column name 'FullName'.\nsecond failed% (100 requests a second)\n0 0 0 0 0 0 0 0 0 0 58 75 75 75 75 50 50 50 50 50 25 25 25 25 24 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nthe same, rolled back at 17 s: 2740 of 4,000 requests failed; by version: v1 2740 of 3787, v2 0 of 213\n    10 s  migration: EXEC sp_rename 'dbo.Customers.FullName', 'DisplayName', 'COLUMN'\n    10 s  instance 1 runs version 2\n    15 s  instance 2 runs version 2\n    17 s  rolled back: every instance runs version 1\n  2740 x v1: SqlException 207: Invalid column name 'FullName'.\nsecond failed% (100 requests a second)\n0 0 0 0 0 0 0 0 0 0 40 75 75 75 75 50 50 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100 100\nadd the new column first, drop the old one in a later release: 0 of 4,000 requests failed; by version: v1 0 of 1750, v2 0 of 2250\n    10 s  migration: ALTER TABLE dbo.Customers ADD DisplayName nvarchar(80) NULL\n    10 s  instance 1 runs version 2\n    15 s  instance 2 runs version 2\n    20 s  instance 3 runs version 2\n    25 s  instance 4 runs version 2\n        the last old instance is gone: 0 customers have an old name in DisplayName, 870 have none\n    30 s  backfill: UPDATE dbo.Customers SET DisplayName = FullName WHERE DisplayName IS NULL OR DisplayName <> FullName\n        after the backfill: 0 customers have an old name in DisplayName, 0 have none\nsecond failed% (100 requests a second)\n0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nthe same, but the new column is filled straight away: 0 of 4,000 requests failed; by version: v1 0 of 1751, v2 0 of 2249\n    10 s  migration: ALTER TABLE dbo.Customers ADD DisplayName nvarchar(80) NULL\n    10 s  backfill: UPDATE dbo.Customers SET DisplayName = FullName WHERE DisplayName IS NULL OR DisplayName <> FullName\n    10 s  instance 1 runs version 2\n    15 s  instance 2 runs version 2\n    20 s  instance 3 runs version 2\n    25 s  instance 4 runs version 2\n        the last old instance is gone: 70 customers have an old name in DisplayName, 0 have none\nsecond failed% (100 requests a second)\n0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0",
+    "source": "tools/runs/incidents/Rollout.cs"
+  },
+  "lessons": [
+    "migrations",
+    "ci-cd",
+    "kubernetes-for-dotnet",
+    "drills-production"
+  ]
+}

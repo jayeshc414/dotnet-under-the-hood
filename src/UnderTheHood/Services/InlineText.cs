@@ -11,7 +11,7 @@ public enum SpanKind
 public readonly record struct TextSpan(SpanKind Kind, string Text);
 
 /// <summary>
-/// A tiny formatter for lesson prose: paragraphs split on blank lines,
+/// A tiny formatter for lesson prose: paragraphs split on blank lines, a list when every line starts with "- ",
 /// <c>**bold**</c>, <c>*italic*</c> and <c>`code`</c>. Output is rendered as text, never as raw HTML.
 /// </summary>
 public static class InlineText
@@ -20,6 +20,13 @@ public static class InlineText
         string.IsNullOrWhiteSpace(text)
             ? []
             : text.Replace("\r\n", "\n").Split("\n\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>The items if the paragraph is a list, otherwise none.</summary>
+    public static IReadOnlyList<string> ListItems(string paragraph)
+    {
+        var lines = paragraph.Split('\n', StringSplitOptions.TrimEntries);
+        return lines.All(l => l.StartsWith("- ", StringComparison.Ordinal)) ? [.. lines.Select(l => l[2..])] : [];
+    }
 
     public static IReadOnlyList<TextSpan> Parse(string? text)
     {

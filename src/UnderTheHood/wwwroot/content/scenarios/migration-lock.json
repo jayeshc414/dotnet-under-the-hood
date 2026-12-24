@@ -1,0 +1,446 @@
+{
+  "id": "migration-lock",
+  "title": "A 4 ms migration took the shop down for ten seconds",
+  "setup": "Release day. The migration adds one nullable column to the orders table, which has 3 million rows. In staging it took **4 ms**.\n\nIn production the shop stopped answering the moment the migration started. For ten seconds every page that reads an order timed out. Then it recovered on its own, and the migration log says \"done\".",
+  "stages": [
+    {
+      "title": "Where to look",
+      "prompt": "It's happening right now and you have the database open. What do you look at?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Slowest order lookup, per second",
+          "caption": "100 lookups a second by primary key. Each normally takes about 2 ms.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s"
+          ],
+          "series": [
+            {
+              "label": "Slowest",
+              "points": [
+                118.0,
+                2.0,
+                3.0,
+                7.0,
+                5.0,
+                10068.0,
+                5003.0,
+                5001.0,
+                5001.0,
+                5003.0,
+                5067.0,
+                4110.0,
+                3145.0,
+                2169.0,
+                1189.0,
+                225.0,
+                2.0,
+                4.0,
+                2.0,
+                2.0,
+                2.0,
+                2.0,
+                2.0,
+                4.0,
+                2.0
+              ]
+            }
+          ],
+          "unit": "ms",
+          "marks": [
+            {
+              "at": 5,
+              "label": "migration starts"
+            }
+          ]
+        },
+        {
+          "kind": "chart",
+          "title": "Failed lookups, per second",
+          "caption": "401 lookups failed in all, with \"Timeout expired\" while waiting for a connection.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s"
+          ],
+          "series": [
+            {
+              "label": "Failed",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                100,
+                100,
+                100,
+                100,
+                1,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "unit": "requests",
+          "marks": [
+            {
+              "at": 5,
+              "label": "migration starts"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The running requests, and what each of them is waiting for.",
+          "verdict": "best",
+          "consequence": "In SQL Server that's `sys.dm_exec_requests`: one row per request, with the wait type and the session that blocks it. When everything stops at once and nothing is busy, somebody is waiting for somebody."
+        },
+        {
+          "text": "The CPU and memory of the database server.",
+          "verdict": "bad",
+          "consequence": "Both are close to idle. Waiting for a lock uses neither, so the dashboard looks calmer than usual."
+        },
+        {
+          "text": "The progress of the migration, to see how much is left.",
+          "verdict": "bad",
+          "consequence": "There's nothing to see: adding a nullable column has no progress to report. Whether it's running or **waiting** is the question."
+        },
+        {
+          "text": "The app's logs, and restart it if they show timeouts.",
+          "verdict": "bad",
+          "consequence": "They do show timeouts, for getting a connection. New instances would open new connections and join the same queue."
+        }
+      ]
+    },
+    {
+      "title": "Who waits for whom",
+      "prompt": "Four of the 101 rows. What is going on?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "sys.dm_exec_requests, four seconds in",
+          "caption": "The first one is a CSV export that somebody started two seconds before the migration. The other 97 rows look like the last two.",
+          "columns": [
+            "Session",
+            "Blocked by",
+            "Wait type",
+            "Waiting",
+            "Statement"
+          ],
+          "rows": [
+            [
+              "76",
+              "nobody",
+              "ASYNC_NETWORK_IO",
+              "33 ms",
+              "SELECT Id, CustomerId, Total, Address FROM dbo.Orders"
+            ],
+            [
+              "77",
+              "76",
+              "LCK_M_SCH_M",
+              "4,012 ms",
+              "ALTER TABLE dbo.Orders ADD Channel tinyint NULL"
+            ],
+            [
+              "71",
+              "77",
+              "LCK_M_IS",
+              "4,006 ms",
+              "SELECT Total FROM dbo.Orders WHERE Id=@1"
+            ],
+            [
+              "75",
+              "77",
+              "LCK_M_IS",
+              "3,997 ms",
+              "SELECT Total FROM dbo.Orders WHERE Id=@1"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The `ALTER` is rewriting 3 million rows.",
+          "verdict": "bad",
+          "consequence": "It has been waiting for 4,012 ms and hasn't started. A nullable column changes only the table's description, so there are no rows to rewrite."
+        },
+        {
+          "text": "The export has locked the table.",
+          "verdict": "bad",
+          "consequence": "On its own it blocks no reader: in the two seconds before the migration, lookups took a few milliseconds while it ran."
+        },
+        {
+          "text": "The `ALTER` waits for the export to finish, and everybody else queues up behind the `ALTER`.",
+          "verdict": "best",
+          "consequence": "Changing a table needs a **schema modification lock** (`Sch-M`), and that means nobody else may be using it. The export only reads, and the lookups could share the table with it. But the queue is fair: once the `ALTER` is waiting, new requests line up **behind** it. So a 4 ms change blocks a table for as long as the longest query that is already running."
+        },
+        {
+          "text": "The connection pool is too small.",
+          "verdict": "bad",
+          "consequence": "It did fill up, which is why requests failed. That's the result: 100 lookups are waiting for a lock and each holds a connection. A bigger pool means more of them waiting."
+        }
+      ]
+    },
+    {
+      "title": "Get the shop back",
+      "prompt": "What do you stop?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "Your options",
+          "caption": "",
+          "text": "You can end any session with `KILL`. The export is for the finance team and has been running for 6 seconds. The migration has been waiting for 4. Lookups arrive at 100 a second."
+        }
+      ],
+      "choices": [
+        {
+          "text": "The export.",
+          "verdict": "ok",
+          "consequence": "That works too: the `ALTER` gets its lock, needs 4 ms and the queue drains. Finance has to start again, though, and if another long query is already running you've gained nothing."
+        },
+        {
+          "text": "The migration.",
+          "verdict": "best",
+          "consequence": "It hasn't changed anything yet, so nothing is lost. The moment it leaves the queue, the lookups behind it run. You can start it again later, in a safer way."
+        },
+        {
+          "text": "The waiting lookups.",
+          "verdict": "bad",
+          "consequence": "A hundred new ones arrive every second, and they join the same queue."
+        },
+        {
+          "text": "Nothing. It's only 4 ms of work.",
+          "verdict": "bad",
+          "consequence": "That's how long it **runs**. How long it waits depends on the export, and an export can take an hour."
+        }
+      ]
+    },
+    {
+      "title": "Run it safely",
+      "prompt": "How should the pipeline run this migration from now on?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Slowest order lookup, per second: the second attempt",
+          "caption": "The same export, the same traffic, a different way to run the migration. No lookup failed.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s"
+          ],
+          "series": [
+            {
+              "label": "Slowest",
+              "points": [
+                3.0,
+                2.0,
+                2.0,
+                4.0,
+                3.0,
+                1013.0,
+                28.0,
+                4.0,
+                5.0,
+                1008.0,
+                33.0,
+                3.0,
+                3.0,
+                1005.0,
+                35.0,
+                2.0,
+                2.0,
+                4.0,
+                2.0,
+                2.0
+              ]
+            }
+          ],
+          "unit": "ms",
+          "marks": [
+            {
+              "at": 5,
+              "label": "try 1"
+            },
+            {
+              "at": 9,
+              "label": "try 2"
+            },
+            {
+              "at": 13,
+              "label": "try 3"
+            },
+            {
+              "at": 17,
+              "label": "done"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "At three in the morning.",
+          "verdict": "ok",
+          "consequence": "There are fewer customers, but nights are when exports, backups and reports run: exactly the long queries it would have to wait for. Do it with the lock timeout as well, and the hour hardly matters."
+        },
+        {
+          "text": "Add `WITH (NOLOCK)` to the export.",
+          "verdict": "bad",
+          "consequence": "A `NOLOCK` query still takes a schema stability lock, so the `ALTER` waits just the same. And finance gets rows that may never have been committed."
+        },
+        {
+          "text": "Let the app run its migrations when it starts.",
+          "verdict": "bad",
+          "consequence": "Then several instances try it at once, a blocked migration means the app doesn't start, and the app needs the right to change tables. Run migrations as their own step."
+        },
+        {
+          "text": "With `SET LOCK_TIMEOUT 1000`, and try again a few seconds later when it gives up.",
+          "verdict": "best",
+          "consequence": "That's what the chart shows. Three times the migration gave up after one second (error 1222) and let the queue go. The fourth try came after the export and took 4 ms. The longest anybody waited was about a second, and nothing failed."
+        }
+      ]
+    },
+    {
+      "title": "The next release",
+      "prompt": "The next migration has five statements. Which of them can't run like this on a busy table, even with nobody in the way?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "Next release",
+          "caption": "SQL Server 2022, Developer edition, 3 million rows.",
+          "code": "ALTER TABLE dbo.Orders ADD Notes nvarchar(200) NULL;\nALTER TABLE dbo.Orders ADD Priority int NOT NULL\n    CONSTRAINT DF_Priority DEFAULT 0;\nCREATE INDEX IX_Orders_CustomerId ON dbo.Orders (CustomerId);\nCREATE INDEX IX_Orders_CustomerId_Online ON dbo.Orders (CustomerId)\n    WITH (ONLINE = ON);\nALTER TABLE dbo.Orders ALTER COLUMN CustomerId bigint NOT NULL;",
+          "lang": "text"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Only the change from `int` to `bigint`.",
+          "verdict": "bad",
+          "consequence": "It's the worst one: nobody could read or write for 7,725 ms. But the plain index build also stopped every insert for 1,813 ms."
+        },
+        {
+          "text": "Both new columns.",
+          "verdict": "bad",
+          "consequence": "They took 4 and 5 ms. Even the `NOT NULL` one is only a change to the description here, because the default is a constant. (Standard edition does write it to every row.)"
+        },
+        {
+          "text": "The index without `ONLINE`, and the change from `int` to `bigint`.",
+          "verdict": "best",
+          "consequence": "Measured: the plain index build blocked inserts for 1,813 ms. The type change rewrote every row and blocked **everything**, reads too, for 7,725 ms. With a hundred times the rows, that's minutes. Build the index with `ONLINE = ON` (Enterprise edition or Azure SQL). For the type, add a new column, copy in small batches, then switch."
+        },
+        {
+          "text": "All five.",
+          "verdict": "bad",
+          "consequence": "Three are fine: the two new columns took a few milliseconds, and the online index build held up inserts for only 20 ms."
+        }
+      ]
+    }
+  ],
+  "debrief": "The migration needed 4 ms of work and an instant when nobody was using the table. A CSV export was, so the `ALTER` waited, and **everyone who came after it waited behind it**. After five seconds the connection pool was empty as well, and 401 requests failed.\n\nThe view that explains it is `sys.dm_exec_requests`: the lookups were blocked by the migration, and the migration by the export.\n\nFrom now on: a short `LOCK_TIMEOUT` and a few retries for every schema change, `ONLINE = ON` for indexes, and changes that rewrite rows done in small steps. Staging can't show you this problem, because nobody is using staging.\n\nIn an interview, the phrase to land is \"a fast migration can still cause a long outage, because it has to wait for a lock and everybody else queues behind it\".",
+  "followUps": [
+    {
+      "question": "Is it the same in PostgreSQL?",
+      "answer": "Yes, the queue behaves the same way: `ALTER TABLE` needs an `ACCESS EXCLUSIVE` lock and new queries line up behind it. Set `lock_timeout` before the change and use `CREATE INDEX CONCURRENTLY`."
+    },
+    {
+      "question": "How do you run EF Core migrations in production?",
+      "answer": "As a separate, reviewed step in the pipeline: an idempotent script (`dotnet ef migrations script --idempotent`) or a migration bundle, run by an account that may change tables. The app's own account may only read and write data."
+    },
+    {
+      "question": "How would you find the blocker if you had only one query?",
+      "answer": "`SELECT session_id, blocking_session_id, wait_type, wait_time FROM sys.dm_exec_requests WHERE blocking_session_id <> 0`. Follow the chain to the session that blocks others and isn't blocked itself. It may be idle in an open transaction, and then it's only in `sys.dm_exec_sessions`."
+    }
+  ],
+  "proof": {
+    "title": "SQL Server 2022, an orders table with 3 million rows and 100 lookups a second from .NET 10",
+    "note": "The export is a plain `SELECT` that a client reads slowly. The pool has the default 100 connections and a 5-second connect timeout.",
+    "code": "-- as written: waits as long as it takes, and blocks everyone behind it\nALTER TABLE dbo.Orders ADD Channel tinyint NULL;\n\n// from the pipeline: give up after a second, let the queue go, try again\nawait Exec(c, \"SET LOCK_TIMEOUT 1000\");\nfor (var attempt = 1; ; attempt++)\n{\n    try { await Exec(c, \"ALTER TABLE dbo.Orders ADD Channel tinyint NULL\"); break; }\n    catch (SqlException e) when (e.Number == 1222 && attempt < 20)   // lock request time out\n    {\n        await Task.Delay(3000);\n    }\n}",
+    "output": "dbo.Orders: 3,000,000 rows, 361 MB\n--- the migration as written\n    9.0 s  sys.dm_exec_requests: 101 requests\n    session 76, blocked by 0, ASYNC_NETWORK_IO 33 ms: SELECT Id, CustomerId, Total, Address FROM dbo.Orders\n    session 77, blocked by 76, LCK_M_SCH_M 4,012 ms: ALTER TABLE dbo.Orders ADD Channel tinyint NULL\n    session 71, blocked by 77, LCK_M_IS 4,006 ms: (@1 int)SELECT [Total] FROM [dbo].[Orders] WHERE [Id]=@1\n    session 75, blocked by 77, LCK_M_IS 3,997 ms: (@1 int)SELECT [Total] FROM [dbo].[Orders] WHERE [Id]=@1\n   15.0 s  export finished\n   15.0 s  migration attempt 1: done after 10,002 ms\nsecond slowest-ms failed\n 0 118 0\n 1 2 0\n 2 3 0\n 3 7 0\n 4 5 0\n 5 10068 0\n 6 5003 100\n 7 5001 100\n 8 5001 100\n 9 5003 100\n10 5067 1\n11 4110 0\n12 3145 0\n13 2169 0\n14 1189 0\n15 225 0\n16 2 0\n17 4 0\n18 2 0\n19 2 0\n20 2 0\n21 2 0\n22 2 0\n23 4 0\n24 2 0\n401 x Timeout expired\n--- with SET LOCK_TIMEOUT 1000 and retries\n    6.0 s  migration attempt 1: error 1222, lock request time out period exceeded\n   10.0 s  migration attempt 2: error 1222, lock request time out period exceeded\n   14.0 s  migration attempt 3: error 1222, lock request time out period exceeded\n   15.0 s  export finished\n   17.0 s  migration attempt 4: done after 4 ms\nsecond slowest-ms failed\n 0 3 0\n 1 2 0\n 2 2 0\n 3 4 0\n 4 3 0\n 5 1013 0\n 6 28 0\n 7 4 0\n 8 5 0\n 9 1008 0\n10 33 0\n11 3 0\n12 3 0\n13 1005 0\n14 35 0\n15 2 0\n16 2 0\n17 4 0\n18 2 0\n19 2 0\n--- each statement on its own, with no long query running: how long it ran, and the longest any insert or read waited\nALTER TABLE dbo.Orders ADD Notes nvarchar(200) NULL: 5 ms, reads waited up to 2 ms, inserts up to 4 ms\nALTER TABLE dbo.Orders ADD Priority int NOT NULL CONSTRAINT DF_Priority DEFAULT 0: 4 ms, reads waited up to 2 ms, inserts up to 5 ms\nCREATE INDEX IX_Orders_CustomerId ON dbo.Orders (CustomerId): 1,812 ms, reads waited up to 12 ms, inserts up to 1,813 ms\nCREATE INDEX IX_Orders_CustomerId_Online ON dbo.Orders (CustomerId) WITH (ONLINE = ON): 1,477 ms, reads waited up to 12 ms, inserts up to 20 ms\nALTER TABLE dbo.Orders ALTER COLUMN CustomerId bigint NOT NULL: 7,731 ms, reads waited up to 7,725 ms, inserts up to 7,728 ms",
+    "source": "tools/runs/incidents/Migration.cs"
+  },
+  "lessons": [
+    "migrations",
+    "transactions-isolation",
+    "sql-indexes-in-depth",
+    "ci-cd",
+    "ado-net-dapper"
+  ]
+}

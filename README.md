@@ -13,6 +13,8 @@ interview, a C# sample, common traps and a short quiz.
   backed by small C# models). Their numbers come from local .NET 10 runs.
 - **Scenarios** (`#/scenarios`): production incidents to work through, with charts, logs and traces as evidence, a
   decision at each stage, and a debrief that shows the program the evidence came from.
+- **Daily practice** (`#/practice/today`): five interview questions a day. "Again" brings a question back tomorrow,
+  "Knew it" brings it back later each time, and a finished scenario comes back as a story to tell out loud.
 
 Curriculum: 28 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, real-time and push notifications, observability, Docker and Kubernetes, Azure and AI, ending with interview drills.
 See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
@@ -86,11 +88,11 @@ regenerate it with `node tools/visual/share-card.js` after changing the card.
 ```
 src/UnderTheHood/            Blazor WebAssembly app
   App.razor                  hash router: picks the page from #/...
-  Pages/                     Home, Module, Lesson (player + recap), Scenarios, Scenario, Practice, Progress,
-                             Glossary, Search, About
+  Pages/                     Home, Module, Lesson (player + recap), Scenarios, Scenario, Practice, Daily (today's
+                             practice), Progress, Glossary, Search, About
   Components/                DiagramView, SimPlayer, EvidenceView, StepTimeline, QuestionCard, Quiz, CodeBlock…
   Services/                  HashRoute, DiagramEngine, SimEngine, SimModels, ScenarioRules, ContentService,
-                             ProgressService, SearchService,
+                             ProgressService, PracticeService, ReviewSchedule, SearchService, BrowserClock,
                              CSharpHighlighter, InlineText, ThemeService, INavigator
   Models/                    Course, Lesson, Diagram, Sim, Scenario, ProgressData (+ source-generated JSON context)
   wwwroot/content/
@@ -100,6 +102,7 @@ src/UnderTheHood/            Blazor WebAssembly app
     scenarios.json           the scenario list
     scenarios/<id>.json      one file per scenario
 tests/UnderTheHood.Tests/    xUnit + bUnit tests, including content validation
+tools/runs/                  the programs behind the simulations and scenarios, and how to run them
 .github/workflows/ci.yml     build, test, publish; deploy to Pages from the default branch
 ```
 

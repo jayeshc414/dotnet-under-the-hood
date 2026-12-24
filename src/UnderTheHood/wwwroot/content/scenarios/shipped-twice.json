@@ -1,0 +1,223 @@
+{
+  "id": "shipped-twice",
+  "title": "An order was shipped twice",
+  "setup": "A customer got the same parcel twice. The warehouse system shows two shipments for order 250, 57 ms apart.\n\nIt's not the only one. A handful of orders every month are shipped twice, nearly always on a day with a deploy. Shipping is done by a worker that reads messages from RabbitMQ.",
+  "stages": [
+    {
+      "title": "What happened",
+      "prompt": "Here is everything the worker did with order 250. What happened?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "Order 250",
+          "caption": "",
+          "lines": [
+            {
+              "time": "  0 ms",
+              "level": "info",
+              "text": "message ship-250 delivered, redelivered: false"
+            },
+            {
+              "time": "  0 ms",
+              "level": "info",
+              "text": "order 250 shipped"
+            },
+            {
+              "time": "  0 ms",
+              "level": "error",
+              "text": "worker process dies before it can acknowledge"
+            },
+            {
+              "time": " 57 ms",
+              "level": "warn",
+              "text": "message ship-250 delivered, redelivered: true"
+            },
+            {
+              "time": " 57 ms",
+              "level": "info",
+              "text": "order 250 shipped"
+            },
+            {
+              "time": " 57 ms",
+              "level": "info",
+              "text": "acknowledged"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The customer ordered twice.",
+          "verdict": "bad",
+          "consequence": "There is one message, `ship-250`, and it was delivered twice."
+        },
+        {
+          "text": "The worker shipped the order and died before it could acknowledge the message, so the broker delivered it again.",
+          "verdict": "best",
+          "consequence": "The broker knows only what it's told. No acknowledgement means \"not done\" to it, so it hands the message to the next worker, marked `redelivered: true`. That's its promise: every message arrives **at least once**. A deploy that stops the worker between those two lines is enough."
+        },
+        {
+          "text": "Two workers took the message at the same time.",
+          "verdict": "bad",
+          "consequence": "A queue gives a message to one consumer at a time. The second delivery came only after the first worker's connection was gone."
+        },
+        {
+          "text": "RabbitMQ has a bug.",
+          "verdict": "bad",
+          "consequence": "It did what it promises. The other choice would be to forget a message when a worker crashes."
+        }
+      ]
+    },
+    {
+      "title": "The obvious fix",
+      "prompt": "A colleague suggests: \"Let's acknowledge first and ship afterwards. Then it can't come twice.\" What do you say?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "500 orders, and the worker dies on every 50th",
+          "caption": "",
+          "columns": [
+            "Worker",
+            "Shipments",
+            "Shipped twice",
+            "Never shipped"
+          ],
+          "rows": [
+            [
+              "Ship, then acknowledge",
+              "510",
+              "10",
+              "0"
+            ],
+            [
+              "Acknowledge, then ship",
+              "?",
+              "?",
+              "?"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Good idea, do it today.",
+          "verdict": "bad",
+          "consequence": "It does stop the double shipments. In the run 10 of 500 orders were never shipped instead, without an error anywhere."
+        },
+        {
+          "text": "Better: use the broker's exactly-once mode.",
+          "verdict": "bad",
+          "consequence": "No broker can make your warehouse part of its own transaction. Where \"exactly once\" is offered, as in Kafka, it covers messages and offsets inside the broker, not parcels."
+        },
+        {
+          "text": "Only together with a nightly check for paid orders without a shipment.",
+          "verdict": "ok",
+          "consequence": "That check finds the lost ones, and it's worth having in any case. But a customer waits a day longer, and it's more work than making the worker safe to repeat."
+        },
+        {
+          "text": "That swaps double shipments for lost ones.",
+          "verdict": "best",
+          "consequence": "Measured: no order was shipped twice, and **10 of 500 were never shipped**. The message was acknowledged, the worker died, and nobody was left who knew about the order. A second parcel you hear about the same day. A missing one you hear about weeks later."
+        }
+      ]
+    },
+    {
+      "title": "Safe to repeat",
+      "prompt": "The message will come twice now and then. How does the worker notice?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "The worker today",
+          "caption": "",
+          "code": "async Task Handle(Message m)\n{\n    await using var tx = await db.Database.BeginTransactionAsync();\n    db.Shipments.Add(new Shipment(m.OrderId));\n    await db.SaveChangesAsync();\n    await tx.CommitAsync();\n    await channel.BasicAckAsync(m.DeliveryTag, multiple: false);\n}",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Skip messages that have `redelivered: true`.",
+          "verdict": "bad",
+          "consequence": "The flag says the message was **delivered** before, not that it was handled. If the first worker died before it shipped, you'd skip an order that was never sent."
+        },
+        {
+          "text": "Remember handled ids in a `HashSet` in the worker.",
+          "verdict": "bad",
+          "consequence": "The worker's memory is gone when it crashes, which is exactly when you need it."
+        },
+        {
+          "text": "Save the message id in an inbox table, in the same transaction as the shipment. If it's already there, just acknowledge.",
+          "verdict": "best",
+          "consequence": "Same crashes, same redeliveries: 500 shipments, none twice, none missing. The id is the primary key, so the database refuses the second insert even if two workers try at once. And because both rows are saved together, there's never an id without a shipment."
+        },
+        {
+          "text": "Look for a shipment of this order first, and ship if there is none.",
+          "verdict": "ok",
+          "consequence": "It works for one worker and one parcel per order. Two workers can look at the same moment and both find nothing, and an order that is split into two parcels would never get its second one."
+        }
+      ]
+    },
+    {
+      "title": "Outside your database",
+      "prompt": "Shipping also books a courier, through the courier's HTTP API. Your transaction doesn't cover that. What do you do?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "The gap",
+          "caption": "",
+          "text": "The worker calls the courier, the courier books a pick-up, and the worker dies before it commits. The inbox row is rolled back, the message comes again, and the worker calls the courier a second time."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Send the shipment's id as an idempotency key with every booking.",
+          "verdict": "best",
+          "consequence": "The second call carries the same key, so the courier returns the first booking. This is the inbox again, on their side. If their API has no such key, ask whether it takes your reference number and refuses duplicates."
+        },
+        {
+          "text": "Make the call inside the transaction, so it's rolled back too.",
+          "verdict": "bad",
+          "consequence": "A rollback undoes your rows, not a phone call to somebody else's system. It also keeps your locks open for as long as the courier takes to answer."
+        },
+        {
+          "text": "Save \"book courier\" in an outbox table and let another process call them.",
+          "verdict": "ok",
+          "consequence": "Good for the case where the courier is down: the booking isn't lost. But that process can die after its call as well, so it still has to send a key."
+        },
+        {
+          "text": "Call the courier first, and open the transaction afterwards.",
+          "verdict": "bad",
+          "consequence": "The gap is the same: they have booked, you haven't saved, and the message comes again."
+        }
+      ]
+    }
+  ],
+  "debrief": "The worker shipped the order and died before it said so. The broker did its job and delivered the message again: **at least once** is what it promises. In the run 10 of 500 orders were shipped twice that way.\n\nAcknowledging first turns that into *at most once*, and 10 orders were never shipped. You can't get rid of the crash, so you make the repeat harmless: an **inbox** table that stores the message id in the same transaction as the work. For systems outside your database, send the same id as an idempotency key.\n\nAnd look at why it happens on deploy days: a worker that finishes its current message before it stops makes it far rarer.\n\nIn an interview, say \"exactly once is at-least-once delivery plus an idempotent consumer\", then draw the inbox, and mention the key for calls that leave your database.",
+  "followUps": [
+    {
+      "question": "Why mostly around deploys, and what do you do about it?",
+      "answer": "A deploy stops the workers. On shutdown, stop taking new messages, finish the ones in hand, acknowledge and then exit. The .NET host waits 30 seconds for that by default (`HostOptions.ShutdownTimeout`), and Kubernetes waits 30 seconds too (`terminationGracePeriodSeconds`) before it kills the pod."
+    },
+    {
+      "question": "How long do you keep the ids in the inbox?",
+      "answer": "Longer than a message can come back: at least the queue's longest retry and any time you might replay old messages. A week or a month is common. Delete old rows by date with a job."
+    },
+    {
+      "question": "What if the publisher sends no message id?",
+      "answer": "Use something that names the event: the order number and the kind of event, such as `order-250/ship`. Don't hash the whole message. If a timestamp in it changes, the hash does too."
+    }
+  ],
+  "proof": {
+    "title": "RabbitMQ with a .NET 10 worker and SQLite, 500 orders",
+    "note": "\"The worker dies\" is a connection that is cut at that point, once for every 50th order. The broker then delivers the unacknowledged message to the next connection.",
+    "code": "using (var tx = db.BeginTransaction())\n{\n    // Inbox.MessageId is the primary key, so the second insert changes nothing\n    if (Sql($\"INSERT OR IGNORE INTO Inbox VALUES ('{m.BasicProperties.MessageId}')\") == 1)\n    {\n        Sql($\"INSERT INTO Shipments (OrderId) VALUES ({order})\");\n    }\n    tx.Commit();                                    // the id and the shipment, or neither\n}\nawait ch.BasicAckAsync(m.DeliveryTag, false);       // a crash before this line is now harmless",
+    "output": "acknowledge first, then ship: 10 crashes, 490 shipments, 0 orders shipped twice, 10 never shipped\n    425 ms  message ship-250 delivered, redelivered: false\n    426 ms  acknowledged\n    426 ms  worker process dies\nship, then acknowledge: 10 crashes, 510 shipments, 10 orders shipped twice, 0 never shipped\n    373 ms  message ship-250 delivered, redelivered: false\n    373 ms  order 250 shipped\n    373 ms  worker process dies before it can acknowledge\n    430 ms  message ship-250 delivered, redelivered: true\n    430 ms  order 250 shipped\n    430 ms  acknowledged\nship once per message id, then acknowledge: 10 crashes, 500 shipments, 0 orders shipped twice, 0 never shipped\n    366 ms  message ship-250 delivered, redelivered: false\n    366 ms  order 250 shipped\n    367 ms  worker process dies before it can acknowledge\n    425 ms  message ship-250 delivered, redelivered: true\n    425 ms  message id already in the inbox, nothing to do\n    425 ms  acknowledged",
+    "source": "tools/runs/incidents/Queues.cs"
+  },
+  "lessons": [
+    "messaging",
+    "rabbitmq-dotnet",
+    "masstransit",
+    "event-driven-design",
+    "service-bus"
+  ]
+}

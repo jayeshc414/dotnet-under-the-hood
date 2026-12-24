@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace UnderTheHood.Models;
 
 /// <summary>One line of the scenario list in <c>content/scenarios.json</c>.</summary>
@@ -11,6 +13,10 @@ public sealed class ScenarioInfo
     /// <summary>mid or senior.</summary>
     public string Level { get; set; } = "mid";
     public int Minutes { get; set; } = 10;
+    /// <summary>A name from <c>SimIcons</c>, drawn on the card and the page.</summary>
+    public string Icon { get; set; } = "alert";
+    /// <summary>The lessons it exercises: the same list as in the scenario's own file, so lesson pages can link here.</summary>
+    public List<string> Lessons { get; set; } = [];
 }
 
 /// <summary>
@@ -64,12 +70,14 @@ public sealed class ScenarioProof
     public string Note { get; set; } = "";
     public string Code { get; set; } = "";
     public string Output { get; set; } = "";
+    /// <summary>Where the full program is in the repository, when <see cref="Code"/> shows only the part that matters.</summary>
+    public string Source { get; set; } = "";
 }
 
-/// <summary>One panel of evidence: a chart, log lines, a trace, a table or a short note.</summary>
+/// <summary>One panel of evidence: a chart, log lines, a trace, a table, code or a short note.</summary>
 public sealed class Evidence
 {
-    /// <summary>chart, log, trace, table or note.</summary>
+    /// <summary>chart, log, trace, table, code or note.</summary>
     public string Kind { get; set; } = "note";
     public string Title { get; set; } = "";
     public string Caption { get; set; } = "";
@@ -90,10 +98,16 @@ public sealed class Evidence
     public List<string> Columns { get; set; } = [];
     public List<List<string>> Rows { get; set; } = [];
 
+    // code
+    public string Code { get; set; } = "";
+    /// <summary>csharp, diff (lines start with "+", "-" or a space) or text.</summary>
+    public string Lang { get; set; } = "csharp";
+
     // note
     public string Text { get; set; } = "";
 
-    public static readonly HashSet<string> Kinds = ["chart", "log", "trace", "table", "note"];
+    public static readonly HashSet<string> Kinds = ["chart", "log", "trace", "table", "code", "note"];
+    public static readonly HashSet<string> Langs = ["csharp", "diff", "text"];
 }
 
 public sealed class ChartSeries
@@ -130,6 +144,7 @@ public sealed class TraceSpan
 }
 
 /// <summary>What the learner did in one scenario, kept in the browser.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 public sealed record ScenarioResult
 {
     /// <summary>Stages where the first pick was the best one.</summary>

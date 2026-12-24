@@ -9,17 +9,19 @@ public sealed record SearchHit(
     int? Step,
     string Where,
     string Snippet,
-    int Score)
+    int Score,
+    bool IsScenario = false)
 {
-    public string Href => Step is { } s ? HashRoute.ForLesson(LessonId, s) : HashRoute.ForRecap(LessonId);
+    public string Href => IsScenario ? HashRoute.ForScenario(LessonId)
+        : Step is { } s ? HashRoute.ForLesson(LessonId, s) : HashRoute.ForRecap(LessonId);
 }
 
-/// <summary>Plain in-memory search over lesson titles, steps, wrap-ups and quizzes.</summary>
+/// <summary>Plain in-memory search over lesson titles, steps, wrap-ups, quizzes and the scenario list.</summary>
 public sealed class SearchService(ContentService content)
 {
     private List<Entry>? _index;
 
-    private sealed record Entry(string LessonId, string LessonTitle, string ModuleTitle, int? Step, string Where, string Text, int Weight);
+    private sealed record Entry(string LessonId, string LessonTitle, string ModuleTitle, int? Step, string Where, string Text, int Weight, bool IsScenario = false);
 
     public async Task<IReadOnlyList<SearchHit>> SearchAsync(string query, int max = 40)
     {
@@ -55,7 +57,7 @@ public sealed class SearchService(ContentService content)
             if (!best.TryGetValue(key, out var existing) || existing.Score < score)
             {
                 best[key] = new SearchHit(entry.LessonId, entry.LessonTitle, entry.ModuleTitle, entry.Step,
-                    entry.Where, Snippet(entry.Text, terms[0]), score);
+                    entry.Where, Snippet(entry.Text, terms[0]), score, entry.IsScenario);
             }
         }
 
@@ -124,6 +126,11 @@ public sealed class SearchService(ContentService content)
             {
                 Add(null, "Quiz", q.Prompt + " " + q.Explanation, 1);
             }
+        }
+
+        foreach (var s in await content.GetScenarioListAsync())
+        {
+            index.Add(new Entry(s.Id, s.Title, "Scenario", null, s.Area, InlineText.Plain(s.Title + " — " + s.Summary), 6, IsScenario: true));
         }
 
         _index = index;

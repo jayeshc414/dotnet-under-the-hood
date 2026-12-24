@@ -1,0 +1,138 @@
+@* Today's session: five questions, one at a time. Say it out loud, reveal, mark, next. *@
+@inject PracticeService Practice
+@inject ProgressService Progress
+@inject IJSRuntime JS
+
+<PageTitle>Today's practice · Under the Hood .NET</PageTitle>
+<div class="page-narrow daily">
+    @if (_session is null)
+    {
+        <div class="spinner" role="status" aria-label="Loading today's questions"></div>
+    }
+    else
+    {
+        var s = _session;
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="@HashRoute.ForPractice()">Practice</a></nav>
+        <header class="daily-head">
+            <h1 id="daily-h" tabindex="-1">@(_current is null ? "Done for today" : "Today's practice")</h1>
+            <Streak Days="s.Streak" />
+        </header>
+
+        @if (s.Items.Count == 0)
+        {
+            <p class="card daily-empty">No practice questions are published yet.</p>
+        }
+        else
+        {
+            <ol class="daily-dots" aria-label="@($"{s.Done} of {s.Items.Count} done")">
+                @foreach (var item in s.Items)
+                {
+                    var mark = s.Marks.GetValueOrDefault(item.Key)?.Mark;
+                    <li class="@($"dot{(mark is null ? "" : " " + mark)}{(item == _current ? " now" : "")}")" aria-hidden="true">@if (mark is not null) { <Icon Name="@(mark == DrillMark.Knew ? "check" : "replay")" /> }</li>
+                }
+            </ol>
+
+            @if (_current is { } now)
+            {
+                <div class="daily-count"><h2>Question @(IndexOf(now) + 1) of @s.Items.Count</h2><a class="faint" href="@now.FromHref">@now.From</a></div>
+                <div @key="now.Key" class="daily-question" id="daily-q" tabindex="-1">
+                    <DrillCard LessonId="@now.Group" Drill="now.Drill" Label="@(now.IsStory ? "Incident story" : null)" Clock Story="now.IsStory" OnMarked="MarkedAsync" />
+                </div>
+                <div class="daily-nav">
+                    @if (_marked)
+                    {
+                        <button type="button" class="btn primary" @onclick="Next">@(s.IsFinished ? "Finish" : "Next question") <Icon Name="next" /></button>
+                    }
+                </div>
+            }
+            else
+            {
+                <section class="card daily-done">
+                    <p>@Summary(s)</p>
+                    <WeekStrip Today="s.Day" Finished="s.Finished" />
+                    <ul class="daily-list">
+                        @foreach (var item in s.Items)
+                        {
+                            var mark = s.Marks[item.Key];
+                            <li class="@mark.Mark">
+                                <Icon Name="@(mark.Mark == DrillMark.Knew ? "check" : "replay")" />
+                                <span><InlineRich Text="@(item.IsStory ? $"Incident story: {item.From}" : item.Drill.Question)" /></span>
+                                <span class="faint when">back @ReviewSchedule.When(ReviewSchedule.Due(mark, Progress.Offset), s.Day)</span>
+                            </li>
+                        }
+                    </ul>
+                    <div class="daily-nav">
+                        @if (s.HasMore)
+                        {
+                            <button type="button" class="btn" @onclick="MoreAsync">Five more</button>
+                        }
+                        <a class="btn primary" href="#/">Back to the course</a>
+                    </div>
+                </section>
+            }
+        }
+    }
+</div>
+
+@code {
+    private DailySession? _session;
+    private PracticeItem? _current;   // the question on screen; null once everything is answered
+    private bool _marked;
+    private string? _focus;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _session = await Practice.GetTodayAsync();
+        _current = FirstOpen();
+    }
+
+    private async Task MarkedAsync(string mark)
+    {
+        var day = _session!.Day;
+        _session = await Practice.GetTodayAsync();
+        _marked = true;
+        if (_session.Day != day)
+        {
+            Next();   // it became midnight: this is a new day with its own questions
+        }
+    }
+
+    private void Next()
+    {
+        _current = FirstOpen();
+        _marked = false;
+        _focus = _current is null ? "#daily-h" : "#daily-q";
+    }
+
+    private async Task MoreAsync()
+    {
+        _session = await Practice.AddMoreAsync();
+        Next();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focus is not { } target) { return; }
+        _focus = null;
+        try
+        {
+            // The next question replaces the old one, so start at the top and tell screen readers where they are.
+            await JS.InvokeVoidAsync("uth.scrollTop");
+            await JS.InvokeVoidAsync("uth.focus", target);
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    private PracticeItem? FirstOpen() => _session!.Items.FirstOrDefault(i => !_session.Marks.ContainsKey(i.Key));
+
+    private int IndexOf(PracticeItem item) => _session!.Items.TakeWhile(i => i.Key != item.Key).Count();
+
+    private static string Summary(DailySession s)
+    {
+        var again = s.Items.Count(i => s.Marks[i.Key].Mark == DrillMark.Again);
+        return again == 0 ? $"You knew all {s.Items.Count}. They come back when you're about to forget them."
+            : $"{s.Items.Count - again} known, {again} to practise again. Those come back tomorrow.";
+    }
+}

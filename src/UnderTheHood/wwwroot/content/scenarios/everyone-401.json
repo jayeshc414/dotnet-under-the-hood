@@ -1,0 +1,225 @@
+{
+  "id": "everyone-401",
+  "title": "Every signed-in customer gets a 401 after a deploy",
+  "setup": "Version 2 of the orders API went out at 14:00. Since then every call to `/orders` comes back as **401 Unauthorized**, for every customer.\n\nThe health check is green and all pods are ready. Signing in works: people get a token, and then every page they open fails. The release notes say \"tidied up Program.cs\".",
+  "stages": [
+    {
+      "title": "Narrow it down",
+      "prompt": "You replay five requests against both versions. What do you look at next?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Status codes, version by version",
+          "caption": "",
+          "columns": [
+            "Request",
+            "Version 1",
+            "Version 2"
+          ],
+          "rows": [
+            [
+              "/health, no token",
+              "200",
+              "200"
+            ],
+            [
+              "/orders, valid token",
+              "200",
+              "401"
+            ],
+            [
+              "/orders, no token",
+              "401",
+              "401"
+            ],
+            [
+              "/orders, expired token",
+              "401",
+              "401"
+            ],
+            [
+              "/orders, token for billing-api",
+              "401",
+              "401"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Restart the pods.",
+          "verdict": "bad",
+          "consequence": "The version is the same after a restart, and so is the result. It costs a few minutes of an outage."
+        },
+        {
+          "text": "Ask customers to sign out and in again.",
+          "verdict": "bad",
+          "consequence": "They get another valid token and another 401. You also teach them that signing in doesn't help."
+        },
+        {
+          "text": "Send one request with a fresh, valid token yourself and read the `WWW-Authenticate` header of the 401.",
+          "verdict": "best",
+          "consequence": "A 401 says *that* you were refused. The `WWW-Authenticate` header says *why*. It takes one `curl -i`, and it separates \"your token is bad\" from \"I never looked at a token\"."
+        },
+        {
+          "text": "Check whether the customers have the right role.",
+          "verdict": "bad",
+          "consequence": "A missing role gives **403**: \"I know who you are, and you may not\". A 401 means \"I don't know who you are\"."
+        }
+      ]
+    },
+    {
+      "title": "Read the header",
+      "prompt": "Compare the refusal of the valid token with the others. What does version 2 think of it?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Version 2: what the 401 says",
+          "caption": "For a token it has rejected, the JWT handler explains what was wrong.",
+          "columns": [
+            "Request",
+            "WWW-Authenticate"
+          ],
+          "rows": [
+            [
+              "valid token",
+              "Bearer"
+            ],
+            [
+              "no token",
+              "Bearer"
+            ],
+            [
+              "expired token",
+              "Bearer error=\"invalid_token\", error_description=\"The token expired at '12/24/2026 13:30:00'\""
+            ],
+            [
+              "token for billing-api",
+              "Bearer error=\"invalid_token\", error_description=\"The audience '(null)' is invalid\""
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Nothing is wrong with the token. The request was refused as if it had none.",
+          "verdict": "best",
+          "consequence": "The expired token and the one for another API each get a reason. The valid token gets a bare `Bearer`, exactly like the request with **no** token. So the refusal happened before anyone had put the user on the request."
+        },
+        {
+          "text": "The signing key is wrong.",
+          "verdict": "bad",
+          "consequence": "Then the header would say so: `error=\"invalid_token\"`, with a message about the signature."
+        },
+        {
+          "text": "The server's clock is off.",
+          "verdict": "bad",
+          "consequence": "Then valid tokens would be reported as expired or not valid yet, as in the third row. By default the handler also tolerates 5 minutes."
+        },
+        {
+          "text": "The token is for the wrong audience.",
+          "verdict": "bad",
+          "consequence": "That's the last row, and it comes with a message about the audience. The valid token got none."
+        }
+      ]
+    },
+    {
+      "title": "Fix it",
+      "prompt": "Here is the tidied file. Which change do you ship?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "Program.cs, version 2",
+          "caption": "The author sorted the calls by name.",
+          "code": " app.UseRouting();\n-app.UseAuthentication();\n app.UseAuthorization();\n+app.UseAuthentication();\n app.MapGet(\"/health\", () => \"ok\");\n app.MapGet(\"/orders\", GetOrders).RequireAuthorization();",
+          "lang": "diff"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Delete both lines.",
+          "verdict": "ok",
+          "consequence": "It works, and the last part of the run shows it: with neither call, a valid token gets 200. `WebApplication` adds both in the right order when their services are registered. But you need the explicit calls as soon as something has to run between or before them, and the next reader can't see the order."
+        },
+        {
+          "text": "Remove `RequireAuthorization()` until it's sorted out.",
+          "verdict": "bad",
+          "consequence": "Then `/orders` answers anyone, without a token. That trades an outage for a data leak."
+        },
+        {
+          "text": "Raise the `ClockSkew` to 30 minutes.",
+          "verdict": "bad",
+          "consequence": "The clock was never the problem. You would accept tokens for half an hour after they expired, and every request would still get a 401."
+        },
+        {
+          "text": "Put `UseAuthentication` back above `UseAuthorization`.",
+          "verdict": "best",
+          "consequence": "Middleware runs in the order you add it. Authentication reads the token and sets `HttpContext.User`. Authorization then checks that user. In version 2 the check ran first, saw an anonymous user on every request, and refused."
+        }
+      ]
+    },
+    {
+      "title": "Why the pipeline was green",
+      "prompt": "412 tests passed and the smoke test was green. What closes the gap?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "What ran before the release",
+          "caption": "",
+          "text": "- 412 unit tests. They call `GetOrders` and the services directly.\n- After the deploy, a smoke test: `GET /health` must return 200.\n- A readiness probe on `/health`."
+        }
+      ],
+      "choices": [
+        {
+          "text": "A unit test that reads `Program.cs` and checks the order of the lines.",
+          "verdict": "bad",
+          "consequence": "It breaks on every harmless edit, and it still doesn't prove that a customer can read an order."
+        },
+        {
+          "text": "A test that starts the real app with `WebApplicationFactory` and calls `/orders` with a valid token, and without one.",
+          "verdict": "best",
+          "consequence": "It runs the real pipeline from `Program.cs` in memory, so the order of the middleware is part of what's tested. Expect 200 with the token and 401 without. Both matter: the second one catches the day someone removes the check."
+        },
+        {
+          "text": "Make `/health` require a token.",
+          "verdict": "bad",
+          "consequence": "The load balancer and Kubernetes have no token, so every pod would be taken out of service."
+        },
+        {
+          "text": "Extend the smoke test: sign in as a test customer and open an order after each deploy.",
+          "verdict": "ok",
+          "consequence": "A very good idea that would have caught this at 14:01. But that's after customers have it. A test in the pipeline catches it before the merge. Do both."
+        }
+      ]
+    }
+  ],
+  "debrief": "Version 2 ran **authorization before authentication**. Every request was still anonymous when the check ran, so every request got a 401.\n\nThe status codes only showed that valid tokens were refused. The `WWW-Authenticate` header showed the difference that mattered: rejected tokens get a reason, and the valid one got none, so it was never looked at in time.\n\nThe fix is one line. The lesson is the missing test: unit tests that call handlers directly never run the pipeline. One `WebApplicationFactory` test, with and without a token, covers it.\n\nIn an interview, explain 401 against 403 first, then how you used the header to rule out expiry, audience and key problems in one step.",
+  "followUps": [
+    {
+      "question": "What is the right order for the common middleware?",
+      "answer": "Exception handling first, then HSTS and HTTPS redirection, static files, routing, CORS, authentication, authorization, and then your own middleware and the endpoints. Rate limiting goes after routing, and after authentication if it limits per user."
+    },
+    {
+      "question": "What if only *some* customers got a 401?",
+      "answer": "Then the order is fine and the tokens differ. Compare a good and a bad token: issuer (another tenant?), audience, expiry, and which key signed it. If it depends on the pod that answers, compare the pods' clocks and configuration."
+    },
+    {
+      "question": "The identity provider changes its signing keys. Does the API break?",
+      "answer": "Normally it doesn't. The JWT handler downloads the provider's keys, keeps them, and fetches them again when a token arrives with an unknown key id. It breaks if someone pasted a fixed key into the configuration, or if the API can't reach the provider."
+    }
+  ],
+  "proof": {
+    "title": "One ASP.NET Core 10 API with JWT bearer tokens, started with the middleware in different orders",
+    "note": "The tokens are signed with a local key. The `(null)` in the audience message is how the library hides the value unless you allow it to log personal data.",
+    "code": "// version 1\napp.UseRouting(); app.UseAuthentication(); app.UseAuthorization();\n\n// version 2\napp.UseRouting(); app.UseAuthorization(); app.UseAuthentication();\n\napp.MapGet(\"/health\", () => \"ok\");\napp.MapGet(\"/orders\", (ClaimsPrincipal u) => $\"orders for {u.FindFirstValue(\"sub\")}\")\n   .RequireAuthorization();\n\n// the test that was missing\n[Fact]\npublic async Task A_valid_token_gets_the_orders()\n{\n    var client = factory.CreateClient();               // WebApplicationFactory<Program>\n    Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(\"/orders\")).StatusCode);\n    client.DefaultRequestHeaders.Authorization = new(\"Bearer\", TestTokens.For(\"ana\"));\n    Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(\"/orders\")).StatusCode);\n}",
+    "output": "version 1:\n  GET /health, no token: 200  ok\n  GET /orders, valid token: 200  orders for ana\n  GET /orders, no token: 401  WWW-Authenticate: Bearer\n  GET /orders, expired token: 401  WWW-Authenticate: Bearer error=\"invalid_token\", error_description=\"The token expired at '12/24/2026 15:10:28'\"\n  GET /orders, token for billing-api: 401  WWW-Authenticate: Bearer error=\"invalid_token\", error_description=\"The audience '(null)' is invalid\"\nversion 2:\n  GET /health, no token: 200  ok\n  GET /orders, valid token: 401  WWW-Authenticate: Bearer\n  GET /orders, no token: 401  WWW-Authenticate: Bearer\n  GET /orders, expired token: 401  WWW-Authenticate: Bearer error=\"invalid_token\", error_description=\"The token expired at '12/24/2026 15:10:28'\"\n  GET /orders, token for billing-api: 401  WWW-Authenticate: Bearer error=\"invalid_token\", error_description=\"The audience '(null)' is invalid\"\nno calls to either: WebApplication adds both itself:\n  GET /health, no token: 200  ok\n  GET /orders, valid token: 200  orders for ana\n  GET /orders, no token: 401  WWW-Authenticate: Bearer\n  GET /orders, expired token: 401  WWW-Authenticate: Bearer error=\"invalid_token\", error_description=\"The token expired at '12/24/2026 15:10:28'\"\n  GET /orders, token for billing-api: 401  WWW-Authenticate: Bearer error=\"invalid_token\", error_description=\"The audience '(null)' is invalid\"",
+    "source": "tools/runs/incidents/Everyone401.cs"
+  },
+  "lessons": [
+    "middleware-pipeline",
+    "jwt-auth",
+    "authn-vs-authz",
+    "jwt-in-depth",
+    "integration-tests"
+  ]
+}

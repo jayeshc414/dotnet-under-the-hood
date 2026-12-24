@@ -32,6 +32,14 @@ public class InlineTextTests
         Assert.Equal([new TextSpan(SpanKind.Text, text)], InlineText.Parse(text));
 
     [Fact]
+    public void A_paragraph_of_dashes_is_a_list()
+    {
+        Assert.Equal(["One.", "`Two`"], InlineText.ListItems("- One.\n- `Two`"));
+        Assert.Empty(InlineText.ListItems("- One.\nand more"));
+        Assert.Empty(InlineText.ListItems("One - two"));
+    }
+
+    [Fact]
     public void Paragraphs_split_on_blank_lines() =>
         Assert.Equal(["One.", "Two\nlines.", "Three."], InlineText.Paragraphs("One.\n\nTwo\nlines.\r\n\r\nThree.\n\n"));
 

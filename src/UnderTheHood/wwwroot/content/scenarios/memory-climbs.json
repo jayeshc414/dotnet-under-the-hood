@@ -1,0 +1,319 @@
+{
+  "id": "memory-climbs",
+  "title": "The report pods die every few hours",
+  "setup": "The reporting API runs in pods with a memory limit of 256 MB. Every few hours one of them crashes and comes back by itself. In between, its memory climbs in a straight line.\n\nThe team restarts all pods every night, and for months that was enough. Now the number of users has doubled, and the pods no longer make it to the night.",
+  "stages": [
+    {
+      "title": "What kind of problem is it?",
+      "prompt": "What do these two tell you?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Memory in use after a full garbage collection",
+          "caption": "Measured after every 10,000 requests, on a machine without a limit.",
+          "x": [
+            "10,000",
+            "20,000",
+            "30,000",
+            "40,000",
+            "50,000",
+            "60,000",
+            "70,000",
+            "80,000"
+          ],
+          "series": [
+            {
+              "label": "Heap",
+              "points": [
+                30.6,
+                61.4,
+                92.0,
+                122.3,
+                152.6,
+                183.6,
+                213.9,
+                244.3
+              ]
+            }
+          ],
+          "unit": "MB",
+          "marks": []
+        },
+        {
+          "kind": "log",
+          "title": "The last words of one container",
+          "caption": "The container may use 256 MB.",
+          "lines": [
+            {
+              "time": "start",
+              "level": "info",
+              "text": "heap limit: 192 MB"
+            },
+            {
+              "time": "",
+              "level": "info",
+              "text": "20,000 requests, heap 64 MB, process 128 MB"
+            },
+            {
+              "time": "",
+              "level": "info",
+              "text": "40,000 requests, heap 135 MB, process 207 MB"
+            },
+            {
+              "time": "crash",
+              "level": "error",
+              "text": "unhandled OutOfMemoryException after 49,517 requests"
+            },
+            {
+              "time": "after",
+              "level": "error",
+              "text": "docker inspect: exit code 139, OOMKilled false"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The garbage collector runs too rarely. Call `GC.Collect()` every minute.",
+          "verdict": "bad",
+          "consequence": "The chart was measured right after a full collection. The collector did run. These objects had to stay, because something still points to them."
+        },
+        {
+          "text": "Something keeps hold of more and more objects. Find out what.",
+          "verdict": "best",
+          "consequence": "This is the heap **after** a full collection, so everything the garbage collector may remove is already gone. It still grows by 31 MB for every 10,000 requests. That's what a leak is in .NET: objects that the program can still reach, but will never use again."
+        },
+        {
+          "text": "256 MB is too little. Give the pods 1 GB.",
+          "verdict": "ok",
+          "consequence": "That buys time: about four times as many requests until the crash. As a stop-gap for tonight it's fine. The line doesn't get any flatter, though."
+        },
+        {
+          "text": "It's memory outside the .NET heap, because `OOMKilled` is false.",
+          "verdict": "bad",
+          "consequence": "The log says the opposite. The .NET heap reached its **own** limit. The runtime uses at most 75% of the container's memory, here 192 of 256 MB, and then throws an `OutOfMemoryException`. If other memory grows, the process gets past that point until the kernel kills it, and then `OOMKilled` is true."
+        }
+      ]
+    },
+    {
+      "title": "What is it?",
+      "prompt": "You took two dumps with `dotnet-gcdump`. Which line do you follow?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Objects on the heap",
+          "caption": "A gcdump lists what is on the heap and what points to it. It contains no values, so it's small and holds no customer data.",
+          "columns": [
+            "Type",
+            "After 10,000 requests",
+            "After 50,000 requests"
+          ],
+          "rows": [
+            [
+              "String, longer than 1 KB",
+              "10,004",
+              "50,006"
+            ],
+            [
+              "Node<String, String>",
+              "10,000",
+              "50,000"
+            ],
+            [
+              "Object",
+              "1,045",
+              "1,050"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The long strings. The reports have to become shorter.",
+          "verdict": "bad",
+          "consequence": "The strings do fill the memory, and shorter ones would fill it more slowly. But nobody needs these old strings at all. The question is what still **points** to them."
+        },
+        {
+          "text": "`Object`, because everything in .NET is an object.",
+          "verdict": "bad",
+          "consequence": "Its count hardly changed in 40,000 requests. What doesn't grow isn't the leak."
+        },
+        {
+          "text": "None of them. Take a full memory dump to see the values as well.",
+          "verdict": "ok",
+          "consequence": "That works, and sometimes you need it. But a full dump is as large as the process, stops the pod while it's written, and contains your customers' data. Here the two small dumps already have the answer."
+        },
+        {
+          "text": "The nodes: one more for every request. Something stores every answer in a dictionary.",
+          "verdict": "best",
+          "consequence": "A `Node<String, String>` is how a `ConcurrentDictionary<string, string>` stores one entry. After 10,000 requests there are 10,000 of them, after 50,000 requests 50,000. Each one holds on to one long string. The type that grows in step with your traffic is the leak, and it tells you what to search for in the code."
+        }
+      ]
+    },
+    {
+      "title": "Why does it fill up?",
+      "prompt": "You found the dictionary. It was meant to save work. What do you change?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "The endpoint",
+          "caption": "",
+          "code": "static readonly ConcurrentDictionary<string, string> Cache = new();\n\n// the page calls /report?customer=C-587&t=1766570000123\n// t is the current time, so that browsers don't keep an old report\napp.MapGet(\"/report\", (HttpRequest request, string customer) =>\n    Cache.GetOrAdd(request.QueryString.Value!, _ => BuildReport(customer)));",
+          "lang": "csharp"
+        },
+        {
+          "kind": "table",
+          "title": "What the cache has achieved",
+          "caption": "2,000 customers.",
+          "columns": [
+            "Requests",
+            "Entries",
+            "Answers found in the cache"
+          ],
+          "rows": [
+            [
+              "10,000",
+              "10,000",
+              "0%"
+            ],
+            [
+              "50,000",
+              "50,000",
+              "0%"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Keep the key, and use a `MemoryCache` with a size limit.",
+          "verdict": "ok",
+          "consequence": "The memory stops growing, and tonight the pods stay up. But still no entry is ever found again. You'd have a cache that costs memory and helps nobody."
+        },
+        {
+          "text": "Remove `t` from the page.",
+          "verdict": "bad",
+          "consequence": "Then this page stops filling the cache. But the server still keeps an entry for **anything** a caller puts into the URL. One script with a random parameter fills your memory again, on purpose or not."
+        },
+        {
+          "text": "Use only the customer as the key, and a `MemoryCache` with a size limit and an expiry.",
+          "verdict": "best",
+          "consequence": "`t` is different every time, so no entry was ever found again. With the customer as the key there are at most 2,000 entries: the heap stayed at 6.2 MB, and nearly every answer came from the cache. The limit is for the day when there are more customers than you expect."
+        },
+        {
+          "text": "Empty the dictionary every hour.",
+          "verdict": "bad",
+          "consequence": "The line becomes a saw-tooth. A busy hour can still reach the limit, and all you empty is a cache that never helped."
+        }
+      ]
+    },
+    {
+      "title": "Catch the next one",
+      "prompt": "The memory chart was there for months. Which alert would have told you in the first week?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Memory in use after a full garbage collection",
+          "caption": "",
+          "x": [
+            "10,000",
+            "20,000",
+            "30,000",
+            "40,000",
+            "50,000",
+            "60,000",
+            "70,000",
+            "80,000"
+          ],
+          "series": [
+            {
+              "label": "Before",
+              "points": [
+                30.6,
+                61.4,
+                92.0,
+                122.3,
+                152.6,
+                183.6,
+                213.9,
+                244.3
+              ]
+            },
+            {
+              "label": "After the fix",
+              "points": [
+                6.1,
+                6.2,
+                6.2,
+                6.2,
+                6.2,
+                6.2,
+                6.2,
+                6.2
+              ]
+            }
+          ],
+          "unit": "MB",
+          "marks": []
+        },
+        {
+          "kind": "note",
+          "title": "What you can measure",
+          "caption": "",
+          "text": ".NET reports its own numbers since version 9, among them `dotnet.gc.last_collection.heap.size`: how much memory was still in use after the last collection. Kubernetes knows each container's memory and its number of restarts."
+        }
+      ],
+      "choices": [
+        {
+          "text": "The heap that is left after a collection keeps rising for hours while traffic stays the same.",
+          "verdict": "best",
+          "consequence": "What the collector leaves behind is what your app really holds on to. In a healthy service that number goes up and down with the traffic. If it only goes up, you have a leak, and you know it long before anything crashes."
+        },
+        {
+          "text": "A container uses more than 90% of its memory limit.",
+          "verdict": "ok",
+          "consequence": "It would fire, shortly before each crash. But it also fires for healthy services: a .NET process keeps free memory for a while instead of giving it back at once. Watch what is **in use**, not what the process has taken."
+        },
+        {
+          "text": "The number of restarts goes up.",
+          "verdict": "ok",
+          "consequence": "You should have this one in any case. It would have told you about the first crash. But by then users have already lost their requests."
+        },
+        {
+          "text": "None. The restart every night takes care of it.",
+          "verdict": "bad",
+          "consequence": "The restart hid the problem for months and made it look harmless. It stopped working on the day the traffic doubled."
+        }
+      ]
+    }
+  ],
+  "debrief": "A cache without a limit, and with a key that never repeats. Every request added an entry of about 3 KB to a static `ConcurrentDictionary`, and nothing ever removed one. After 49,517 requests the heap reached its limit and the process died.\n\nThe way to find it is always the same. First: does the heap grow **after a full collection**? Then compare two dumps and look for the type that grows in step with the traffic. Then find out what holds on to it.\n\nThe fix needs both halves. The right key makes the cache useful: the hit rate went from 0% to 100%. The limit makes it safe.\n\nIn an interview, define the leak before you name a tool: \"in .NET it's an object that's still reachable but no longer needed\". Then talk about the two dumps.",
+  "followUps": [
+    {
+      "question": "What are the usual causes of a leak in .NET?",
+      "answer": "Static collections and caches without a limit. Events that are never unsubscribed, because the publisher keeps the subscriber alive. Timers, and `CancellationToken` registrations on a token that lives as long as the app. And a `DbContext` inside a singleton, which keeps tracking every entity it has ever loaded."
+    },
+    {
+      "question": "A container is `OOMKilled`, but the .NET heap is small. What now?",
+      "answer": "Then the memory is outside the heap: buffers of native libraries (images, compression), memory-mapped files or the stacks of many threads. Compare the process's memory with the heap over time. If only the first one grows, look for native resources that aren't disposed. If both are flat, the 25% that .NET leaves for everything else may just be too small: lower `System.GC.HeapHardLimitPercent`."
+    },
+    {
+      "question": "How do you get a dump out of a pod?",
+      "answer": "Small images often have no shell and no tools, so prepare for it before you need it. Two common ways: `dotnet-monitor` as a second container in the pod, or `kubectl debug` to start a container with the tools next to the running one. Both need access to the `/tmp` folder of the app, where .NET puts its diagnostic socket."
+    }
+  ],
+  "proof": {
+    "title": "The report cache on .NET 10, 80,000 requests for 2,000 customers, then the same in a container with 256 MB",
+    "note": "A report is a string of 1,500 characters, about 3 KB. The heap is measured after a forced full collection. The second part runs the old version until it dies.",
+    "code": "// before: the key contains t, so it never repeats, and nothing removes an entry\nstatic readonly ConcurrentDictionary<string, string> Cache = new();\n\nvar key = $\"customer={customer}&t={t}\";\nCache.GetOrAdd(key, _ => BuildReport(customer));\n\n// after: the key holds only what changes the answer, and the cache has a limit\nstatic readonly MemoryCache Bounded = new(new MemoryCacheOptions { SizeLimit = 5_000 });\n\nif (!Bounded.TryGetValue(customer, out _))\n{\n    Bounded.Set(customer, BuildReport(customer), new MemoryCacheEntryOptions\n    {\n        Size = 1,\n        SlidingExpiration = TimeSpan.FromMinutes(5),\n    });\n}",
+    "output": "before: requests, heap after a full GC, cache hits\n  10,000    30.6 MB  0%\n  gcdump after 10,000 requests:\n     10,739 x System.String\n     10,004 x System.String (Bytes > 1K)\n     10,000 x Node<System.String,System.String>\n      1,045 x System.Object\n  20,000    61.4 MB  0%\n  30,000    92.0 MB  0%\n  40,000   122.3 MB  0%\n  50,000   152.6 MB  0%\n  gcdump after 50,000 requests:\n     52,207 x System.String\n     50,006 x System.String (Bytes > 1K)\n     50,000 x Node<System.String,System.String>\n      1,050 x System.Object\n  60,000   183.6 MB  0%\n  70,000   213.9 MB  0%\n  80,000   244.3 MB  0%\nafter: requests, heap after a full GC, cache hits\n  10,000     6.1 MB  80%\n  20,000     6.2 MB  100%\n  30,000     6.2 MB  100%\n  40,000     6.2 MB  100%\n  50,000     6.2 MB  100%\n  60,000     6.2 MB  100%\n  70,000     6.2 MB  100%\n  80,000     6.2 MB  100%\n\nthe old version in a container with 256 MB:\nheap limit: 192 MB\n20,000 requests, heap 64 MB, process 128 MB\n40,000 requests, heap 135 MB, process 207 MB\nunhandled OutOfMemoryException after 49,517 requests\nOut of memory.\nexit code 139, OOMKilled false",
+    "source": "tools/runs/incidents/Leak.cs"
+  },
+  "lessons": [
+    "gc-generations",
+    "profiling",
+    "caching",
+    "concurrent-collections",
+    "kubernetes-for-dotnet"
+  ]
+}

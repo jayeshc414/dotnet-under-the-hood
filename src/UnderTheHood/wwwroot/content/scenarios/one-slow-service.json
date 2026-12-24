@@ -1,0 +1,526 @@
+{
+  "id": "one-slow-service",
+  "title": "The payment provider hung, and the whole shop went down",
+  "setup": "The payment provider stops answering. Its connections stay open, but no reply comes. Checkouts hang, which everyone expects.\n\nSix seconds later the **whole shop** is down: product pages, search, account pages. None of them has anything to do with payments. The database is up, and the API's CPU is at 2%.",
+  "stages": [
+    {
+      "title": "Why everything?",
+      "prompt": "The product page never calls the payment provider. Why is it down?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Product page, slowest requests (p99)",
+          "caption": "",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s"
+          ],
+          "series": [
+            {
+              "label": "p99",
+              "points": [
+                18,
+                12,
+                4,
+                5,
+                3,
+                3,
+                2,
+                2,
+                3,
+                2,
+                18,
+                36,
+                27,
+                17,
+                16,
+                18,
+                15005,
+                15045,
+                14161,
+                13174,
+                12180,
+                11182,
+                10196,
+                9208,
+                8239,
+                7326,
+                6333,
+                5345,
+                4351,
+                3364,
+                2377,
+                1397
+              ]
+            }
+          ],
+          "unit": "ms",
+          "marks": [
+            {
+              "at": 10,
+              "label": "provider hangs"
+            }
+          ]
+        },
+        {
+          "kind": "chart",
+          "title": "Database connections in use",
+          "caption": "The pool allows 100, which is the default.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s"
+          ],
+          "series": [
+            {
+              "label": "In use",
+              "points": [
+                2,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                2,
+                1,
+                1,
+                14,
+                29,
+                44,
+                59,
+                74,
+                89,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100
+              ]
+            }
+          ],
+          "unit": "connections",
+          "marks": [
+            {
+              "at": 10,
+              "label": "provider hangs"
+            }
+          ]
+        },
+        {
+          "kind": "log",
+          "title": "From the product page's log",
+          "caption": "",
+          "lines": [
+            {
+              "time": "31s",
+              "level": "error",
+              "text": "SqlConnection.OpenAsync failed after 15,045 ms"
+            },
+            {
+              "time": "31s",
+              "level": "error",
+              "text": "Timeout expired. The timeout period elapsed prior to obtaining a connection from the pool."
+            },
+            {
+              "time": "31s",
+              "level": "error",
+              "text": "This may have occurred because all pooled connections were in use and max pool size was reached."
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Hanging checkouts each hold a database connection. Once they hold all 100, no other page gets one.",
+          "verdict": "best",
+          "consequence": "Fifteen checkouts a second hang, and each keeps its connection: 15, 30, 45, and at 16 seconds all 100 are taken. From then on a product page waits up to 15 seconds for a connection and never even sends its query. The provider and the product page don't know each other. They share a **pool**."
+        },
+        {
+          "text": "The database is overloaded.",
+          "verdict": "bad",
+          "consequence": "It's almost idle. Its 100 connections sit in open transactions that are waiting for something outside the database."
+        },
+        {
+          "text": "The thread pool is starved.",
+          "verdict": "bad",
+          "consequence": "It would look similar from outside, so it's worth checking. But the payment call is awaited, so no threads are blocked. And the log names the thing that ran out: connections."
+        },
+        {
+          "text": "The provider's outage also slows down our network.",
+          "verdict": "bad",
+          "consequence": "The API still answers requests that need no database. Only the ones that do are stuck."
+        }
+      ]
+    },
+    {
+      "title": "Stop the spread",
+      "prompt": "The provider says \"we are working on it\". What do you do now?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Second by second",
+          "caption": "",
+          "columns": [
+            "",
+            "Before",
+            "6 seconds in",
+            "20 seconds in"
+          ],
+          "rows": [
+            [
+              "Connections in use",
+              "1",
+              "100",
+              "100"
+            ],
+            [
+              "Product page p99",
+              "3 ms",
+              "15,005 ms",
+              "7,326 ms"
+            ],
+            [
+              "Checkout p99",
+              "89 ms",
+              "16,140 ms",
+              "7,401 ms"
+            ]
+          ]
+        },
+        {
+          "kind": "note",
+          "title": "What you can switch",
+          "caption": "",
+          "text": "There is a feature flag for checkout. When it's off, the cart shows \"Payment isn't available right now. We have saved your cart.\""
+        }
+      ],
+      "choices": [
+        {
+          "text": "Restart the instances.",
+          "verdict": "bad",
+          "consequence": "It works for about six seconds. Fifteen new checkouts a second start to hang at once, and the pool is empty again."
+        },
+        {
+          "text": "Raise `Max Pool Size` to 1,000.",
+          "verdict": "bad",
+          "consequence": "That moves the end from 6 seconds to about a minute. Meanwhile a thousand open transactions hold locks and memory in the database. And a new setting needs a restart too."
+        },
+        {
+          "text": "Turn checkout off, then restart the instances so the stuck connections are released.",
+          "verdict": "best",
+          "consequence": "Nobody can pay anyway. With the flag off no new checkouts get stuck, and the restart frees the connections that are. The other 98% of the shop works again within a minute, and customers keep their carts."
+        },
+        {
+          "text": "Wait. It's the provider's problem.",
+          "verdict": "bad",
+          "consequence": "Checkout is theirs. That product pages are down is ours."
+        }
+      ]
+    },
+    {
+      "title": "Fix the code",
+      "prompt": "This is the checkout. What has to change?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "Checkout today",
+          "caption": "",
+          "code": "await using var con = await OpenAsync();\nawait using var tx = await con.BeginTransactionAsync();\nawait InsertOrder(con, tx, order);\nawait payments.PostAsync(\"/pay\", payment);   // no timeout set: 100 s\nawait tx.CommitAsync();",
+          "lang": "csharp"
+        },
+        {
+          "kind": "table",
+          "title": "The same outage, two versions",
+          "caption": "\"After\" is one of the four choices below.",
+          "columns": [
+            "",
+            "Before",
+            "After"
+          ],
+          "rows": [
+            [
+              "Product pages that failed",
+              "24 of 2,250",
+              "0 of 2,250"
+            ],
+            [
+              "Slowest product page",
+              "15,045 ms",
+              "66 ms"
+            ],
+            [
+              "Slowest checkout",
+              "22,140 ms",
+              "2,022 ms"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Add a 2-second limit to the payment call and leave the rest.",
+          "verdict": "ok",
+          "consequence": "Fifteen checkouts a second times 2 seconds is 30 connections, so today you'd survive. At 50 checkouts a second the pool is empty again. Holding a transaction open during a remote call is the real fault."
+        },
+        {
+          "text": "Save the order as pending and give the connection back. Call the provider with a 2-second limit. Then save the result.",
+          "verdict": "best",
+          "consequence": "No connection is held while you wait for somebody else, so the provider can hang as long as it likes: no product page failed, and the slowest took 66 ms. The order is safely stored before any money moves. A job settles the ones that stay pending."
+        },
+        {
+          "text": "Retry the payment call up to three times.",
+          "verdict": "bad",
+          "consequence": "Each try holds the same connection for longer. You reach the end sooner."
+        },
+        {
+          "text": "Give checkout its own small connection pool.",
+          "verdict": "ok",
+          "consequence": "That's a **bulkhead**: checkout can only sink itself, and product pages stay up. A good second wall. Without the other changes, checkouts still hang for as long as the provider does."
+        }
+      ]
+    },
+    {
+      "title": "While it lasts",
+      "prompt": "With the fix in place the provider still doesn't answer. Four seconds have passed and every payment has timed out. What should the API do with the next checkout?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Checkout, slowest requests (p99), after the fix",
+          "caption": "All checkouts fail while the provider is down. Look at how long that takes.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s",
+            "32s",
+            "33s",
+            "34s",
+            "35s",
+            "36s",
+            "37s",
+            "38s",
+            "39s",
+            "40s",
+            "41s",
+            "42s",
+            "43s",
+            "44s"
+          ],
+          "series": [
+            {
+              "label": "p99",
+              "points": [
+                90,
+                97,
+                93,
+                96,
+                90,
+                92,
+                90,
+                93,
+                89,
+                91,
+                2022,
+                2009,
+                2007,
+                2008,
+                8,
+                5,
+                4,
+                6,
+                2006,
+                9,
+                4,
+                103,
+                65,
+                54,
+                5,
+                2007,
+                4,
+                4,
+                4,
+                4,
+                4,
+                4,
+                87,
+                89,
+                93,
+                91,
+                248,
+                89,
+                88,
+                90,
+                96,
+                89,
+                90,
+                91,
+                89
+              ]
+            }
+          ],
+          "unit": "ms",
+          "marks": [
+            {
+              "at": 10,
+              "label": "provider hangs"
+            },
+            {
+              "at": 32,
+              "label": "provider is back"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Keep trying each payment for 2 seconds.",
+          "verdict": "bad",
+          "consequence": "Every customer waits 2 seconds for an answer you already know. And when the provider comes back up, your full traffic is waiting at its door."
+        },
+        {
+          "text": "Accept the order and charge the card later.",
+          "verdict": "ok",
+          "consequence": "Many shops do this, and it can save the sale. It's a business decision, though: some cards will be declined after you've said \"thank you\". You need the breaker in any case, to know when to switch to this mode."
+        },
+        {
+          "text": "Mark the order as paid and hope for the best.",
+          "verdict": "bad",
+          "consequence": "Then you ship goods that nobody has paid for."
+        },
+        {
+          "text": "Fail it at once without calling the provider, and let one call through every few seconds to see if it's back.",
+          "verdict": "best",
+          "consequence": "That's a **circuit breaker**, and it's what the chart shows. For four seconds each checkout waited the full 2 seconds. Then the breaker opened and customers got their answer in about 8 ms. The small peaks are the test calls. When one succeeds, everything goes back to normal by itself."
+        }
+      ]
+    }
+  ],
+  "debrief": "The product page and the payment provider were connected by something nobody had drawn: the **connection pool**. Checkout opened a transaction and then waited for the provider. With 15 of those a second, all 100 connections were gone after six seconds, and every page that needed the database waited behind them.\n\nThree walls would have stopped it, and you want all of them. **Never hold a connection, a lock or a transaction during a remote call.** Give every remote call a **time limit**. Put a **circuit breaker** around a dependency that can fail for long.\n\nAfter the fix the same outage cost 0 product pages. Checkouts still failed, but in milliseconds and with a clear message.\n\nIn an interview, look for the shared resource: connections, threads, memory, a queue. \"Which pool did they share?\" is the question that explains most cascading failures.",
+  "followUps": [
+    {
+      "question": "How do you choose time limits that fit together?",
+      "answer": "From the outside in. If the browser gives up after 10 seconds, the API has to answer sooner, and each call it makes gets a part of that. An inner limit longer than the outer one never fires. Multiply by the number of retries before you decide."
+    },
+    {
+      "question": "What is a bulkhead?",
+      "answer": "A wall that keeps one failure in its own compartment, as on a ship: a separate connection pool, a limit on concurrent calls per dependency, or a separate deployment for checkout. The failing part can then only use up its own share."
+    },
+    {
+      "question": "How would you have found this before the provider did?",
+      "answer": "Break it on purpose. Point staging at a stand-in for the provider that accepts connections and never answers, run normal load, and watch the pages that have nothing to do with payments. \"It returns an error\" is the easy case. \"It never answers\" is the one that takes systems down."
+    }
+  ],
+  "proof": {
+    "title": "An ASP.NET Core 10 shop API with SQL Server 2022, 50 product pages and 15 checkouts a second for 45 seconds",
+    "note": "The provider stops answering at 10 seconds and is back at 32. Both versions ran side by side, each with its own pool of 100 connections and the default 15 seconds to get one. The breaker and the time limit are Polly 8.",
+    "code": "// the guard around the provider\nvar guarded = new ResiliencePipelineBuilder()\n    .AddCircuitBreaker(new CircuitBreakerStrategyOptions\n    {\n        FailureRatio = 0.5, MinimumThroughput = 10,\n        SamplingDuration = TimeSpan.FromSeconds(5), BreakDuration = TimeSpan.FromSeconds(5),\n    })\n    .AddTimeout(TimeSpan.FromSeconds(2))\n    .Build();\n\n// checkout: the connection goes back before the remote call starts\nvar id = 0;\nawait Use(async c => id = await InsertOrder(c, state: \"pending\"));\ntry { await guarded.ExecuteAsync(async ct => await provider.PostAsync(\"/pay\", null, ct)); }\ncatch (Exception e) when (e is TimeoutRejectedException or BrokenCircuitException)\n{\n    return Results.StatusCode(503);        // the order stays pending; a job settles it later\n}\nawait Use(c => SetState(c, id, \"paid\"));",
+    "output": "before: the connection is held while calling the provider, no timeout\nproducts failed 24 of 2250, slowest 15,045 ms; checkouts failed 7 of 675, slowest 22,140 ms\nthe error: Timeout expired.  The timeout period elapsed prior to obtaining a connection from the pool.  This may have occurred because all pooled connections were in use and max pool size was reached.\nsecond connections-in-use products-p99-ms products-failed checkout-p99-ms checkout-failed\n 0 2 18 0 91 0\n 1 1 12 0 90 0\n 2 1 4 0 91 0\n 3 1 5 0 94 0\n 4 1 3 0 90 0\n 5 1 3 0 90 0\n 6 1 2 0 87 0\n 7 2 2 0 100 0\n 8 1 3 0 89 0\n 9 1 2 0 86 0\n10 14 18 0 22140 0\n11 29 36 0 21104 0\n12 44 27 0 20104 0\n13 59 17 0 19141 0\n14 74 16 0 18141 0\n15 89 18 0 17103 0\n16 100 15005 19 16140 5\n17 100 15045 5 15093 2\n18 100 14161 0 14247 0\n19 100 13174 0 13265 0\n20 100 12180 0 12284 0\n21 100 11182 0 11285 0\n22 100 10196 0 10309 0\n23 100 9208 0 9308 0\n24 100 8239 0 8337 0\n25 100 7326 0 7401 0\n26 100 6333 0 6423 0\n27 100 5345 0 5431 0\n28 100 4351 0 4448 0\n29 100 3364 0 3448 0\n30 100 2377 0 2455 0\n31 100 1397 0 1482 0\n32 1 420 0 498 0\n33 1 6 0 90 0\n34 1 9 0 90 0\n35 1 2 0 88 0\n36 1 4 0 242 0\n37 1 2 0 87 0\n38 1 2 0 89 0\n39 1 3 0 87 0\n40 1 2 0 94 0\n41 2 2 0 88 0\n42 1 4 0 89 0\n43 1 2 0 87 0\n44 1 2 0 88 0\nafter: 2 s timeout, circuit breaker, no connection held during the call\nproducts failed 0 of 2250, slowest 66 ms; checkouts failed 340 of 675, slowest 2,022 ms\nsecond connections-in-use products-p99-ms products-failed checkout-p99-ms checkout-failed\n 0 0 17 0 90 0\n 1 0 3 0 97 0\n 2 0 4 0 93 0\n 3 0 10 0 96 0\n 4 0 4 0 90 0\n 5 0 4 0 92 0\n 6 0 7 0 90 0\n 7 0 2 0 93 0\n 8 0 2 0 89 0\n 9 0 2 0 91 0\n10 0 3 0 2022 15\n11 0 9 0 2009 15\n12 0 2 0 2007 15\n13 0 2 0 2008 15\n14 0 3 0 8 15\n15 0 3 0 5 15\n16 0 3 0 4 15\n17 0 3 0 6 15\n18 0 4 0 2006 15\n19 0 8 0 9 15\n20 0 2 0 4 15\n21 0 5 0 103 15\n22 1 5 0 65 15\n23 0 5 0 54 15\n24 0 3 0 5 15\n25 0 2 0 2007 15\n26 0 3 0 4 15\n27 0 2 0 4 15\n28 0 3 0 4 15\n29 0 3 0 4 15\n30 0 4 0 4 15\n31 0 2 0 4 15\n32 0 66 0 87 10\n33 0 4 0 89 0\n34 0 3 0 93 0\n35 0 2 0 91 0\n36 0 15 0 248 0\n37 0 2 0 89 0\n38 0 2 0 88 0\n39 0 2 0 90 0\n40 0 2 0 96 0\n41 0 2 0 89 0\n42 0 3 0 90 0\n43 0 3 0 91 0\n44 0 2 0 89 0",
+    "source": "tools/runs/incidents/PoolExhaustion.cs"
+  },
+  "lessons": [
+    "resilience-polly",
+    "microservices",
+    "ado-net-dapper",
+    "health-checks",
+    "system-design-walkthrough"
+  ]
+}

@@ -1,0 +1,346 @@
+{
+  "id": "stale-price",
+  "title": "The price changes back and forth on every refresh",
+  "setup": "Marketing lowered a price from **49 to 39 euros**. Some customers see 39, others 49. One sends a screen recording: every time they refresh, the page may show either.\n\nThe shop runs on three instances behind a load balancer. Prices are cached for ten minutes. (The replay uses ten seconds.)",
+  "stages": [
+    {
+      "title": "Read the pattern",
+      "prompt": "What explains a price that jumps back and forth?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "One customer refreshing the page",
+          "caption": "After the change. The new price is already in the database.",
+          "lines": [
+            {
+              "time": "0.0 s",
+              "level": "warn",
+              "text": "GET /products/42 -> 49 EUR"
+            },
+            {
+              "time": "0.2 s",
+              "level": "warn",
+              "text": "GET /products/42 -> 49 EUR"
+            },
+            {
+              "time": "0.4 s",
+              "level": "warn",
+              "text": "GET /products/42 -> 49 EUR"
+            },
+            {
+              "time": "0.6 s",
+              "level": "warn",
+              "text": "GET /products/42 -> 49 EUR"
+            },
+            {
+              "time": "0.8 s",
+              "level": "info",
+              "text": "GET /products/42 -> 39 EUR"
+            },
+            {
+              "time": "1.0 s",
+              "level": "warn",
+              "text": "GET /products/42 -> 49 EUR"
+            },
+            {
+              "time": "1.2 s",
+              "level": "warn",
+              "text": "GET /products/42 -> 49 EUR"
+            },
+            {
+              "time": "1.4 s",
+              "level": "warn",
+              "text": "GET /products/42 -> 49 EUR"
+            },
+            {
+              "time": "1.6 s",
+              "level": "warn",
+              "text": "GET /products/42 -> 49 EUR"
+            }
+          ]
+        },
+        {
+          "kind": "chart",
+          "title": "Page views, by the price they showed",
+          "caption": "200 page views a second, spread evenly over three instances.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s"
+          ],
+          "series": [
+            {
+              "label": "49 (old)",
+              "points": [
+                201,
+                200,
+                200,
+                199,
+                201,
+                152,
+                131,
+                132,
+                132,
+                125,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "label": "39 (new)",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                47,
+                70,
+                68,
+                67,
+                76,
+                200,
+                200,
+                200,
+                199,
+                201,
+                199
+              ]
+            }
+          ],
+          "unit": "views",
+          "marks": [
+            {
+              "at": 5,
+              "label": "price change"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The customer's browser caches the page.",
+          "verdict": "bad",
+          "consequence": "A browser cache would keep showing the **same** old price. It wouldn't alternate."
+        },
+        {
+          "text": "Each instance has its own cache, and only one of the three has dropped the old price.",
+          "verdict": "best",
+          "consequence": "The load balancer sends each refresh to another instance. One knows the new price, two still have the old one, so about two views in three are wrong. When the cached copies expire, the page is right for everyone, and the chart shows that moment."
+        },
+        {
+          "text": "The database replica lags behind.",
+          "verdict": "bad",
+          "consequence": "Lag is short and ends at a random moment. This lasts until the copies in the cache expire, and it looks the same for thousands of customers."
+        },
+        {
+          "text": "The update hasn't been committed yet.",
+          "verdict": "bad",
+          "consequence": "Then nobody would see 39."
+        }
+      ]
+    },
+    {
+      "title": "What it costs",
+      "prompt": "Checkout takes the price from the same cache. What do you change there first?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Orders placed after the change",
+          "caption": "",
+          "columns": [
+            "Checkout takes the price from",
+            "Orders",
+            "Charged the old price"
+          ],
+          "rows": [
+            [
+              "the cache",
+              "105",
+              "35"
+            ],
+            [
+              "the database",
+              "105",
+              "0"
+            ]
+          ]
+        },
+        {
+          "kind": "note",
+          "title": "Why it matters",
+          "caption": "",
+          "text": "A customer who saw 39 and is charged 49 asks for a refund and tells others. A wrong price on a page is annoying. A wrong price on an invoice is a different kind of problem."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Let the browser send the price the customer saw.",
+          "verdict": "bad",
+          "consequence": "Anyone can edit that number. The first person to order a laptop for one euro will find out."
+        },
+        {
+          "text": "Turn the cache off everywhere.",
+          "verdict": "ok",
+          "consequence": "Correct prices at once, and a good emergency switch if the database can take all page views. As a lasting answer it gives up the reason the cache exists."
+        },
+        {
+          "text": "Shorten the cache to one minute.",
+          "verdict": "bad",
+          "consequence": "Fewer wrong invoices, but there are still some after every price change. For money you want none."
+        },
+        {
+          "text": "Read the price from the database at checkout, and show the customer if it differs from what they saw.",
+          "verdict": "best",
+          "consequence": "None of the 105 orders was charged the old price that way, against 35 with the cache. A cache is fine for showing prices, but the moment money moves you read the source. One extra query per order costs nothing you would notice."
+        }
+      ]
+    },
+    {
+      "title": "Fix the pages",
+      "prompt": "You measured five designs with the same change. Which one do you choose?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "After the price change",
+          "caption": "Out of about 2,100 page views each. A normal cache time is 10 seconds in this run.",
+          "columns": [
+            "Design",
+            "Views with the old price",
+            "Old price seen for"
+          ],
+          "rows": [
+            [
+              "Own cache, cleared on the instance that made the change",
+              "612",
+              "4,640 ms"
+            ],
+            [
+              "Own cache that keeps a price for 1 s",
+              "101",
+              "767 ms"
+            ],
+            [
+              "Own caches, and a message tells all instances to drop the key",
+              "4",
+              "15 ms"
+            ],
+            [
+              "HybridCache, RemoveAsync on the instance that made the change",
+              "619",
+              "4,676 ms"
+            ],
+            [
+              "One shared cache in Redis, key deleted after the update",
+              "0",
+              "never"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "HybridCache with `RemoveAsync`.",
+          "verdict": "bad",
+          "consequence": "It looks like the modern answer, and it's a good cache. But `RemoveAsync` clears Redis and the **local** copy only. The other instances keep their local copies until those expire: 619 wrong views, as before. With HybridCache, keep `LocalCacheExpiration` short."
+        },
+        {
+          "text": "Own caches, plus a message to all instances.",
+          "verdict": "ok",
+          "consequence": "The fastest reads, and only 4 wrong views in 15 ms. But Redis pub/sub doesn't keep messages: an instance that's reconnecting misses one and shows the old price until it expires. It's right for very hot data, with a short expiry behind it."
+        },
+        {
+          "text": "One shared cache in Redis, with the key deleted after the database update.",
+          "verdict": "best",
+          "consequence": "There is one copy, so there is one thing to delete. It costs a network trip per read, around a millisecond or less, and it's the simplest design that is right. Set an expiry as well, in case a delete is ever missed."
+        },
+        {
+          "text": "Own caches that keep a price for one second.",
+          "verdict": "ok",
+          "consequence": "Often good enough, and there's nothing to coordinate. Customers can see the old price for up to a second after a change. Whether that's fine is a question for the business."
+        }
+      ]
+    },
+    {
+      "title": "It comes back",
+      "prompt": "A week later prices are stale again, every morning. The nightly import now updates 8,000 prices. What do you change?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "The import job",
+          "caption": "It runs in a different app from the shop. The delete of the cache key lives in the shop's update handler.",
+          "code": "await db.Products\n    .Where(p => p.SupplierId == file.SupplierId)\n    .ExecuteUpdateAsync(s => s\n        .SetProperty(p => p.Price, p => p.Price * file.Factor));",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Every way of changing a price also publishes \"price changed\", and one consumer deletes the keys.",
+          "verdict": "best",
+          "consequence": "The import goes around the handler, so it goes around the delete. Making the event part of the **write** closes that hole for all writers, also the ones that don't exist yet. Save the event in the same transaction (an outbox) so that it can't get lost."
+        },
+        {
+          "text": "Add the cache delete to the import job as well.",
+          "verdict": "ok",
+          "consequence": "That fixes this job. The next job, or a person with a SQL window, will forget it again."
+        },
+        {
+          "text": "Have the import empty the whole cache when it's done.",
+          "verdict": "bad",
+          "consequence": "Right prices, and then every product is loaded from the database at the same moment. You trade stale prices for a slow shop at 6 a.m."
+        },
+        {
+          "text": "Read the prices from the database again.",
+          "verdict": "bad",
+          "consequence": "That gives up the cache because one writer forgot about it."
+        }
+      ]
+    }
+  ],
+  "debrief": "Every instance had its **own** cache, and the update cleared only one of them. For the next 4.6 seconds (minutes, with a real cache time) about 29% of the views in the run showed the old price, and customers saw it flip as the load balancer moved them around.\n\nFirst protect the money: at checkout the price comes from the database. Then reduce the number of copies: one shared cache with the key deleted after the update. Finally, tie the invalidation to the write, so that an import can't bypass it.\n\n`HybridCache` does not solve this for you today: `RemoveAsync` reaches Redis and the local copy, not the copies on the other instances.\n\nIn an interview, the flip-flop is the clue to name first. Then say which data may be a little old, and which may never be.",
+  "followUps": [
+    {
+      "question": "Delete the key or write the new value into the cache?",
+      "answer": "Delete it. If two updates overlap, the older one may write to the cache last and leave a wrong price there. After a delete, the next reader loads the current value."
+    },
+    {
+      "question": "Can a stale value still get in after the delete?",
+      "answer": "Yes, in a small window: a reader misses, loads the old price, the update commits and deletes the key, and then the reader stores the old price. An expiry limits the damage. If that isn't enough, store a version with the value and never overwrite a newer one."
+    },
+    {
+      "question": "How do you test for this?",
+      "answer": "Start two instances of the app in one test with a shared database, change a price through the first and read it from the second. A test with a single instance can't fail."
+    }
+  ],
+  "proof": {
+    "title": "Three ASP.NET Core instances behind a round-robin client, with a real Redis, 200 page views a second",
+    "note": "The price changes 5.3 seconds into the run through instance 1. One visitor in twenty buys.",
+    "code": "// what the shop did: clears the copy on this instance only\napp.MapPut(\"/products/{id}/price\", async (int id, decimal price, ShopDb db, IMemoryCache cache) =>\n{\n    await db.Products.Where(p => p.Id == id)\n        .ExecuteUpdateAsync(s => s.SetProperty(p => p.Price, price));\n    cache.Remove($\"price:{id}\");\n});\n\n// one shared copy: update the database first, then delete the key\nawait db.Products.Where(p => p.Id == id)\n    .ExecuteUpdateAsync(s => s.SetProperty(p => p.Price, price));\nawait redis.KeyDeleteAsync($\"price:{id}\");",
+    "output": "clear the cache on the instance that made the change: 612 of 2,139 page views showed the old price, the last one 4,640 ms after the change; one customer refreshing saw 49 49 49 49 39 49 49 49 49\n  orders after the change: 105; charged the old price when checkout uses the cached price: 35; when it reads the database: 0\nsecond old new\n 0 201 0\n 1 200 0\n 2 200 0\n 3 199 0\n 4 201 0\n 5 152 47\n 6 131 70\n 7 132 68\n 8 132 67\n 9 125 76\n10 0 200\n11 0 200\n12 0 200\n13 0 199\n14 0 201\n15 0 199\none shared cache in Redis, key deleted after the update: 0 of 2,139 page views showed the old price, the last one 0 ms after the change; one customer refreshing saw 39 39 39 39 39 39 39 39 39\nown caches, and a message tells every instance to drop the key: 4 of 2,139 page views showed the old price, the last one 15 ms after the change; one customer refreshing saw 39 39 39 39 39 39 39 39 39\nown caches that keep a price for 1 s: 101 of 2,139 page views showed the old price, the last one 767 ms after the change; one customer refreshing saw 49 49 39 39 39 39 39 39 39\nHybridCache (own caches plus Redis), RemoveAsync on the instance that made the change: 619 of 2,139 page views showed the old price, the last one 4,676 ms after the change; one customer refreshing saw 49 49 49 49 49 39 49 49 49",
+    "source": "tools/runs/incidents/StalePrice.cs"
+  },
+  "lessons": [
+    "cache-patterns",
+    "caching",
+    "redis-fundamentals",
+    "stackexchange-redis",
+    "event-driven-design"
+  ]
+}

@@ -1,9 +1,9 @@
-@* The list of production scenarios. *@
+@* The list of production scenarios, with a filter per area. *@
 @inject ContentService Content
 @inject ProgressService Progress
 
 <PageTitle>Scenarios · Under the Hood .NET</PageTitle>
-<div class="page-narrow scenarios">
+<div class="scenarios">
     <h1>Scenarios</h1>
     <p class="lead muted">Production incidents to work through. Read the evidence, make the call, see what happens.
         The charts and logs come from small .NET 10 programs run for real; each debrief shows the code.</p>
@@ -14,19 +14,33 @@
     }
     else
     {
+        <div class="scenario-tools">
+            <p class="scenario-progress"><span class="scenario-bar" aria-hidden="true"><i style="@FormattableString.Invariant($"width: {100.0 * DoneCount / _list.Count:0.#}%")"></i></span>
+                <span>@DoneCount of @_list.Count worked through</span></p>
+            <div class="scenario-filters" role="group" aria-label="Show one area">
+                <button type="button" class="filter-chip" aria-pressed="@(_area is null ? "true" : "false")" @onclick="() => _area = null">All <span>@_list.Count</span></button>
+                @foreach (var g in _list.GroupBy(s => s.Area))
+                {
+                    <button type="button" class="filter-chip" aria-pressed="@(_area == g.Key ? "true" : "false")" @onclick="() => _area = g.Key">@g.Key <span>@g.Count()</span></button>
+                }
+            </div>
+        </div>
         <ol class="scenario-list">
-            @foreach (var s in _list)
+            @foreach (var s in _list.Where(s => _area is null || s.Area == _area))
             {
                 var done = _results.GetValueOrDefault(s.Id);
-                <li class="card scenario-card">
-                    <p class="scenario-meta"><span class="chip">@s.Area</span><span>@(s.Level == "senior" ? "Senior" : "Mid-level")</span><span>@s.Minutes min</span>
-                        @if (done is not null)
-                        {
-                            <span class="scenario-done">Done · best first try @done.FirstTryBest/@done.Stages</span>
-                        }
-                    </p>
-                    <h2><a href="@HashRoute.ForScenario(s.Id)">@s.Title</a></h2>
-                    <p>@s.Summary</p>
+                <li @key="s.Id" class="@($"card scenario-card{(done is null ? "" : " is-done")}")">
+                    <span class="scenario-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="@SimIcons.PathFor(s.Icon)" /></svg></span>
+                    <div>
+                        <p class="scenario-meta"><span class="chip">@s.Area</span><span>@(s.Level == "senior" ? "Senior" : "Mid-level")</span><span>@s.Minutes min</span>
+                            @if (done is not null)
+                            {
+                                <span class="scenario-done">Done · best first try @done.FirstTryBest/@done.Stages</span>
+                            }
+                        </p>
+                        <h2><a href="@HashRoute.ForScenario(s.Id)">@s.Title</a></h2>
+                        <p>@s.Summary</p>
+                    </div>
                 </li>
             }
         </ol>
@@ -35,11 +49,14 @@
 
 @code {
     private List<ScenarioInfo>? _list;
+    private string? _area;
     private Dictionary<string, ScenarioResult> _results = new(StringComparer.OrdinalIgnoreCase);
+
+    private int DoneCount => _list?.Count(s => _results.ContainsKey(s.Id)) ?? 0;
 
     protected override async Task OnInitializedAsync()
     {
-        _list = await Content.GetScenarioListAsync();
         _results = (await Progress.GetAsync()).Scenarios;
+        _list = await Content.GetScenarioListAsync();
     }
 }

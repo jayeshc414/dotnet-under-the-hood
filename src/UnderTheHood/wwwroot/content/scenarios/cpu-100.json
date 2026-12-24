@@ -1,0 +1,420 @@
+{
+  "id": "cpu-100",
+  "title": "One text field takes the API to 100% CPU",
+  "setup": "Monday, 10:00. The CPU of the orders API climbs to 100% in steps and stays there. Orders time out, including perfectly ordinary ones.\n\nThere aren't more orders than on any other Monday. Last week's release added one small check: a customer's own reference may only contain letters, digits and separators.",
+  "stages": [
+    {
+      "title": "Four busy cores",
+      "prompt": "What do you do first?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "CPU of the API",
+          "caption": "Four cores. The rate is a steady 100 orders a second.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s"
+          ],
+          "series": [
+            {
+              "label": "CPU",
+              "points": [
+                14,
+                10,
+                1,
+                1,
+                1,
+                1,
+                1,
+                2,
+                1,
+                1,
+                26,
+                51,
+                75,
+                88,
+                97,
+                98,
+                98,
+                98,
+                97,
+                98,
+                88,
+                92,
+                94,
+                94,
+                96,
+                97,
+                97,
+                96,
+                92,
+                96
+              ]
+            }
+          ],
+          "unit": "%",
+          "marks": [
+            {
+              "at": 10,
+              "label": "10:00"
+            }
+          ]
+        },
+        {
+          "kind": "chart",
+          "title": "Orders that timed out, per second",
+          "caption": "The client gives up after 10 seconds.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s"
+          ],
+          "series": [
+            {
+              "label": "Timed out",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                23,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100
+              ]
+            }
+          ],
+          "unit": "orders",
+          "marks": [
+            {
+              "at": 10,
+              "label": "10:00"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Restart the API.",
+          "verdict": "bad",
+          "consequence": "It works again, until the next order of that kind arrives. In this run, that takes one second. And you've thrown away the evidence."
+        },
+        {
+          "text": "Add more instances.",
+          "verdict": "ok",
+          "consequence": "That can buy you some minutes. But every new instance gets its share of these orders and gets stuck in the same way."
+        },
+        {
+          "text": "Look for slow queries in the database.",
+          "verdict": "bad",
+          "consequence": "An app that waits for its database has a **low** CPU. Here all four cores are computing something."
+        },
+        {
+          "text": "Ask the running process what its threads are doing, with `dotnet-stack report`.",
+          "verdict": "best",
+          "consequence": "High CPU means that code is running, not waiting. So the stacks of the busy threads name the culprit. The tool needs a few seconds, and the process keeps running. After a restart this evidence is gone."
+        }
+      ]
+    },
+    {
+      "title": "What the threads say",
+      "prompt": "All 8 busy threads are in the same place. Why does a check of 28 characters take 4 seconds?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "dotnet-stack report: one of them",
+          "caption": "Shortened. The full lines are at the end of this page.",
+          "lines": [
+            {
+              "time": "",
+              "level": "warn",
+              "text": "Runner.TryMatchAtCurrentPosition(ReadOnlySpan<char>)"
+            },
+            {
+              "time": "",
+              "level": "info",
+              "text": "Runner.Scan(ReadOnlySpan<char>)"
+            },
+            {
+              "time": "",
+              "level": "info",
+              "text": "System.Text.RegularExpressions.Regex.IsMatch(String)"
+            },
+            {
+              "time": "",
+              "level": "info",
+              "text": "POST /orders"
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "The check",
+          "caption": "",
+          "code": "// groups of letters and digits, each with an optional separator\n[GeneratedRegex(@\"^([A-Za-z0-9]+[-. ]?)*$\")]\nprivate static partial Regex Reference();",
+          "lang": "csharp"
+        },
+        {
+          "kind": "table",
+          "title": "Checking a reference that ends with an underscore",
+          "caption": "A valid reference, INV-2026-12-24-0001827, takes 0.0001 ms.",
+          "columns": [
+            "Length",
+            "Time"
+          ],
+          "rows": [
+            [
+              "24",
+              "263 ms"
+            ],
+            [
+              "25",
+              "522 ms"
+            ],
+            [
+              "26",
+              "1,054 ms"
+            ],
+            [
+              "27",
+              "2,127 ms"
+            ],
+            [
+              "28",
+              "4,409 ms"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The regular expression isn't compiled.",
+          "verdict": "bad",
+          "consequence": "It is: `[GeneratedRegex]` turns it into C# at build time, and that's what you see on the stack. Faster code doesn't help much if there are 134 million things to try."
+        },
+        {
+          "text": "The pattern can split the same letters in millions of ways, and it tries every one of them before it gives up.",
+          "verdict": "best",
+          "consequence": "The separator is optional. So `INV2026` can be one group, or `INV` and `2026`, or seven groups of one character. For 28 characters there are 134 million ways. A valid text matches at the first try. A wrong character at the end makes the engine try them **all**: one more character, twice the time. This is called catastrophic backtracking."
+        },
+        {
+          "text": "The reference is too long.",
+          "verdict": "bad",
+          "consequence": "28 characters aren't much. A valid reference of 22 characters takes 0.0001 ms."
+        },
+        {
+          "text": "Regular expressions are slow.",
+          "verdict": "bad",
+          "consequence": "This one checks a valid reference in 0.0001 ms. The engine is fast. The pattern gives it far too much to do."
+        }
+      ]
+    },
+    {
+      "title": "Fix it",
+      "prompt": "You measured four versions with the same bad reference. Which one do you ship?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "A reference that doesn't match",
+          "caption": "",
+          "columns": [
+            "Version",
+            "28 characters",
+            "10,000 characters"
+          ],
+          "rows": [
+            [
+              "As it is",
+              "4,409 ms",
+              "never finishes"
+            ],
+            [
+              "Pattern rewritten, one way to match",
+              "0.0002 ms",
+              "0.05 ms"
+            ],
+            [
+              "RegexOptions.NonBacktracking",
+              "0.0007 ms",
+              "0.06 ms"
+            ],
+            [
+              "As it is, with a time limit of 100 ms",
+              "gives up after 101 ms",
+              "gives up after about 100 ms"
+            ]
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "The rewritten pattern",
+          "caption": "Now every further group has to start with a separator.",
+          "code": "-^([A-Za-z0-9]+[-. ]?)*$\n+^[A-Za-z0-9]+([-. ][A-Za-z0-9]+)*$",
+          "lang": "diff"
+        }
+      ],
+      "choices": [
+        {
+          "text": "The rewritten pattern, and a time limit as well.",
+          "verdict": "best",
+          "consequence": "With only one way to split a text there's nothing to try out, whatever a customer types. The time limit is for the mistake you haven't found yet. One thing to check first: the new pattern is a little stricter. It no longer accepts an empty reference, or one that ends with a separator."
+        },
+        {
+          "text": "`RegexOptions.NonBacktracking`, with the pattern as it is.",
+          "verdict": "ok",
+          "consequence": "A good answer, and the right one if you don't control the pattern. This engine reads the text once, so the time only grows with its length. It can't do lookarounds and backreferences, and it was a little slower here."
+        },
+        {
+          "text": "Only the time limit of 100 ms.",
+          "verdict": "ok",
+          "consequence": "That ends the outage: a bad order costs 0.1 seconds of CPU instead of many. But 40 such orders a second still keep four cores busy, and anybody can send them."
+        },
+        {
+          "text": "Accept at most 30 characters.",
+          "verdict": "bad",
+          "consequence": "28 characters take 4 seconds, and each further character doubles that. To be safe you'd have to stop at about 15, and real references are longer."
+        }
+      ]
+    },
+    {
+      "title": "The other sixty",
+      "prompt": "The code base has 60 more regular expressions. Some check what users type, others only read the app's own files. How do you keep this from happening again?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "What makes a pattern dangerous",
+          "caption": "",
+          "text": "A repeated group that contains something repeated or optional, such as `(a+)*` or `(a|b?)+`, followed by something that may fail. It's fast in every normal test. Only a long text that **almost** matches shows the problem."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Add a test for each pattern, with a long text that almost matches.",
+          "verdict": "ok",
+          "consequence": "A good habit, and it would have caught this one. But it only covers the patterns that somebody remembers to test. Set the limit as well."
+        },
+        {
+          "text": "Forbid regular expressions.",
+          "verdict": "bad",
+          "consequence": "Then people write their own parsers, with their own bugs. A time limit and patterns with one way to match are enough."
+        },
+        {
+          "text": "Set a default time limit for the whole app, then check the patterns that see user input.",
+          "verdict": "best",
+          "consequence": "`AppContext.SetData(\"REGEX_DEFAULT_MATCH_TIMEOUT\", TimeSpan.FromMilliseconds(250))`, before the first regex is used, covers every pattern that has no limit of its own, generated ones too. In the run it stopped the bad check after 268 ms. Then you can go through the 60 without a hurry."
+        },
+        {
+          "text": "Block the customer who sent it.",
+          "verdict": "bad",
+          "consequence": "An ordinary customer pasted a number with an underscore. The next one will do the same."
+        }
+      ]
+    }
+  ],
+  "debrief": "One line of validation. The pattern allowed the same letters to be split in many ways, so a reference with a wrong character at the end took seconds instead of nothing. Each one kept a core busy. After 3 seconds all four cores were taken. After 8 seconds **every** order timed out.\n\nYou find it by asking the running process: high CPU means running code, and `dotnet-stack` shows which. The table with the lengths proves the cause, because the time doubles with every character.\n\nThe fix is a pattern with **one way to match**. A time limit for all patterns protects you from the ones you haven't found.\n\nIn an interview, name it: catastrophic backtracking, or ReDoS when somebody does it on purpose. Then say why it passed every test: valid texts are fast, and so are short wrong ones.",
+  "followUps": [
+    {
+      "question": "Why did ordinary orders time out too?",
+      "answer": "Each bad check keeps one thread and one core busy for many seconds. After four of them no core is free. ASP.NET Core handles requests on the thread pool, and the pool adds new threads only slowly while the CPU is at its limit. So everyone waits."
+    },
+    {
+      "question": "Is this a security problem?",
+      "answer": "Yes. An attacker needs no flood of traffic, only a few requests with the right text. It's known as ReDoS, \"regular expression denial of service\". Treat every pattern that sees input from outside with suspicion, and limit the length of the input too."
+    },
+    {
+      "question": "Which tools do you use when the CPU is high?",
+      "answer": "`dotnet-counters` to confirm which process it is and whether it's the garbage collector. `dotnet-stack report` for a quick look at what runs right now. `dotnet-trace collect` for a few seconds if the time is spread over many methods; its result opens as a flame graph."
+    }
+  ],
+  "proof": {
+    "title": "An orders API on .NET 10 with four cores, 100 orders a second",
+    "note": "From second 10 on, every 100th order has a reference of 30 letters and digits and an underscore at the end. The columns are the second, the CPU in percent, the median and p99 in ms, and the orders that timed out.",
+    "code": "const string Slow = @\"^([A-Za-z0-9]+[-. ]?)*$\";            // optional separator: 2^n ways to split\nconst string Safe = @\"^[A-Za-z0-9]+([-. ][A-Za-z0-9]+)*$\"; // one way\n\n[GeneratedRegex(Safe, RegexOptions.None, matchTimeoutMilliseconds: 250)]\nprivate static partial Regex Reference();\n\n// first lines of Program.cs: the limit for every other regex in the app\nAppContext.SetData(\"REGEX_DEFAULT_MATCH_TIMEOUT\", TimeSpan.FromMilliseconds(250));",
+    "output": "pattern ^([A-Za-z0-9]+[-. ]?)*$, input: letters and digits, then one underscore\n  16 characters: 1.3 ms\n  18 characters: 5.1 ms\n  20 characters: 16.2 ms\n  22 characters: 65.0 ms\n  24 characters: 262.7 ms\n  25 characters: 521.5 ms\n  26 characters: 1,054.4 ms\n  27 characters: 2,127.4 ms\n  28 characters: 4,409.3 ms\na valid reference (INV-2026-12-24-0001827): 0.0001 ms\nrewritten ^[A-Za-z0-9]+([-. ][A-Za-z0-9]+)*$: 0.0002 ms for 28 characters, 0.05 ms for 10,000\nRegexOptions.NonBacktracking: 0.0007 ms for 28 characters, 0.06 ms for 10,000\nmatchTimeout 100 ms: RegexMatchTimeoutException after 101 ms\nREGEX_DEFAULT_MATCH_TIMEOUT 250 ms, for the whole app: RegexMatchTimeoutException after 268 ms\nsecond cpu% p50 p99 timed-out\n 0 14 1 4 0\n 1 10 1 4 0\n 2 1 1 1 0\n 3 1 1 1 0\n 4 1 1 1 0\n 5 1 1 1 0\n 6 1 1 1 0\n 7 2 1 1 0\n 8 1 1 1 0\n 9 1 1 1 0\n10 26 1 3 1\n11 51 0 1 1\n12 75 0 7 1\n13 88 3679 4182 1\n14 97 2687 3184 1\n15 98 1686 2183 1\n16 98 686 1182 1\n17 98 4 10004 23\n18 97 10001 10006 100\n19 98 10002 10008 100\n20 88 10003 10004 100\n21 92 10002 10008 100\n22 94 10002 10008 100\n23 94 10002 10007 100\n24 96 10003 10004 100\n25 97 10003 10007 100\n26 97 10002 10004 100\n27 96 10003 10009 100\n28 92 10002 10005 100\n29 96 10002 10005 100\ndotnet-stack at 20 s: 8 threads inside the regex. One of them:\n  CPU_TIME\n  incidents!System.Text.RegularExpressions.Generated.<RegexGenerator_g>…__Generated_0+RunnerFactory+Runner.TryMatchAtCurrentPosition(value class System.ReadOnlySpan`1<wchar>)\n  incidents!System.Text.RegularExpressions.Generated.<RegexGenerator_g>…__Generated_0+RunnerFactory+Runner.Scan(value class System.ReadOnlySpan`1<wchar>)\n  System.Text.RegularExpressions!System.Text.RegularExpressions.Regex.IsMatch(class System.String)\n  Anonymously Hosted DynamicMethods Assembly!dynamicClass.lambda_method2(pMT: 0x7f3af48e7ae8,class System.Object,pMT: 0x7f3af3c22438)\n  Microsoft.AspNetCore.Routing!Microsoft.AspNetCore.Routing.EndpointMiddleware.Invoke(class Microsoft.AspNetCore.Http.HttpContext)\n  Microsoft.AspNetCore.Server.Kestrel.Core!Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.HttpProtocol+<ProcessRequests>d__236`1[System.__Canon].MoveNext()",
+    "source": "tools/runs/incidents/RegexRun.cs"
+  },
+  "lessons": [
+    "profiling",
+    "source-generators",
+    "strings",
+    "web-security",
+    "attributes"
+  ]
+}

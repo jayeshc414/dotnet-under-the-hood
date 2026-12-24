@@ -1,0 +1,267 @@
+{
+  "id": "events-out-of-order",
+  "title": "Shipped orders go back to \"placed\"",
+  "setup": "The page \"Where is my order?\" shows a status: placed, paid, shipped. Since the weekend some orders that have already arrived are shown as **placed** again.\n\nOn Friday, before the sale, the team went from one status worker to four, so it could keep up. The events come from one RabbitMQ queue. Nothing else changed.",
+  "stages": [
+    {
+      "title": "Follow one order",
+      "prompt": "How did order 27 end up as \"placed\"?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "What the workers did with order 27",
+          "caption": "The three events were published in the right order: placed, paid, shipped.",
+          "lines": [
+            {
+              "time": "144 ms",
+              "level": "info",
+              "text": "worker 3: set order 27 to \"paid\""
+            },
+            {
+              "time": "151 ms",
+              "level": "info",
+              "text": "worker 3: set order 27 to \"shipped\""
+            },
+            {
+              "time": "163 ms",
+              "level": "info",
+              "text": "worker 1: set order 27 to \"placed\""
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "title": "600 orders with three events each",
+          "caption": "",
+          "columns": [
+            "Workers",
+            "Events a second",
+            "Orders with a wrong final status"
+          ],
+          "rows": [
+            [
+              "1",
+              "156",
+              "0"
+            ],
+            [
+              "2",
+              "323",
+              "22"
+            ],
+            [
+              "4",
+              "661",
+              "130"
+            ],
+            [
+              "8",
+              "1262",
+              "253"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The events were published in the wrong order.",
+          "verdict": "bad",
+          "consequence": "Then a single worker would get it wrong as well, and with one worker not one of 600 orders is wrong."
+        },
+        {
+          "text": "RabbitMQ doesn't keep messages in order.",
+          "verdict": "bad",
+          "consequence": "It does hand them out in order. What it can't control is how long each worker takes to **finish**."
+        },
+        {
+          "text": "The \"placed\" event was delivered twice.",
+          "verdict": "bad",
+          "consequence": "The log shows three events, each handled once."
+        },
+        {
+          "text": "Several workers handled its events at the same time, and the oldest event finished last.",
+          "verdict": "best",
+          "consequence": "The queue handed the events out in the right order. But one worker needed longer for \"placed\" than another needed for \"paid\" and \"shipped\". The last write wins, and the last write was the oldest news. With one worker that can't happen, which is why it started on Friday."
+        }
+      ]
+    },
+    {
+      "title": "Right now",
+      "prompt": "Customers are calling about parcels they already have. What do you do first?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Monday morning",
+          "caption": "",
+          "columns": [
+            "",
+            ""
+          ],
+          "rows": [
+            [
+              "Events coming in",
+              "90 a second"
+            ],
+            [
+              "One worker can handle",
+              "156 a second"
+            ],
+            [
+              "Four workers can handle",
+              "661 a second"
+            ],
+            [
+              "Orders with a wrong status",
+              "about 22% of those handled since Friday"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Go back to one worker, and set the wrong orders right from the order system.",
+          "verdict": "best",
+          "consequence": "The sale is over and one worker handles 156 events a second, enough for the 90 that arrive. That stops new mistakes within a minute. Repair the old ones from the source of truth, the order system, not from the events you already mixed up."
+        },
+        {
+          "text": "Keep four workers and run a script every night that corrects the statuses.",
+          "verdict": "ok",
+          "consequence": "Customers see the right status by the next morning, which is better than nothing. But every day adds new wrong ones, and the script soon becomes a permanent part of the system."
+        },
+        {
+          "text": "Add four more workers, so that events are handled faster.",
+          "verdict": "bad",
+          "consequence": "With eight workers 253 of 600 orders were wrong, almost twice as many as with four. More workers mean more events overtaking each other."
+        },
+        {
+          "text": "Empty the queue and start fresh.",
+          "verdict": "bad",
+          "consequence": "That throws away events for orders that were still fine."
+        }
+      ]
+    },
+    {
+      "title": "Fast and in order",
+      "prompt": "The next sale is coming, so you need more than one worker. The worker also sends an email for each status. Which design?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Two designs with four workers",
+          "caption": "600 orders.",
+          "columns": [
+            "Design",
+            "Events a second",
+            "Handled out of order",
+            "Wrong final status"
+          ],
+          "rows": [
+            [
+              "As it is",
+              "661",
+              "215",
+              "130"
+            ],
+            [
+              "Each event has a version; older ones are ignored",
+              "661",
+              "200",
+              "0"
+            ],
+            [
+              "Four queues, the order id decides which; one worker each",
+              "642",
+              "0",
+              "0"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Give each event a version, and ignore it if a newer one has been saved.",
+          "verdict": "ok",
+          "consequence": "The final status is always right, and it's a good safety net to have in any design. But 200 orders were still handled out of order. The customer gets \"your order has shipped\" and then \"we have received your order\"."
+        },
+        {
+          "text": "Lock the order while an event is being handled.",
+          "verdict": "bad",
+          "consequence": "That keeps two workers from handling the same order at once. It doesn't decide who goes first: if \"shipped\" gets the lock before \"placed\", the result is just as wrong."
+        },
+        {
+          "text": "Four queues with one worker each, where the order id decides the queue.",
+          "verdict": "best",
+          "consequence": "All events of one order go to the same queue and are handled one after another. Different orders still run in parallel: 642 events a second, as fast as before. And since each order's events are **handled** in order, the emails are in order too."
+        },
+        {
+          "text": "Let the worker sort events by their timestamp.",
+          "verdict": "bad",
+          "consequence": "It can only sort the events it has. It can't know that an older one is still on its way in another worker's hands."
+        }
+      ]
+    },
+    {
+      "title": "Growing later",
+      "prompt": "Next year you want eight queues instead of four. What do you watch out for?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "How the publisher chooses a queue",
+          "caption": "",
+          "code": "var queue = $\"order-events.{order.Id % queueCount}\";  // 4 today, later 8\nawait channel.BasicPublishAsync(\"\", queue, body);",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Nothing. The order id decides, so order is kept.",
+          "verdict": "bad",
+          "consequence": "It's kept as long as the formula stays the same. With a new number of queues, most orders move to a different one."
+        },
+        {
+          "text": "Use a consistent hash, so that fewer orders move.",
+          "verdict": "ok",
+          "consequence": "Fewer orders move, and RabbitMQ has an exchange type for it. The ones that do move can still be overtaken, so you still have to drain first."
+        },
+        {
+          "text": "Start a second worker on each queue instead.",
+          "verdict": "bad",
+          "consequence": "Then two workers share a queue again, and you're back to Friday."
+        },
+        {
+          "text": "Let the old queues run empty before publishers start using the new number.",
+          "verdict": "best",
+          "consequence": "Order 13 is in queue 1 today (13 % 4) and in queue 5 next year (13 % 8). If its \"paid\" still waits in queue 1 while \"shipped\" goes to the empty queue 5, it's overtaken again. So pause publishing or drain the queues, then switch."
+        }
+      ]
+    }
+  ],
+  "debrief": "A queue gives messages out in order. It can't make several workers **finish** in order. With four workers, 130 of 600 orders ended with an old status, because a slow \"placed\" was saved after a fast \"shipped\".\n\nThe fix is to decide what has to stay in order. Here it's the events of one order, not all events. So the order id picks the queue and each queue has one worker: in order per order, parallel across orders, 642 events a second.\n\nA version number on each event protects the final state and is worth adding too. It doesn't put side effects such as emails in order.\n\nIn an interview, ask \"in order per *what*?\" before you propose anything. That question is most of the answer.",
+  "followUps": [
+    {
+      "question": "How do Kafka and Azure Service Bus do it?",
+      "answer": "Kafka has this built in: the message key picks the partition, and in a consumer group each partition has one consumer. Service Bus has sessions: messages with the same `SessionId` go to one receiver at a time, in order."
+    },
+    {
+      "question": "How do you make sure a queue has only one worker, and still survive a crash?",
+      "answer": "In RabbitMQ, declare the queue with `x-single-active-consumer`. Several workers may connect, one gets the messages, and another takes over if it goes away. Also keep the handler to one message at a time, or order is lost inside the worker."
+    },
+    {
+      "question": "What is the downside of splitting by key?",
+      "answer": "One slow or failing order holds up all the others in its queue, and a very active key makes one queue busier than the rest. Watch each queue separately, and move a message that keeps failing to a dead-letter queue. Then decide what happens to that order's later events."
+    }
+  ],
+  "proof": {
+    "title": "RabbitMQ with .NET 10 workers, 600 orders and 1,800 events",
+    "note": "Events are published in order, three orders interleaved. A handler takes 2 to 5 ms, and one in twenty takes 25 ms.",
+    "code": "// the publisher: every event of an order goes to the same queue\nawait pub.BasicPublishAsync(\"\", $\"events.{orderId % 4}\", body);\n\n// one worker per queue, one message at a time\nawait channel.BasicQosAsync(0, prefetchCount: 1, global: false);\nawait channel.BasicConsumeAsync($\"events.{n}\", autoAck: false, consumer);\n\n// the safety net: never let an older event overwrite a newer one\n// UPDATE Orders SET Status = @status, Version = @version\n//  WHERE Id = @id AND Version < @version",
+    "output": "1 consumer: 156 events a second, 0 of 600 orders handled out of order, 0 left with the wrong status\n2 consumers: 323 events a second, 40 of 600 orders handled out of order, 22 left with the wrong status\n4 consumers: 661 events a second, 215 of 600 orders handled out of order, 130 left with the wrong status\n   144 ms  consumer 3: order 27 -> paid\n   151 ms  consumer 3: order 27 -> shipped\n   163 ms  consumer 1: order 27 -> placed\n8 consumers: 1262 events a second, 388 of 600 orders handled out of order, 253 left with the wrong status\n4 consumers, one queue each, chosen by order id: 642 events a second, 0 of 600 orders handled out of order, 0 left with the wrong status\n4 consumers, older versions ignored: 661 events a second, 200 of 600 orders handled out of order, 0 left with the wrong status",
+    "source": "tools/runs/incidents/Queues.cs"
+  },
+  "lessons": [
+    "messaging",
+    "rabbitmq-dotnet",
+    "kafka-basics",
+    "event-driven-design",
+    "service-bus"
+  ]
+}

@@ -2,6 +2,13 @@ using UnderTheHood.Models;
 
 namespace UnderTheHood.Services;
 
+/// <summary>The label of a marked moment in a chart, standing right of its line or before it.</summary>
+public sealed record MarkLabel(double Line, int Row, bool Before, string Text)
+{
+    public const double Gap = 5;
+    public double X => Before ? Line - Gap : Line + Gap;
+}
+
 /// <summary>Checks scenario files and lays out their charts and traces.</summary>
 public static class ScenarioRules
 {
@@ -68,6 +75,11 @@ public static class ScenarioRules
                 if (ev.Columns.Count == 0 || ev.Rows.Count == 0) yield return "a table needs columns and rows";
                 foreach (var r in ev.Rows.Where(r => r.Count != ev.Columns.Count)) yield return $"row '{string.Join(",", r)}' has {r.Count} cells for {ev.Columns.Count} columns";
                 break;
+            case "code":
+                if (string.IsNullOrWhiteSpace(ev.Code)) yield return "a code panel needs code";
+                if (!Evidence.Langs.Contains(ev.Lang)) yield return $"unknown code language '{ev.Lang}'";
+                if (ev.Lang == "diff" && ev.Code.Split('\n').Any(l => l.Length > 0 && l[0] is not ('+' or '-' or ' '))) yield return "every diff line starts with '+', '-' or a space";
+                break;
             case "note":
                 if (string.IsNullOrWhiteSpace(ev.Text)) yield return "a note needs text";
                 break;
@@ -84,6 +96,54 @@ public static class ScenarioRules
             if (f * pow >= max) return f * pow;
         }
         return 10 * pow;
+    }
+
+    /// <summary>
+    /// Places the labels of a chart's marked moments above the plot: to the right of the line, or to its left near the
+    /// edge. Row 0 is closest to the plot. A line ends at its own label, so labels go to higher rows where they would
+    /// touch each other or a line would run through them. All values are in the chart's own units.
+    /// </summary>
+    public static IReadOnlyList<MarkLabel> PlaceMarks(IReadOnlyList<(double X, string Text)> marks, double left, double right)
+    {
+        const double gap = MarkLabel.Gap, perLetter = 6.3;
+        var spans = marks.Select(m =>
+        {
+            var width = m.Text.Length * perLetter;
+            var before = m.X + gap + width > right && m.X - gap - width >= left;
+            var from = before ? m.X - gap - width : m.X + gap;
+            return (m.X, Before: before, From: from, To: from + width);
+        }).ToList();
+        var rows = Rows();
+        return [.. marks.Select((m, i) => new MarkLabel(m.X, rows[i], spans[i].Before, m.Text))];
+
+        // There are only a few marks, so try every arrangement, the lowest ones first.
+        int[] Rows()
+        {
+            for (var height = 1; height <= marks.Count; height++)
+            {
+                for (var n = 0; n < Math.Pow(height, marks.Count); n++)
+                {
+                    var tried = marks.Select((_, i) => n / (int)Math.Pow(height, i) % height).ToArray();
+                    if (IsClear(tried)) { return tried; }
+                }
+            }
+            return [.. marks.Select((_, i) => marks.Count - 1 - i)];
+        }
+
+        bool IsClear(int[] row)
+        {
+            for (var i = 0; i < spans.Count; i++)
+            {
+                for (var j = 0; j < spans.Count; j++)
+                {
+                    if (i == j) { continue; }
+                    var touch = row[i] == row[j] && spans[i].From < spans[j].To + gap && spans[j].From < spans[i].To + gap;
+                    var crossed = row[j] >= row[i] && spans[j].X > spans[i].From && spans[j].X < spans[i].To;
+                    if (touch || crossed) { return false; }
+                }
+            }
+            return true;
+        }
     }
 
     /// <summary>Formats an axis or tooltip number: no decimals at 100 and above, at most two below, thousands grouped.</summary>

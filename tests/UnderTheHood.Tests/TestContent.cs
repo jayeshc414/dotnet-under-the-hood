@@ -21,6 +21,9 @@ public static class TestContent
 
     public static string WwwRoot => Root.Value;
 
+    /// <summary>The folder that holds src, tests and tools.</summary>
+    public static string RepoRoot => Path.GetFullPath(Path.Combine(WwwRoot, "..", "..", ".."));
+
     public static string LessonsDir => Path.Combine(WwwRoot, "content", "lessons");
 
     public static ContentService CreateService() => new(new FileContentSource(WwwRoot));

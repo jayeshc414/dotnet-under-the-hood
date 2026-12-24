@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
+using Microsoft.JSInterop;
 using UnderTheHood;
 using UnderTheHood.Services;
 
@@ -9,4 +10,6 @@ builder.RootComponents.Add<HeadOutlet>("head::after");
 
 builder.Services.AddUnderTheHood(new Uri(builder.HostEnvironment.BaseAddress));
 
-await builder.Build().RunAsync();
+var host = builder.Build();
+await host.Services.GetRequiredService<BrowserClock>().SyncAsync(host.Services.GetRequiredService<IJSRuntime>());
+await host.RunAsync();

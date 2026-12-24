@@ -35,6 +35,8 @@ public class HashRouteTests
     [InlineData("#/module")]
     [InlineData("#/module/a/b")]
     [InlineData("#/about/x")]
+    [InlineData("#/practice/tomorrow")]
+    [InlineData("#/practice/today/x")]
     public void Bad_routes_are_not_found(string uri) =>
         Assert.Equal(RouteKind.NotFound, HashRoute.Parse(uri).Kind);
 
@@ -45,6 +47,7 @@ public class HashRouteTests
     [InlineData("#/search", RouteKind.Search)]
     [InlineData("#/ABOUT", RouteKind.About)]
     [InlineData("#/practice", RouteKind.Practice)]
+    [InlineData("#/practice/today", RouteKind.Daily)]
     [InlineData("#/scenarios", RouteKind.Scenarios)]
     public void Fixed_pages(string uri, RouteKind kind) => Assert.Equal(kind, HashRoute.Parse(uri).Kind);
 

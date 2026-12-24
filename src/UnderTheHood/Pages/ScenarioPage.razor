@@ -1,6 +1,7 @@
 @* Works through one scenario: evidence, a decision per stage, the consequence of each pick, then the debrief. *@
 @inject ContentService Content
 @inject ProgressService Progress
+@inject IJSRuntime JS
 
 <PageTitle>@(_scenario?.Title ?? "Scenario") · Under the Hood .NET</PageTitle>
 <div class="page-narrow scenario-page">
@@ -18,7 +19,7 @@
         var s = _scenario;
         <nav class="crumbs" aria-label="Breadcrumb"><a href="@HashRoute.ForScenarios()">Scenarios</a></nav>
         <header class="scenario-head">
-            <p class="scenario-meta"><span class="chip">@_info.Area</span><span>@(_info.Level == "senior" ? "Senior" : "Mid-level")</span><span>@_info.Minutes min</span></p>
+            <p class="scenario-meta"><span class="scenario-icon small" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="@SimIcons.PathFor(_info.Icon)" /></svg></span><span class="chip">@_info.Area</span><span>@(_info.Level == "senior" ? "Senior" : "Mid-level")</span><span>@_info.Minutes min</span></p>
             <h1>@s.Title</h1>
             <div class="scenario-setup"><RichText Text="@s.Setup" /></div>
         </header>
@@ -48,61 +49,64 @@
             var picks = _picks[_view];
             var solved = picks.Any(p => st.Choices[p].Verdict == "best");
             <section class="scenario-stage" aria-labelledby="stage-title">
-                <h2 id="stage-title">Stage @(_view + 1) of @s.Stages.Count: @st.Title</h2>
+                <h2 id="stage-title" tabindex="-1">Stage @(_view + 1) of @s.Stages.Count: @st.Title</h2>
                 <div class="evidence-grid">
                     @foreach (var ev in st.Evidence)
                     {
                         <EvidenceView Item="ev" />
                     }
                 </div>
-                <h3 class="scenario-prompt"><InlineRich Text="@st.Prompt" /></h3>
-                <ul class="choices">
-                    @for (var c = 0; c < st.Choices.Count; c++)
-                    {
-                        var ci = c;
-                        var ch = st.Choices[c];
-                        var picked = picks.Contains(c);
-                        <li class="@($"choice{(picked ? " picked v-" + ch.Verdict : "")}")">
-                            <button type="button" class="choice-btn" disabled="@(picked || solved)" aria-pressed="@(picked ? "true" : "false")"
-                                    @onclick="() => Pick(ci)">
-                                <span class="choice-text"><InlineRich Text="@ch.Text" /></span>
+                <div class="scenario-decision">
+                    <h3 class="scenario-prompt"><InlineRich Text="@st.Prompt" /></h3>
+                    <ul class="choices">
+                        @for (var c = 0; c < st.Choices.Count; c++)
+                        {
+                            var ci = c;
+                            var ch = st.Choices[c];
+                            var picked = picks.Contains(c);
+                            <li class="@($"choice{(picked ? " picked v-" + ch.Verdict : "")}")">
+                                <button type="button" class="choice-btn" disabled="@(picked || solved)" aria-pressed="@(picked ? "true" : "false")"
+                                        @onclick="() => Pick(ci)">
+                                    <span class="choice-text"><InlineRich Text="@ch.Text" /></span>
+                                    @if (picked)
+                                    {
+                                        <span class="verdict">@VerdictLabel(ch.Verdict)</span>
+                                    }
+                                </button>
                                 @if (picked)
                                 {
-                                    <span class="verdict">@VerdictLabel(ch.Verdict)</span>
+                                    <div class="consequence" role="status"><RichText Text="@ch.Consequence" /></div>
                                 }
-                            </button>
-                            @if (picked)
+                            </li>
+                        }
+                    </ul>
+                    <div class="scenario-nav">
+                        @if (solved)
+                        {
+                            @if (_view < _stage)
                             {
-                                <div class="consequence" role="status"><RichText Text="@ch.Consequence" /></div>
+                                <button type="button" class="btn" @onclick="() => Review(_stage)">Back to stage @(_stage + 1)</button>
                             }
-                        </li>
-                    }
-                </ul>
-                <div class="scenario-nav">
-                    @if (solved)
-                    {
-                        @if (_view < _stage)
-                        {
-                            <button type="button" class="btn" @onclick="() => _view = _stage">Back to stage @(_stage + 1)</button>
+                            else
+                            {
+                                <button type="button" class="btn primary" @onclick="NextAsync">@(_stage + 1 < s.Stages.Count ? "Next stage" : "See the debrief") <Icon Name="next" /></button>
+                            }
                         }
-                        else
+                        else if (picks.Count > 0)
                         {
-                            <button type="button" class="btn primary" @onclick="NextAsync">@(_stage + 1 < s.Stages.Count ? "Next stage" : "See the debrief") <Icon Name="next" /></button>
+                            <p class="muted">Try another option.</p>
                         }
-                    }
-                    else if (picks.Count > 0)
-                    {
-                        <p class="muted">Try another option.</p>
-                    }
+                    </div>
                 </div>
             </section>
         }
         else
         {
             <section class="scenario-debrief" aria-labelledby="debrief-title">
-                <h2 id="debrief-title">Debrief</h2>
-                <p class="score card">You picked the best move first time in <b>@FirstTryBest of @s.Stages.Count</b> stages.</p>
+                <h2 id="debrief-title" tabindex="-1">Debrief</h2>
+                <p class="score card">You picked the best answer at once in <b>@FirstTryBest of @s.Stages.Count</b> stages.</p>
                 <RichText Text="@s.Debrief" />
+                <p class="scenario-story"><Icon Name="mic" /><span>Now tell this incident out loud, as a two-minute story. From tomorrow it comes back in your <a href="@HashRoute.ForDaily()">daily practice</a>.</span></p>
 
                 <h3>What an interviewer asks next</h3>
                 @foreach (var f in s.FollowUps)
@@ -117,8 +121,13 @@
                 {
                     <h3>Where the numbers came from</h3>
                     <p>@proof.Title. <InlineRich Text="@proof.Note" /></p>
-                    <CodeBlock Code="@proof.Code" Caption="The program" />
-                    <pre class="proof-output" aria-label="What it printed">@proof.Output</pre>
+                    <CodeBlock Code="@proof.Code" Caption="@(proof.Source.Length > 0 ? "The part that matters" : "The program")" />
+                    <p class="proof-label">What it printed</p>
+                    <pre class="proof-output" tabindex="0">@proof.Output</pre>
+                    @if (proof.Source.Length > 0)
+                    {
+                        <p class="proof-source"><a href="@(RepoFiles + proof.Source)" rel="noopener">The full program on GitHub</a></p>
+                    }
                 }
 
                 @if (_lessons.Count > 0)
@@ -143,6 +152,8 @@
 @code {
     [Parameter] public string ScenarioId { get; set; } = "";
 
+    private const string RepoFiles = "https://github.com/jayeshc414/dotnet-under-the-hood/blob/HEAD/";
+
     private bool _loading = true;
     private Scenario? _scenario;
     private ScenarioInfo? _info;
@@ -152,6 +163,7 @@
     private int _view;    // stage on screen (earlier ones can be reviewed)
     private bool _finished;
     private string? _loadedId;
+    private string? _show;   // a heading to scroll to after the next render
 
     private bool Finished => _finished;
     private int FirstTryBest => _scenario is null ? 0 :
@@ -179,6 +191,7 @@
         _picks = _scenario?.Stages.Select(_ => new List<int>()).ToList() ?? [];
         _stage = _view = 0;
         _finished = false;
+        _show = _loading ? null : "#stage-title";
     }
 
     private void Pick(int choice)
@@ -190,6 +203,21 @@
     {
         _finished = false;
         _view = stage;
+        _show = "#stage-title";
+    }
+
+    // The buttons are at the bottom of a stage, so without this the next one would open somewhere in the middle.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_show is not { } target) return;
+        _show = null;
+        try
+        {
+            await JS.InvokeVoidAsync("uth.show", target);
+        }
+        catch (JSException)
+        {
+        }
     }
 
     private async Task NextAsync()
@@ -198,17 +226,18 @@
         if (_stage + 1 < _scenario.Stages.Count)
         {
             _stage++;
-            _view = _stage;
+            Review(_stage);
             return;
         }
         _finished = true;
+        _show = "#debrief-title";
         await Progress.RecordScenarioAsync(_scenario.Id, FirstTryBest, _scenario.Stages.Count);
     }
 
     private static string VerdictLabel(string v) => v switch
     {
-        "best" => "Best move",
-        "ok" => "Works, but not the best",
-        _ => "Makes it worse",
+        "best" => "Best answer",
+        "ok" => "Fair, but not the best",
+        _ => "Wrong turn",
     };
 }

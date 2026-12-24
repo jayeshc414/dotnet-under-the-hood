@@ -1,0 +1,297 @@
+{
+  "id": "double-charge",
+  "title": "Thirty customers paid twice",
+  "setup": "This morning support has 30 complaints about last night: customers who ordered once were charged twice. The payment provider reports a short network problem in the same hour.\n\nCheckout calls the provider with a **1-second timeout** and retries up to three times. That retry was added last month \"to make payments more reliable\".",
+  "stages": [
+    {
+      "title": "What happened",
+      "prompt": "Here is one of the 30 orders. What happened to it?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "Order A-10, from both sides",
+          "caption": "Checkout and the payment API write to the same clock in this run, so you can see both ends. In production you would line up two logs.",
+          "lines": [
+            {
+              "time": "    0 ms",
+              "level": "info",
+              "text": "checkout: attempt 1"
+            },
+            {
+              "time": "   40 ms",
+              "level": "info",
+              "text": "payment API: charged 80"
+            },
+            {
+              "time": "1,010 ms",
+              "level": "warn",
+              "text": "checkout: no answer after 1,000 ms, retrying"
+            },
+            {
+              "time": "1,010 ms",
+              "level": "info",
+              "text": "checkout: attempt 2"
+            },
+            {
+              "time": "1,048 ms",
+              "level": "error",
+              "text": "payment API: charged 80"
+            },
+            {
+              "time": "1,050 ms",
+              "level": "info",
+              "text": "checkout: 200, order paid"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The customer clicked the pay button twice.",
+          "verdict": "bad",
+          "consequence": "Two clicks would show as two checkouts. This is one checkout making attempt 1 and attempt 2."
+        },
+        {
+          "text": "The timeout cancelled the first charge, so the provider must have a bug.",
+          "verdict": "bad",
+          "consequence": "A timeout stops the **waiting**, not the work on the other side. The charge was already done when the timeout fired."
+        },
+        {
+          "text": "The provider handled one request twice.",
+          "verdict": "bad",
+          "consequence": "It received two requests, one per attempt, and nothing in them said they were the same payment."
+        },
+        {
+          "text": "The first charge went through but its answer never arrived, so checkout asked again and the provider charged again.",
+          "verdict": "best",
+          "consequence": "The provider charged the card about 40 ms in. The answer was lost, so after 1,000 ms checkout knew only that it had **no answer**. A timeout can't tell \"it never happened\" from \"it happened and I wasn't told\". Checkout assumed the first, and the second attempt was a new charge."
+        }
+      ]
+    },
+    {
+      "title": "Tonight",
+      "prompt": "The provider's network is still shaky. What do you do before you fix the design?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Last night in numbers",
+          "caption": "",
+          "columns": [
+            "",
+            ""
+          ],
+          "rows": [
+            [
+              "Orders",
+              "300"
+            ],
+            [
+              "Orders that were retried",
+              "30"
+            ],
+            [
+              "Charges at the provider",
+              "330"
+            ],
+            [
+              "Orders charged twice",
+              "30"
+            ],
+            [
+              "Charged too much",
+              "2,400 EUR"
+            ]
+          ]
+        },
+        {
+          "kind": "note",
+          "title": "What support asks",
+          "caption": "",
+          "text": "\"Can we refund everybody who was affected before they call their bank?\" A customer who disputes a charge with the bank costs a fee on top of the refund."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Raise the timeout from 1 second to 30.",
+          "verdict": "ok",
+          "consequence": "Slow answers would now arrive in time, so fewer orders are retried. But an answer that is **lost** never arrives, however long you wait, and the retry after 30 seconds still charges again."
+        },
+        {
+          "text": "Turn off the retry for charges, and refund the extra charge on every order that has more than one.",
+          "verdict": "best",
+          "consequence": "That stops new double charges now, at the price of a few failed checkouts. And the list comes from the provider's own records of what was charged, so the refunds are exact."
+        },
+        {
+          "text": "Refund every order that was retried.",
+          "verdict": "bad",
+          "consequence": "In this run all 30 happened to be charged twice. In general a retry also happens when the first request never reached the provider, and then you would refund the only payment."
+        },
+        {
+          "text": "Keep the retry but wait longer between attempts.",
+          "verdict": "bad",
+          "consequence": "The pause changes when the second charge happens, not whether it does."
+        }
+      ]
+    },
+    {
+      "title": "The lasting fix",
+      "prompt": "Checkout still needs to survive a lost answer. How?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "The same blip, two ways to retry",
+          "caption": "",
+          "columns": [
+            "",
+            "Retry as it was",
+            "Retry with a key"
+          ],
+          "rows": [
+            [
+              "Orders",
+              "300",
+              "300"
+            ],
+            [
+              "Retried",
+              "30",
+              "30"
+            ],
+            [
+              "Charges",
+              "330",
+              "300"
+            ],
+            [
+              "Orders charged twice",
+              "30",
+              "0"
+            ]
+          ]
+        },
+        {
+          "kind": "log",
+          "title": "Order A-10 with a key",
+          "caption": "",
+          "lines": [
+            {
+              "time": "    0 ms",
+              "level": "info",
+              "text": "checkout: attempt 1"
+            },
+            {
+              "time": "   41 ms",
+              "level": "info",
+              "text": "payment API: charged 80"
+            },
+            {
+              "time": "1,001 ms",
+              "level": "warn",
+              "text": "checkout: no answer after 1,000 ms, retrying"
+            },
+            {
+              "time": "1,001 ms",
+              "level": "info",
+              "text": "checkout: attempt 2"
+            },
+            {
+              "time": "1,040 ms",
+              "level": "info",
+              "text": "payment API: same key, returned the first result"
+            },
+            {
+              "time": "1,041 ms",
+              "level": "info",
+              "text": "checkout: 200, order paid"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Create one idempotency key per payment, store it with the order, and send the same key with every attempt.",
+          "verdict": "best",
+          "consequence": "The provider remembers the key. When the second attempt arrives with the same one, it returns the first result and moves no money: 300 orders, 300 charges. Most payment APIs support this, often as an `Idempotency-Key` header."
+        },
+        {
+          "text": "Send a new `Guid` as the key with each attempt.",
+          "verdict": "bad",
+          "consequence": "Then every attempt looks like a new payment and you are back where you started. The key has to name the **payment**, so it's created before the first attempt."
+        },
+        {
+          "text": "Before a retry, ask the provider whether the order has been charged.",
+          "verdict": "ok",
+          "consequence": "That works if the provider offers the lookup, and it's a good way to settle orders you're unsure about. As the only protection it has a gap: the first request may still be running when you ask, and be charged just after you hear \"no\"."
+        },
+        {
+          "text": "Never retry a payment.",
+          "verdict": "ok",
+          "consequence": "No double charges. But each lost answer leaves an order that may or may not be paid, and someone has to find out which. With a key you can simply ask again."
+        }
+      ]
+    },
+    {
+      "title": "The same bug, on your side",
+      "prompt": "Your own `POST /orders` has the same weakness: a phone on a bad connection sends it twice. Which version do you build?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "Your endpoint today",
+          "caption": "",
+          "code": "app.MapPost(\"/orders\", async (NewOrder dto, ShopDb db) =>\n{\n    var order = new Order(dto.CustomerId, dto.Lines);\n    db.Orders.Add(order);\n    await db.SaveChangesAsync();\n    return Results.Created($\"/orders/{order.Id}\", order);\n});",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Keep the keys you have seen in a `ConcurrentDictionary`.",
+          "verdict": "bad",
+          "consequence": "Each instance has its own dictionary and it's empty after a restart. The retry often lands on another instance, which has never seen the key."
+        },
+        {
+          "text": "Look the key up first, and insert the order if it isn't there.",
+          "verdict": "bad",
+          "consequence": "Two requests at the same moment both look, both find nothing and both insert. The check has to happen **in** the write, which is what a unique constraint does."
+        },
+        {
+          "text": "Store the client's key with a unique constraint in the same transaction as the order. When the key comes back, return the first response.",
+          "verdict": "best",
+          "consequence": "The database decides, so it holds across instances, restarts and two requests in the same millisecond. Because key and order commit together, you can't have one without the other. The second request gets the same `201` as the first."
+        },
+        {
+          "text": "Disable the order button after the first tap.",
+          "verdict": "ok",
+          "consequence": "Good for the double tap. It does nothing for the phone's network layer, a proxy or a background sync that repeats the request without a tap."
+        }
+      ]
+    }
+  ],
+  "debrief": "A timeout means **\"I don't know\"**, and checkout treated it as \"it failed\". The provider had charged the card; only the answer was lost. In the run, 30 of 300 orders were retried and all 30 were charged twice: 2,400 EUR too much.\n\nThe fix is an **idempotency key**: one key per payment, created before the first attempt, stored with the order and sent with every retry. The same blip then gave 300 charges for 300 orders. On your own endpoints, store the key with a **unique constraint** in the same transaction as the work.\n\nIn an interview, name the principle: over a network you get at most once (don't retry) or at least once (retry), and \"exactly once\" is at-least-once plus a receiver that recognises repeats.",
+  "followUps": [
+    {
+      "question": "What if the same key arrives with a different amount?",
+      "answer": "That's a bug in the caller, and quietly returning the first result would hide it. Store a hash of the request next to the key and answer with an error such as 422 when they don't match."
+    },
+    {
+      "question": "How long do you keep the keys?",
+      "answer": "Longer than any client can still retry. A day or more is common; a mobile app that queues work offline may need a week. After that, delete them in batches by age."
+    },
+    {
+      "question": "Which requests are safe to retry without a key?",
+      "answer": "`GET`, `PUT` and `DELETE` are defined as idempotent, so repeating them should leave the same state. `POST` isn't. Be careful with `AddStandardResilienceHandler()`: it retries `POST` as well, unless you call `options.Retry.DisableForUnsafeHttpMethods()`."
+    }
+  ],
+  "proof": {
+    "title": "A checkout and a payment API on .NET 10, 300 orders, with the unique key in SQLite",
+    "note": "One order in ten loses its first answer: the API charges the card and then waits 2 seconds, longer than the caller's timeout.",
+    "code": "// checkout: one key per payment, the same for every attempt\nvar key = $\"pay-{order}\";\nfor (var attempt = 1; ; attempt++)\n{\n    try\n    {\n        using var m = new HttpRequestMessage(HttpMethod.Post, $\"/charges?order={order}&amount=80\");\n        m.Headers.Add(\"Idempotency-Key\", key);\n        (await http.SendAsync(m)).EnsureSuccessStatusCode();\n        return attempt;\n    }\n    catch (TaskCanceledException) when (attempt < 3) { }   // no answer after 1 s: ask again\n}\n\n// the payment API: IdemKey has a unique index, so a repeated key inserts nothing\nc.CommandText = \"INSERT OR IGNORE INTO Charges (OrderId, Amount, IdemKey) VALUES ($o, $a, $k)\";\nvar charged = c.ExecuteNonQuery() == 1;",
+    "output": "without a key: 300 orders, 30 retried, 330 charges, 30 orders charged twice, 2400 EUR too much\n     55 ms  checkout: attempt 1\n     95 ms  payment API: charged 80\n   1065 ms  checkout: no answer after 1,000 ms, retrying\n   1065 ms  checkout: attempt 2\n   1103 ms  payment API: charged 80\n   1105 ms  checkout: 200, order paid\nwith an idempotency key: 300 orders, 30 retried, 300 charges, 0 orders charged twice, 0 EUR too much\n     51 ms  checkout: attempt 1\n     92 ms  payment API: charged 80\n   1052 ms  checkout: no answer after 1,000 ms, retrying\n   1052 ms  checkout: attempt 2\n   1091 ms  payment API: same key, returned the first result\n   1092 ms  checkout: 200, order paid",
+    "source": "tools/runs/incidents/DoubleCharge.cs"
+  },
+  "lessons": [
+    "resilience-polly",
+    "microservices",
+    "messaging",
+    "system-design-walkthrough"
+  ]
+}

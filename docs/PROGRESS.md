@@ -541,6 +541,24 @@ Slips found along the way:
 - SQL Server's parameter-sensitive plan optimization didn't trigger in this test, and the lesson says so.
 - All timings are from one 4-core container and are local numbers, not production ones.
 
+## Overhaul, phases 0 to 2 (done)
+
+The plan is in [`OVERHAUL_PLAN.md`](OVERHAUL_PLAN.md). The programs behind the numbers are in [`tools/runs`](../tools/runs).
+
+**Phase 0 and 1: engine and pilot.** The app runs on .NET 10. A simulation player (`SimPlayer`, `SimEngine`) plays, pauses, scrubs and steps through keyframes with a caption for each, asks for a guess first, can step through code next to the animation, and shows still frames when the reader prefers reduced motion. The pilot covered GC generations, inside async/await and resilience, plus the scenario engine with three incidents.
+
+**Phase 2: the core backend.**
+- **39 simulations in 31 lessons.** Seven have sliders, backed by small C# models (`SimModels`) that the tests compare with the measured runs.
+- **22 scenarios**, 8 to 12 minutes each: slow after a deploy, thread-pool starvation, a memory leak, a regex at 100% CPU, a CPU limit, deadlocks, a blocking migration, parameter sniffing, double charges, stale prices, hourly expiry, a growing queue, duplicate and out-of-order messages, a hanging dependency, a rollout that breaks the old version, a restart loop, a flaky pipeline and more. Every chart, log and table comes from a local run, and each debrief shows the part of the program that matters.
+- **Daily practice** (`#/practice/today`): five questions a day, due ones first. "Again" comes back tomorrow. "Knew it" comes back after 7 days, then after 16, 35 and 90; after an "Again" it starts with 3. A finished scenario returns the next day as a two-minute story to tell. The plan, the marks and the finished days stay in the browser.
+- The scenario pages show the evidence and the decision side by side on wide screens and below each other on phones.
+
+Slips found along the way:
+- In the three pilot scenarios the best choice was always listed first. The order is mixed now, and a test checks it.
+- The first CPU-limit run measured the warm-up, not the limit. With one processor .NET waits ten times as long before it optimises busy code, so a service limited to half a CPU stayed slow for 18 seconds after each start.
+- Liveness checks that ask the database restart healthy pods. Moving the check to readiness brought the restarts from 6 to 0, although more requests failed while the database was away.
+- Reading the whole table beat the covering index on the clock (27 against 44 ms) and lost on CPU time (74 against 41 ms), so the scenario shows both.
+
 ## Next
 
-- All 28 modules are written. Further work only when asked.
+- Phase 3 of the overhaul: frontend, networking, production debugging, and NoSQL and search. See the plan.

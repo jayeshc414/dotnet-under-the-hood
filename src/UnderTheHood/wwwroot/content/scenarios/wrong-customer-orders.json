@@ -1,0 +1,277 @@
+{
+  "id": "wrong-customer-orders",
+  "title": "Customers see somebody else's orders",
+  "setup": "At 09:10 a customer writes: \"I opened *My orders* and saw a stranger's name and orders.\" Within minutes there are ten more messages like it.\n\nA release went out at 09:00. Its notes say: \"performance clean-up, fewer objects per request\". Personal data is on the wrong screens, so every minute counts.",
+  "stages": [
+    {
+      "title": "The first five minutes",
+      "prompt": "What do you do first?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "Requests to GET /orders after the release",
+          "caption": "Ana is seeing her own list. Ben and Chen are seeing Ana's.",
+          "lines": [
+            {
+              "time": "09:03",
+              "level": "info",
+              "text": "signed in as ana  -> ana's orders: A-1001, A-1007"
+            },
+            {
+              "time": "09:04",
+              "level": "error",
+              "text": "signed in as ben  -> ana's orders: A-1001, A-1007"
+            },
+            {
+              "time": "09:05",
+              "level": "error",
+              "text": "signed in as chen -> ana's orders: A-1001, A-1007"
+            },
+            {
+              "time": "09:06",
+              "level": "error",
+              "text": "signed in as ben  -> ana's orders: A-1001, A-1007"
+            }
+          ]
+        },
+        {
+          "kind": "log",
+          "title": "The same version after one instance restarted",
+          "caption": "",
+          "lines": [
+            {
+              "time": "09:12",
+              "level": "info",
+              "text": "signed in as ben  -> ben's orders: B-2040"
+            },
+            {
+              "time": "09:13",
+              "level": "error",
+              "text": "signed in as ana  -> ben's orders: B-2040"
+            },
+            {
+              "time": "09:14",
+              "level": "error",
+              "text": "signed in as chen -> ben's orders: B-2040"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Restart the instances.",
+          "verdict": "bad",
+          "consequence": "The second log shows the result: now everyone sees **Ben's** orders. A restart swaps the victim and destroys the evidence in memory."
+        },
+        {
+          "text": "Take the orders page offline until you know more.",
+          "verdict": "ok",
+          "consequence": "That stops the leak, and it's the right call if you can't roll back quickly. Here a rollback stops it as well and leaves customers with a working page."
+        },
+        {
+          "text": "Roll back to the previous version now, and keep the logs and the bad build for later.",
+          "verdict": "best",
+          "consequence": "The release is ten minutes old and the symptom started with it, so going back is the quickest way to stop the leak. The logs and the build are all you need to find the cause afterwards. You'll also need the logs to say **whose** data was shown to whom."
+        },
+        {
+          "text": "Reproduce it on your machine first.",
+          "verdict": "bad",
+          "consequence": "Every minute of that, more customers see a stranger's data. Stop the leak, then investigate."
+        }
+      ]
+    },
+    {
+      "title": "Read the pattern",
+      "prompt": "After the rollback you look at the evidence again. Everyone sees the **same** other person, and a restart changes who it is. What fits?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "A test on the bad build: three users, 2,000 requests",
+          "caption": "The build from the incident. It goes wrong even when requests never overlap.",
+          "columns": [
+            "Requests at the same time",
+            "First caller",
+            "Whose orders everyone got"
+          ],
+          "rows": [
+            [
+              "1",
+              "Ana",
+              "Ana's, in 2,001 of 2,001 answers"
+            ],
+            [
+              "50",
+              "Ben",
+              "Ben's, in 2,001 of 2,001 answers"
+            ]
+          ]
+        },
+        {
+          "kind": "table",
+          "title": "For comparison, a different bug: the user's name kept in a field of a shared object",
+          "caption": "This one is a race. It needs overlapping requests, and the wrong name keeps changing.",
+          "columns": [
+            "Requests at the same time",
+            "Wrong answers"
+          ],
+          "rows": [
+            [
+              "1",
+              "0 of 2,000"
+            ],
+            [
+              "5",
+              "1,600 of 2,000"
+            ],
+            [
+              "50",
+              "1,960 of 2,000"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "A race: two requests at the same moment overwrite a shared field.",
+          "verdict": "bad",
+          "consequence": "The second table shows what that looks like: fine with one request at a time, wrong under load, and a different name each time. Here it's always the same one."
+        },
+        {
+          "text": "The output cache returned one customer's page to the others.",
+          "verdict": "ok",
+          "consequence": "A good suspect: a cached page that doesn't vary by user looks just like this. But it would end when the entry expires, and this lasts until a restart. Rule it out by looking for an `Age` header on the response."
+        },
+        {
+          "text": "The query lost its `WHERE CustomerId = ...`.",
+          "verdict": "bad",
+          "consequence": "Then everyone would see **all** orders, not one person's."
+        },
+        {
+          "text": "An object that was built for the first request is being reused for everyone.",
+          "verdict": "best",
+          "consequence": "It explains all three facts: the same person for everybody, wrong even with one request at a time, and a new victim after each restart. The question is now which object outlives its request."
+        }
+      ]
+    },
+    {
+      "title": "Find the line",
+      "prompt": "This is the whole change to `Program.cs`. What went wrong?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "The release",
+          "caption": "",
+          "code": " builder.Services.AddHttpContextAccessor();\n builder.Services.AddScoped<CurrentUser>();\n-builder.Services.AddScoped<Orders>();\n+builder.Services.AddSingleton<Orders>();   // it has no state",
+          "lang": "diff"
+        },
+        {
+          "kind": "code",
+          "title": "The two classes",
+          "caption": "`Orders` has no fields of its own. Look at its constructor.",
+          "code": "class CurrentUser(IHttpContextAccessor http)\n{\n    public string Name { get; } = http.HttpContext!.User.Identity!.Name!;\n}\n\nclass Orders(CurrentUser user)\n{\n    public string Mine() => $\"{user.Name}'s orders: {Db[user.Name]}\";\n}",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "`IHttpContextAccessor` returns the wrong request.",
+          "verdict": "bad",
+          "consequence": "It returns the current request, every time. The trouble is that `CurrentUser` reads it only **once**, when it's built."
+        },
+        {
+          "text": "The container builds the singleton `Orders` once, with the first caller's `CurrentUser`, and keeps both.",
+          "verdict": "best",
+          "consequence": "This is a **captive dependency**. `Orders` looked stateless, but its constructor parameter is state: it holds the `CurrentUser` of the request that happened to create it. A service must never live longer than what it depends on."
+        },
+        {
+          "text": "Singletons can't be used in web apps.",
+          "verdict": "bad",
+          "consequence": "They can, and many should be: caches, `TimeProvider`, HTTP handlers. They just can't hold on to anything that belongs to one request."
+        },
+        {
+          "text": "`CurrentUser` should have been a singleton as well.",
+          "verdict": "bad",
+          "consequence": "Then there would be exactly one current user for the whole app, which is the bug itself."
+        }
+      ]
+    },
+    {
+      "title": "Why nobody noticed",
+      "prompt": "On your machine the same build refuses to start. In production it started without a word. What do you change?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "Starting the bad build",
+          "caption": "The team's compose file sets the environment to `Local`. ASP.NET Core checks lifetimes only when it's called exactly `Development`.",
+          "lines": [
+            {
+              "time": "Local",
+              "level": "warn",
+              "text": "ASPNETCORE_ENVIRONMENT=Local: started without a complaint"
+            },
+            {
+              "time": "Prod",
+              "level": "warn",
+              "text": "ASPNETCORE_ENVIRONMENT=Production: started without a complaint"
+            },
+            {
+              "time": "Dev",
+              "level": "error",
+              "text": "Cannot consume scoped service 'CurrentUser' from singleton 'Orders'."
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Keep the singleton, and let `Orders` read the user through `IHttpContextAccessor` on each call.",
+          "verdict": "ok",
+          "consequence": "Correct, because the accessor always gives the current request. But the trap stays open for the next person who adds a scoped dependency to that constructor, and nothing would warn them."
+        },
+        {
+          "text": "Inject `IServiceProvider` into the singleton and ask it for `CurrentUser` when needed.",
+          "verdict": "bad",
+          "consequence": "A singleton gets the **root** provider. Without scope checks it hands out one `CurrentUser` for the whole app: the same bug, better hidden."
+        },
+        {
+          "text": "Make `Orders` scoped again, and turn on `ValidateScopes` and `ValidateOnBuild` in every environment.",
+          "verdict": "best",
+          "consequence": "Going back to scoped fixes this bug. The two options make the container check every registration at startup, so the next mistake like it stops the app before it takes traffic. The check costs a little startup time and nothing per request."
+        },
+        {
+          "text": "Add a load test before each release.",
+          "verdict": "bad",
+          "consequence": "Load isn't the trigger. Two users, one after the other, are enough. An integration test that signs in as Ana and then as Ben would catch it."
+        }
+      ]
+    }
+  ],
+  "debrief": "`Orders` became a **singleton** but still took the scoped `CurrentUser` in its constructor. The container built it once, for the first caller, and from then on everyone saw that person's orders: a **captive dependency**. A restart only changed whose orders they were.\n\nThe pattern told you where to look. The same wrong person for everybody, even with one request at a time, means a reused object. A different wrong person each time, only under load, means a race.\n\nThe lasting fix is the check: `ValidateScopes` and `ValidateOnBuild` in **every** environment, so the app refuses to start. By default ASP.NET Core does that only when the environment is named `Development`.\n\nIn an interview, start with stopping the leak and finding out who was affected. The dependency injection lesson comes second.",
+  "followUps": [
+    {
+      "question": "Which direction is safe: scoped using a singleton, or a singleton using scoped?",
+      "answer": "Scoped using a singleton is fine, because the dependency lives longer than its user. The other way round captures it. Also watch a singleton that takes a **transient**: validation allows it, but that transient now lives as long as the app does."
+    },
+    {
+      "question": "How does a singleton such as a `BackgroundService` use a `DbContext`?",
+      "answer": "It injects `IServiceScopeFactory` and creates a scope for each unit of work: `await using var scope = factory.CreateAsyncScope();`, then resolves the context from `scope.ServiceProvider`. With EF Core, `IDbContextFactory<T>` does the same job."
+    },
+    {
+      "question": "What else has to happen after an incident like this?",
+      "answer": "Treat it as a personal data breach. Use the logs to list whose data was shown to whom, and involve the person responsible for privacy straight away. Under the GDPR the regulator normally has to be told within 72 hours of finding out, unless a risk to people is unlikely."
+    }
+  ],
+  "proof": {
+    "title": "One ASP.NET Core 10 app started with different lifetimes and environment names",
+    "note": "The run reads the user from an `X-User` header to stay short; the classes are otherwise the ones above. The second half keeps the name in a field of a shared object, to show how a race looks.",
+    "code": "b.Services.AddHttpContextAccessor();\nb.Services.AddScoped<CurrentUser>();\nif (singleton) { b.Services.AddSingleton<Orders>(); }   // version 2\nelse           { b.Services.AddScoped<Orders>(); }      // version 1\n\n// what stops a build like this in every environment\nbuilder.Host.UseDefaultServiceProvider(o =>\n{\n    o.ValidateScopes = true;     // no scoped service from the root or a singleton\n    o.ValidateOnBuild = true;    // check every registration at startup\n});",
+    "output": "version 2 (AddSingleton<Orders>), Production:\n  signed in as ana  -> GET /orders -> ana's orders: A-1001, A-1007\n  signed in as ben  -> GET /orders -> ana's orders: A-1001, A-1007\n  signed in as chen -> GET /orders -> ana's orders: A-1001, A-1007\n  signed in as ben  -> GET /orders -> ana's orders: A-1001, A-1007\nthe same version after a restart:\n  signed in as ben  -> GET /orders -> ben's orders: B-2040\n  signed in as ana  -> GET /orders -> ben's orders: B-2040\n  signed in as chen -> GET /orders -> ben's orders: B-2040\nversion 2 again, 2,000 requests from the three users:\n   1 at a time, first caller ana: 2,001 answers with ana's orders\n  50 at a time, first caller ben: 2,001 answers with ben's orders\nversion 1 (AddScoped<Orders>), Production:\n  signed in as ana  -> GET /orders -> ana's orders: A-1001, A-1007\n  signed in as ben  -> GET /orders -> ben's orders: B-2040\n  signed in as chen -> GET /orders -> chen's orders: C-3110, C-3112\nversion 2, ASPNETCORE_ENVIRONMENT=Local:\n  started without a complaint\nversion 2, ASPNETCORE_ENVIRONMENT=Development:\n  Build() threw: Cannot consume scoped service 'CurrentUser' from singleton 'Orders'.\nper-request state in a field of a singleton, 2,000 requests from 200 users:\n   1 at a time: 0 answers for the wrong user (0%)\n   5 at a time: 1600 answers for the wrong user (80%)\n  50 at a time: 1960 answers for the wrong user (98%)",
+    "source": "tools/runs/incidents/WrongUser.cs"
+  },
+  "lessons": [
+    "di-lifetimes",
+    "middleware-pipeline",
+    "integration-tests",
+    "output-caching"
+  ]
+}

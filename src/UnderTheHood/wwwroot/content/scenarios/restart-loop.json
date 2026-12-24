@@ -1,0 +1,780 @@
+{
+  "id": "restart-loop",
+  "title": "The new version restarts forever",
+  "setup": "Version 2 of the shop API loads the price lists into memory before it starts to listen. In production that takes 25 seconds. On your machine, with a small price list, it's done in one.\n\nThe rollout starts at 14:00. A minute later all three pods say `CrashLoopBackOff`, and the shop is down.",
+  "stages": [
+    {
+      "title": "Read the events",
+      "prompt": "Why do the pods keep restarting?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "kubectl get pods, a minute after the rollout started",
+          "caption": "",
+          "lines": [
+            {
+              "time": "",
+              "level": "error",
+              "text": "shop-7bc44c9b67-hgvl9   0/1   CrashLoopBackOff   3 restarts"
+            },
+            {
+              "time": "",
+              "level": "error",
+              "text": "shop-7bc44c9b67-nhl8k   0/1   CrashLoopBackOff   3 restarts"
+            },
+            {
+              "time": "",
+              "level": "error",
+              "text": "shop-7bc44c9b67-v244x   0/1   CrashLoopBackOff   3 restarts"
+            }
+          ]
+        },
+        {
+          "kind": "log",
+          "title": "kubectl logs --previous, for one of them",
+          "caption": "",
+          "lines": [
+            {
+              "time": "",
+              "level": "info",
+              "text": "loading price lists (25 s)"
+            },
+            {
+              "time": "",
+              "level": "error",
+              "text": "Unhandled exception. System.Threading.Tasks.TaskCanceledException: A task was canceled."
+            },
+            {
+              "time": "",
+              "level": "error",
+              "text": "   at WarmUp.StartAsync(CancellationToken ct)"
+            }
+          ]
+        },
+        {
+          "kind": "log",
+          "title": "kubectl events, for the same pod",
+          "caption": "Shortened, and without the repeats.",
+          "lines": [
+            {
+              "time": "",
+              "level": "info",
+              "text": "Started: Container started"
+            },
+            {
+              "time": "",
+              "level": "warn",
+              "text": "Unhealthy: Liveness probe failed: Get \"http://10.244.0.51:8080/health/live\": connect: connection refused"
+            },
+            {
+              "time": "",
+              "level": "warn",
+              "text": "Killing: Container shop failed liveness probe, will be restarted"
+            },
+            {
+              "time": "",
+              "level": "warn",
+              "text": "BackOff: Back-off restarting failed container"
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "From the deployment",
+          "caption": "",
+          "code": "livenessProbe:\n  httpGet: { path: /health/live, port: 8080 }\n  periodSeconds: 5\n  failureThreshold: 3",
+          "lang": "text"
+        }
+      ],
+      "choices": [
+        {
+          "text": "The app crashes while it loads the price lists. It's in the log.",
+          "verdict": "bad",
+          "consequence": "The exception is the result, not the cause. `TaskCanceledException` means that somebody asked the app to stop while it was still loading. The event says who: `failed liveness probe, will be restarted`."
+        },
+        {
+          "text": "The price lists don't fit into the pod's memory.",
+          "verdict": "bad",
+          "consequence": "Then you would find `OOMKilled` as the reason in `kubectl describe pod`."
+        },
+        {
+          "text": "The probe uses the wrong port.",
+          "verdict": "bad",
+          "consequence": "Version 1 runs with the same probe on the same port. \"Connection refused\" means that nothing is listening **yet**."
+        },
+        {
+          "text": "Kubernetes kills them before they have finished starting.",
+          "verdict": "best",
+          "consequence": "The liveness probe asks every 5 seconds, and after 3 failures in a row the container is restarted. The app answers nothing until its price lists are loaded, and that takes 25 seconds. So it's killed halfway, starts from the beginning, and is killed again. \"Back-off\" is the pause before the next try, and it doubles each time."
+        }
+      ]
+    },
+    {
+      "title": "Get the shop back",
+      "prompt": "The shop has been down for a minute. What do you do first?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Requests to the shop that failed",
+          "caption": "20 requests a second.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "7s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s",
+            "32s",
+            "33s",
+            "34s",
+            "35s",
+            "36s",
+            "37s",
+            "38s",
+            "39s",
+            "40s",
+            "41s",
+            "42s",
+            "43s",
+            "44s",
+            "45s",
+            "46s",
+            "47s",
+            "48s",
+            "49s",
+            "50s",
+            "51s",
+            "52s",
+            "53s",
+            "54s",
+            "55s",
+            "56s",
+            "57s",
+            "58s",
+            "59s",
+            "60s",
+            "61s",
+            "62s",
+            "63s",
+            "64s",
+            "65s",
+            "66s",
+            "67s",
+            "68s",
+            "69s",
+            "71s",
+            "73s",
+            "75s",
+            "77s",
+            "79s",
+            "81s",
+            "82s",
+            "84s",
+            "86s",
+            "88s",
+            "89s",
+            "90s",
+            "91s",
+            "92s",
+            "93s",
+            "94s",
+            "95s",
+            "96s"
+          ],
+          "series": [
+            {
+              "label": "Failed",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                30,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100
+              ]
+            }
+          ],
+          "unit": "%",
+          "marks": [
+            {
+              "at": 5,
+              "label": "rollout starts"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "`kubectl rollout undo deployment/shop`",
+          "verdict": "best",
+          "consequence": "Back to version 1, which starts in two seconds. In the run every request succeeded again 6 seconds after the command. Nothing has been lost: version 2 can go out again when its probes are right."
+        },
+        {
+          "text": "Raise `failureThreshold` to 10 and deploy version 2 again.",
+          "verdict": "ok",
+          "consequence": "That's part of the real fix, and it would work. But every pod then needs another 25 seconds, and the shop stays down while you find out whether your numbers are right. First go back to what worked."
+        },
+        {
+          "text": "Delete the three pods so that they start fresh.",
+          "verdict": "bad",
+          "consequence": "The deployment creates three new ones from the same template. They need 25 seconds too, and they get 15."
+        },
+        {
+          "text": "Scale up to ten pods.",
+          "verdict": "bad",
+          "consequence": "Then ten pods are killed after 15 seconds. Not one of them reaches the point where it can answer."
+        }
+      ]
+    },
+    {
+      "title": "Why did it get this far?",
+      "prompt": "A rolling update is supposed to keep the old pods until the new ones work. But after 12 seconds all the old pods were gone. What was missing?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "kubectl get pods, 12 seconds after the rollout started",
+          "caption": "All three are new, and all three say \"1/1\", ready. At this moment every request fails.",
+          "lines": [
+            {
+              "time": "",
+              "level": "warn",
+              "text": "shop-7bc44c9b67-hgvl9   1/1   Running   0 restarts"
+            },
+            {
+              "time": "",
+              "level": "warn",
+              "text": "shop-7bc44c9b67-nhl8k   1/1   Running   0 restarts"
+            },
+            {
+              "time": "",
+              "level": "warn",
+              "text": "shop-7bc44c9b67-v244x   1/1   Running   0 restarts"
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "title": "The same version 2, rolled out twice at the same time",
+          "caption": "",
+          "columns": [
+            "Deployment",
+            "Probes",
+            "Requests",
+            "Failed"
+          ],
+          "rows": [
+            [
+              "shop",
+              "liveness",
+              "2,120",
+              "1,654"
+            ],
+            [
+              "shop-probes",
+              "?",
+              "2,320",
+              "7"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "`maxUnavailable: 0`, so that no old pod is stopped too early.",
+          "verdict": "bad",
+          "consequence": "With three replicas the default already comes down to 0 (25% of 3, rounded down). The rollout did wait for ready pods. It just had the wrong idea of \"ready\"."
+        },
+        {
+          "text": "`minReadySeconds: 30`",
+          "verdict": "ok",
+          "consequence": "That would have stopped this rollout, because no new pod lasted that long. But a pod still gets traffic from the moment it counts as ready, long before it can answer."
+        },
+        {
+          "text": "A readiness probe. Without one, a pod counts as ready as soon as its container runs.",
+          "verdict": "best",
+          "consequence": "Kubernetes saw three \"ready\" pods and took the old ones away. A readiness probe makes it wait until a new pod really answers. The second deployment has one, and a startup probe that gives a slow start up to two minutes. Same version, same moment: 7 requests failed instead of 1,654."
+        },
+        {
+          "text": "More replicas.",
+          "verdict": "bad",
+          "consequence": "Six pods would have been replaced in the same way, a few seconds later."
+        }
+      ]
+    },
+    {
+      "title": "The last 7",
+      "prompt": "With the right probes, 7 of 2,320 requests still failed. Look at when. What is missing?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Failed requests per second, with a startup and a readiness probe",
+          "caption": "Each peak is the moment when a new pod is ready and an old one is told to stop.",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s",
+            "30s",
+            "31s",
+            "32s",
+            "33s",
+            "34s",
+            "35s",
+            "36s",
+            "37s",
+            "38s",
+            "39s",
+            "40s",
+            "41s",
+            "42s",
+            "43s",
+            "44s",
+            "45s",
+            "46s",
+            "47s",
+            "48s",
+            "49s",
+            "50s",
+            "51s",
+            "52s",
+            "53s",
+            "54s",
+            "55s",
+            "56s",
+            "57s",
+            "58s",
+            "59s",
+            "60s",
+            "61s",
+            "62s",
+            "63s",
+            "64s",
+            "65s",
+            "66s",
+            "67s",
+            "68s",
+            "69s",
+            "70s",
+            "71s",
+            "72s",
+            "73s",
+            "74s",
+            "75s",
+            "76s",
+            "77s",
+            "78s",
+            "79s",
+            "80s",
+            "81s",
+            "82s",
+            "83s",
+            "84s",
+            "85s",
+            "86s",
+            "87s",
+            "88s",
+            "89s",
+            "90s",
+            "91s",
+            "92s",
+            "93s",
+            "94s",
+            "95s",
+            "96s",
+            "98s",
+            "99s",
+            "100s",
+            "101s",
+            "102s",
+            "103s",
+            "104s",
+            "105s",
+            "106s",
+            "107s",
+            "108s",
+            "109s",
+            "110s",
+            "111s",
+            "112s",
+            "113s",
+            "114s",
+            "115s",
+            "116s"
+          ],
+          "series": [
+            {
+              "label": "Failed",
+              "points": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                2,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                3,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                2,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "unit": "requests",
+          "marks": [
+            {
+              "at": 5,
+              "label": "rollout starts"
+            }
+          ]
+        },
+        {
+          "kind": "note",
+          "title": "What happens when a pod stops",
+          "caption": "",
+          "text": "Kubernetes does two things **at the same time**. It tells the app to shut down, and it tells every machine in the cluster to stop sending requests to this pod."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Nothing. That's less than one percent.",
+          "verdict": "ok",
+          "consequence": "For many services that's a fair decision, if you make it knowingly. But it happens at **every** rollout, and with ten rollouts a day customers notice. The pause is one line."
+        },
+        {
+          "text": "Let the callers try again when a connection is refused.",
+          "verdict": "ok",
+          "consequence": "Good to have, because the network can always fail for a moment, and \"connection refused\" is safe to repeat: the request never arrived. But not every caller is yours. Do both."
+        },
+        {
+          "text": "A longer `terminationGracePeriodSeconds`.",
+          "verdict": "bad",
+          "consequence": "That's how long Kubernetes waits before it kills the app by force. This app stops in a moment, and that's the problem: it stops too **early**."
+        },
+        {
+          "text": "A short pause before the app shuts down: `preStop: { sleep: { seconds: 5 } }`",
+          "verdict": "best",
+          "consequence": "The app closes its port at once, but it takes a moment until the last machine has heard the news. Requests sent in between find nobody. With the pause the old pod keeps answering until nobody asks any more. A third deployment had it: 0 of 2,340 requests failed."
+        }
+      ]
+    },
+    {
+      "title": "And the database?",
+      "prompt": "A colleague suggests: \"The health check should also test the database. Without it, a pod is useless anyway.\" You try both ways in a test cluster and take the database away for 35 seconds. What do you put in the probes?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "The database is gone for 35 seconds",
+          "caption": "Three pods each. The requests are for a page that doesn't need the database.",
+          "columns": [
+            "What asks the database",
+            "Restarts",
+            "Requests that failed"
+          ],
+          "rows": [
+            [
+              "the liveness probe",
+              "6",
+              "110 of 2,340"
+            ],
+            [
+              "the readiness probe",
+              "0",
+              "260 of 2,140"
+            ],
+            [
+              "no probe",
+              "0",
+              "0 of 2,340"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The database check, in the liveness probe.",
+          "verdict": "bad",
+          "consequence": "The pods were restarted 6 times. That doesn't repair a database. It does empty every cache, just before the full traffic comes back."
+        },
+        {
+          "text": "Only whether this process can answer. The database gets an alert, not a probe.",
+          "verdict": "best",
+          "consequence": "A probe is for one question: would it help to restart **this** pod, or to send its requests to **another** one? If the database is gone, neither helps, because all pods are in the same position. Both checks turned a short database problem into an outage of pages that never needed it."
+        },
+        {
+          "text": "The database check, in the readiness probe.",
+          "verdict": "ok",
+          "consequence": "No restarts, so it's the better of the two. But all pods were taken out of service together, and 260 requests failed. Use it for something that only **one** pod can lack, such as a cache that isn't loaded yet."
+        },
+        {
+          "text": "No probes at all.",
+          "verdict": "bad",
+          "consequence": "Then nobody restarts a pod that hangs, and a rollout sends requests to pods that are still starting. That's how this day began."
+        }
+      ]
+    }
+  ],
+  "debrief": "The app needed 25 seconds to start and got 15. The **liveness** probe killed it every time, and since there was no **readiness** probe, Kubernetes had already replaced the old pods with new ones that couldn't answer.\n\n`CrashLoopBackOff` doesn't mean that your code crashes, even with an exception in the log. Read the events: they say who stopped the container and why.\n\nAdd one more line for the way out: a pause of a few seconds in `preStop`, so that an old pod still answers while the cluster learns that it's leaving.\n\nThree probes, three questions. **Startup**: has it started? **Liveness**: is it stuck, so that a restart would help? **Readiness**: should it get requests right now? None of them should ask about a database that all pods share.\n\nIn an interview, answer in two parts. Why it restarts is the liveness probe. Why it became an outage is the missing readiness probe.",
+  "followUps": [
+    {
+      "question": "How much time should the startup probe allow?",
+      "answer": "`periodSeconds` times `failureThreshold`: here 5 × 24, two minutes. Take the slowest start you have ever seen and double it. Being generous costs nothing, because the pod goes on as soon as the probe succeeds once."
+    },
+    {
+      "question": "Could the app start faster instead?",
+      "answer": "Often that's the better fix. In .NET, `StartAsync` of a hosted service runs before the server starts to listen. Load the price lists in the `ExecuteAsync` of a `BackgroundService` instead, and let the readiness endpoint say \"not yet\" until they're there. The process answers its liveness probe from the first second."
+    },
+    {
+      "question": "How does ASP.NET Core keep the two checks apart?",
+      "answer": "With tags. Register checks with `AddHealthChecks().AddCheck(\"prices\", ..., tags: [\"ready\"])`. Then map two endpoints: `/health/live` with `Predicate = _ => false`, which only shows that the process answers, and `/health/ready` with `Predicate = c => c.Tags.Contains(\"ready\")`."
+    }
+  ],
+  "proof": {
+    "title": "A Kubernetes cluster on one machine (kind), .NET 10 pods, 20 requests a second to each service",
+    "note": "The rollout starts at second 5. The database is away from second 10 to 45. Version 2 waits 25 seconds in a hosted service, where the real one would load its price lists. The `sleep` action needs Kubernetes 1.30 or later; before that, people ran `sleep 5` as a command, which needs a shell in the image.",
+    "code": "startupProbe:                 # up to 24 x 5 s = 2 minutes to start; the other two wait for it\n  httpGet: { path: /health/live, port: 8080 }\n  periodSeconds: 5\n  failureThreshold: 24\nreadinessProbe:               # requests only while this succeeds\n  httpGet: { path: /health/live, port: 8080 }\n  periodSeconds: 5\nlivenessProbe:                # restart after 3 failures in a row\n  httpGet: { path: /health/live, port: 8080 }\n  periodSeconds: 5\n  failureThreshold: 3\nlifecycle:                    # keep answering while the cluster learns that this pod is leaving\n  preStop: { sleep: { seconds: 5 } }",
+    "output": "start 1798129018\n[5 s] deploy version 2 of shop, shop-probes and shop-pause: it now loads price lists for 25 s before it listens\n[10 s] the database goes away\n[17 s] kubectl get pods\n    shop-7bc44c9b67-hgvl9        ready 1/1  Running            restarts 0\n    shop-7bc44c9b67-nhl8k        ready 1/1  Running            restarts 0\n    shop-7bc44c9b67-v244x        ready 1/1  Running            restarts 0\n[30 s] kubectl get pods\n    shop-7bc44c9b67-hgvl9        ready 1/1  Running            restarts 1\n    shop-7bc44c9b67-nhl8k        ready 1/1  Running            restarts 1\n    shop-7bc44c9b67-v244x        ready 1/1  Running            restarts 1\n[46 s] the database is back\n[50 s] kubectl get pods\n    shop-7bc44c9b67-hgvl9        ready 1/1  Running            restarts 2\n    shop-7bc44c9b67-nhl8k        ready 1/1  Running            restarts 2\n    shop-7bc44c9b67-v244x        ready 1/1  Running            restarts 2\n[70 s] kubectl get pods\n    shop-7bc44c9b67-hgvl9        ready 0/1  CrashLoopBackOff   restarts 3\n    shop-7bc44c9b67-nhl8k        ready 0/1  CrashLoopBackOff   restarts 3\n    shop-7bc44c9b67-v244x        ready 0/1  CrashLoopBackOff   restarts 3\n[96 s] kubectl get pods\n    shop-7bc44c9b67-hgvl9        ready 1/1  Running            restarts 4\n    shop-7bc44c9b67-nhl8k        ready 1/1  Running            restarts 4\n    shop-7bc44c9b67-v244x        ready 1/1  Running            restarts 4\n[96 s] what one pod logged before its last restart\n    loading price lists (25 s)\n    Unhandled exception. System.Threading.Tasks.TaskCanceledException: A task was canceled.\n       at WarmUp.StartAsync(CancellationToken ct) in tools/runs/cluster/Program.cs:line 58\n       at Microsoft.Extensions.Hosting.Internal.Host.<StartAsync>b__14_1(IHostedService service, CancellationToken token)\n       at Microsoft.Extensions.Hosting.Internal.Host.ForeachService[T](IEnumerable`1 services, CancellationToken token, Boolean concurrent, Boolean abortOnFirstException, List`1 exceptions, Func`3 operation)\n       at Microsoft.Extensions.Hosting.Internal.Host.StartAsync(CancellationToken cancellationToken)\n       at Microsoft.Extensions.Hosting.HostingAbstractionsHostExtensions.RunAsync(IHost host, CancellationToken token)\n       at Microsoft.Extensions.Hosting.HostingAbstractionsHostExtensions.RunAsync(IHost host, CancellationToken token)\n       at Microsoft.Extensions.Hosting.HostingAbstractionsHostExtensions.Run(IHost host)\n       at Program.<Main>$(String[] args) in tools/runs/cluster/Program.cs:line 48\n       at Program.<Main>(String[] args)\n[96 s] events of one pod\n    SEEN TYPE REASON OBJECT MESSAGE\n    Normal Scheduled Pod/shop-7bc44c9b67-hgvl9 Successfully assigned default/shop-7bc44c9b67-hgvl9 to uth-probes-control-plane\n    (x4 over 76s) Normal Killing Pod/shop-7bc44c9b67-hgvl9 Container shop failed liveness probe, will be restarted\n    (x2 over 31s) Warning BackOff Pod/shop-7bc44c9b67-hgvl9 Back-off restarting failed container shop in pod shop-7bc44c9b67-hgvl9_default(97174fb0-bf66-4134-bd81-6480464993ce)\n    (x5 over 91s) Normal Pulled Pod/shop-7bc44c9b67-hgvl9 Container image \"uth-shop:1\" already present on machine and can be accessed by the pod\n    (x5 over 91s) Normal Created Pod/shop-7bc44c9b67-hgvl9 Container created\n    (x5 over 90s) Normal Started Pod/shop-7bc44c9b67-hgvl9 Container started\n    (x13 over 86s) Warning Unhealthy Pod/shop-7bc44c9b67-hgvl9 Liveness probe failed: Get \"http://10.244.0.27:8080/health/live\": dial tcp 10.244.0.27:8080: connect: connection refused\n[96 s] the services whose health check asks the database\n    live-db-5685875fb9-hrms4     ready 1/1  Running            restarts 2\n    live-db-5685875fb9-sfw4n     ready 1/1  Running            restarts 2\n    live-db-5685875fb9-w2sj2     ready 1/1  Running            restarts 2\n    ready-db-566fbdfcbf-klxnf    ready 1/1  Running            restarts 0\n    ready-db-566fbdfcbf-rn5lx    ready 1/1  Running            restarts 0\n    ready-db-566fbdfcbf-th7p4    ready 1/1  Running            restarts 0\n[96 s] kubectl get pods, for the deployments with a startup and a readiness probe\n    shop-probes-74cf8c68b-7hjqh  ready 1/1  Running            restarts 0\n    shop-probes-74cf8c68b-mvvmj  ready 1/1  Running            restarts 0\n    shop-probes-74cf8c68b-njgnh  ready 0/1  Running            restarts 0\n    shop-probes-7b976cf969-99x88 ready 1/1  Running            restarts 0\n    shop-pause-64857cbbf6-hbk9z  ready 1/1  Running            restarts 0\n    shop-pause-68475bd8cf-bp9xb  ready 1/1  Running            restarts 0\n    shop-pause-68475bd8cf-pmdv8  ready 0/1  Running            restarts 0\n    shop-pause-68475bd8cf-tjbx5  ready 1/1  Running            restarts 0\n[96 s] kubectl rollout undo deploy/shop\n[117 s] kubectl get pods\n    shop-76d5d6d94b-9bp6f        ready 1/1  Running            restarts 0\n    shop-76d5d6d94b-gr79c        ready 1/1  Running            restarts 0\n    shop-76d5d6d94b-qjhjm        ready 1/1  Running            restarts 0\n    shop-probes-74cf8c68b-7hjqh  ready 1/1  Running            restarts 0\n    shop-probes-74cf8c68b-mvvmj  ready 1/1  Running            restarts 0\n    shop-probes-74cf8c68b-njgnh  ready 1/1  Running            restarts 0\n    shop-pause-68475bd8cf-bp9xb  ready 1/1  Running            restarts 0\n    shop-pause-68475bd8cf-pmdv8  ready 1/1  Running            restarts 0\n    shop-pause-68475bd8cf-tjbx5  ready 1/1  Running            restarts 0\n--- requests to shop: seconds since start, ok, failed (20 a second)\n0 20 0\n1 20 0\n2 20 0\n3 20 0\n4 20 0\n5 20 0\n7 14 6\n9 0 20\n10 0 20\n11 0 20\n12 0 20\n13 0 20\n14 0 20\n15 0 20\n16 0 20\n17 0 20\n18 0 20\n19 0 20\n20 0 20\n21 0 20\n22 0 20\n23 0 20\n24 0 20\n25 0 20\n26 0 20\n27 0 20\n28 0 20\n29 0 20\n30 0 20\n31 0 20\n32 0 20\n33 0 20\n34 0 20\n35 0 20\n36 0 20\n37 0 20\n38 0 20\n39 0 20\n40 0 20\n41 0 20\n42 0 20\n43 0 20\n44 0 20\n45 0 20\n46 0 20\n47 0 20\n48 0 20\n49 0 20\n50 0 20\n51 0 20\n52 0 20\n53 0 20\n54 0 20\n55 0 20\n56 0 20\n57 0 20\n58 0 20\n59 0 20\n60 0 20\n61 0 20\n62 0 20\n63 0 20\n64 0 20\n65 0 20\n66 0 20\n67 0 20\n68 0 20\n69 0 20\n71 0 20\n73 0 20\n75 0 20\n77 0 20\n79 0 20\n81 0 20\n82 0 20\n84 0 20\n86 0 20\n88 0 20\n89 0 20\n90 0 20\n91 0 20\n92 0 20\n93 0 20\n94 0 20\n95 0 20\n96 0 20\n97 0 20\n98 0 20\n100 0 20\n101 12 8\n102 20 0\n103 20 0\n104 20 0\n105 20 0\n106 20 0\n107 20 0\n108 20 0\n109 20 0\n110 20 0\n111 20 0\n112 20 0\n113 20 0\n114 20 0\n115 20 0\n116 20 0\n117 20 0\n--- requests to shop-probes: seconds since start, ok, failed (20 a second)\n0 20 0\n1 20 0\n2 20 0\n3 20 0\n4 20 0\n5 20 0\n6 20 0\n7 20 0\n8 20 0\n9 20 0\n10 20 0\n11 20 0\n12 20 0\n13 20 0\n14 20 0\n15 20 0\n16 20 0\n17 20 0\n18 20 0\n19 20 0\n20 20 0\n21 20 0\n22 20 0\n23 20 0\n24 20 0\n25 20 0\n26 20 0\n27 20 0\n28 20 0\n29 20 0\n30 20 0\n31 20 0\n32 20 0\n33 20 0\n34 20 0\n35 20 0\n36 20 0\n37 18 2\n38 20 0\n39 20 0\n40 20 0\n41 20 0\n42 20 0\n43 20 0\n44 20 0\n45 20 0\n46 20 0\n47 20 0\n48 20 0\n49 20 0\n50 20 0\n51 20 0\n52 20 0\n53 20 0\n54 20 0\n55 20 0\n56 20 0\n57 20 0\n58 20 0\n59 20 0\n60 20 0\n61 20 0\n62 20 0\n63 20 0\n64 20 0\n65 20 0\n66 20 0\n67 17 3\n68 20 0\n69 20 0\n70 20 0\n71 20 0\n72 20 0\n73 20 0\n74 20 0\n75 20 0\n76 20 0\n77 20 0\n78 20 0\n79 20 0\n80 20 0\n81 20 0\n82 20 0\n83 20 0\n84 20 0\n85 20 0\n86 20 0\n87 20 0\n88 20 0\n89 20 0\n90 20 0\n91 20 0\n92 20 0\n93 20 0\n94 20 0\n95 20 0\n96 20 0\n98 18 2\n99 20 0\n100 20 0\n101 20 0\n102 20 0\n103 20 0\n104 20 0\n105 20 0\n106 20 0\n107 20 0\n108 20 0\n109 20 0\n110 20 0\n111 20 0\n112 20 0\n113 20 0\n114 20 0\n115 20 0\n116 20 0\n--- requests to shop-pause: seconds since start, ok, failed (20 a second)\n0 20 0\n1 20 0\n2 20 0\n3 20 0\n4 20 0\n5 20 0\n6 20 0\n7 20 0\n8 20 0\n9 20 0\n10 20 0\n11 20 0\n12 20 0\n13 20 0\n14 20 0\n15 20 0\n16 20 0\n17 20 0\n18 20 0\n19 20 0\n20 20 0\n21 20 0\n22 20 0\n23 20 0\n24 20 0\n25 20 0\n26 20 0\n27 20 0\n28 20 0\n29 20 0\n30 20 0\n31 20 0\n32 20 0\n33 20 0\n34 20 0\n35 20 0\n36 20 0\n37 20 0\n38 20 0\n39 20 0\n40 20 0\n41 20 0\n42 20 0\n43 20 0\n44 20 0\n45 20 0\n46 20 0\n47 20 0\n48 20 0\n49 20 0\n50 20 0\n51 20 0\n52 20 0\n53 20 0\n54 20 0\n55 20 0\n56 20 0\n57 20 0\n58 20 0\n59 20 0\n60 20 0\n61 20 0\n62 20 0\n63 20 0\n64 20 0\n65 20 0\n66 20 0\n67 20 0\n68 20 0\n69 20 0\n70 20 0\n71 20 0\n72 20 0\n73 20 0\n74 20 0\n75 20 0\n76 20 0\n77 20 0\n78 20 0\n79 20 0\n80 20 0\n81 20 0\n82 20 0\n83 20 0\n84 20 0\n85 20 0\n86 20 0\n87 20 0\n88 20 0\n89 20 0\n90 20 0\n91 20 0\n92 20 0\n93 20 0\n94 20 0\n95 20 0\n96 20 0\n97 20 0\n98 20 0\n99 20 0\n100 20 0\n101 20 0\n102 20 0\n103 20 0\n104 20 0\n105 20 0\n106 20 0\n107 20 0\n108 20 0\n109 20 0\n110 20 0\n111 20 0\n112 20 0\n113 20 0\n114 20 0\n115 20 0\n116 20 0\n--- requests to live-db: seconds since start, ok, failed (20 a second)\n0 20 0\n1 20 0\n2 20 0\n3 20 0\n4 20 0\n5 20 0\n6 20 0\n7 20 0\n8 20 0\n9 20 0\n10 20 0\n11 20 0\n12 20 0\n13 20 0\n14 20 0\n15 20 0\n16 20 0\n17 20 0\n18 20 0\n19 20 0\n20 20 0\n21 20 0\n22 1 19\n23 0 20\n24 9 11\n25 20 0\n26 20 0\n27 20 0\n28 20 0\n29 20 0\n30 20 0\n31 20 0\n32 20 0\n33 20 0\n34 20 0\n35 20 0\n36 20 0\n37 0 20\n38 0 20\n39 0 20\n40 20 0\n41 20 0\n42 20 0\n43 20 0\n44 20 0\n45 20 0\n46 20 0\n47 20 0\n48 20 0\n49 20 0\n50 20 0\n51 20 0\n52 20 0\n53 20 0\n54 20 0\n55 20 0\n56 20 0\n57 20 0\n58 20 0\n59 20 0\n60 20 0\n61 20 0\n62 20 0\n63 20 0\n64 20 0\n65 20 0\n66 20 0\n67 20 0\n68 20 0\n69 20 0\n70 20 0\n71 20 0\n72 20 0\n73 20 0\n74 20 0\n75 20 0\n76 20 0\n77 20 0\n78 20 0\n79 20 0\n80 20 0\n81 20 0\n82 20 0\n83 20 0\n84 20 0\n85 20 0\n86 20 0\n87 20 0\n88 20 0\n89 20 0\n90 20 0\n91 20 0\n92 20 0\n93 20 0\n94 20 0\n95 20 0\n96 20 0\n97 20 0\n98 20 0\n99 20 0\n100 20 0\n101 20 0\n102 20 0\n103 20 0\n104 20 0\n105 20 0\n106 20 0\n107 20 0\n108 20 0\n109 20 0\n110 20 0\n111 20 0\n112 20 0\n113 20 0\n114 20 0\n115 20 0\n116 20 0\n--- requests to ready-db: seconds since start, ok, failed (20 a second)\n0 20 0\n1 20 0\n2 20 0\n3 20 0\n4 20 0\n5 20 0\n6 20 0\n7 20 0\n8 20 0\n9 20 0\n10 20 0\n11 20 0\n12 20 0\n13 20 0\n14 20 0\n15 20 0\n16 20 0\n17 20 0\n18 20 0\n19 20 0\n20 20 0\n21 20 0\n22 20 0\n23 20 0\n24 20 0\n25 20 0\n27 0 20\n29 0 20\n30 0 20\n32 0 20\n34 0 20\n36 0 20\n38 0 20\n40 0 20\n41 0 20\n43 0 20\n45 0 20\n47 0 20\n49 0 20\n50 20 0\n51 20 0\n52 20 0\n53 20 0\n54 20 0\n55 20 0\n56 20 0\n57 20 0\n58 20 0\n59 20 0\n60 20 0\n61 20 0\n62 20 0\n63 20 0\n64 20 0\n65 20 0\n66 20 0\n67 20 0\n68 20 0\n69 20 0\n70 20 0\n71 20 0\n72 20 0\n73 20 0\n74 20 0\n75 20 0\n76 20 0\n77 20 0\n78 20 0\n79 20 0\n80 20 0\n81 20 0\n82 20 0\n83 20 0\n84 20 0\n85 20 0\n86 20 0\n87 20 0\n88 20 0\n89 20 0\n90 20 0\n91 20 0\n92 20 0\n93 20 0\n94 20 0\n95 20 0\n96 20 0\n97 20 0\n98 20 0\n99 20 0\n100 20 0\n101 20 0\n102 20 0\n103 20 0\n104 20 0\n105 20 0\n106 20 0\n107 20 0\n108 20 0\n109 20 0\n110 20 0\n111 20 0\n112 20 0\n113 20 0\n114 20 0\n115 20 0\n116 20 0\n117 20 0",
+    "source": "tools/runs/cluster/probes.sh"
+  },
+  "lessons": [
+    "kubernetes-for-dotnet",
+    "kubernetes-basics",
+    "health-checks",
+    "ci-cd",
+    "drills-production"
+  ]
+}

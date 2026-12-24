@@ -8,6 +8,8 @@ window.uth = (function () {
             set: function (key, value) { try { localStorage.setItem(key, value); } catch (e) { } },
             remove: function (key) { try { localStorage.removeItem(key); } catch (e) { } }
         },
+        // Minutes the learner's clock is ahead of UTC.
+        utcOffset: function () { return -new Date().getTimezoneOffset(); },
         prefersDark: function () {
             return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
         },
@@ -67,6 +69,13 @@ window.uth = (function () {
             var el = document.querySelector(selector);
             if (el) { el.focus({ preventScroll: true }); }
         },
+        // Bring a heading to the top of the screen, below the site header, and move focus to it.
+        show: function (selector) {
+            var el = document.querySelector(selector);
+            if (!el) { return; }
+            el.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+            el.focus({ preventScroll: true });
+        },
         // Keep Tab inside an open dialog (the course drawer) and move focus into it.
         trapFocus: function (selector, focusSelector) {
             var root = document.querySelector(selector);
@@ -99,6 +108,7 @@ window.uth = (function () {
                 if (e.altKey || e.ctrlKey || e.metaKey) { return; }
                 if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'r' || e.key === 'R') {
                     if (tag === 'summary') { return; }
+                    if (tag === 'pre' && t.scrollWidth > t.clientWidth) { return; }   // the arrow keys scroll wide code that has focus
                     e.preventDefault();
                     dotnetRef.invokeMethodAsync('OnKey', e.key);
                 } else if (e.key === ' ') {

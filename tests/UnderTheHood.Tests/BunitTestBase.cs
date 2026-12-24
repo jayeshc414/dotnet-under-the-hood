@@ -8,6 +8,9 @@ public abstract class BunitTestBase : BunitContext
 {
     protected MemoryKeyValueStore Store { get; } = new();
 
+    /// <summary>A Monday morning in India; it moves only when a test says so.</summary>
+    protected ManualClock Clock { get; } = new(new DateTimeOffset(2026, 3, 2, 9, 0, 0, TimeSpan.FromHours(5.5)));
+
     protected BunitTestBase()
     {
         // The default is 1 second, which a cold or busy machine can exceed. A wait still ends as soon as it succeeds.
@@ -17,7 +20,9 @@ public abstract class BunitTestBase : BunitContext
         Services.AddSingleton<ContentService>();
         Services.AddSingleton<SearchService>();
         Services.AddSingleton<IKeyValueStore>(Store);
+        Services.AddSingleton<TimeProvider>(Clock);
         Services.AddSingleton<ProgressService>();
+        Services.AddSingleton<PracticeService>();
         Services.AddSingleton<ThemeService>();
         Services.AddSingleton<INavigator, NavigationManagerNavigator>();
     }
