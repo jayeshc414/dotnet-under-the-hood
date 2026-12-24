@@ -9,8 +9,8 @@ public readonly record struct SimRect(double X, double Y, double W, double H)
     public double Cy => Y + H / 2;
 }
 
-/// <summary>How one actor is drawn at one keyframe.</summary>
-public sealed record SimActorView(SimActor Actor, bool Visible, string State, string Label, string Sub, string Tone, SimRect Box);
+/// <summary>How one actor is drawn at one keyframe. <paramref name="Zone"/> is empty when it is placed by hand.</summary>
+public sealed record SimActorView(SimActor Actor, bool Visible, string State, string Label, string Sub, string Tone, SimRect Box, string Zone = "");
 
 public sealed record SimCounterView(SimCounter Counter, string Value, string Tone);
 
@@ -52,6 +52,7 @@ public static class SimEngine
         "cache" => (120, 56),
         "user" => (40, 40),
         "note" => (200, 40),
+        "label" => (80, 22),
         _ => (60, 36),
     };
 
@@ -72,8 +73,10 @@ public static class SimEngine
         var cw = (tall && z.TCellW > 0 ? z.TCellW : z.CellW) * scale;
         var ch = (tall && z.TCellH > 0 ? z.TCellH : z.CellH) * scale;
         var top = ZoneHead + z.Lead * scale;
-        var innerW = Math.Max(cw, r.W - 2 * ZonePad);
-        var innerH = Math.Max(ch, r.H - top - ZonePad);
+        // A slot is never bigger than the zone, so one wide actor still fits on the narrow canvas.
+        var innerW = Math.Max(20, r.W - 2 * ZonePad);
+        var innerH = Math.Max(20, r.H - top - ZonePad);
+        (cw, ch) = (Math.Min(cw, innerW), Math.Min(ch, innerH));
         int col, row;
         if (z.Layout == "column")
         {
@@ -125,7 +128,7 @@ public static class SimEngine
             st ??= FirstState(spec, a.Id) ?? new SimState();
             var state = st.State ?? "live";
             var visible = seen && state != "gone";
-            actors.Add(new SimActorView(a, visible, state, st.Label ?? a.Label, st.Sub ?? a.Sub, st.Tone ?? a.Tone, Place(a, st, zones, tall)));
+            actors.Add(new SimActorView(a, visible, state, st.Label ?? a.Label, st.Sub ?? a.Sub, st.Tone ?? a.Tone, Place(a, st, zones, tall), st.In ?? ""));
         }
 
         var key0 = spec.Keys.Count > 0 ? spec.Keys[index] : new SimKey();
@@ -197,13 +200,13 @@ public static class SimEngine
     private static SimRect Place(SimActor a, SimState st, Dictionary<string, SimZone> zones, bool tall)
     {
         var (dw, dh) = DefaultSize(a.Kind);
-        var w = a.W > 0 ? a.W : dw;
-        var h = a.H > 0 ? a.H : dh;
+        var w = tall && a.TW > 0 ? a.TW : a.W > 0 ? a.W : dw;
+        var h = tall && a.TH > 0 ? a.TH : a.H > 0 ? a.H : dh;
         if (st.In is { } zid && zones.TryGetValue(zid, out var zone))
         {
             var cell = SlotRect(zone, st.Slot ?? 0, tall);
             // Actors may grow a little on the tall canvas, where everything is drawn smaller.
-            var grow = tall && zone.TW > 0 ? 1.2 : 1;
+            var grow = tall && zone.TW > 0 && a.TW <= 0 ? 1.2 : 1;
             w = Math.Min(w * grow, cell.W - 6);
             h = Math.Min(h * grow, cell.H - 6);
             return new SimRect(cell.Cx - w / 2, cell.Cy - h / 2, w, h);
@@ -313,11 +316,17 @@ public static class SimEngine
             foreach (var tall in new[] { false, true })
             {
                 var (cw, ch) = tall ? (TallW, TallH) : (WideW, WideH);
+                var taken = new HashSet<(string, double, double)>();
                 foreach (var a in At(spec, k, tall).Actors.Where(a => a.Visible))
                 {
                     var b = a.Box;
                     Check(b.X >= -0.5 && b.Y >= -0.5 && b.X + b.W <= cw + 0.5 && b.Y + b.H <= ch + 0.5,
                         $"keyframe {k + 1}: actor '{a.Actor.Id}' is outside the {(tall ? "tall" : "wide")} canvas");
+                    if (a.Zone.Length == 0 || spec.Zones.FirstOrDefault(z => z.Id == a.Zone) is not { } zone) { continue; }
+                    var r = ZoneRect(zone, tall);
+                    Check(b.X >= r.X - 0.5 && b.Y >= r.Y - 0.5 && b.X + b.W <= r.X + r.W + 0.5 && b.Y + b.H <= r.Y + r.H + 0.5,
+                        $"keyframe {k + 1}: actor '{a.Actor.Id}' spills out of zone '{zone.Id}' on the {(tall ? "tall" : "wide")} canvas");
+                    Check(taken.Add((a.Zone, b.Cx, b.Cy)), $"keyframe {k + 1}: actor '{a.Actor.Id}' sits on top of another one in zone '{zone.Id}' on the {(tall ? "tall" : "wide")} canvas");
                 }
             }
         }

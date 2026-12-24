@@ -174,4 +174,97 @@ public class SimEngineTests
             Assert.Empty(SimEngine.Validate(SimModels.Resolve(spec, max) with { Model = "", Sliders = [] }));
         }
     }
+
+    private static SimSpec Model(string name, params (string Id, double Min, double Max, double Value)[] sliders) => new()
+    {
+        Title = name,
+        Model = name,
+        Sliders = sliders.Select(x => new SimSlider { Id = x.Id, Label = x.Id, Min = x.Min, Max = x.Max, Value = x.Value }).ToList(),
+    };
+
+    private static string Counter(SimSpec resolved, string id) => SimEngine.At(resolved, resolved.Keys.Count - 1, false).Counters.Single(c => c.Counter.Id == id).Value;
+
+    [Theory] // servers, requests per second, load time, queries measured with cache-aside and with HybridCache (tools/runs/brokers, stampede)
+    [InlineData(1, 500, 200, 107, 1)]
+    [InlineData(4, 500, 200, 111, 4)]
+    [InlineData(4, 1000, 100, 99, 4)]
+    [InlineData(4, 2000, 200, 400, 4)]
+    [InlineData(8, 1000, 400, 403, 8)]
+    public void Stampede_model_matches_the_runs(int servers, int rps, int loadMs, int plain, int hybrid)
+    {
+        Assert.InRange(SimModels.StampedeQueries(rps, loadMs), plain * 0.88, plain * 1.12);
+        Assert.Equal(hybrid, SimModels.CoalescedQueries(rps, loadMs, servers));
+    }
+
+    [Fact]
+    public void Jitter_model_matches_the_run()
+    {
+        Assert.InRange(SimModels.BusiestSecond(10_000, 60), 105, 116); // the run counted 110
+        Assert.Equal(10_000, SimModels.BusiestSecond(10_000, 0));
+    }
+
+    [Theory] // consumers of a 6-partition topic: messages a second and idle members measured on Kafka 4.1 (tools/runs/brokers, kafka)
+    [InlineData(1, 188, 0)]
+    [InlineData(2, 378, 0)]
+    [InlineData(3, 565, 0)]
+    [InlineData(6, 1131, 0)]
+    [InlineData(8, 1132, 2)]
+    public void Consumer_group_model_matches_the_runs(int consumers, int measured, int idle)
+    {
+        Assert.InRange(SimModels.GroupCapacity(6, consumers), measured * 0.98, measured * 1.02);
+        Assert.Equal(idle, SimModels.GroupAssignment(6, consumers).Count(n => n == 0));
+        Assert.Equal(6, SimModels.GroupAssignment(6, consumers).Sum());
+    }
+
+    [Fact]
+    public void Lag_follows_the_consumers_with_more_partitions()
+    {
+        // 5 partitions on 3 consumers: two own two partitions each, so those lag even though the group as a whole could keep up.
+        var lag = SimModels.LagPerSecond(5, 3, 500);
+        Assert.Equal(500 / 5.0 - 188 / 2.0, lag[0], 3);
+        Assert.Equal(0, lag[2]);
+        Assert.All(SimModels.LagPerSecond(6, 6, 1000), l => Assert.Equal(0, l));
+    }
+
+    [Fact]
+    public void Service_call_model_matches_the_lesson_and_the_second_run()
+    {
+        Assert.Equal((205, 41, 65), SimModels.CallTimes(5, 35));
+        var (inTurn, parallel, batched) = SimModels.CallTimes(12, 35); // measured: 526, 44 and 111 ms
+        Assert.InRange(inTurn, 526 * 0.92, 526);
+        Assert.InRange(parallel, 44 * 0.92, 44);
+        Assert.InRange(batched, 111 * 0.92, 111);
+    }
+
+    [Theory]
+    [InlineData("cache-stampede", "rps", 10, 1000, "load", 20, 500, "servers", 1, 8)]
+    [InlineData("ttl-jitter", "jitter", 0, 120, "keys", 1000, 50000, "", 0, 0)]
+    [InlineData("consumer-group", "partitions", 1, 12, "consumers", 1, 12, "incoming", 100, 2400)]
+    [InlineData("service-calls", "items", 1, 20, "percall", 1, 100, "", 0, 0)]
+    public void Models_stay_valid_at_the_ends_of_their_sliders(string model, string a, double aMin, double aMax, string b, double bMin, double bMax, string c, double cMin, double cMax)
+    {
+        foreach (var x in new[] { aMin, (aMin + aMax) / 2, aMax })
+        {
+            foreach (var y in new[] { bMin, (bMin + bMax) / 2, bMax })
+            {
+                foreach (var z in c.Length == 0 ? [0] : new[] { cMin, (cMin + cMax) / 2, cMax })
+                {
+                    var sliders = new List<(string, double, double, double)> { (a, aMin, aMax, x), (b, bMin, bMax, y) };
+                    if (c.Length > 0) { sliders.Add((c, cMin, cMax, z)); }
+                    var errors = SimEngine.Validate(Model(model, [.. sliders]));
+                    Assert.True(errors.Count == 0, $"{model} at {x}, {y}, {z}: {string.Join("; ", errors.Take(3))}");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void Consumer_group_shows_the_idle_member_and_the_lag()
+    {
+        var spec = SimModels.Resolve(Model("consumer-group", ("partitions", 1, 12, 3), ("consumers", 1, 12, 4), ("incoming", 100, 2400, 700)));
+        Assert.Equal("3 of 4", Counter(spec, "busy"));
+        Assert.Equal("564", Counter(spec, "cap"));
+        Assert.Equal("8,160", Counter(spec, "lag"));
+        Assert.Equal("waiting", SimEngine.At(spec, spec.Keys.Count - 1, false).Actors.Single(a => a.Actor.Id == "c3").State);
+    }
 }

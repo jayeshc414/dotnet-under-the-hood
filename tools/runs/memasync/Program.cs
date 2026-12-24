@@ -1,4 +1,4 @@
-// Runs behind the memory and async animations. Pick one: loh, frag, finalizer, lostupdate, deadlock, valuetask, channel.
+// Runs behind the memory and async animations. Pick one: loh, frag, finalizer, lostupdate, deadlock, valuetask, channel, starve <requests per second> <ms of waiting> [await].
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
@@ -12,6 +12,7 @@ switch (args[0])
     case "deadlock": Deadlock(); break;
     case "valuetask": await ValueTasks(); break;
     case "channel": await Channels(); break;
+    case "starve": Starve(int.Parse(args[1]), int.Parse(args[2]), args.Length > 3 && args[3] == "await"); break;
 }
 
 static void Loh()
@@ -189,6 +190,39 @@ static async Task Channels()
     await Task.WhenAll(producer, consumer);
     foreach (var l in log) Console.WriteLine(l);
     Console.WriteLine($"producer had to wait {waits} times; finished at {sw.ElapsedMilliseconds} ms; capacity 2");
+}
+
+// Requests arrive at a steady rate and each one waits blockMs for async work: blocking a pool thread (.Result), or awaiting.
+static void Starve(int perSecond, int blockMs, bool awaiting)
+{
+    const int Seconds = 8;
+    int started = 0, done = 0; long worst = 0;
+    ThreadPool.GetMinThreads(out var min, out _);
+    var sw = Stopwatch.StartNew(); var samples = new List<string>();
+    var feeder = new Thread(() =>
+    {
+        for (var i = 0; i < perSecond * Seconds; i++)
+        {
+            var due = i * 1000.0 / perSecond; var wait = due - sw.Elapsed.TotalMilliseconds;
+            if (wait > 1) { Thread.Sleep((int)wait); }
+            var arrived = sw.ElapsedMilliseconds; Interlocked.Increment(ref started);
+            ThreadPool.UnsafeQueueUserWorkItem(async void (_) =>
+            {
+                if (awaiting) { await Task.Delay(blockMs); } else { Task.Delay(blockMs).Wait(); }
+                var took = sw.ElapsedMilliseconds - arrived; Interlocked.Increment(ref done);
+                long w; while (took > (w = Volatile.Read(ref worst)) && Interlocked.CompareExchange(ref worst, took, w) != w) { }
+            }, null);
+        }
+    });
+    feeder.Start();
+    for (var t = 1; t <= Seconds; t++)
+    {
+        while (sw.ElapsedMilliseconds < t * 1000) { Thread.Sleep(5); }
+        samples.Add($"{t}s: {ThreadPool.ThreadCount} threads, {started - done} in flight, {done} finished, slowest so far {Volatile.Read(ref worst)} ms");
+    }
+    feeder.Join();
+    Console.WriteLine($"{perSecond} req/s x {blockMs} ms {(awaiting ? "awaited" : "blocked")} = {perSecond * blockMs / 1000.0:F0} requests waiting at any moment; pool minimum {min}");
+    foreach (var s in samples) { Console.WriteLine("  " + s); }
 }
 
 class Plain { }

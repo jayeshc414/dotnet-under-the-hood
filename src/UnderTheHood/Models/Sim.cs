@@ -92,9 +92,13 @@ public sealed record SimActor
     public double W { get; set; }
     public double H { get; set; }
 
+    /// <summary>The size on the tall canvas; zero means the same as on the wide one.</summary>
+    public double TW { get; set; }
+    public double TH { get; set; }
+
     public static readonly IReadOnlySet<string> Kinds = new HashSet<string>(StringComparer.Ordinal)
     {
-        "object", "thread", "request", "message", "token", "lock", "service", "db", "cache", "user", "note",
+        "object", "thread", "request", "message", "token", "lock", "service", "db", "cache", "user", "note", "label",
     };
 }
 

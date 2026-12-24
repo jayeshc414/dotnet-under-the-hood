@@ -117,6 +117,7 @@ public class ScenarioPageTests : BunitTestBase
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".scenario-stage")));
         Assert.NotEmpty(cut.FindAll(".evidence"));
 
+        // Awaited clicks: Click() alone may return before the handler has run when the renderer is still busy.
         for (var i = 0; i < scenario.Stages.Count; i++)
         {
             var choices = scenario.Stages[i].Choices;
@@ -125,14 +126,14 @@ public class ScenarioPageTests : BunitTestBase
             if (i == 0)
             {
                 // A wrong pick first: its consequence shows, and there is no way forward yet.
-                cut.FindAll(".choice-btn")[wrong].Click();
+                await cut.FindAll(".choice-btn")[wrong].ClickAsync();
                 Assert.Single(cut.FindAll(".consequence"));
                 Assert.Empty(cut.FindAll(".scenario-nav .btn.primary"));
             }
-            cut.FindAll(".choice-btn")[best].Click();
+            await cut.FindAll(".choice-btn")[best].ClickAsync();
             Assert.Contains("Best move", cut.FindAll(".choice")[best].TextContent);
             Assert.All(cut.FindAll(".choice-btn"), b => Assert.True(b.HasAttribute("disabled")));
-            cut.Find(".scenario-nav .btn.primary").Click();
+            await cut.Find(".scenario-nav .btn.primary").ClickAsync();
         }
 
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".scenario-debrief")));
@@ -144,7 +145,7 @@ public class ScenarioPageTests : BunitTestBase
         var saved = await Progress.GetScenarioAsync("double-claim");
         Assert.Equal(scenario.Stages.Count - 1, saved!.FirstTryBest);
 
-        cut.Find(".scenario-debrief .btn").Click(); // start again
+        await cut.Find(".scenario-debrief .btn").ClickAsync(); // start again
         Assert.NotNull(cut.Find(".scenario-stage"));
     }
 

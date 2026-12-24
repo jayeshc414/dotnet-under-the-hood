@@ -149,10 +149,12 @@ public class ContentValidationTests
     /// <summary>Every simulation written so far, as "lesson step step", so a regenerated lesson can't silently lose one.</summary>
     private static readonly string[] Simulated =
     [
-        "async-state-machine 3", "boxing 8", "change-tracking 3", "concurrent-collections 6", "deferred-execution 4", "di-lifetimes 5",
-        "dictionary-internals 7", "finalizers 2", "gc-generations 1 3 5", "il-and-jit 6 7", "lambdas-closures 4", "large-object-heap 1 4",
-        "locks-and-sync 2", "middleware-pipeline 3", "n-plus-one 2", "resilience-polly 2 4", "sql-indexes-in-depth 4",
-        "sync-context-deadlocks 4", "task-vs-valuetask 2", "transactions-isolation 6",
+        "async-state-machine 3", "boxing 8", "cache-patterns 2 6", "caching 5", "change-tracking 3", "concurrent-collections 6",
+        "deferred-execution 4", "di-lifetimes 5", "dictionary-internals 7", "finalizers 2", "gc-generations 1 3 5", "il-and-jit 6 7",
+        "jwt-in-depth 6", "kafka-basics 3", "lambdas-closures 4", "large-object-heap 1 4", "locks-and-sync 2", "messaging 2 6",
+        "microservices 3", "middleware-pipeline 3", "n-plus-one 2", "oauth-oidc 4", "rabbitmq-dotnet 5", "resilience-polly 2 4",
+        "sagas-in-practice 3", "sql-execution-plans 5", "sql-indexes-in-depth 4", "sync-context-deadlocks 4 7", "task-vs-valuetask 2",
+        "transactions-isolation 6", "web-security 3",
     ];
 
     [Fact]

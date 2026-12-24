@@ -10,6 +10,8 @@ public abstract class BunitTestBase : BunitContext
 
     protected BunitTestBase()
     {
+        // The default is 1 second, which a cold or busy machine can exceed. A wait still ends as soon as it succeeds.
+        DefaultWaitTimeout = TimeSpan.FromSeconds(10);
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<IContentSource>(new FileContentSource(TestContent.WwwRoot));
         Services.AddSingleton<ContentService>();

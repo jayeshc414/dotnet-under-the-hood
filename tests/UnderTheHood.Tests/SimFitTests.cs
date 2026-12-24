@@ -78,6 +78,41 @@ public class SimFitTests
     }
 
     [Fact]
+    public void A_slot_is_never_wider_than_its_zone()
+    {
+        var z = new SimZone { X = 0, Y = 0, W = 900, H = 300, TX = 0, TY = 0, TW = 200, TH = 120, CellW = 300, CellH = 200 };
+        var slot = SimEngine.SlotRect(z, 0, true);
+        Assert.True(slot.W <= 200 && slot.Y + slot.H <= 120);
+    }
+
+    [Fact]
+    public void Actors_that_overflow_their_zone_or_share_a_slot_are_reported()
+    {
+        var spec = Stacked();
+        spec.Keys[1].Set["x"] = new SimState { In = "a", Slot = 40 }; // past the last row
+        spec.Keys[1].Set["y"] = new SimState { In = "b", Slot = 0 };
+        Assert.Contains(SimEngine.Validate(spec), e => e.Contains("actor 'x' spills out of zone 'a'"));
+
+        spec.Keys[1].Set["x"] = new SimState { In = "b", Slot = 0 };
+        Assert.Contains(SimEngine.Validate(spec), e => e.Contains("sits on top of another one in zone 'b'"));
+    }
+
+    [Fact]
+    public void Stacked_zones_joined_by_an_arrow_get_room_for_it()
+    {
+        var spec = Stacked();
+        double Gap()
+        {
+            var fit = SimFit.For(spec, false);
+            var (a, b) = (fit.Map(SimEngine.ZoneRect(spec.Zones[0], false)), fit.Map(SimEngine.ZoneRect(spec.Zones[1], false)));
+            return b.Y - (a.Y + a.H);
+        }
+        Assert.Equal(20, Gap(), 1);
+        spec.Links.Add(new SimLink { Id = "l", From = "a", To = "b" });
+        Assert.Equal(SimFit.LinkGap, Gap(), 1);
+    }
+
+    [Fact]
     public void Unknown_icons_are_reported()
     {
         var spec = Stacked();

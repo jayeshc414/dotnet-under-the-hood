@@ -3,13 +3,17 @@ using UnderTheHood.Models;
 namespace UnderTheHood.Services;
 
 /// <summary>
-/// Cuts the horizontal bands that no actor ever uses out of a simulation's canvas, so zones hug what they hold.
-/// Content places zones on a roomy canvas; this decides how tall the drawing really needs to be.
+/// Cuts the horizontal bands that no actor ever uses out of a simulation's canvas, so zones hug what they hold, and
+/// gives stacked zones joined by an arrow enough room to see it. Content places zones on a roomy canvas; this decides
+/// how tall the drawing really needs to be.
 /// </summary>
 public sealed class SimFit
 {
     /// <summary>The least height worth drawing: below this a stage looks like a strip.</summary>
     public const double MinWide = 230, MinTall = 320;
+
+    /// <summary>The least room between two stacked zones with an arrow from one to the other.</summary>
+    public const double LinkGap = 40;
 
     private const double Margin = 10, MinZone = 78, ActorAbove = 6, ActorBelow = 12;
 
@@ -17,7 +21,7 @@ public sealed class SimFit
 
     private SimFit(double height, List<(double, double, double)> bands) { Height = height; _bands = bands; }
 
-    /// <summary>The canvas height after the empty bands are gone.</summary>
+    /// <summary>The canvas height after the empty bands are gone. A band with a negative cut is stretched instead.</summary>
     public double Height { get; }
 
     /// <summary>Where a point at <paramref name="y"/> on the original canvas ends up.</summary>
@@ -63,6 +67,14 @@ public sealed class SimFit
         }
         if (used.Count == 0) { return new SimFit(height, []); }
 
+        // An arrow between zones that sit one above the other needs room: keep the gap, or stretch it when it is too small.
+        var stretch = new List<(double From, double To, double Cut)>();
+        foreach (var (from, to) in LinkedGaps(spec, tall))
+        {
+            used.Add((from, Math.Min(to, from + LinkGap)));
+            if (to - from is >= 1 and < LinkGap && (stretch.Count == 0 || from >= stretch[^1].To)) { stretch.Add((from, to, to - from - LinkGap)); }
+        }
+
         used.Sort();
         var free = new List<(double From, double To)>();
         var at = 0.0;
@@ -77,7 +89,27 @@ public sealed class SimFit
         var empty = free.Sum(b => b.To - b.From);
         var min = Math.Min(height, tall ? MinTall : MinWide);
         var share = empty <= 0 ? 0 : Math.Min(1, Math.Max(0, height - min) / empty);
-        return new SimFit(height - empty * share, free.Select(b => (b.From, b.To, (b.To - b.From) * share)).ToList());
+        var cut = empty * share;
+        // Stretching may use what was cut, but never more than the canvas.
+        var extra = -stretch.Sum(b => b.Cut);
+        var give = extra <= 0 ? 0 : Math.Min(1, cut / extra);
+        var bands = free.Select(b => (b.From, b.To, Cut: (b.To - b.From) * share)).Concat(stretch.Select(b => (b.From, b.To, Cut: b.Cut * give))).OrderBy(b => b.From).ToList();
+        return new SimFit(height - cut + extra * give, bands);
+    }
+
+    /// <summary>The gaps between linked zones that sit one above the other, from the top down.</summary>
+    private static IEnumerable<(double From, double To)> LinkedGaps(SimSpec spec, bool tall)
+    {
+        var zones = spec.Zones.ToDictionary(z => z.Id, z => SimEngine.ZoneRect(z, tall), StringComparer.Ordinal);
+        var gaps = new HashSet<(double, double)>();
+        foreach (var l in spec.Links)
+        {
+            if (!zones.TryGetValue(l.From, out var a) || !zones.TryGetValue(l.To, out var b)) { continue; }
+            var (upper, lower) = a.Y <= b.Y ? (a, b) : (b, a);
+            var sideways = upper.X + upper.W <= lower.X || lower.X + lower.W <= upper.X;
+            if (!sideways && lower.Y >= upper.Y + upper.H) { gaps.Add((upper.Y + upper.H, lower.Y)); }
+        }
+        return gaps.Order();
     }
 }
 

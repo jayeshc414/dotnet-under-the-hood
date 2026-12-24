@@ -1,4 +1,4 @@
-// Runs behind the ASP.NET Core and data animations. Pick one: middleware, captive, nplus1, tracking, lookups, deadlock.
+// Runs behind the ASP.NET Core and data animations. Pick one: middleware, captive, calls, nplus1, tracking, lookups, deadlock.
 // The data runs need a SQL Server; set UTH_SQL to its connection string (default: localhost,14330 with the sa login).
 using System.Data.Common;
 using System.Diagnostics;
@@ -12,10 +12,42 @@ switch (args[0])
 {
     case "middleware": await Middleware(); break;
     case "captive": await Captive(); break;
+    case "calls": await Calls(); break;
     case "nplus1": NPlusOne(cs); break;
     case "tracking": Tracking(cs); break;
     case "lookups": Lookups(cs); break;
     case "deadlock": await Deadlock(cs); break;
+}
+
+// The same five items asked for one at a time, all at once, and in one batch. The endpoint waits 35 ms per call and 6 ms per item.
+static async Task Calls()
+{
+    var b = WebApplication.CreateBuilder();
+    b.Logging.ClearProviders();
+    b.WebHost.UseUrls("http://127.0.0.1:5296");
+    await using var app = b.Build();
+    var requests = 0;
+    app.MapGet("/stock/{sku}", async (string sku) => { Interlocked.Increment(ref requests); await Task.Delay(35 + 6); return sku; });
+    app.MapPost("/stock/batch", async (string[] skus) => { Interlocked.Increment(ref requests); await Task.Delay(35 + 6 * skus.Length); return skus; });
+    await app.StartAsync();
+    using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:5296") };
+    foreach (var n in new[] { 5, 5, 12 })
+    {
+        var skus = Enumerable.Range(1, n).Select(i => $"SKU-{i}").ToArray();
+        var parts = new List<string>();
+        foreach (var (name, run) in new (string, Func<Task>)[]
+        {
+            ("in turn", async () => { foreach (var s in skus) { await http.GetStringAsync("/stock/" + s); } }),
+            ("in parallel", () => Task.WhenAll(skus.Select(s => http.GetStringAsync("/stock/" + s)))),
+            ("batched", () => http.PostAsJsonAsync("/stock/batch", skus)),
+        })
+        {
+            requests = 0; var sw = Stopwatch.StartNew(); await run();
+            parts.Add($"{name} {sw.ElapsedMilliseconds} ms ({requests} request(s))");
+        }
+        Console.WriteLine($"{n} items: {string.Join(", ", parts)}");
+    }
+    await app.StopAsync();
 }
 
 static async Task Middleware()

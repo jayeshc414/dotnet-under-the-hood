@@ -8,13 +8,17 @@ namespace UnderTheHood.Services;
 /// watch the result. Each model is tested against the measured run at its default settings, and the stage labels
 /// its numbers as a model.
 /// </summary>
-public static class SimModels
+public static partial class SimModels
 {
     private static readonly Dictionary<string, Func<IReadOnlyDictionary<string, double>, SimSpec>> Models = new(StringComparer.Ordinal)
     {
         ["retry-amplification"] = RetryAmplification,
         ["boxing-allocations"] = BoxingAllocations,
         ["key-lookups"] = KeyLookups,
+        ["cache-stampede"] = CacheStampede,
+        ["ttl-jitter"] = TtlJitter,
+        ["consumer-group"] = ConsumerGroup,
+        ["service-calls"] = ServiceCalls,
     };
 
     /// <summary>Bytes one boxed <c>int</c> takes on the 64-bit heap: object header, method table pointer, 4-byte value, padding. Measured with GC.GetAllocatedBytesForCurrentThread.</summary>
