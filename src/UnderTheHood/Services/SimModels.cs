@@ -13,7 +13,14 @@ public static class SimModels
     private static readonly Dictionary<string, Func<IReadOnlyDictionary<string, double>, SimSpec>> Models = new(StringComparer.Ordinal)
     {
         ["retry-amplification"] = RetryAmplification,
+        ["boxing-allocations"] = BoxingAllocations,
     };
+
+    /// <summary>Bytes one boxed <c>int</c> takes on the 64-bit heap: object header, method table pointer, 4-byte value, padding. Measured with GC.GetAllocatedBytesForCurrentThread.</summary>
+    public const int BoxBytes = 24;
+
+    /// <summary>Bytes allocated per second when each request boxes <paramref name="adds"/> ints.</summary>
+    public static long BoxingBytesPerSecond(int adds, int requestsPerSecond) => (long)adds * BoxBytes * requestsPerSecond;
 
     public static bool Has(string name) => Models.ContainsKey(name);
 
@@ -125,6 +132,74 @@ public static class SimModels
         spec.Keys = keys;
         return spec;
     }
+
+    /// <summary>
+    /// A request adds <c>adds</c> ints to an ArrayList (each one boxed) and to a List&lt;int&gt; (stored inline).
+    /// Both collections are created with enough capacity, so only the boxes are new allocations.
+    /// </summary>
+    private static SimSpec BoxingAllocations(IReadOnlyDictionary<string, double> v)
+    {
+        var adds = (int)Math.Round(v.GetValueOrDefault("adds", 20));
+        var rps = (int)Math.Round(v.GetValueOrDefault("rps", 1000));
+        const int MaxShown = 60;
+        var shown = Math.Min(adds, MaxShown);
+        var spec = new SimSpec
+        {
+            Zones =
+            [
+                new SimZone { Id = "arr", Label = "ArrayList", Sub = "each add boxes the int", Tone = "amber", CellW = 34, CellH = 34,
+                              X = 20, Y = 70, W = 470, H = 500, TX = 10, TY = 80, TW = 580, TH = 330 },
+                new SimZone { Id = "gen", Label = "List<int>", Sub = "values stored in its own array", Tone = "teal", CellW = 34, CellH = 34,
+                              X = 510, Y = 70, W = 470, H = 500, TX = 10, TY = 430, TW = 580, TH = 330 },
+            ],
+            Counters =
+            [
+                new SimCounter { Id = "boxed", Label = "ArrayList: bytes per request", Value = "0" },
+                new SimCounter { Id = "inline", Label = "List<int>: bytes per request", Value = "0" },
+                new SimCounter { Id = "rate", Label = $"Garbage per second at {Fmt(rps)} req/s", Value = "0" },
+            ],
+        };
+        spec.Actors.Add(new SimActor { Id = "arr-store", Kind = "object", Label = "object[] slots", Sub = "references only", Tone = "amber", W = 200, H = 40 });
+        spec.Actors.Add(new SimActor { Id = "gen-store", Kind = "object", Label = "int[] slots", Sub = "the values themselves", Tone = "teal", W = 200, H = 40 });
+        var first = new SimKey
+        {
+            Caption = $"Each request adds {adds} int{(adds == 1 ? "" : "s")} to both collections. Their backing arrays already exist.",
+            Ms = 1700,
+        };
+        first.Set["arr-store"] = new SimState { X = 255, Y = 125, TX = 300, TY = 135 };
+        first.Set["gen-store"] = new SimState { X = 745, Y = 125, TX = 300, TY = 485 };
+        var boxes = new SimKey { Caption = $"ArrayList stores object references, so every add allocates a box: {Fmt((long)adds * BoxBytes)} bytes{(adds > MaxShown ? $" ({MaxShown} drawn)" : "")}.", Ms = 1900 };
+        for (var i = 0; i < shown; i++)
+        {
+            var id = $"box{i}";
+            spec.Actors.Add(new SimActor { Id = id, Kind = "token", Tone = "amber" });
+            // start below the slots array on both canvases (13 or 16 cells a row)
+            boxes.Set[id] = new SimState { In = "arr", Slot = i + 32, State = "hot" };
+        }
+        boxes.Counters["boxed"] = Fmt((long)adds * BoxBytes);
+        boxes.Tones["boxed"] = "risk";
+        boxes.Focus.Add("arr");
+        var inline = new SimKey { Caption = "List<int> writes each value straight into its int[]: no new objects at all.", Ms = 1900 };
+        inline.Set["gen-store"] = new SimState { State = "hot" };
+        inline.Counters["inline"] = "0";
+        inline.Tones["inline"] = "ok";
+        inline.Focus.Add("gen");
+        var last = new SimKey
+        {
+            Caption = $"At {Fmt(rps)} requests a second, the boxes are {Bytes(BoxingBytesPerSecond(adds, rps))} of garbage every second for the GC to clear. The List<int> makes none.",
+            Ms = 2600,
+        };
+        last.Set["gen-store"] = new SimState { State = "live" };
+        for (var i = 0; i < shown; i++) { last.Set[$"box{i}"] = new SimState { State = "dead" }; }
+        last.Counters["rate"] = Bytes(BoxingBytesPerSecond(adds, rps));
+        last.Tones["rate"] = "risk";
+        spec.Keys = [first, boxes, inline, last];
+        return spec;
+    }
+
+    private static string Bytes(long b) => b >= 1_000_000
+        ? (b / 1_000_000.0).ToString("0.#", CultureInfo.InvariantCulture) + " MB"
+        : b >= 1000 ? (b / 1000.0).ToString("0.#", CultureInfo.InvariantCulture) + " KB" : b + " bytes";
 
     private static string Fmt(long n) => n.ToString("N0", CultureInfo.InvariantCulture);
 }

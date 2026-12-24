@@ -56,6 +56,10 @@ public static class SimEngine
     };
 
     /// <summary>The rectangle of slot <paramref name="slot"/> inside a zone.</summary>
+    /// <summary>Whether a zone's subtitle fits beside its label in a zone this wide (estimated glyph widths for the zone fonts).</summary>
+    public static bool SubFits(string label, string sub, double width) =>
+        sub.Length > 0 && label.Length * 8.8 + sub.Length * 6.8 + 36 <= width;
+
     public static SimRect SlotRect(SimZone z, int slot, bool tall)
     {
         var r = ZoneRect(z, tall);

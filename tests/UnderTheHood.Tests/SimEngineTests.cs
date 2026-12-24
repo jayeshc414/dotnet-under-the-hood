@@ -119,4 +119,26 @@ public class SimEngineTests
         Assert.Empty(SimEngine.Validate(SimModels.Resolve(spec, big) with { Model = "", Sliders = [] }));
         Assert.Equal("125", SimEngine.At(SimModels.Resolve(spec, big), 4, false).Counters.Single(c => c.Counter.Id == "db").Value);
     }
+
+    [Fact]
+    public void Boxing_model_uses_the_measured_box_size()
+    {
+        // .NET 10, x64: 1,000 adds to an ArrayList allocated 24,000 bytes; to a List<int>, 0.
+        Assert.Equal(24, SimModels.BoxBytes);
+        Assert.Equal(480_000, SimModels.BoxingBytesPerSecond(20, 1000));
+        var spec = new SimSpec
+        {
+            Title = "boxing", Model = "boxing-allocations",
+            Sliders = [new SimSlider { Id = "adds", Min = 1, Max = 60, Value = 20 }, new SimSlider { Id = "rps", Min = 100, Max = 5000, Step = 100, Value = 1000 }],
+        };
+        Assert.Empty(SimEngine.Validate(spec));
+        var resolved = SimModels.Resolve(spec);
+        var last = SimEngine.At(resolved, resolved.Keys.Count - 1, false);
+        Assert.Equal("480 KB", last.Counters.Single(c => c.Counter.Id == "rate").Value);
+        Assert.Equal(20, last.Actors.Count(a => a.Actor.Id.StartsWith("box") && a.Visible));
+        foreach (var max in new Dictionary<string, double>[] { new() { ["adds"] = 60, ["rps"] = 5000 }, new() { ["adds"] = 1, ["rps"] = 100 } })
+        {
+            Assert.Empty(SimEngine.Validate(SimModels.Resolve(spec, max) with { Model = "", Sliders = [] }));
+        }
+    }
 }
