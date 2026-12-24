@@ -1,0 +1,2832 @@
+{
+  "id": "spa-sign-in",
+  "title": "Signing in from a single-page app",
+  "intro": "“Where do you store the token?” It’s one of the most common questions for full-stack developers, and many answers from a few years ago are out of date. Here you’ll see what a script on the page can really take, and how a small ASP.NET Core server keeps it out of reach.",
+  "caseStudy": {
+    "title": "The customer who was in two countries",
+    "question": "A customer’s orders are changed at night from an address in another country. Their password is fine, and nobody signed in. Your React app keeps its access token in memory, as recommended. Last week a colleague updated a dozen npm packages. How could this happen, and what do you change?",
+    "answer": "One of the packages, or something it depends on, may have been tampered with. Its code runs in your page. It can’t read your variable, but it can replace `fetch` and look at the next request, which carries the token. Sent home, that token works from anywhere until it expires.\n\nRight now: end the sessions, take the package back to a known version, and check what else it touched. Then remove the prize: let a **backend for frontend** hold the tokens, and give the browser only an `HttpOnly` cookie. Add a Content-Security-Policy that limits where a page may send data, and update packages with a lock file and a review."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "slate",
+        "label": "the browser"
+      },
+      {
+        "tone": "teal",
+        "label": "your server"
+      },
+      {
+        "tone": "violet",
+        "label": "the identity provider"
+      },
+      {
+        "tone": "amber",
+        "label": "tokens"
+      },
+      {
+        "tone": "green",
+        "label": "safe"
+      },
+      {
+        "tone": "red",
+        "label": "the attacker"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "A script you didn’t write",
+      "kind": "setup",
+      "text": "A single-page app runs on the user’s machine, together with every package you’ve installed. That’s the starting point for all questions about signing in.\n\nIn the test, a tampered package looks for the token in three places.",
+      "keyIdea": "What a script can use, a script can steal. So don’t give the browser anything worth stealing.",
+      "sim": {
+        "title": "A script you didn’t write",
+        "source": "local",
+        "note": "Local run: ASP.NET Core on .NET 10 with a small identity provider and an attacker’s server, in headless Chromium.",
+        "zones": [
+          {
+            "id": "b",
+            "label": "The page in the browser",
+            "sub": "",
+            "tone": "slate",
+            "icon": "browser",
+            "layout": "row",
+            "cellW": 190,
+            "cellH": 106,
+            "tCellW": 186,
+            "tCellH": 96,
+            "x": 20,
+            "y": 70,
+            "w": 600,
+            "h": 150,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 140
+          },
+          {
+            "id": "m",
+            "label": "The attacker",
+            "sub": "",
+            "tone": "red",
+            "icon": "attacker",
+            "layout": "row",
+            "cellW": 300,
+            "cellH": 106,
+            "tCellW": 265,
+            "tCellH": 96,
+            "x": 660,
+            "y": 70,
+            "w": 320,
+            "h": 150,
+            "tx": 10,
+            "ty": 232,
+            "tw": 285,
+            "th": 140
+          },
+          {
+            "id": "s",
+            "label": "The API of the shop",
+            "sub": "",
+            "tone": "green",
+            "icon": "server",
+            "layout": "row",
+            "cellW": 940,
+            "cellH": 54,
+            "tCellW": 265,
+            "tCellH": 96,
+            "x": 20,
+            "y": 234,
+            "w": 960,
+            "h": 96,
+            "tx": 305,
+            "ty": 232,
+            "tw": 285,
+            "th": 140
+          }
+        ],
+        "actors": [
+          {
+            "id": "y",
+            "kind": "object",
+            "label": "Your code",
+            "tone": "teal",
+            "sub": "signs in",
+            "w": 166,
+            "h": 70,
+            "tw": 168,
+            "th": 70
+          },
+          {
+            "id": "g",
+            "kind": "object",
+            "label": "A package",
+            "tone": "slate",
+            "sub": "date picker",
+            "w": 166,
+            "h": 70,
+            "tw": 168,
+            "th": 70
+          },
+          {
+            "id": "k",
+            "kind": "object",
+            "label": "Token",
+            "tone": "amber",
+            "sub": "localStorage",
+            "icon": "key",
+            "w": 166,
+            "h": 70,
+            "tw": 168,
+            "th": 70
+          },
+          {
+            "id": "c",
+            "kind": "object",
+            "label": "Token",
+            "tone": "red",
+            "sub": "valid for an hour",
+            "icon": "key",
+            "w": 220,
+            "h": 70,
+            "tw": 220,
+            "th": 70
+          },
+          {
+            "id": "r",
+            "kind": "object",
+            "label": "200, the orders of Ada",
+            "tone": "red",
+            "w": 420,
+            "h": 42,
+            "tw": 245,
+            "th": 56
+          },
+          {
+            "id": "own",
+            "kind": "object",
+            "label": "200, while the page is open",
+            "tone": "amber",
+            "w": 420,
+            "h": 42,
+            "tw": 245,
+            "th": 56
+          }
+        ],
+        "counters": [
+          {
+            "id": "g",
+            "label": "What the script gets",
+            "value": "nothing"
+          },
+          {
+            "id": "a",
+            "label": "After the browser is closed",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A single-page app signs in and gets an **access token**. It keeps it in `localStorage`, so that it survives a reload.",
+            "ms": 2600,
+            "set": {
+              "y": {
+                "in": "b",
+                "slot": 0
+              },
+              "g": {
+                "in": "b",
+                "slot": 1
+              },
+              "k": {
+                "in": "b",
+                "slot": 2
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The page uses a small package for picking dates. Its newest version has been tampered with. That script has the **same rights** as yours.",
+            "ms": 3100,
+            "set": {
+              "g": {
+                "tone": "red",
+                "state": "hot",
+                "sub": "tampered with"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "One line reads the token and sends it home.",
+            "ms": 2100,
+            "set": {
+              "c": {
+                "in": "m",
+                "slot": 0
+              },
+              "k": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "g": "the token"
+            },
+            "tones": {
+              "g": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Ada closes the browser. That doesn’t bother the token. It works from any computer until it expires.",
+            "ms": 2800,
+            "set": {
+              "y": {
+                "state": "dead"
+              },
+              "g": {
+                "state": "dead"
+              },
+              "k": {
+                "state": "dead"
+              },
+              "r": {
+                "in": "s",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "a": "200"
+            },
+            "tones": {
+              "a": "risk"
+            },
+            "lines": []
+          },
+          {
+            "caption": "“Then keep it in a **variable**.” The script can’t read that. So it wraps `fetch` and waits for your next call, which carries the token.",
+            "ms": 3300,
+            "set": {
+              "y": {
+                "state": "live"
+              },
+              "g": {
+                "state": "hot"
+              },
+              "k": {
+                "state": "live",
+                "sub": "in a variable"
+              },
+              "c": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "g": "the token"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Keep it on **your server** instead. The browser gets a cookie that no script can read. Now there’s nothing to take away.",
+            "ms": 3000,
+            "set": {
+              "k": {
+                "label": "Cookie",
+                "sub": "HttpOnly",
+                "tone": "green",
+                "state": "live"
+              },
+              "c": {
+                "state": "gone"
+              },
+              "r": {
+                "state": "gone"
+              },
+              "g": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "g": "nothing",
+              "a": "nothing"
+            },
+            "tones": {
+              "g": "ok",
+              "a": "ok"
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "The script can still send requests while the page is open. That’s bad enough. But it ends when Ada closes the tab.",
+            "ms": 2900,
+            "set": {
+              "g": {
+                "state": "hot"
+              },
+              "own": {
+                "in": "s",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "g": "calls, as long as it’s open"
+            },
+            "tones": {
+              "g": "warn"
+            },
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "localStorage.token = token;\nlet token; fetch(url, { headers: { Authorization: `Bearer ${token}` } });\nfetch('/api/orders');                 // the cookie goes along by itself",
+        "lang": "tsx",
+        "predict": {
+          "prompt": "You move the token from `localStorage` into a variable. Can a script on the page still get it?",
+          "options": [
+            "No, a variable in a module is private",
+            "Yes, it only has to wait for the next request",
+            "Only after a reload"
+          ],
+          "answer": 1,
+          "explanation": "It replaces `fetch` with its own version, which looks at the `Authorization` header and then calls the real one. In the run that took one line.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "Where may the token live?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four places, one tampered script",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "in localStorage",
+                  "the token",
+                  "works from anywhere"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "in a variable",
+                  "the token, with the next call",
+                  "works from anywhere"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "in an HttpOnly cookie",
+                  "nothing it can keep",
+                  "nothing"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "on the server",
+                  "nothing it can keep",
+                  "nothing"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "The token is",
+              "The script gets",
+              "After closing the browser"
+            ],
+            "widths": [
+              1.1,
+              1.5,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "x",
+            "title": "It’s still a burglary",
+            "kind": "box",
+            "items": [],
+            "sub": "While the page is open, the script acts as Ada. A strict CSP helps to keep it out.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 335,
+              "w": 576
+            }
+          },
+          {
+            "id": "i",
+            "title": "The hidden iframe is over",
+            "kind": "box",
+            "items": [],
+            "sub": "Pages used to renew tokens in one. Browsers now block cookies of other sites there.",
+            "tone": "slate",
+            "at": {
+              "x": 514,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 425,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Where may the token live?",
+      "text": "Interviewers like this question, and the usual answer is “not in `localStorage`, but in memory”. That’s only half of it. Memory stops a script that comes too late. It doesn’t stop one that waits.\n\nThe current advice for browser-based apps is to keep tokens out of the browser altogether.",
+      "question": {
+        "prompt": "“Our access token lives only five minutes, in memory. We don’t need anything else.” What do you answer?",
+        "options": [
+          "Five minutes are short enough",
+          "A script on the page gets every new one too, as long as the page is open",
+          "Better use `sessionStorage`"
+        ],
+        "answer": 1,
+        "explanation": "A short life limits the damage after the page is closed. While it’s open, the script simply takes the next token."
+      },
+      "scene": {
+        "code": "Where may the token live?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four places, one tampered script",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "in localStorage",
+                  "the token",
+                  "works from anywhere"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "in a variable",
+                  "the token, with the next call",
+                  "works from anywhere"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "in an HttpOnly cookie",
+                  "nothing it can keep",
+                  "nothing"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "on the server",
+                  "nothing it can keep",
+                  "nothing"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "The token is",
+              "The script gets",
+              "After closing the browser"
+            ],
+            "widths": [
+              1.1,
+              1.5,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "x",
+            "title": "It’s still a burglary",
+            "kind": "box",
+            "items": [],
+            "sub": "While the page is open, the script acts as Ada. A strict CSP helps to keep it out.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 335,
+              "w": 576
+            }
+          },
+          {
+            "id": "i",
+            "title": "The hidden iframe is over",
+            "kind": "box",
+            "items": [],
+            "sub": "Pages used to renew tokens in one. Browsers now block cookies of other sites there.",
+            "tone": "slate",
+            "at": {
+              "x": 514,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 425,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The server keeps the keys",
+      "text": "The idea is old, and that’s a good sign: a normal website has always done it like this. The page talks only to its own server. That server signs in, keeps the tokens, and passes requests on.",
+      "keyIdea": "One server per frontend, on the same address as the page. No tokens and no CORS in the browser.",
+      "sim": {
+        "title": "The server keeps the keys",
+        "source": "local",
+        "note": "Local run: ASP.NET Core on .NET 10 with a small identity provider and an attacker’s server, in headless Chromium.",
+        "zones": [
+          {
+            "id": "b",
+            "label": "The browser",
+            "sub": "",
+            "tone": "slate",
+            "icon": "browser",
+            "layout": "row",
+            "cellW": 230,
+            "cellH": 106,
+            "tCellW": 186,
+            "tCellH": 80,
+            "x": 20,
+            "y": 70,
+            "w": 250,
+            "h": 262,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 122
+          },
+          {
+            "id": "s",
+            "label": "Your server",
+            "sub": "",
+            "tone": "teal",
+            "icon": "server",
+            "layout": "row",
+            "cellW": 280,
+            "cellH": 106,
+            "tCellW": 186,
+            "tCellH": 80,
+            "x": 330,
+            "y": 70,
+            "w": 300,
+            "h": 262,
+            "tx": 10,
+            "ty": 214,
+            "tw": 580,
+            "th": 122
+          },
+          {
+            "id": "p",
+            "label": "The identity provider",
+            "sub": "",
+            "tone": "violet",
+            "icon": "shield",
+            "layout": "row",
+            "cellW": 270,
+            "cellH": 84,
+            "tCellW": 265,
+            "tCellH": 80,
+            "x": 690,
+            "y": 70,
+            "w": 290,
+            "h": 124,
+            "tx": 10,
+            "ty": 348,
+            "tw": 285,
+            "th": 122
+          },
+          {
+            "id": "a",
+            "label": "The orders API",
+            "sub": "",
+            "tone": "green",
+            "icon": "db",
+            "layout": "row",
+            "cellW": 270,
+            "cellH": 84,
+            "tCellW": 265,
+            "tCellH": 80,
+            "x": 690,
+            "y": 208,
+            "w": 290,
+            "h": 124,
+            "tx": 305,
+            "ty": 348,
+            "tw": 285,
+            "th": 122
+          }
+        ],
+        "actors": [
+          {
+            "id": "ada",
+            "kind": "object",
+            "label": "Ada",
+            "tone": "slate",
+            "sub": "not signed in",
+            "icon": "user",
+            "w": 200,
+            "h": 62,
+            "tw": 170,
+            "th": 60
+          },
+          {
+            "id": "ck",
+            "kind": "object",
+            "label": "Cookie",
+            "tone": "green",
+            "sub": "a key",
+            "icon": "cookie",
+            "w": 200,
+            "h": 62,
+            "tw": 170,
+            "th": 60
+          },
+          {
+            "id": "tk",
+            "kind": "object",
+            "label": "Tokens",
+            "tone": "amber",
+            "sub": "of Ada",
+            "icon": "key",
+            "w": 200,
+            "h": 62,
+            "tw": 170,
+            "th": 60
+          },
+          {
+            "id": "co",
+            "kind": "object",
+            "label": "Code",
+            "tone": "violet",
+            "sub": "works once",
+            "w": 200,
+            "h": 62,
+            "tw": 170,
+            "th": 60
+          },
+          {
+            "id": "rq",
+            "kind": "object",
+            "label": "GET /api/orders",
+            "tone": "blue",
+            "w": 200,
+            "h": 62,
+            "tw": 170,
+            "th": 60
+          },
+          {
+            "id": "an",
+            "kind": "object",
+            "label": "2 orders",
+            "tone": "green",
+            "w": 200,
+            "h": 62,
+            "tw": 170,
+            "th": 60
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "Tokens in the browser",
+            "value": "0"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The page itself knows nothing about signing in. It has a link to an address of its own server: `/bff/login`.",
+            "ms": 2700,
+            "set": {
+              "ada": {
+                "in": "b",
+                "slot": 0
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The server sends the browser to the provider. Ada signs in **there**. Your code never sees the password.",
+            "ms": 2700,
+            "set": {
+              "ada": {
+                "in": "p",
+                "slot": 0
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The provider sends the browser back, with a code in the address. It works once and only for a minute or so.",
+            "ms": 2700,
+            "set": {
+              "ada": {
+                "in": "b",
+                "slot": 0,
+                "sub": "signed in"
+              },
+              "co": {
+                "in": "s",
+                "slot": 0
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "The server exchanges it for **tokens**. It talks to the provider directly, and shows its own secret. The browser isn’t there.",
+            "ms": 3000,
+            "set": {
+              "co": {
+                "state": "gone"
+              },
+              "tk": {
+                "in": "s",
+                "slot": 0
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "What the browser gets is a cookie. `HttpOnly`: it’s sent along, but no script can read it.",
+            "ms": 2600,
+            "set": {
+              "ck": {
+                "in": "b",
+                "slot": 1
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "The page asks its **own** server for the orders. The cookie goes along by itself.",
+            "ms": 2300,
+            "set": {
+              "rq": {
+                "in": "s",
+                "slot": 1
+              }
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "The server adds the token and passes the request on. The API only knows tokens, and doesn’t notice the page at all.",
+            "ms": 2700,
+            "set": {
+              "rq": {
+                "in": "a",
+                "slot": 0,
+                "label": "GET /orders",
+                "sub": "with the token"
+              }
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "This server is called a **backend for frontend**, BFF for short. In .NET it’s two sign-in handlers and YARP.",
+            "ms": 2800,
+            "set": {
+              "rq": {
+                "state": "gone"
+              },
+              "an": {
+                "in": "a",
+                "slot": 0
+              }
+            },
+            "lines": [
+              2,
+              3,
+              4
+            ]
+          }
+        ],
+        "code": "app.MapGet(\"/bff/login\", () => Results.Challenge(…, [OpenIdConnectDefaults.AuthenticationScheme]));\nservices.AddAuthentication(…).AddOpenIdConnect(o => o.SaveTokens = true)\n        .AddCookie(o => o.Cookie.Name = \"__Host-shop\");\napp.MapForwarder(\"/api/{**rest}\", \"https://orders.internal\", addToken).RequireAuthorization();",
+        "lang": "csharp"
+      },
+      "scene": {
+        "code": "Where may the token live?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four places, one tampered script",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "in localStorage",
+                  "the token",
+                  "works from anywhere"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "in a variable",
+                  "the token, with the next call",
+                  "works from anywhere"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "in an HttpOnly cookie",
+                  "nothing it can keep",
+                  "nothing"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "on the server",
+                  "nothing it can keep",
+                  "nothing"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "The token is",
+              "The script gets",
+              "After closing the browser"
+            ],
+            "widths": [
+              1.1,
+              1.5,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "x",
+            "title": "It’s still a burglary",
+            "kind": "box",
+            "items": [],
+            "sub": "While the page is open, the script acts as Ada. A strict CSP helps to keep it out.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 335,
+              "w": 576
+            }
+          },
+          {
+            "id": "i",
+            "title": "The hidden iframe is over",
+            "kind": "box",
+            "items": [],
+            "sub": "Pages used to renew tokens in one. Browsers now block cookies of other sites there.",
+            "tone": "slate",
+            "at": {
+              "x": 514,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 425,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "A cookie, word by word",
+      "text": "The cookie is now the key to everything, so look at it closely. By default ASP.NET Core puts the whole session **into** the cookie, encrypted, together with the tokens. That’s simple, but it’s large, and you can’t take it back.\n\nWith a `SessionStore` the cookie is only a number, and the session lies in Redis or in the database.",
+      "metrics": [
+        {
+          "label": "Session in the cookie",
+          "value": "3,206 bytes",
+          "tone": "warn"
+        },
+        {
+          "label": "Session on the server",
+          "value": "304 bytes",
+          "tone": "ok"
+        }
+      ],
+      "question": {
+        "prompt": "An account has been taken over. You want to end all its sessions, right now. When is that possible?",
+        "options": [
+          "Always, by changing the password",
+          "When the sessions are stored on the server",
+          "When the cookie is `HttpOnly`"
+        ],
+        "answer": 1,
+        "explanation": "A cookie that contains everything stays valid until it expires. Unless you check with every request, for example the security stamp of ASP.NET Core Identity."
+      },
+      "scene": {
+        "code": "Set-Cookie: __Host-shop=CfDJ8…; path=/; secure; samesite=strict; httponly",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Every word has a job",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "__Host-",
+                  "only this host can set it, no subdomain"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Secure",
+                  "is only sent over HTTPS"
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "HttpOnly",
+                  "no script can read it"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  0
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "SameSite=Strict",
+                  "stays at home when another site asks"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  0
+                ],
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Part",
+              "What it does"
+            ],
+            "widths": [
+              1,
+              2.2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Everything in the cookie",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "sent with every request",
+                "value": "3,206 bytes",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "end it right now",
+                "value": "not possible",
+                "tone": "red",
+                "id": "1"
+              }
+            ],
+            "sub": "the default",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 318,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Only a number in the cookie",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "sent with every request",
+                "value": "304 bytes",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "end it right now",
+                "value": "delete the entry",
+                "tone": "green",
+                "id": "1"
+              }
+            ],
+            "sub": "SessionStore",
+            "tone": "green",
+            "at": {
+              "x": 514,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 450,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "An answer the page can’t read",
+      "text": "This one costs many teams a day. The page works, and then, after a break, all calls fail with a network error. The server is fine.\n\nSince .NET 10 the cookie handler answers 401 by itself, if the endpoint returns JSON. In my test that wasn’t true for one that passes on a foreign response. And with OpenID Connect as the default challenge, every call was redirected.",
+      "keyIdea": "Websites redirect. APIs say 401. Only `/bff/login` starts a sign-in.",
+      "sim": {
+        "title": "An answer the page can’t read",
+        "source": "local",
+        "note": "Local run: ASP.NET Core on .NET 10 with a small identity provider and an attacker’s server, in headless Chromium.",
+        "zones": [
+          {
+            "id": "w",
+            "label": "shop.example",
+            "sub": "",
+            "tone": "slate",
+            "look": "window",
+            "pageW": 340,
+            "x": 20,
+            "y": 70,
+            "w": 340,
+            "h": 200,
+            "tx": 120,
+            "ty": 80,
+            "tw": 360,
+            "th": 190
+          },
+          {
+            "id": "s",
+            "label": "The shop’s server",
+            "sub": "",
+            "tone": "teal",
+            "icon": "server",
+            "layout": "row",
+            "cellW": 250,
+            "cellH": 160,
+            "tCellW": 265,
+            "tCellH": 130,
+            "x": 400,
+            "y": 70,
+            "w": 270,
+            "h": 200,
+            "tx": 10,
+            "ty": 282,
+            "tw": 285,
+            "th": 150
+          },
+          {
+            "id": "p",
+            "label": "login.example",
+            "sub": "",
+            "tone": "violet",
+            "icon": "shield",
+            "layout": "row",
+            "cellW": 250,
+            "cellH": 160,
+            "tCellW": 265,
+            "tCellH": 130,
+            "x": 710,
+            "y": 70,
+            "w": 270,
+            "h": 200,
+            "tx": 305,
+            "ty": 282,
+            "tw": 285,
+            "th": 150
+          }
+        ],
+        "actors": [
+          {
+            "id": "t",
+            "kind": "text",
+            "label": "Your orders",
+            "tone": "slate"
+          },
+          {
+            "id": "e",
+            "kind": "text",
+            "label": "Failed to fetch",
+            "tone": "red"
+          },
+          {
+            "id": "f",
+            "kind": "text",
+            "label": "Please sign in again.",
+            "tone": "slate"
+          },
+          {
+            "id": "b",
+            "kind": "button",
+            "label": "Sign in",
+            "tone": "teal"
+          },
+          {
+            "id": "q",
+            "kind": "object",
+            "label": "fetch",
+            "tone": "blue",
+            "sub": "/api/orders",
+            "w": 180,
+            "h": 64,
+            "tw": 190,
+            "th": 64
+          },
+          {
+            "id": "a302",
+            "kind": "object",
+            "label": "302",
+            "tone": "amber",
+            "sub": "go to login.example",
+            "w": 220,
+            "h": 70,
+            "tw": 235,
+            "th": 70
+          },
+          {
+            "id": "a401",
+            "kind": "object",
+            "label": "401",
+            "tone": "green",
+            "sub": "not signed in",
+            "w": 220,
+            "h": 70,
+            "tw": 235,
+            "th": 70
+          },
+          {
+            "id": "x",
+            "kind": "object",
+            "label": "The login page",
+            "tone": "red",
+            "sub": "no CORS for shop.example",
+            "w": 230,
+            "h": 70,
+            "tw": 245,
+            "th": 70
+          }
+        ],
+        "counters": [
+          {
+            "id": "p",
+            "label": "What the page sees",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Ada’s session ended over lunch. The page doesn’t know that yet, and asks for the orders.",
+            "ms": 2400,
+            "set": {
+              "t": {
+                "in": "w",
+                "box": [
+                  20,
+                  14,
+                  200,
+                  30
+                ]
+              },
+              "q": {
+                "in": "s",
+                "slot": 0
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The server does what’s right for a **website**: not signed in, so off to the login page. That’s a 302.",
+            "ms": 2700,
+            "set": {
+              "q": {
+                "state": "gone"
+              },
+              "a302": {
+                "in": "s",
+                "slot": 0
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "`fetch` follows without telling anybody, to another site.",
+            "ms": 2100,
+            "set": {
+              "q": {
+                "in": "p",
+                "slot": 0,
+                "state": "live"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "That site never allowed the shop to read its answers. The browser keeps the answer to itself.",
+            "ms": 2600,
+            "set": {
+              "q": {
+                "state": "gone"
+              },
+              "x": {
+                "in": "p",
+                "slot": 0,
+                "state": "blocked"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "What arrives in the page is `TypeError: Failed to fetch`. It looks as if the network were down. Nobody thinks of the session.",
+            "ms": 3100,
+            "set": {
+              "e": {
+                "in": "w",
+                "box": [
+                  20,
+                  54,
+                  240,
+                  30
+                ]
+              }
+            },
+            "counters": {
+              "p": "Failed to fetch"
+            },
+            "tones": {
+              "p": "risk"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "An API has to answer **401**. The page understands that: it keeps what was typed and offers to sign in.",
+            "ms": 2900,
+            "set": {
+              "x": {
+                "state": "gone"
+              },
+              "a302": {
+                "state": "gone"
+              },
+              "e": {
+                "state": "gone"
+              },
+              "a401": {
+                "in": "s",
+                "slot": 0
+              },
+              "f": {
+                "in": "w",
+                "box": [
+                  20,
+                  54,
+                  260,
+                  30
+                ]
+              },
+              "b": {
+                "in": "w",
+                "box": [
+                  20,
+                  100,
+                  110,
+                  44
+                ]
+              }
+            },
+            "counters": {
+              "p": "401"
+            },
+            "tones": {
+              "p": "ok"
+            },
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "fetch('/api/orders');\noptions.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;   // 302\napi.RequireAuthorization().DisableCookieRedirect();                         // 401",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The session is over. The server answers the page’s `fetch` with a redirect to the login page of another site. What does the page get?",
+          "options": [
+            "The login page as HTML",
+            "A 401",
+            "“Failed to fetch”, as if the network were down"
+          ],
+          "answer": 2,
+          "explanation": "`fetch` follows redirects by itself, and the browser doesn’t show the answer of a site that hasn’t allowed it.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "Set-Cookie: __Host-shop=CfDJ8…; path=/; secure; samesite=strict; httponly",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Every word has a job",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "__Host-",
+                  "only this host can set it, no subdomain"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Secure",
+                  "is only sent over HTTPS"
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "HttpOnly",
+                  "no script can read it"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  0
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "SameSite=Strict",
+                  "stays at home when another site asks"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  0
+                ],
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Part",
+              "What it does"
+            ],
+            "widths": [
+              1,
+              2.2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Everything in the cookie",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "sent with every request",
+                "value": "3,206 bytes",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "end it right now",
+                "value": "not possible",
+                "tone": "red",
+                "id": "1"
+              }
+            ],
+            "sub": "the default",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 318,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Only a number in the cookie",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "sent with every request",
+                "value": "304 bytes",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "end it right now",
+                "value": "delete the entry",
+                "tone": "green",
+                "id": "1"
+              }
+            ],
+            "sub": "SessionStore",
+            "tone": "green",
+            "at": {
+              "x": 514,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 450,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Same site, other door",
+      "text": "As soon as you use cookies, there’s an old acquaintance: **CSRF**. Another page makes the browser send a request, and the cookie goes along.\n\n`SameSite` stops most of it. But look closely at what “site” means.",
+      "keyIdea": "`SameSite` protects against other sites, not against your own subdomains. A custom header closes that gap.",
+      "sim": {
+        "title": "Same site, other door",
+        "source": "local",
+        "note": "Local run: two ports of localhost, which count as one site, and 127.0.0.1 as the other one. ASP.NET Core on .NET 10, Chromium.",
+        "zones": [
+          {
+            "id": "w1",
+            "label": "win-a-kettle.example",
+            "sub": "",
+            "tone": "slate",
+            "look": "window",
+            "pageW": 300,
+            "x": 20,
+            "y": 70,
+            "w": 300,
+            "h": 120,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 110
+          },
+          {
+            "id": "w2",
+            "label": "blog.shop.example",
+            "sub": "",
+            "tone": "slate",
+            "look": "window",
+            "pageW": 300,
+            "x": 20,
+            "y": 206,
+            "w": 300,
+            "h": 120,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 110
+          },
+          {
+            "id": "s",
+            "label": "The server of shop.example",
+            "sub": "",
+            "tone": "teal",
+            "icon": "server",
+            "layout": "column",
+            "cellW": 590,
+            "cellH": 72,
+            "tCellW": 560,
+            "tCellH": 62,
+            "x": 370,
+            "y": 70,
+            "w": 610,
+            "h": 256,
+            "tx": 10,
+            "ty": 204,
+            "tw": 580,
+            "th": 230
+          }
+        ],
+        "actors": [
+          {
+            "id": "f1",
+            "kind": "object",
+            "label": "a hidden form",
+            "tone": "red",
+            "w": 170,
+            "h": 44,
+            "tw": 190,
+            "th": 44
+          },
+          {
+            "id": "f2",
+            "kind": "object",
+            "label": "a hidden form",
+            "tone": "red",
+            "w": 170,
+            "h": 44,
+            "tw": 190,
+            "th": 44
+          },
+          {
+            "id": "r1",
+            "kind": "object",
+            "label": "POST /api/email   without the cookie",
+            "tone": "slate",
+            "w": 560,
+            "h": 52,
+            "tw": 530,
+            "th": 50
+          },
+          {
+            "id": "r2",
+            "kind": "object",
+            "label": "POST /api/email   with the cookie",
+            "tone": "red",
+            "w": 560,
+            "h": 52,
+            "tw": 530,
+            "th": 50
+          },
+          {
+            "id": "r3",
+            "kind": "object",
+            "label": "403   no X-CSRF header",
+            "tone": "green",
+            "w": 560,
+            "h": 52,
+            "tw": 530,
+            "th": 50
+          }
+        ],
+        "counters": [
+          {
+            "id": "c",
+            "label": "Changes nobody wanted",
+            "value": "0"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Ada is signed in at `shop.example`. The cookie is `SameSite=Strict`: it stays at home when **another site** asks.",
+            "ms": 2700,
+            "set": {
+              "f1": {
+                "in": "w1",
+                "box": [
+                  60,
+                  20,
+                  180,
+                  50
+                ]
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "And it does. The page with the kettle sends a hidden form to the shop, but without the cookie. Nothing happens.",
+            "ms": 2700,
+            "set": {
+              "f1": {
+                "state": "hot"
+              },
+              "r1": {
+                "in": "s",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "c": "0"
+            },
+            "tones": {
+              "c": "ok"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Now the same form in a comment on the shop’s old blog, where somebody has found a hole.",
+            "ms": 2400,
+            "set": {
+              "f1": {
+                "state": "live"
+              },
+              "f2": {
+                "in": "w2",
+                "box": [
+                  60,
+                  20,
+                  180,
+                  50
+                ],
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "For the browser `blog.shop.example` is the **same site**. The cookie goes along, and the attacker’s e-mail address is saved.",
+            "ms": 3100,
+            "set": {
+              "r2": {
+                "in": "s",
+                "slot": 1
+              }
+            },
+            "counters": {
+              "c": "1"
+            },
+            "tones": {
+              "c": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "So the server asks for something more: a header of its own. A form can’t send one.",
+            "ms": 2600,
+            "set": {
+              "r2": {
+                "state": "dead"
+              },
+              "r3": {
+                "in": "s",
+                "slot": 2
+              }
+            },
+            "counters": {
+              "c": "0"
+            },
+            "tones": {
+              "c": "ok"
+            },
+            "lines": [
+              2,
+              3
+            ]
+          },
+          {
+            "caption": "A script could. But then the browser asks the server first if it may, and your server says no to everybody except its own page.",
+            "ms": 3000,
+            "set": {
+              "f2": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              2,
+              3
+            ]
+          }
+        ],
+        "code": "options.Cookie.SameSite = SameSiteMode.Strict;\nif (!request.Headers.ContainsKey(\"X-CSRF\")) return Results.StatusCode(403);\nfetch('/api/email', { method: 'POST', headers: { 'X-CSRF': '1' }, body });",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The cookie is `SameSite=Strict`. A page on `blog.shop.example` sends a form to `shop.example`. Does the cookie go along?",
+          "options": [
+            "No, that’s another origin",
+            "Yes, both belong to the same site",
+            "Only with JavaScript"
+          ],
+          "answer": 1,
+          "explanation": "A *site* is the registered domain, here `shop.example`. Subdomains and ports don’t make a difference.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "Set-Cookie: __Host-shop=CfDJ8…; path=/; secure; samesite=strict; httponly",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Every word has a job",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "__Host-",
+                  "only this host can set it, no subdomain"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Secure",
+                  "is only sent over HTTPS"
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "HttpOnly",
+                  "no script can read it"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  0
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "SameSite=Strict",
+                  "stays at home when another site asks"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  0
+                ],
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Part",
+              "What it does"
+            ],
+            "widths": [
+              1,
+              2.2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Everything in the cookie",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "sent with every request",
+                "value": "3,206 bytes",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "end it right now",
+                "value": "not possible",
+                "tone": "red",
+                "id": "1"
+              }
+            ],
+            "sub": "the default",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 318,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Only a number in the cookie",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "sent with every request",
+                "value": "304 bytes",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "end it right now",
+                "value": "delete the entry",
+                "tone": "green",
+                "id": "1"
+              }
+            ],
+            "sub": "SessionStore",
+            "tone": "green",
+            "at": {
+              "x": 514,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 450,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Five calls, one key",
+      "text": "Everything works, except that some users are thrown out after a coffee break. Not always, and never when you’re watching.",
+      "keyIdea": "Renew a token once per session, not once per call.",
+      "metrics": [
+        {
+          "label": "Each for itself",
+          "value": "4 of 5 fail",
+          "tone": "risk"
+        },
+        {
+          "label": "One for all",
+          "value": "0 fail",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "Five calls, one key",
+        "source": "local",
+        "note": "Local run: ASP.NET Core on .NET 10 with a small identity provider and an attacker’s server, in headless Chromium. The provider accepts each refresh token once.",
+        "zones": [
+          {
+            "id": "c",
+            "label": "Five calls of the page",
+            "sub": "",
+            "tone": "blue",
+            "icon": "browser",
+            "layout": "row",
+            "cellW": 188,
+            "cellH": 62,
+            "tCellW": 110,
+            "tCellH": 60,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 100
+          },
+          {
+            "id": "p",
+            "label": "The identity provider",
+            "sub": "",
+            "tone": "violet",
+            "icon": "shield",
+            "layout": "row",
+            "cellW": 450,
+            "cellH": 66,
+            "tCellW": 560,
+            "tCellH": 66,
+            "x": 20,
+            "y": 188,
+            "w": 470,
+            "h": 110,
+            "tx": 10,
+            "ty": 192,
+            "tw": 580,
+            "th": 110
+          },
+          {
+            "id": "t",
+            "label": "Tokens of the session",
+            "sub": "",
+            "tone": "amber",
+            "icon": "key",
+            "layout": "row",
+            "cellW": 225,
+            "cellH": 66,
+            "tCellW": 280,
+            "tCellH": 66,
+            "x": 510,
+            "y": 188,
+            "w": 470,
+            "h": 110,
+            "tx": 10,
+            "ty": 314,
+            "tw": 580,
+            "th": 110
+          }
+        ],
+        "actors": [
+          {
+            "id": "c0",
+            "kind": "object",
+            "label": "call 1",
+            "tone": "blue",
+            "w": 150,
+            "h": 46,
+            "tw": 98,
+            "th": 46
+          },
+          {
+            "id": "c1",
+            "kind": "object",
+            "label": "call 2",
+            "tone": "blue",
+            "w": 150,
+            "h": 46,
+            "tw": 98,
+            "th": 46
+          },
+          {
+            "id": "c2",
+            "kind": "object",
+            "label": "call 3",
+            "tone": "blue",
+            "w": 150,
+            "h": 46,
+            "tw": 98,
+            "th": 46
+          },
+          {
+            "id": "c3",
+            "kind": "object",
+            "label": "call 4",
+            "tone": "blue",
+            "w": 150,
+            "h": 46,
+            "tw": 98,
+            "th": 46
+          },
+          {
+            "id": "c4",
+            "kind": "object",
+            "label": "call 5",
+            "tone": "blue",
+            "w": 150,
+            "h": 46,
+            "tw": 98,
+            "th": 46
+          },
+          {
+            "id": "ac",
+            "kind": "object",
+            "label": "access",
+            "tone": "amber",
+            "sub": "is over",
+            "w": 190,
+            "h": 54,
+            "tw": 240,
+            "th": 54
+          },
+          {
+            "id": "rf",
+            "kind": "object",
+            "label": "refresh",
+            "tone": "amber",
+            "sub": "works once",
+            "w": 190,
+            "h": 54,
+            "tw": 240,
+            "th": 54
+          },
+          {
+            "id": "m",
+            "kind": "object",
+            "label": "5 × the same refresh token",
+            "tone": "violet",
+            "w": 400,
+            "h": 48,
+            "tw": 500,
+            "th": 48
+          }
+        ],
+        "counters": [
+          {
+            "id": "n",
+            "label": "Asked the provider",
+            "value": "0"
+          },
+          {
+            "id": "x",
+            "label": "Calls that failed",
+            "value": "0"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "An access token lives for a few minutes. When it’s over, the server gets a new one with the **refresh token**.",
+            "ms": 2700,
+            "set": {
+              "c0": {
+                "in": "c",
+                "slot": 0
+              },
+              "c1": {
+                "in": "c",
+                "slot": 1
+              },
+              "c2": {
+                "in": "c",
+                "slot": 2
+              },
+              "c3": {
+                "in": "c",
+                "slot": 3
+              },
+              "c4": {
+                "in": "c",
+                "slot": 4
+              },
+              "ac": {
+                "in": "t",
+                "slot": 0
+              },
+              "rf": {
+                "in": "t",
+                "slot": 1
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Ada comes back to the tab, and the page loads five things at once. All five find the token expired.",
+            "ms": 2500,
+            "set": {
+              "c0": {
+                "state": "hot"
+              },
+              "c1": {
+                "state": "hot"
+              },
+              "c2": {
+                "state": "hot"
+              },
+              "c3": {
+                "state": "hot"
+              },
+              "c4": {
+                "state": "hot"
+              },
+              "ac": {
+                "state": "blocked"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "So all five ask for a new one, with the same refresh token.",
+            "ms": 2100,
+            "set": {
+              "m": {
+                "in": "p",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "n": "5"
+            },
+            "tones": {
+              "n": "warn"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "It works only **once**. That’s on purpose, because a stolen one would be noticed. One call wins, four get a 401.",
+            "ms": 3000,
+            "set": {
+              "c0": {
+                "state": "done",
+                "tone": "green"
+              },
+              "c1": {
+                "tone": "red",
+                "state": "blocked",
+                "label": "401"
+              },
+              "c2": {
+                "tone": "red",
+                "state": "blocked",
+                "label": "401"
+              },
+              "c3": {
+                "tone": "red",
+                "state": "blocked",
+                "label": "401"
+              },
+              "c4": {
+                "tone": "red",
+                "state": "blocked",
+                "label": "401"
+              },
+              "rf": {
+                "state": "dead"
+              }
+            },
+            "counters": {
+              "n": "5",
+              "x": "4"
+            },
+            "tones": {
+              "x": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The page thinks the session is over and sends Ada to the login. Some providers even end the session, because it looks like theft.",
+            "ms": 3100,
+            "set": {},
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Let the **first** call fetch the new tokens and the others wait for its result. One request, and all five get their data.",
+            "ms": 3000,
+            "set": {
+              "c0": {
+                "tone": "green",
+                "state": "done",
+                "label": "call 1"
+              },
+              "c1": {
+                "tone": "green",
+                "state": "done",
+                "label": "call 2"
+              },
+              "c2": {
+                "tone": "green",
+                "state": "done",
+                "label": "call 3"
+              },
+              "c3": {
+                "tone": "green",
+                "state": "done",
+                "label": "call 4"
+              },
+              "c4": {
+                "tone": "green",
+                "state": "done",
+                "label": "call 5"
+              },
+              "m": {
+                "label": "1 × the refresh token"
+              },
+              "ac": {
+                "state": "live",
+                "sub": "new"
+              },
+              "rf": {
+                "state": "live",
+                "sub": "new"
+              }
+            },
+            "counters": {
+              "n": "1",
+              "x": "0"
+            },
+            "tones": {
+              "n": "ok",
+              "x": "ok"
+            },
+            "lines": [
+              2,
+              3
+            ]
+          }
+        ],
+        "code": "return await RefreshAsync(refreshToken);              // every call for itself\nreturn await _running.GetOrAdd(session,                // one for all\n    _ => new Lazy<Task<Tokens>>(() => RefreshAsync(refreshToken))).Value;",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The access token is over. Five calls arrive at the same moment, and each one refreshes by itself. How many succeed?",
+          "options": [
+            "All five",
+            "One",
+            "None"
+          ],
+          "answer": 1,
+          "explanation": "The first one uses the refresh token up. For the provider the other four look like somebody with a stolen copy.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "Set-Cookie: __Host-shop=CfDJ8…; path=/; secure; samesite=strict; httponly",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Every word has a job",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "__Host-",
+                  "only this host can set it, no subdomain"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Secure",
+                  "is only sent over HTTPS"
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "HttpOnly",
+                  "no script can read it"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  0
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "SameSite=Strict",
+                  "stays at home when another site asks"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  0
+                ],
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Part",
+              "What it does"
+            ],
+            "widths": [
+              1,
+              2.2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Everything in the cookie",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "sent with every request",
+                "value": "3,206 bytes",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "end it right now",
+                "value": "not possible",
+                "tone": "red",
+                "id": "1"
+              }
+            ],
+            "sub": "the default",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 318,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Only a number in the cookie",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "sent with every request",
+                "value": "304 bytes",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "end it right now",
+                "value": "delete the entry",
+                "tone": "green",
+                "id": "1"
+              }
+            ],
+            "sub": "SessionStore",
+            "tone": "green",
+            "at": {
+              "x": 514,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 450,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Signing out, and Blazor",
+      "text": "Signing out sounds like one click. In fact there are several sessions, and the one at the provider is often forgotten. Then the next click on *Sign in* works without a password.\n\nFor Blazor the same rules hold. A Blazor Web App has a server anyway, so it can use a cookie. A standalone WebAssembly app keeps its tokens in the browser.",
+      "question": {
+        "prompt": "`<AuthorizeView Roles=\"Admin\">` hides the *Delete* button. Is deleting protected now?",
+        "options": [
+          "Yes, the component isn’t rendered",
+          "No. The button is hidden, but the API must check as well",
+          "Only in Blazor Server"
+        ],
+        "answer": 1,
+        "explanation": "Whatever runs in the browser can be changed there, WebAssembly included. Permission is checked where the deleting happens."
+      },
+      "scene": {
+        "code": "<AuthorizeView Roles=\"Admin\"> <button>Delete</button> </AuthorizeView>",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Signing out has more than one end",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "the session in your app",
+                  "SignOutAsync for the cookie"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "the one at the provider",
+                  "SignOutAsync for OpenID Connect too"
+                ],
+                "tone": "amber",
+                "hotCells": [
+                  0
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "the refresh token",
+                  "the provider revokes it"
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "other tabs",
+                  "the next call says 401"
+                ],
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "other devices",
+                  "delete their sessions in the store"
+                ],
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "What has to end",
+              "How"
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "And in Blazor?",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Blazor Web App",
+                "value": "a cookie, just like here",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "WebAssembly on its own",
+                "value": "tokens in sessionStorage",
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "text": "AuthorizeView",
+                "value": "hides, but doesn’t protect",
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "text": "AuthenticationStateProvider",
+                "value": "tells components who it is",
+                "id": "3"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 358,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 352,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "A page can’t keep a secret. Once you accept that, the rest follows: the server signs in and keeps the tokens, the browser gets a key it can’t read, and an API says 401 when the key no longer fits.\n\nIn an interview, draw the three boxes, browser, your server and provider, and say what each one knows.",
+      "scene": {
+        "code": "the browser gets a key   ·   the server keeps the tokens",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "The browser",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "has",
+                "value": "a cookie",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "can’t read it",
+                "value": "HttpOnly",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "sends a header",
+                "value": "X-CSRF",
+                "tone": "green",
+                "id": "2"
+              },
+              {
+                "text": "understands",
+                "value": "401",
+                "tone": "green",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Your server",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "signs in",
+                "value": "OpenID Connect",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "keeps",
+                "value": "access and refresh token",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "renews",
+                "value": "once per session",
+                "tone": "teal",
+                "id": "2"
+              },
+              {
+                "text": "passes on",
+                "value": "YARP",
+                "tone": "teal",
+                "id": "3"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 514,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 290,
+              "w": 576
+            }
+          },
+          {
+            "id": "p",
+            "title": "Measured",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "3,206 → 304",
+                "value": "bytes of cookie",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "4 of 5 → 0",
+                "value": "failed calls",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "1 → 0",
+                "value": "unwanted changes",
+                "tone": "green",
+                "id": "2"
+              },
+              {
+                "text": "1 line",
+                "value": "to steal a token",
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 490,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Everything in a browser can be read by any script on the page, also by a tampered package. In `localStorage` a token is easy prey, and a token in a variable is taken with the next `fetch`. So I keep tokens **out of the browser**.\n\nI use a **backend for frontend**: a small ASP.NET Core server on the same address as the page. It signs in with OpenID Connect, code flow and PKCE, and keeps the access and refresh tokens. The browser gets a session cookie: `__Host-`, `HttpOnly`, `Secure`, `SameSite=Strict`. The page calls `/api/...` on its own server, and YARP adds the token and passes the call on.\n\nWith cookies I have to think of **CSRF**. `SameSite` doesn’t help against my own subdomains, so API calls also need a custom header. Without a session the API answers **401**, not a redirect, which a `fetch` couldn’t read. When a token runs out, the server renews it once per session, or parallel calls use up the refresh token.\n\nA script on the page could still act while it’s open. Against that I use a Content-Security-Policy and few, checked packages. And permissions are always checked in the API.",
+    "codeCaption": "Program.cs",
+    "code": "using System.Net.Http.Headers;\nusing System.Security.Claims;\nusing Microsoft.AspNetCore.Authentication;\nusing Microsoft.AspNetCore.Authentication.Cookies;\nusing Microsoft.AspNetCore.Authentication.OpenIdConnect;\nusing Yarp.ReverseProxy.Transforms;\n\nvar builder = WebApplication.CreateBuilder(args);\nbuilder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)\n    .AddCookie(o =>\n    {\n        // 1. A key to the session, not the session itself. Scripts can't read it.\n        o.Cookie.Name = \"__Host-shop\";\n        o.Cookie.SameSite = SameSiteMode.Strict;\n        o.Cookie.SecurePolicy = CookieSecurePolicy.Always;\n        o.ExpireTimeSpan = TimeSpan.FromHours(8);\n        // o.SessionStore = …  keeps the tokens in Redis: small cookies, and sessions you can end\n    })\n    .AddOpenIdConnect(o =>\n    {\n        o.Authority = builder.Configuration[\"Oidc:Authority\"];\n        o.ClientId = \"shop-web\";\n        o.ClientSecret = builder.Configuration[\"Oidc:Secret\"];\n        o.ResponseType = \"code\";                       // with PKCE, which is on by default\n        o.SaveTokens = true;                           // on the server's side of the cookie\n        o.Scope.Add(\"orders\");\n        o.Scope.Add(\"offline_access\");\n    });\nbuilder.Services.AddAuthorization();\nbuilder.Services.AddHttpForwarder();\n\nvar app = builder.Build();\napp.UseAuthentication();\napp.UseAuthorization();\n\n// 2. Another page can make the browser send the cookie, but not this header.\napp.Use((context, next) =>\n{\n    var isApi = context.Request.Path.StartsWithSegments(\"/api\");\n    if (!isApi || context.Request.Headers.ContainsKey(\"X-CSRF\")) { return next(context); }\n    context.Response.StatusCode = StatusCodes.Status403Forbidden;\n    return Task.CompletedTask;\n});\n\n// 3. Only this address starts a sign-in. Everything else answers 401.\napp.MapGet(\"/bff/login\", () => Results.Challenge(new() { RedirectUri = \"/\" }, [OpenIdConnectDefaults.AuthenticationScheme]));\napp.MapPost(\"/bff/logout\", () => Results.SignOut(new() { RedirectUri = \"/\" }, [CookieAuthenticationDefaults.AuthenticationScheme, OpenIdConnectDefaults.AuthenticationScheme]));\napp.MapGet(\"/bff/user\", (ClaimsPrincipal user) => new { name = user.Identity?.Name }).RequireAuthorization();\n\n// 4. The page calls its own server, and the server adds the token.\napp.MapForwarder(\"/api/{**rest}\", \"https://orders.internal\", transforms => transforms.AddRequestTransform(async context =>\n    {\n        var token = await context.HttpContext.GetTokenAsync(\"access_token\");\n        context.ProxyRequest.Headers.Authorization = new AuthenticationHeaderValue(\"Bearer\", token);\n        context.ProxyRequest.Headers.Remove(\"Cookie\");\n    }))\n    .RequireAuthorization()\n    .DisableCookieRedirect();                          // 401 instead of a login page\n\napp.Run();",
+    "codeStandalone": false,
+    "traps": [
+      "Tokens in `localStorage`, or “safe” in a variable. Both were stolen with one line.",
+      "Silent renewal in a hidden iframe. Browsers block the provider’s cookie there.",
+      "Using OpenID Connect as the default challenge for API endpoints. The page only sees “Failed to fetch”.",
+      "Relying on `SameSite=Strict` alone. A page on a subdomain counts as the same site.",
+      "Refreshing in every request. Five parallel calls ended with four errors.",
+      "Hiding buttons instead of checking permissions in the API."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why is a token in a JavaScript variable not safe from XSS?",
+      "options": [
+        "Variables are stored on disk",
+        "A script can wrap `fetch` and read the header of the next call",
+        "Other tabs can read it"
+      ],
+      "answer": 1,
+      "explanation": "It runs in the same page with the same rights as your code."
+    },
+    {
+      "prompt": "What does a backend for frontend give to the browser?",
+      "options": [
+        "The access token, but not the refresh token",
+        "A session cookie that scripts can’t read",
+        "Nothing, the page signs in by itself"
+      ],
+      "answer": 1,
+      "explanation": "Both tokens stay on the server, which adds the access token when it passes a call on."
+    },
+    {
+      "prompt": "After a while, all calls of a page fail with “TypeError: Failed to fetch”. A reload helps. What do you suspect first?",
+      "options": [
+        "The API is down",
+        "The session is over, and the server redirects to the login page of another site",
+        "The browser’s cache is full"
+      ],
+      "answer": 1,
+      "explanation": "The page can’t read an answer from there. Let the API say 401."
+    },
+    {
+      "prompt": "`SameSite=Strict` is set. Which request still carries the cookie?",
+      "options": [
+        "A form on another domain",
+        "A form on a subdomain of yours",
+        "A form in an e-mail"
+      ],
+      "answer": 1,
+      "explanation": "Subdomains belong to the same site. That’s why the API also asks for a custom header."
+    },
+    {
+      "prompt": "Users are signed out at random, mostly when a page loads several things at once. What’s a likely reason?",
+      "options": [
+        "The cookie is too small",
+        "Several calls use the same refresh token at the same time",
+        "The provider is too slow"
+      ],
+      "answer": 1,
+      "explanation": "With rotation it works once. Let one call renew and the others wait for it."
+    }
+  ]
+}

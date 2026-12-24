@@ -1,4 +1,4 @@
-// Runs behind the lessons on full-stack web apps: node run.js guard|errors|complain|twice|jump
+// Runs behind the lessons on full-stack web apps: node run.js guard|errors|complain|twice|jump, and node signin.js
 // Starts the API in this folder, drives its pages with a headless Chromium and stops it again.
 const { spawn } = require('child_process');
 const path = require('path');
@@ -6,8 +6,8 @@ const { withPage } = require('../browser/lib');
 const { bundle } = require('../react/run');
 const url = 'http://localhost:8096', wait = ms => new Promise(r => setTimeout(r, ms));
 
-async function withServer(work) {
-  const app = spawn('dotnet', ['run', '-c', 'Release', '--no-launch-profile', '--urls', url], { cwd: __dirname, detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
+async function withServer(work, ...options) {
+  const app = spawn('dotnet', ['run', '-c', 'Release', '--no-launch-profile', '--urls', url, ...options], { cwd: __dirname, detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
   try {
     await new Promise((resolve, reject) => { app.stdout.on('data', d => { if (String(d).includes('Now listening')) resolve(); }); app.on('exit', code => reject(new Error(`the app stopped with code ${code}`))); });
     return await work();
@@ -69,4 +69,5 @@ async function jump() {
 }
 
 const jobs = { guard, errors, complain, twice, jump };
-withServer(async () => { for (const j of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(jobs)) { console.log(`== ${j}`); await jobs[j](); } }).catch(e => { console.error(e); process.exitCode = 1; });
+module.exports = { withServer, url, wait };
+if (require.main === module) withServer(async () => { for (const j of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(jobs)) { console.log(`== ${j}`); await jobs[j](); } }).catch(e => { console.error(e); process.exitCode = 1; });
