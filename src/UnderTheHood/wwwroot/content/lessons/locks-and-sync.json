@@ -290,6 +290,242 @@
         ],
         "answer": 1,
         "explanation": "Interleaved read-add-write loses increments; how many depends on timing."
+      },
+      "sim": {
+        "title": "Two threads, one counter",
+        "source": "local",
+        "note": "Local run on .NET 10.0.16, x64, workstation GC. Two threads released together by a Barrier, 1,000,000 increments each, five runs. The read-read-write-write order is one illustration of how an update is lost.",
+        "zones": [
+          {
+            "id": "ta",
+            "label": "Thread A",
+            "sub": "",
+            "tone": "blue",
+            "layout": "column",
+            "cellW": 260,
+            "cellH": 60,
+            "x": 20,
+            "y": 70,
+            "w": 300,
+            "h": 330,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 240
+          },
+          {
+            "id": "mem",
+            "label": "Memory",
+            "sub": "the shared counter",
+            "tone": "amber",
+            "layout": "column",
+            "cellW": 280,
+            "cellH": 60,
+            "x": 340,
+            "y": 70,
+            "w": 320,
+            "h": 330,
+            "tx": 10,
+            "ty": 340,
+            "tw": 580,
+            "th": 150
+          },
+          {
+            "id": "tb",
+            "label": "Thread B",
+            "sub": "",
+            "tone": "violet",
+            "layout": "column",
+            "cellW": 260,
+            "cellH": 60,
+            "x": 680,
+            "y": 70,
+            "w": 300,
+            "h": 330,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 240
+          }
+        ],
+        "actors": [
+          {
+            "id": "cnt",
+            "kind": "object",
+            "label": "count = 41",
+            "tone": "amber",
+            "w": 220,
+            "h": 50
+          },
+          {
+            "id": "ra",
+            "kind": "object",
+            "label": "register: 41",
+            "tone": "blue",
+            "w": 200,
+            "h": 44
+          },
+          {
+            "id": "rb",
+            "kind": "object",
+            "label": "register: 41",
+            "tone": "violet",
+            "w": 200,
+            "h": 44
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "final",
+            "label": "Final count (2,000,000 expected)",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "`count++` is three steps: read the value into a register, add one, write it back. Two threads run it at once.",
+            "ms": 2200,
+            "set": {
+              "cnt": {
+                "in": "mem",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "final": "…"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "One way it goes wrong. Thread A reads 41.",
+            "ms": 1400,
+            "set": {
+              "ra": {
+                "in": "ta",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Before A writes, thread B also reads 41.",
+            "ms": 1400,
+            "set": {
+              "rb": {
+                "in": "tb",
+                "slot": 0,
+                "state": "hot"
+              },
+              "ra": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "A adds one and writes 42.",
+            "ms": 1400,
+            "set": {
+              "ra": {
+                "label": "register: 42",
+                "state": "hot"
+              },
+              "cnt": {
+                "label": "count = 42",
+                "state": "hot"
+              },
+              "rb": {
+                "state": "live"
+              }
+            }
+          },
+          {
+            "caption": "B adds one to its stale 41 and writes 42 too. Two increments, but the counter moved by one.",
+            "ms": 2200,
+            "set": {
+              "rb": {
+                "label": "register: 42",
+                "state": "hot"
+              },
+              "cnt": {
+                "label": "count = 42",
+                "state": "failed"
+              },
+              "ra": {
+                "state": "live"
+              }
+            },
+            "focus": [
+              "mem"
+            ]
+          },
+          {
+            "caption": "In the run, two threads did 1,000,000 increments each. The counter ended at 1,317,138: 682,862 updates lost. No error, no warning.",
+            "ms": 2600,
+            "set": {
+              "rb": {
+                "state": "live"
+              },
+              "cnt": {
+                "label": "count = 1,317,138"
+              }
+            },
+            "counters": {
+              "final": "1,317,138"
+            },
+            "tones": {
+              "final": "risk"
+            }
+          },
+          {
+            "caption": "Every run lost a different amount: 1,526,749, 1,592,645, 1,158,917, 1,285,626.",
+            "ms": 2400,
+            "set": {},
+            "counters": {
+              "final": "1,285,626"
+            }
+          },
+          {
+            "caption": "Interlocked.Increment makes the three steps one atomic instruction: 2,000,000 every time, in about 59 ms. A lock also gives 2,000,000, in about 176 ms.",
+            "ms": 2800,
+            "set": {
+              "cnt": {
+                "label": "count = 2,000,000",
+                "state": "done"
+              }
+            },
+            "counters": {
+              "final": "2,000,000"
+            },
+            "tones": {
+              "final": "ok"
+            },
+            "lines": [
+              2,
+              3
+            ]
+          }
+        ],
+        "code": "count++;                          // read, add, write: three steps\nInterlocked.Increment(ref count);  // one atomic step\nlock (gate) { count++; }           // one thread at a time",
+        "predict": {
+          "prompt": "Two threads each run `count++` a million times, starting together. What is the final count?",
+          "options": [
+            "Exactly 2,000,000",
+            "Less than 2,000,000, and different every run",
+            "It throws"
+          ],
+          "answer": 1,
+          "explanation": "Updates are lost whenever both threads read the same value before either writes.",
+          "revealAt": 5
+        }
       }
     },
     {

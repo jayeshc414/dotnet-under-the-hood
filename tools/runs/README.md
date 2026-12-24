@@ -7,6 +7,7 @@ solution, so CI does not build them.
 | Folder | Run with | Used by |
 |---|---|---|
 | `runtime` | `dotnet run -c Release -- jit` (also `dict`, `deferred`, `closures`, `boxing`) | IL and the JIT, Dictionary internals, deferred execution, closures, boxing |
+| `memasync` | `dotnet run -c Release -- loh` (also `frag`, `finalizer`, `lostupdate`, `deadlock`, `valuetask`, `channel`) | Large object heap, finalizers, locks, sync-context deadlocks, ValueTask, channels |
 | `gc` | `dotnet run -c Release` | GC generations |
 | `async` | `dotnet run -c Release` | Inside async/await |
 | `backplane` | `dotnet run -c Release` (needs `redis-server` and `redis-cli` on the PATH) | Scenario: live updates froze |

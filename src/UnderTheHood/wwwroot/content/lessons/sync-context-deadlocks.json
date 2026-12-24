@@ -320,6 +320,241 @@
         ],
         "answer": 1,
         "explanation": "Only blocking holds the UI thread while the continuation needs it. Awaiting returns the thread to the message loop."
+      },
+      "sim": {
+        "title": "The UI thread waits for itself",
+        "source": "local",
+        "note": "Local run on .NET 10.0.16, x64, workstation GC. A console app with a one-thread SynchronizationContext standing in for a UI thread; .Result replaced by Wait(2 s) so the demo can finish.",
+        "zones": [
+          {
+            "id": "ui",
+            "label": "UI thread",
+            "sub": "",
+            "tone": "blue",
+            "layout": "column",
+            "cellW": 420,
+            "cellH": 60,
+            "x": 20,
+            "y": 70,
+            "w": 460,
+            "h": 240,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 230
+          },
+          {
+            "id": "q",
+            "label": "Queue for the UI thread",
+            "sub": "posted work",
+            "tone": "amber",
+            "layout": "column",
+            "cellW": 420,
+            "cellH": 60,
+            "x": 20,
+            "y": 330,
+            "w": 460,
+            "h": 260,
+            "tx": 10,
+            "ty": 320,
+            "tw": 580,
+            "th": 160
+          },
+          {
+            "id": "pool",
+            "label": "Timer and thread pool",
+            "sub": "",
+            "tone": "slate",
+            "layout": "column",
+            "cellW": 440,
+            "cellH": 60,
+            "x": 500,
+            "y": 70,
+            "w": 480,
+            "h": 520,
+            "tx": 10,
+            "ty": 500,
+            "tw": 580,
+            "th": 300
+          }
+        ],
+        "actors": [
+          {
+            "id": "uit",
+            "kind": "thread",
+            "label": "UI thread",
+            "tone": "blue",
+            "w": 160
+          },
+          {
+            "id": "h",
+            "kind": "object",
+            "label": "click handler",
+            "tone": "blue",
+            "sub": "var data = LoadAsync().Result;",
+            "w": 380,
+            "h": 50
+          },
+          {
+            "id": "timer",
+            "kind": "object",
+            "label": "Task.Delay(100)",
+            "tone": "slate",
+            "w": 300,
+            "h": 44
+          },
+          {
+            "id": "cont",
+            "kind": "object",
+            "label": "continuation of LoadAsync",
+            "tone": "violet",
+            "sub": "must run on the UI thread",
+            "w": 380,
+            "h": 50
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "blocked",
+            "label": "UI thread blocked for",
+            "value": "0 ms"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A click handler runs on the UI thread. It calls LoadAsync, which captures the UI thread's SynchronizationContext.",
+            "ms": 2200,
+            "set": {
+              "uit": {
+                "in": "ui",
+                "slot": 0
+              },
+              "h": {
+                "in": "ui",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "blocked": "0 ms"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "LoadAsync awaits a 100 ms delay. The delay is not done, so LoadAsync returns an unfinished task.",
+            "ms": 1900,
+            "set": {
+              "timer": {
+                "in": "pool",
+                "slot": 0,
+                "state": "waiting"
+              }
+            },
+            "lines": [
+              6
+            ]
+          },
+          {
+            "caption": "The handler calls .Result at 14 ms. The UI thread blocks, waiting for that task.",
+            "ms": 2000,
+            "set": {
+              "uit": {
+                "state": "blocked"
+              },
+              "h": {
+                "state": "waiting"
+              }
+            },
+            "lines": [
+              2
+            ],
+            "focus": [
+              "ui"
+            ]
+          },
+          {
+            "caption": "100 ms later the delay finishes. The rest of LoadAsync has to run on the captured context, so it is posted to the UI thread's queue.",
+            "ms": 2400,
+            "set": {
+              "timer": {
+                "state": "gone"
+              },
+              "cont": {
+                "in": "q",
+                "slot": 0,
+                "state": "waiting"
+              }
+            },
+            "counters": {
+              "blocked": "100 ms"
+            },
+            "focus": [
+              "q"
+            ]
+          },
+          {
+            "caption": "The UI thread is blocked waiting for the task. The task waits for its continuation. The continuation waits for the UI thread. Nothing moves, and no CPU is used.",
+            "ms": 2800,
+            "set": {
+              "cont": {
+                "state": "blocked"
+              }
+            },
+            "counters": {
+              "blocked": "1,000 ms"
+            },
+            "tones": {
+              "blocked": "risk"
+            }
+          },
+          {
+            "caption": "The demo gave up waiting after 2 seconds. Only then did the continuation run, at 2017 ms, on the same UI thread (thread 4). A real app would have stayed frozen.",
+            "ms": 2800,
+            "set": {
+              "uit": {
+                "state": "live"
+              },
+              "h": {
+                "state": "dead"
+              },
+              "cont": {
+                "in": "ui",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "blocked": "2,001 ms"
+            },
+            "lines": [
+              7
+            ]
+          },
+          {
+            "caption": "The fix: await all the way up (async void for the event handler), or ConfigureAwait(false) inside libraries.",
+            "ms": 2400,
+            "set": {
+              "cont": {
+                "state": "done"
+              }
+            }
+          }
+        ],
+        "code": "void OnClick(object s, EventArgs e)\n    => label.Text = LoadAsync().Result;   // blocks the UI thread\n\nasync Task<string> LoadAsync()\n{\n    await Task.Delay(100);              // captures the UI context\n    return \"data\";                      // must run on the UI thread\n}",
+        "predict": {
+          "prompt": "After `await Task.Delay(100)` in LoadAsync, which thread has to run the rest of the method?",
+          "options": [
+            "Any thread-pool thread",
+            "The UI thread"
+          ],
+          "answer": 1,
+          "explanation": "The await captured the UI thread's SynchronizationContext, so the rest is posted back to the UI thread, which is blocked.",
+          "revealAt": 3
+        }
       }
     },
     {
