@@ -120,6 +120,39 @@ public class SimEngineTests
         Assert.Equal("125", SimEngine.At(SimModels.Resolve(spec, big), 4, false).Counters.Single(c => c.Counter.Id == "db").Value);
     }
 
+    [Theory]
+    // SQL Server 2022, 200,000-row table, forced seek + key lookups (tools/runs/webdata, lookups).
+    [InlineData(1, 6)]
+    [InlineData(100, 318)]
+    [InlineData(1000, 3077)]
+    [InlineData(2000, 6142)]
+    [InlineData(10000, 30754)]
+    public void Key_lookup_model_matches_the_measured_reads(int rows, int measured)
+    {
+        Assert.InRange(SimModels.SeekWithLookupsReads(rows), measured * 0.96, measured * 1.04 + 1);
+    }
+
+    [Theory]
+    [InlineData(1, 3)]
+    [InlineData(1000, 7)]
+    [InlineData(5000, 20)]
+    [InlineData(10000, 37)]
+    public void Covering_model_matches_the_measured_reads(int rows, int measured)
+    {
+        Assert.InRange(SimModels.CoveringReads(rows), measured - 1, measured + 1);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1700)]
+    [InlineData(4000)]
+    public void Key_lookup_model_is_valid_across_its_slider(int rows)
+    {
+        var spec = new SimSpec { Title = "t", Code = "a\nb", Model = "key-lookups", Sliders = [new SimSlider { Id = "rows", Min = 1, Max = 4000, Step = 1, Value = 100 }] };
+        var resolved = SimModels.Resolve(spec, new Dictionary<string, double> { ["rows"] = rows });
+        Assert.Empty(SimEngine.Validate(resolved));
+    }
+
     [Fact]
     public void Boxing_model_uses_the_measured_box_size()
     {

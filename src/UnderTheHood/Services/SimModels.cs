@@ -14,6 +14,7 @@ public static class SimModels
     {
         ["retry-amplification"] = RetryAmplification,
         ["boxing-allocations"] = BoxingAllocations,
+        ["key-lookups"] = KeyLookups,
     };
 
     /// <summary>Bytes one boxed <c>int</c> takes on the 64-bit heap: object header, method table pointer, 4-byte value, padding. Measured with GC.GetAllocatedBytesForCurrentThread.</summary>
@@ -21,6 +22,16 @@ public static class SimModels
 
     /// <summary>Bytes allocated per second when each request boxes <paramref name="adds"/> ints.</summary>
     public static long BoxingBytesPerSecond(int adds, int requestsPerSecond) => (long)adds * BoxBytes * requestsPerSecond;
+
+    // Measured on SQL Server 2022: a 200,000-row Orders table, a nonclustered index on CreatedAt without Total (tools/runs/webdata, lookups).
+    public const int TablePages = 5906;
+    public const int LastSeekRows = 1600, FirstScanRows = 1800;
+
+    /// <summary>Logical reads for an index seek plus one key lookup per matching row (about 3 reads per lookup).</summary>
+    public static long SeekWithLookupsReads(int rows) => (long)Math.Round(3 + 3.075 * rows);
+
+    /// <summary>Logical reads when the index also INCLUDEs Total: the seek plus the leaf pages holding the range.</summary>
+    public static long CoveringReads(int rows) => 2 + (long)Math.Ceiling(rows / 286.0);
 
     public static bool Has(string name) => Models.ContainsKey(name);
 
@@ -194,6 +205,86 @@ public static class SimModels
         last.Counters["rate"] = Bytes(BoxingBytesPerSecond(adds, rps));
         last.Tones["rate"] = "risk";
         spec.Keys = [first, boxes, inline, last];
+        return spec;
+    }
+
+    private static SimSpec KeyLookups(IReadOnlyDictionary<string, double> v)
+    {
+        var rows = Math.Clamp((int)Math.Round(v.GetValueOrDefault("rows", 100)), 1, 10_000);
+        var seek = SeekWithLookupsReads(rows);
+        var covering = CoveringReads(rows);
+        const int MaxShown = 36;
+        var shown = Math.Min(rows, MaxShown);
+        var plan = rows <= LastSeekRows ? "seek" : rows >= FirstScanRows ? "scan" : "edge";
+        var spec = new SimSpec
+        {
+            Zones =
+            [
+                new SimZone { Id = "ix", Label = "Index on CreatedAt", Sub = "key and Id only", Tone = "blue", CellW = 30, CellH = 30,
+                              X = 20, Y = 70, W = 300, H = 500, TX = 10, TY = 80, TW = 285, TH = 400 },
+                new SimZone { Id = "ci", Label = "Clustered index: the table", Sub = $"{Fmt(TablePages)} pages", Tone = "amber", CellW = 30, CellH = 30,
+                              X = 340, Y = 70, W = 640, H = 500, TX = 305, TY = 80, TW = 285, TH = 400 },
+            ],
+            Counters =
+            [
+                new SimCounter { Id = "seek", Label = "Seek + key lookups", Value = "0 reads" },
+                new SimCounter { Id = "scan", Label = "Scan the table", Value = Fmt(TablePages) + " reads" },
+                new SimCounter { Id = "pick", Label = "Optimizer picks", Value = "…" },
+            ],
+        };
+        spec.Actors.Add(new SimActor { Id = "root", Kind = "object", Label = "root → leaf", Sub = "3 pages", Tone = "blue", W = 200, H = 40 });
+        spec.Actors.Add(new SimActor { Id = "range", Kind = "object", Label = $"{Fmt(rows)} matching entr{(rows == 1 ? "y" : "ies")}", Sub = "each holds an Id", Tone = "blue", W = 240, H = 40 });
+        spec.Actors.Add(new SimActor { Id = "tbl", Kind = "object", Label = "rows in Id order", Sub = "Total lives here", Tone = "amber", W = 240, H = 40 });
+        var intro = new SimKey { Caption = $"The query needs Total for {Fmt(rows)} row{(rows == 1 ? "" : "s")} out of 200,000. The index can find them, but does not store Total.", Ms = 1900 };
+        intro.Set["root"] = new SimState { X = 170, Y = 125, TX = 152, TY = 135 };
+        intro.Set["tbl"] = new SimState { X = 660, Y = 125, TX = 447, TY = 135 };
+        intro.Lines = [1, 2];
+        var seekKey = new SimKey { Caption = "An index seek walks from the root to the first matching leaf entry: 3 reads.", Ms = 1700 };
+        seekKey.Set["root"] = new SimState { State = "hot" };
+        seekKey.Set["range"] = new SimState { X = 170, Y = 185, TX = 152, TY = 195, State = "hot" };
+        seekKey.Counters["seek"] = "3 reads";
+        seekKey.Focus.Add("ix");
+        var lookups = new SimKey
+        {
+            Caption = $"For every matching entry, a key lookup seeks the clustered index by Id to fetch Total: about 3 more reads each{(rows > MaxShown ? $" ({MaxShown} drawn)" : "")}.",
+            Ms = 2200,
+        };
+        lookups.Set["root"] = new SimState { State = "live" };
+        lookups.Set["range"] = new SimState { State = "live" };
+        for (var i = 0; i < shown; i++)
+        {
+            var id = $"lk{i}";
+            spec.Actors.Add(new SimActor { Id = id, Kind = "token", Tone = "amber" });
+            // below the table label on both canvases (20 or 9 cells a row)
+            lookups.Set[id] = new SimState { In = "ci", Slot = i + (60), State = "hot" };
+        }
+        lookups.Counters["seek"] = Fmt(seek) + " reads";
+        lookups.Tones["seek"] = seek > TablePages ? "risk" : "warn";
+        lookups.Focus.Add("ci");
+        var verdict = new SimKey
+        {
+            Caption = plan switch
+            {
+                "seek" => $"{Fmt(seek)} reads is less than scanning all {Fmt(TablePages)} pages, so the optimizer seeks. It measured the same way in the run.",
+                "scan" => $"{Fmt(seek)} reads of random lookups{(seek < TablePages ? ", though fewer than the scan," : "")} is costed above one sequential pass, so the optimizer scans all {Fmt(TablePages)} pages instead.",
+                _ => $"Near the tipping point: in the run, 1,600 rows still used the seek and 1,800 rows switched to the scan.",
+            },
+            Ms = 2600,
+        };
+        for (var i = 0; i < shown; i++) { verdict.Set[$"lk{i}"] = new SimState { State = plan == "seek" ? "done" : "dead" }; }
+        verdict.Set["tbl"] = new SimState { State = plan == "seek" ? "live" : "hot" };
+        verdict.Counters["pick"] = plan switch { "seek" => "Seek + lookups", "scan" => "Scan", _ => "Either" };
+        verdict.Tones["pick"] = plan == "seek" ? "ok" : "warn";
+        var cover = new SimKey { Caption = $"With INCLUDE (Total) the index covers the query: no lookups, about {Fmt(covering)} reads for the same rows.", Ms = 2600 };
+        for (var i = 0; i < shown; i++) { cover.Set[$"lk{i}"] = new SimState { State = "gone" }; }
+        cover.Set["range"] = new SimState { Label = $"{Fmt(rows)} entries with Total", State = "done" };
+        cover.Set["tbl"] = new SimState { State = "live" };
+        cover.Counters["seek"] = Fmt(covering) + " reads";
+        cover.Tones["seek"] = "ok";
+        cover.Counters["pick"] = "Covering seek";
+        cover.Tones["pick"] = "ok";
+        cover.Focus.Add("ix");
+        spec.Keys = [intro, seekKey, lookups, verdict, cover];
         return spec;
     }
 

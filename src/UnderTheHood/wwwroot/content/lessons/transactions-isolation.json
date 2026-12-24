@@ -1527,6 +1527,212 @@
             "dashed": true
           }
         ]
+      },
+      "sim": {
+        "title": "Two transfers lock in opposite order",
+        "source": "local",
+        "note": "Local run on .NET 10.0.16, x64, SQL Server 2022 (Developer) in a container. Two SqlConnections, each in a transaction, synchronised with a Barrier after their first UPDATE.",
+        "zones": [
+          {
+            "id": "t1",
+            "label": "T1: account 1 → 2",
+            "sub": "",
+            "tone": "blue",
+            "layout": "column",
+            "cellW": 160,
+            "cellH": 56,
+            "x": 20,
+            "y": 70,
+            "w": 300,
+            "h": 500,
+            "tx": 10,
+            "ty": 80,
+            "tw": 180,
+            "th": 450
+          },
+          {
+            "id": "rows",
+            "label": "Accounts table",
+            "sub": "row locks",
+            "tone": "amber",
+            "layout": "column",
+            "cellW": 280,
+            "cellH": 70,
+            "x": 340,
+            "y": 70,
+            "w": 320,
+            "h": 500,
+            "tx": 200,
+            "ty": 80,
+            "tw": 200,
+            "th": 450
+          },
+          {
+            "id": "t2",
+            "label": "T2: account 2 → 1",
+            "sub": "",
+            "tone": "violet",
+            "layout": "column",
+            "cellW": 160,
+            "cellH": 56,
+            "x": 680,
+            "y": 70,
+            "w": 300,
+            "h": 500,
+            "tx": 410,
+            "ty": 80,
+            "tw": 180,
+            "th": 450
+          }
+        ],
+        "actors": [
+          {
+            "id": "a1",
+            "kind": "object",
+            "label": "Account 1: 500",
+            "tone": "amber",
+            "w": 240,
+            "h": 50
+          },
+          {
+            "id": "a2",
+            "kind": "object",
+            "label": "Account 2: 400",
+            "tone": "amber",
+            "w": 240,
+            "h": 50
+          },
+          {
+            "id": "x1",
+            "kind": "thread",
+            "label": "T1",
+            "tone": "blue",
+            "w": 140
+          },
+          {
+            "id": "x2",
+            "kind": "thread",
+            "label": "T2",
+            "tone": "violet",
+            "w": 140
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "lock",
+            "label": "Waiting before SQL Server stepped in",
+            "value": "0 ms"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Two transfers start together. T1 moves 50 from account 1 to 2; T2 moves 50 from account 2 to 1.",
+            "ms": 2000,
+            "set": {
+              "a1": {
+                "in": "rows",
+                "slot": 0
+              },
+              "a2": {
+                "in": "rows",
+                "slot": 1
+              },
+              "x1": {
+                "in": "t1",
+                "slot": 0
+              },
+              "x2": {
+                "in": "t2",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "lock": "0 ms"
+            }
+          },
+          {
+            "caption": "T1 updates account 1 and holds an exclusive lock on that row. T2 does the same to account 2.",
+            "ms": 2200,
+            "set": {
+              "a1": {
+                "label": "Account 1: locked by T1",
+                "state": "hot"
+              },
+              "a2": {
+                "label": "Account 2: locked by T2",
+                "state": "hot"
+              }
+            }
+          },
+          {
+            "caption": "T1 now needs account 2 and waits for T2. T2 needs account 1 and waits for T1. Neither can go on.",
+            "ms": 2400,
+            "set": {
+              "x1": {
+                "state": "blocked"
+              },
+              "x2": {
+                "state": "blocked"
+              }
+            },
+            "focus": [
+              "rows"
+            ]
+          },
+          {
+            "caption": "SQL Server's deadlock monitor finds the cycle after about 0.9 s and kills one transaction: T2 gets error 1205 and is rolled back.",
+            "ms": 2800,
+            "set": {
+              "x2": {
+                "state": "failed"
+              },
+              "a2": {
+                "label": "Account 2: rolled back",
+                "state": "live"
+              }
+            },
+            "counters": {
+              "lock": "870 ms"
+            },
+            "tones": {
+              "lock": "risk"
+            }
+          },
+          {
+            "caption": "T1 gets its lock and commits. Balances: account 1 = 450, account 2 = 450. T2's transfer has to be retried.",
+            "ms": 2600,
+            "set": {
+              "x1": {
+                "state": "done"
+              },
+              "a1": {
+                "label": "Account 1: 450",
+                "state": "done"
+              },
+              "a2": {
+                "label": "Account 2: 450",
+                "state": "done"
+              }
+            }
+          },
+          {
+            "caption": "The fix: always lock rows in the same order (for example, lowest Id first), and retry on 1205.",
+            "ms": 2400,
+            "set": {}
+          }
+        ],
+        "predict": {
+          "prompt": "Each transfer holds one row and waits for the other. What happens?",
+          "options": [
+            "They wait forever",
+            "SQL Server kills one of them",
+            "Both are rolled back"
+          ],
+          "answer": 1,
+          "explanation": "The deadlock monitor chose a victim after about 0.9 s.",
+          "revealAt": 3
+        }
       }
     },
     {

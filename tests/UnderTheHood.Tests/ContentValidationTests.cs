@@ -149,7 +149,7 @@ public class ContentValidationTests
     [Fact]
     public async Task Pilot_lessons_have_simulations()
     {
-        foreach (var (id, steps) in new[] { ("gc-generations", new[] { 1, 3, 5 }), ("async-state-machine", new[] { 3 }), ("resilience-polly", new[] { 2, 4 }), ("il-and-jit", new[] { 6, 7 }), ("dictionary-internals", new[] { 7 }), ("deferred-execution", new[] { 4 }), ("lambdas-closures", new[] { 4 }), ("boxing", new[] { 8 }), ("large-object-heap", new[] { 1, 4 }), ("finalizers", new[] { 2 }), ("locks-and-sync", new[] { 2 }), ("sync-context-deadlocks", new[] { 4 }), ("task-vs-valuetask", new[] { 2 }), ("concurrent-collections", new[] { 6 }) })
+        foreach (var (id, steps) in new[] { ("gc-generations", new[] { 1, 3, 5 }), ("async-state-machine", new[] { 3 }), ("resilience-polly", new[] { 2, 4 }), ("il-and-jit", new[] { 6, 7 }), ("dictionary-internals", new[] { 7 }), ("deferred-execution", new[] { 4 }), ("lambdas-closures", new[] { 4 }), ("boxing", new[] { 8 }), ("large-object-heap", new[] { 1, 4 }), ("finalizers", new[] { 2 }), ("locks-and-sync", new[] { 2 }), ("sync-context-deadlocks", new[] { 4 }), ("task-vs-valuetask", new[] { 2 }), ("concurrent-collections", new[] { 6 }), ("middleware-pipeline", new[] { 3 }), ("di-lifetimes", new[] { 5 }), ("n-plus-one", new[] { 2 }), ("change-tracking", new[] { 3 }), ("transactions-isolation", new[] { 6 }), ("sql-indexes-in-depth", new[] { 4 }) })
         {
             var lesson = (await Content.GetLessonAsync(id))!;
             foreach (var n in steps) { Assert.True(lesson.Steps[n - 1].Sim is not null, $"{id} step {n} has no simulation"); }
