@@ -1,0 +1,33 @@
+@* Wants to know when the window changes its size. *@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+<p id="width">@_width</p>
+
+@code {
+    [Parameter] public bool Tidy { get; set; }
+    private double _width;
+    private IJSObjectReference? _module, _listener;
+    private DotNetObjectReference<Listens>? _self;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) { return; }
+        _module = await JS.InvokeAsync<IJSObjectReference>("import", "./Listens.razor.js");
+        _self = DotNetObjectReference.Create(this);
+        _listener = await _module.InvokeAsync<IJSObjectReference>("listen", _self);
+    }
+
+    [JSInvokable] public void OnResize(double width) { _width = width; Log.Add($"resize {width}"); StateHasChanged(); }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (!Tidy) { return; }
+        try
+        {
+            if (_listener is not null) { await _listener.InvokeVoidAsync("stop"); await _listener.DisposeAsync(); }
+            if (_module is not null) { await _module.DisposeAsync(); }
+        }
+        catch (JSDisconnectedException) { /* the page is already gone, and its listeners with it */ }
+        _self?.Dispose();
+    }
+}

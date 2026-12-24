@@ -5,11 +5,16 @@ using BlazorWeb.Client;
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Information);
-builder.Services.AddRazorComponents().AddInteractiveServerComponents().AddInteractiveWebAssemblyComponents();
+var razor = builder.Services.AddRazorComponents().AddInteractiveWebAssemblyComponents();
+var interactive = razor.AddInteractiveServerComponents();
+if (builder.Configuration.GetValue<int?>("limit") is { } limit) { interactive.AddHubOptions(o => o.MaximumReceiveMessageSize = limit); }
 builder.Services.AddScoped<IOrders, OrdersFromTheDatabase>();
 builder.Services.AddScoped<IDatabase, Database>();
 builder.Services.AddSingleton<Prices>();
-builder.Services.Configure<Microsoft.AspNetCore.Components.Server.CircuitOptions>(o => o.DisconnectedCircuitMaxRetained = 0); // for the runs on memory: closed pages go at once
+builder.Services.AddSingleton<SharedBasket>();
+builder.Services.AddScoped<OwnBasket>();
+// For the runs on memory: pages that lose their connection go at once, not after three minutes.
+if (builder.Configuration.GetValue<int?>("retained") is { } retained) { builder.Services.Configure<Microsoft.AspNetCore.Components.Server.CircuitOptions>(o => o.DisconnectedCircuitMaxRetained = retained); }
 
 var app = builder.Build();
 app.UseAntiforgery();

@@ -1,0 +1,2980 @@
+{
+  "id": "blazor-state-interop",
+  "title": "Blazor: state and JavaScript",
+  "intro": "Where does your page keep what it knows? In the wrong place it disappears with F5, or it appears on somebody else’s screen. And what does it cost to ask the browser something? Five simulations, all from real runs, one of them with a nasty surprise.",
+  "caseStudy": {
+    "title": "The checkout that knew too much",
+    "question": "Your team moves the checkout from WebAssembly to `InteractiveServer`, so that it starts faster. The code stays the same, line by line. Two days later a customer calls: at the checkout there was the address of a stranger. How can that happen, if nobody has changed anything?",
+    "answer": "The address is kept in a service that’s registered as a **singleton**. In WebAssembly the whole app runs in one browser tab, so “one for the app” meant “one for this customer”.\n\nOn the server “one for the app” means one for **all** customers. Whoever comes last overwrites the address, and everybody else sees it. The service has to be scoped, and what belongs to a customer has to be stored with their id. It’s also a data breach, so it isn’t over with a fix: somebody has to find out who saw what."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "teal",
+        "label": "lives on the server"
+      },
+      {
+        "tone": "blue",
+        "label": "on the way, or in the page"
+      },
+      {
+        "tone": "amber",
+        "label": "the browser, limits"
+      },
+      {
+        "tone": "violet",
+        "label": "WebAssembly, callbacks"
+      },
+      {
+        "tone": "green",
+        "label": "works, survives"
+      },
+      {
+        "tone": "red",
+        "label": "lost, or seen by others"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Whose basket is it?",
+      "kind": "setup",
+      "text": "State is everything your page remembers: a filter, a basket, who’s signed in. The first question isn’t where to put it, but **whose** it is.\n\nOn a server the wrong answer shows one customer the data of another.",
+      "keyIdea": "On a server a singleton belongs to everybody, and scoped means one open page.",
+      "sim": {
+        "title": "Whose basket is it?",
+        "source": "local",
+        "note": "Local run: a published Blazor Web App on .NET 10 in headless Chromium, with InteractiveServer.",
+        "zones": [
+          {
+            "id": "a",
+            "label": "Ada",
+            "sub": "",
+            "tone": "slate",
+            "look": "window",
+            "pageW": 300,
+            "x": 20,
+            "y": 70,
+            "w": 300,
+            "h": 130,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 130
+          },
+          {
+            "id": "t",
+            "label": "Ada, second tab",
+            "sub": "",
+            "tone": "slate",
+            "look": "window",
+            "pageW": 300,
+            "x": 350,
+            "y": 70,
+            "w": 300,
+            "h": 130,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 130
+          },
+          {
+            "id": "g",
+            "label": "Grace",
+            "sub": "",
+            "tone": "slate",
+            "look": "window",
+            "pageW": 300,
+            "x": 680,
+            "y": 70,
+            "w": 300,
+            "h": 130,
+            "tx": 158,
+            "ty": 218,
+            "tw": 285,
+            "th": 130
+          },
+          {
+            "id": "s",
+            "label": "In the memory of the server",
+            "sub": "",
+            "tone": "teal",
+            "icon": "memory",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 72,
+            "tCellW": 186,
+            "tCellH": 60,
+            "x": 20,
+            "y": 220,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 358,
+            "tw": 580,
+            "th": 104
+          }
+        ],
+        "actors": [
+          {
+            "id": "ta",
+            "kind": "text",
+            "label": "Basket: 0",
+            "tone": "slate"
+          },
+          {
+            "id": "tt",
+            "kind": "text",
+            "label": "Basket: 0",
+            "tone": "slate"
+          },
+          {
+            "id": "tg",
+            "kind": "text",
+            "label": "Basket: 0",
+            "tone": "slate"
+          },
+          {
+            "id": "bu",
+            "kind": "button",
+            "label": "Buy",
+            "tone": "teal"
+          },
+          {
+            "id": "sb",
+            "kind": "object",
+            "label": "one basket",
+            "tone": "red",
+            "sub": "for everybody",
+            "icon": "cart",
+            "w": 270,
+            "h": 56,
+            "tw": 176,
+            "th": 50
+          },
+          {
+            "id": "o1",
+            "kind": "object",
+            "label": "Ada, tab 1",
+            "tone": "teal",
+            "sub": "2 items",
+            "icon": "cart",
+            "w": 270,
+            "h": 56,
+            "tw": 176,
+            "th": 50
+          },
+          {
+            "id": "o2",
+            "kind": "object",
+            "label": "Ada, tab 2",
+            "tone": "teal",
+            "sub": "0 items",
+            "icon": "cart",
+            "w": 270,
+            "h": 56,
+            "tw": 176,
+            "th": 50
+          },
+          {
+            "id": "o3",
+            "kind": "object",
+            "label": "Grace",
+            "tone": "teal",
+            "sub": "0 items",
+            "icon": "cart",
+            "w": 270,
+            "h": 56,
+            "tw": 176,
+            "th": 50
+          }
+        ],
+        "counters": [
+          {
+            "id": "g",
+            "label": "Grace sees",
+            "value": "0"
+          },
+          {
+            "id": "t",
+            "label": "Ada’s second tab sees",
+            "value": "0"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Three pages are open: two are Ada’s, one is Grace’s. The basket is kept in a **singleton**, “because there’s only one per app”.",
+            "ms": 3000,
+            "set": {
+              "ta": {
+                "in": "a",
+                "box": [
+                  20,
+                  14,
+                  150,
+                  30
+                ]
+              },
+              "bu": {
+                "in": "a",
+                "box": [
+                  180,
+                  12,
+                  100,
+                  46
+                ]
+              },
+              "tt": {
+                "in": "t",
+                "box": [
+                  20,
+                  14,
+                  150,
+                  30
+                ]
+              },
+              "tg": {
+                "in": "g",
+                "box": [
+                  20,
+                  14,
+                  150,
+                  30
+                ]
+              },
+              "sb": {
+                "in": "s",
+                "slot": 1
+              }
+            },
+            "counters": {
+              "g": "0",
+              "t": "0"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Ada buys two kettles. Her page shows 2.",
+            "ms": 2000,
+            "set": {
+              "bu": {
+                "state": "hot"
+              },
+              "ta": {
+                "label": "Basket: 2"
+              },
+              "sb": {
+                "state": "hot",
+                "sub": "2 items"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Grace opens the shop, and there are two kettles in **her** basket. With an address or a name it would be a case for the data protection officer.",
+            "ms": 3400,
+            "set": {
+              "bu": {
+                "state": "live"
+              },
+              "tt": {
+                "label": "Basket: 2"
+              },
+              "tg": {
+                "label": "Basket: 2",
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "g": "2",
+              "t": "2"
+            },
+            "tones": {
+              "g": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "**Scoped** is what you want. For a web API that’s one per request. For Blazor on a server it’s one per **open page**.",
+            "ms": 3200,
+            "set": {
+              "sb": {
+                "state": "gone"
+              },
+              "o1": {
+                "in": "s",
+                "slot": 0
+              },
+              "o2": {
+                "in": "s",
+                "slot": 1
+              },
+              "o3": {
+                "in": "s",
+                "slot": 2
+              },
+              "tg": {
+                "state": "live",
+                "label": "Basket: 0"
+              },
+              "tt": {
+                "label": "Basket: 0"
+              }
+            },
+            "counters": {
+              "g": "0",
+              "t": "0"
+            },
+            "tones": {
+              "g": "ok",
+              "t": "warn"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Per page, not per user! Ada’s second tab knows nothing of the first one. What belongs to a **person** goes into the database, with their id.",
+            "ms": 3300,
+            "set": {
+              "tt": {
+                "state": "hot"
+              },
+              "o2": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "In WebAssembly there’s one app per tab, so a singleton is harmless there. That’s why the mistake shows up only when the same code moves to a server.",
+            "ms": 3500,
+            "set": {
+              "tt": {
+                "state": "live"
+              },
+              "o2": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              1
+            ]
+          }
+        ],
+        "code": "builder.Services.AddSingleton<Basket>();\nbuilder.Services.AddScoped<Basket>();",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The basket is a singleton, and the app runs with `InteractiveServer`. Ada buys two kettles. What does Grace find in her basket?",
+          "options": [
+            "Nothing",
+            "Two kettles",
+            "An error"
+          ],
+          "answer": 1,
+          "explanation": "A singleton exists once per process. On a server that’s one for all users.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "Where may state live, and whose is it?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Six places",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "a field",
+                  "this component",
+                  "gone"
+                ],
+                "tone": "slate",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "a scoped service",
+                  "this open page",
+                  "gone"
+                ],
+                "tone": "slate",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "the address, ?page=3",
+                  "everybody with the link",
+                  "there"
+                ],
+                "tone": "green",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "localStorage",
+                  "this browser",
+                  "there, open to all scripts"
+                ],
+                "tone": "amber",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "ProtectedLocalStorage",
+                  "this browser, sealed",
+                  "there, only for Server"
+                ],
+                "tone": "amber",
+                "id": "4"
+              },
+              {
+                "cells": [
+                  "the database",
+                  "the person, on every device",
+                  "there"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "5"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Place",
+              "Whose",
+              "After a reload"
+            ],
+            "widths": [
+              1.4,
+              1.6,
+              1.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "A singleton on the server",
+            "kind": "box",
+            "items": [],
+            "sub": "Belongs to all users at once. Good for prices, bad for baskets.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 454,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Who may change it?",
+            "kind": "box",
+            "items": [],
+            "sub": "Everything in the browser. So check it again on the server.",
+            "tone": "slate",
+            "at": {
+              "x": 514,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 544,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Where may it live?",
+      "text": "There are six places, and each one answers three questions: whose is it, does it survive a reload, and who can read it?\n\nTake the smallest place that’s enough. A field is fine for an open menu. A basket needs more.",
+      "question": {
+        "prompt": "Customers should find their basket again, on the phone as well as on the PC. Where does it belong?",
+        "options": [
+          "Into `localStorage`",
+          "Into the database, with the id of the customer",
+          "Into a singleton"
+        ],
+        "answer": 1,
+        "explanation": "`localStorage` stays in one browser. Only the database is the same for all devices."
+      },
+      "scene": {
+        "code": "Where may state live, and whose is it?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Six places",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "a field",
+                  "this component",
+                  "gone"
+                ],
+                "tone": "slate",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "a scoped service",
+                  "this open page",
+                  "gone"
+                ],
+                "tone": "slate",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "the address, ?page=3",
+                  "everybody with the link",
+                  "there"
+                ],
+                "tone": "green",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "localStorage",
+                  "this browser",
+                  "there, open to all scripts"
+                ],
+                "tone": "amber",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "ProtectedLocalStorage",
+                  "this browser, sealed",
+                  "there, only for Server"
+                ],
+                "tone": "amber",
+                "id": "4"
+              },
+              {
+                "cells": [
+                  "the database",
+                  "the person, on every device",
+                  "there"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "5"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Place",
+              "Whose",
+              "After a reload"
+            ],
+            "widths": [
+              1.4,
+              1.6,
+              1.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "A singleton on the server",
+            "kind": "box",
+            "items": [],
+            "sub": "Belongs to all users at once. Good for prices, bad for baskets.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 454,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Who may change it?",
+            "kind": "box",
+            "items": [],
+            "sub": "Everything in the browser. So check it again on the server.",
+            "tone": "slate",
+            "at": {
+              "x": 514,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 544,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Press F5",
+      "text": "People reload pages, use the back button, and send links to colleagues. Your state has to live with that. I set the same number in five places and pressed F5.",
+      "keyIdea": "What a colleague should see through your link belongs into the address.",
+      "sim": {
+        "title": "Press F5",
+        "source": "local",
+        "note": "Local run: a published Blazor Web App on .NET 10 in headless Chromium, with InteractiveServer.",
+        "zones": [
+          {
+            "id": "p",
+            "label": "set to 3",
+            "sub": "",
+            "tone": "slate",
+            "icon": "browser",
+            "layout": "column",
+            "cellW": 286,
+            "cellH": 50,
+            "tCellW": 168,
+            "tCellH": 53,
+            "x": 20,
+            "y": 70,
+            "w": 306,
+            "h": 290,
+            "tx": 10,
+            "ty": 80,
+            "tw": 188,
+            "th": 310
+          },
+          {
+            "id": "r",
+            "label": "after a reload",
+            "sub": "",
+            "tone": "blue",
+            "icon": "browser",
+            "layout": "column",
+            "cellW": 286,
+            "cellH": 50,
+            "tCellW": 168,
+            "tCellH": 53,
+            "x": 347,
+            "y": 70,
+            "w": 306,
+            "h": 290,
+            "tx": 206,
+            "ty": 80,
+            "tw": 188,
+            "th": 310
+          },
+          {
+            "id": "o",
+            "label": "in a new tab",
+            "sub": "",
+            "tone": "violet",
+            "icon": "browser",
+            "layout": "column",
+            "cellW": 286,
+            "cellH": 50,
+            "tCellW": 168,
+            "tCellH": 53,
+            "x": 674,
+            "y": 70,
+            "w": 306,
+            "h": 290,
+            "tx": 402,
+            "ty": 80,
+            "tw": 188,
+            "th": 310
+          }
+        ],
+        "actors": [
+          {
+            "id": "p0",
+            "kind": "object",
+            "label": "a field",
+            "tone": "slate",
+            "sub": "3",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "p1",
+            "kind": "object",
+            "label": "a scoped service",
+            "tone": "slate",
+            "sub": "3",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "p2",
+            "kind": "object",
+            "label": "the address",
+            "tone": "slate",
+            "sub": "?n=3",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "p3",
+            "kind": "object",
+            "label": "localStorage",
+            "tone": "slate",
+            "sub": "3",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "p4",
+            "kind": "object",
+            "label": "ProtectedLocalStorage",
+            "tone": "slate",
+            "sub": "CfDJ8Edz…",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "r0",
+            "kind": "object",
+            "label": "a field",
+            "tone": "red",
+            "sub": "0",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "r1",
+            "kind": "object",
+            "label": "a scoped service",
+            "tone": "red",
+            "sub": "0",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "r2",
+            "kind": "object",
+            "label": "the address",
+            "tone": "green",
+            "sub": "?n=3",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "r3",
+            "kind": "object",
+            "label": "localStorage",
+            "tone": "green",
+            "sub": "3",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "r4",
+            "kind": "object",
+            "label": "ProtectedLocalStorage",
+            "tone": "green",
+            "sub": "CfDJ8Edz…",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "o0",
+            "kind": "object",
+            "label": "a field",
+            "tone": "red",
+            "sub": "0",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "o1",
+            "kind": "object",
+            "label": "a scoped service",
+            "tone": "red",
+            "sub": "0",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "o2",
+            "kind": "object",
+            "label": "the address",
+            "tone": "red",
+            "sub": "no n",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "o3",
+            "kind": "object",
+            "label": "localStorage",
+            "tone": "green",
+            "sub": "3",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          },
+          {
+            "id": "o4",
+            "kind": "object",
+            "label": "ProtectedLocalStorage",
+            "tone": "green",
+            "sub": "CfDJ8Edz…",
+            "w": 266,
+            "h": 44,
+            "tw": 164,
+            "th": 47
+          }
+        ],
+        "counters": [
+          {
+            "id": "k",
+            "label": "Still there",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "One number, kept in five places. A click sets all of them to 3.",
+            "ms": 2200,
+            "set": {
+              "p0": {
+                "in": "p",
+                "slot": 0
+              },
+              "p1": {
+                "in": "p",
+                "slot": 1
+              },
+              "p2": {
+                "in": "p",
+                "slot": 2
+              },
+              "p3": {
+                "in": "p",
+                "slot": 3
+              },
+              "p4": {
+                "in": "p",
+                "slot": 4
+              }
+            },
+            "counters": {
+              "k": "5 of 5"
+            }
+          },
+          {
+            "caption": "The user presses **F5**. The old page is thrown away, with everything that lived in it. The field and the service start again at 0.",
+            "ms": 3100,
+            "set": {
+              "r0": {
+                "in": "r",
+                "slot": 0,
+                "state": "blocked"
+              },
+              "r1": {
+                "in": "r",
+                "slot": 1,
+                "state": "blocked"
+              }
+            },
+            "counters": {
+              "k": "…"
+            }
+          },
+          {
+            "caption": "The **address** came along, because the browser asks for it again. And `localStorage` belongs to the browser, not to the page.",
+            "ms": 3000,
+            "set": {
+              "r2": {
+                "in": "r",
+                "slot": 2
+              },
+              "r3": {
+                "in": "r",
+                "slot": 3
+              },
+              "r4": {
+                "in": "r",
+                "slot": 4
+              }
+            },
+            "counters": {
+              "k": "3 of 5"
+            },
+            "tones": {
+              "k": "warn"
+            }
+          },
+          {
+            "caption": "A new tab has another address, but the same `localStorage`. So a filter in the address belongs to **one** tab, and a setting in `localStorage` to all of them.",
+            "ms": 3500,
+            "set": {
+              "o0": {
+                "in": "o",
+                "slot": 0
+              },
+              "o1": {
+                "in": "o",
+                "slot": 1
+              },
+              "o2": {
+                "in": "o",
+                "slot": 2
+              },
+              "o3": {
+                "in": "o",
+                "slot": 3
+              },
+              "o4": {
+                "in": "o",
+                "slot": 4
+              }
+            },
+            "counters": {
+              "k": "2 of 5"
+            },
+            "tones": {
+              "k": "warn"
+            }
+          },
+          {
+            "caption": "`localStorage` is an open drawer: users and scripts can read it and change it. `ProtectedLocalStorage` seals the value on the server. The 3 becomes 134 characters.",
+            "ms": 3500,
+            "set": {
+              "p4": {
+                "state": "hot"
+              },
+              "r4": {
+                "state": "hot"
+              },
+              "o4": {
+                "state": "hot"
+              }
+            }
+          },
+          {
+            "caption": "Filters, page numbers, what’s selected: into the address. Then the back button works, and people can send each other links.",
+            "ms": 3000,
+            "set": {
+              "p4": {
+                "state": "live"
+              },
+              "r4": {
+                "state": "live"
+              },
+              "o4": {
+                "state": "live"
+              },
+              "p2": {
+                "state": "hot"
+              },
+              "r2": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "k": "3 of 5"
+            },
+            "tones": {
+              "k": "warn"
+            }
+          }
+        ],
+        "code": "[SupplyParameterFromQuery(Name = \"n\")] private int Number { get; set; }\nNav.NavigateTo(Nav.GetUriWithQueryParameter(\"n\", 3), replace: true);",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "A page keeps its filter in a scoped service. The user presses F5. What’s left of the filter?",
+          "options": [
+            "Everything, services survive",
+            "Nothing",
+            "Only on the server"
+          ],
+          "answer": 1,
+          "explanation": "A reload ends the page and its circuit, and a new one begins. All its scoped services are new, too.",
+          "revealAt": 0
+        }
+      },
+      "scene": {
+        "code": "Where may state live, and whose is it?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Six places",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "a field",
+                  "this component",
+                  "gone"
+                ],
+                "tone": "slate",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "a scoped service",
+                  "this open page",
+                  "gone"
+                ],
+                "tone": "slate",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "the address, ?page=3",
+                  "everybody with the link",
+                  "there"
+                ],
+                "tone": "green",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "localStorage",
+                  "this browser",
+                  "there, open to all scripts"
+                ],
+                "tone": "amber",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "ProtectedLocalStorage",
+                  "this browser, sealed",
+                  "there, only for Server"
+                ],
+                "tone": "amber",
+                "id": "4"
+              },
+              {
+                "cells": [
+                  "the database",
+                  "the person, on every device",
+                  "there"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "5"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Place",
+              "Whose",
+              "After a reload"
+            ],
+            "widths": [
+              1.4,
+              1.6,
+              1.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "A singleton on the server",
+            "kind": "box",
+            "items": [],
+            "sub": "Belongs to all users at once. Good for prices, bad for baskets.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 454,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Who may change it?",
+            "kind": "box",
+            "items": [],
+            "sub": "Everything in the browser. So check it again on the server.",
+            "tone": "slate",
+            "at": {
+              "x": 514,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 544,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "A hundred small questions",
+      "text": "Some things only JavaScript can do: measure an element, draw a map, use a library. Blazor can call it. With *InteractiveServer* each call is a journey.",
+      "keyIdea": "Every call to JavaScript is a round trip. Bundle them.",
+      "metrics": [
+        {
+          "label": "100 calls",
+          "value": "10.2 s",
+          "tone": "risk"
+        },
+        {
+          "label": "1 call",
+          "value": "107 ms",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "A hundred small questions",
+        "source": "local",
+        "note": "Local run: a published Blazor Web App on .NET 10 in headless Chromium, over a line with a round trip of 100 ms.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "How high are these 100 cards?",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 1000,
+              "step": 100,
+              "unit": "ms",
+              "rows": [
+                "Server, one by one",
+                "Server, all at once",
+                "WebAssembly, one by one"
+              ]
+            },
+            "cellH": 60,
+            "tCellH": 66,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 240,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 264
+          }
+        ],
+        "actors": [
+          {
+            "id": "q0",
+            "kind": "bar",
+            "label": "1",
+            "tone": "amber"
+          },
+          {
+            "id": "q1",
+            "kind": "bar",
+            "label": "2",
+            "tone": "red"
+          },
+          {
+            "id": "q2",
+            "kind": "bar",
+            "label": "3",
+            "tone": "red"
+          },
+          {
+            "id": "q3",
+            "kind": "bar",
+            "label": "4",
+            "tone": "red"
+          },
+          {
+            "id": "q4",
+            "kind": "bar",
+            "label": "5",
+            "tone": "red"
+          },
+          {
+            "id": "q5",
+            "kind": "bar",
+            "label": "6",
+            "tone": "red"
+          },
+          {
+            "id": "q6",
+            "kind": "bar",
+            "label": "7",
+            "tone": "red"
+          },
+          {
+            "id": "q7",
+            "kind": "bar",
+            "label": "8",
+            "tone": "red"
+          },
+          {
+            "id": "q8",
+            "kind": "bar",
+            "label": "9",
+            "tone": "red"
+          },
+          {
+            "id": "b1",
+            "kind": "bar",
+            "label": "100",
+            "tone": "green"
+          },
+          {
+            "id": "w1",
+            "kind": "bar",
+            "label": "100",
+            "tone": "violet"
+          }
+        ],
+        "counters": [
+          {
+            "id": "s",
+            "label": "Server, one by one",
+            "value": "…"
+          },
+          {
+            "id": "b",
+            "label": "Server, all at once",
+            "value": "…"
+          },
+          {
+            "id": "w",
+            "label": "WebAssembly",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A component lives on the server and wants to know how high the cards on the page are. Only the browser knows that, so it asks.",
+            "ms": 2700,
+            "set": {
+              "q0": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  102
+                ]
+              }
+            },
+            "counters": {
+              "s": "…"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "One question: to the browser and back, 102 ms. That’s not much, is it?",
+            "ms": 2300,
+            "set": {
+              "q0": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "But there are a hundred of them, and each one waits for the one before. In the picture you see nine.",
+            "ms": 2900,
+            "set": {
+              "q0": {
+                "state": "live"
+              },
+              "q1": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  102,
+                  102
+                ]
+              },
+              "q2": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  204,
+                  102
+                ]
+              },
+              "q3": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  306,
+                  102
+                ]
+              },
+              "q4": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  408,
+                  102
+                ]
+              },
+              "q5": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  510,
+                  102
+                ]
+              },
+              "q6": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  612,
+                  102
+                ]
+              },
+              "q7": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  714,
+                  102
+                ]
+              },
+              "q8": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  816,
+                  102
+                ]
+              }
+            },
+            "counters": {
+              "s": "10.2 s"
+            },
+            "tones": {
+              "s": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The same work in **one** question: JavaScript measures all the cards and sends back a hundred numbers.",
+            "ms": 2800,
+            "set": {
+              "b1": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  107
+                ]
+              }
+            },
+            "counters": {
+              "b": "107 ms"
+            },
+            "tones": {
+              "b": "ok"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "In WebAssembly .NET and JavaScript sit in the same tab. A hundred questions take 41 ms, and nobody notices anything.",
+            "ms": 3000,
+            "set": {
+              "w1": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  41
+                ]
+              }
+            },
+            "counters": {
+              "w": "41 ms"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "So the rule is the same as with a database: ask **one** big question, not many small ones.",
+            "ms": 2600,
+            "set": {},
+            "lines": [
+              2
+            ]
+          }
+        ],
+        "code": "for (var i = 0; i < 100; i++) { heights[i] = await module.InvokeAsync<double>(\"heightOf\", i); }\nheights = await module.InvokeAsync<double[]>(\"heights\", 100);",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "With `InteractiveServer`, a loop calls JavaScript 100 times. The way to the browser and back takes 100 ms. How long does the loop take?",
+          "options": [
+            "About 0.1 s",
+            "About 1 s",
+            "About 10 s"
+          ],
+          "answer": 2,
+          "explanation": "Each call waits for its answer before the next one starts: 100 × 100 ms.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "Where may state live, and whose is it?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Six places",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "a field",
+                  "this component",
+                  "gone"
+                ],
+                "tone": "slate",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "a scoped service",
+                  "this open page",
+                  "gone"
+                ],
+                "tone": "slate",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "the address, ?page=3",
+                  "everybody with the link",
+                  "there"
+                ],
+                "tone": "green",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "localStorage",
+                  "this browser",
+                  "there, open to all scripts"
+                ],
+                "tone": "amber",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "ProtectedLocalStorage",
+                  "this browser, sealed",
+                  "there, only for Server"
+                ],
+                "tone": "amber",
+                "id": "4"
+              },
+              {
+                "cells": [
+                  "the database",
+                  "the person, on every device",
+                  "there"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "5"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Place",
+              "Whose",
+              "After a reload"
+            ],
+            "widths": [
+              1.4,
+              1.6,
+              1.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "A singleton on the server",
+            "kind": "box",
+            "items": [],
+            "sub": "Belongs to all users at once. Good for prices, bad for baskets.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 454,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Who may change it?",
+            "kind": "box",
+            "items": [],
+            "sub": "Everything in the browser. So check it again on the server.",
+            "tone": "slate",
+            "at": {
+              "x": 514,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 544,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The tidy way",
+      "text": "Put the JavaScript for a component into a file next to it, `Chart.razor.js`. It’s loaded only when it’s needed, and nothing ends up on `window`.\n\nSince .NET 10 you can create objects and read properties directly, without writing a small function for it.",
+      "question": {
+        "prompt": "A component calls `localStorage.getItem` in `OnInitializedAsync`. With prerendering the page answers with status 500. Why?",
+        "options": [
+          "`localStorage` is full",
+          "While prerendering the code runs on the server, and there’s no browser to ask",
+          "The module is missing"
+        ],
+        "answer": 1,
+        "explanation": "JavaScript can be called from `OnAfterRenderAsync` on, when the page is really alive."
+      },
+      "scene": {
+        "code": "./Chart.razor.js   ·   next to Chart.razor, loaded when it’s needed",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Calling JavaScript, the tidy way",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "load your own file",
+                  "JS.InvokeAsync<IJSObjectReference>(\"import\", …)"
+                ],
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "call a function in it",
+                  "module.InvokeAsync<double[]>(\"heights\", 100)"
+                ],
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "create an object",
+                  "InvokeConstructorAsync(\"Chart\", …)   .NET 10"
+                ],
+                "tone": "blue",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "read or set a property",
+                  "GetValueAsync, SetValueAsync   .NET 10"
+                ],
+                "tone": "blue",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "be called back",
+                  "DotNetObjectReference and [JSInvokable]"
+                ],
+                "tone": "violet",
+                "id": "4"
+              },
+              {
+                "cells": [
+                  "not wait, WebAssembly only",
+                  "IJSInProcessRuntime, [JSImport]"
+                ],
+                "tone": "slate",
+                "id": "5"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "You want to",
+              "With"
+            ],
+            "widths": [
+              1.2,
+              2.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Not before OnAfterRenderAsync",
+            "kind": "box",
+            "items": [],
+            "sub": "While prerendering there’s no browser. The page answers 500.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 454,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "At the end",
+            "kind": "box",
+            "items": [],
+            "sub": "Dispose modules and objects, and expect a JSDisconnectedException.",
+            "tone": "amber",
+            "at": {
+              "x": 514,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 544,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Listening for somebody who has left",
+      "text": "JavaScript can also call .NET: when somebody clicks on the map, or resizes the window. For that it holds a reference to your component. And holds it. And holds it.",
+      "keyIdea": "What JavaScript starts, JavaScript has to stop. Call that from `DisposeAsync`.",
+      "sim": {
+        "title": "Listening for somebody who has left",
+        "source": "local",
+        "note": "Local run: a published Blazor Web App on .NET 10 in headless Chromium. The component was opened eleven times, then the window was resized once.",
+        "zones": [
+          {
+            "id": "b",
+            "label": "Listening to the window, in the browser",
+            "sub": "",
+            "tone": "amber",
+            "icon": "browser",
+            "layout": "row",
+            "cellW": 96,
+            "cellH": 74,
+            "tCellW": 93,
+            "tCellH": 54,
+            "x": 20,
+            "y": 70,
+            "w": 600,
+            "h": 190,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 150
+          },
+          {
+            "id": "n",
+            "label": "Components in .NET",
+            "sub": "",
+            "tone": "teal",
+            "icon": "memory",
+            "layout": "row",
+            "cellW": 320,
+            "cellH": 74,
+            "tCellW": 280,
+            "tCellH": 66,
+            "x": 640,
+            "y": 70,
+            "w": 340,
+            "h": 190,
+            "tx": 10,
+            "ty": 242,
+            "tw": 580,
+            "th": 110
+          }
+        ],
+        "actors": [
+          {
+            "id": "l0",
+            "kind": "object",
+            "label": "1",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "l1",
+            "kind": "object",
+            "label": "2",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "l2",
+            "kind": "object",
+            "label": "3",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "l3",
+            "kind": "object",
+            "label": "4",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "l4",
+            "kind": "object",
+            "label": "5",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "l5",
+            "kind": "object",
+            "label": "6",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "l6",
+            "kind": "object",
+            "label": "7",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "l7",
+            "kind": "object",
+            "label": "8",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "l8",
+            "kind": "object",
+            "label": "9",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "l9",
+            "kind": "object",
+            "label": "10",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "l10",
+            "kind": "object",
+            "label": "11",
+            "tone": "amber",
+            "w": 84,
+            "h": 58,
+            "tw": 84,
+            "th": 46
+          },
+          {
+            "id": "c1",
+            "kind": "object",
+            "label": "The chart",
+            "tone": "teal",
+            "sub": "on the page",
+            "w": 280,
+            "h": 58,
+            "tw": 265,
+            "th": 54
+          },
+          {
+            "id": "c2",
+            "kind": "object",
+            "label": "10 old charts",
+            "tone": "red",
+            "sub": "nobody sees them",
+            "w": 280,
+            "h": 58,
+            "tw": 265,
+            "th": 54
+          }
+        ],
+        "counters": [
+          {
+            "id": "l",
+            "label": "Listeners",
+            "value": "…"
+          },
+          {
+            "id": "c",
+            "label": "Calls for one resize",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A chart wants to know when the window changes its size. JavaScript listens and calls the component: `OnResize`.",
+            "ms": 2800,
+            "set": {
+              "l0": {
+                "in": "b",
+                "slot": 0
+              },
+              "c1": {
+                "in": "n",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "l": "1",
+              "c": "1"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "The user goes to another page and comes back. There’s a new chart, with a new listener. The old one is still listening.",
+            "ms": 3000,
+            "set": {
+              "l1": {
+                "in": "b",
+                "slot": 1
+              },
+              "l0": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "l": "2",
+              "c": "…"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "After eleven visits there are eleven. The browser doesn’t know that ten of them belong to nobody.",
+            "ms": 2700,
+            "set": {
+              "l0": {
+                "in": "b",
+                "slot": 0,
+                "state": "live"
+              },
+              "l1": {
+                "in": "b",
+                "slot": 1,
+                "state": "live"
+              },
+              "l2": {
+                "in": "b",
+                "slot": 2,
+                "state": "live"
+              },
+              "l3": {
+                "in": "b",
+                "slot": 3,
+                "state": "live"
+              },
+              "l4": {
+                "in": "b",
+                "slot": 4,
+                "state": "live"
+              },
+              "l5": {
+                "in": "b",
+                "slot": 5,
+                "state": "live"
+              },
+              "l6": {
+                "in": "b",
+                "slot": 6,
+                "state": "live"
+              },
+              "l7": {
+                "in": "b",
+                "slot": 7,
+                "state": "live"
+              },
+              "l8": {
+                "in": "b",
+                "slot": 8,
+                "state": "live"
+              },
+              "l9": {
+                "in": "b",
+                "slot": 9,
+                "state": "live"
+              },
+              "l10": {
+                "in": "b",
+                "slot": 10,
+                "state": "live"
+              },
+              "c2": {
+                "in": "n",
+                "slot": 1
+              }
+            },
+            "counters": {
+              "l": "11"
+            },
+            "tones": {
+              "l": "warn"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "The user makes the window smaller, once. **Eleven** calls go to .NET. With InteractiveServer each one travels over the line.",
+            "ms": 3100,
+            "set": {
+              "l0": {
+                "state": "hot"
+              },
+              "l1": {
+                "state": "hot"
+              },
+              "l2": {
+                "state": "hot"
+              },
+              "l3": {
+                "state": "hot"
+              },
+              "l4": {
+                "state": "hot"
+              },
+              "l5": {
+                "state": "hot"
+              },
+              "l6": {
+                "state": "hot"
+              },
+              "l7": {
+                "state": "hot"
+              },
+              "l8": {
+                "state": "hot"
+              },
+              "l9": {
+                "state": "hot"
+              },
+              "l10": {
+                "state": "hot"
+              },
+              "c2": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "c": "11"
+            },
+            "tones": {
+              "c": "risk"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "The reference has a second effect: as long as JavaScript may call the old charts, .NET can’t clear them away.",
+            "ms": 2800,
+            "set": {
+              "c2": {
+                "state": "blocked"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "So tidy up on both sides: stop listening in JavaScript, and let go of the references in .NET.",
+            "ms": 2800,
+            "set": {
+              "l0": {
+                "state": "dead"
+              },
+              "l1": {
+                "state": "dead"
+              },
+              "l2": {
+                "state": "dead"
+              },
+              "l3": {
+                "state": "dead"
+              },
+              "l4": {
+                "state": "dead"
+              },
+              "l5": {
+                "state": "dead"
+              },
+              "l6": {
+                "state": "dead"
+              },
+              "l7": {
+                "state": "dead"
+              },
+              "l8": {
+                "state": "dead"
+              },
+              "l9": {
+                "state": "dead"
+              },
+              "l10": {
+                "state": "live"
+              },
+              "c2": {
+                "state": "dead"
+              }
+            },
+            "counters": {
+              "l": "1",
+              "c": "1"
+            },
+            "tones": {
+              "l": "ok",
+              "c": "ok"
+            },
+            "lines": [
+              3,
+              4,
+              5
+            ]
+          }
+        ],
+        "code": "_self = DotNetObjectReference.Create(this);\n_listener = await _module.InvokeAsync<IJSObjectReference>(\"listen\", _self);\nawait _listener.InvokeVoidAsync(\"stop\");\nawait _listener.DisposeAsync();\n_self.Dispose();",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "A component registers a listener in JavaScript and never removes it. The user opens the page eleven times, then resizes the window once. How many calls reach .NET?",
+          "options": [
+            "1",
+            "11",
+            "0, the old ones are gone"
+          ],
+          "answer": 1,
+          "explanation": "Each visit added a listener, and the window keeps them all.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "./Chart.razor.js   ·   next to Chart.razor, loaded when it’s needed",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Calling JavaScript, the tidy way",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "load your own file",
+                  "JS.InvokeAsync<IJSObjectReference>(\"import\", …)"
+                ],
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "call a function in it",
+                  "module.InvokeAsync<double[]>(\"heights\", 100)"
+                ],
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "create an object",
+                  "InvokeConstructorAsync(\"Chart\", …)   .NET 10"
+                ],
+                "tone": "blue",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "read or set a property",
+                  "GetValueAsync, SetValueAsync   .NET 10"
+                ],
+                "tone": "blue",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "be called back",
+                  "DotNetObjectReference and [JSInvokable]"
+                ],
+                "tone": "violet",
+                "id": "4"
+              },
+              {
+                "cells": [
+                  "not wait, WebAssembly only",
+                  "IJSInProcessRuntime, [JSImport]"
+                ],
+                "tone": "slate",
+                "id": "5"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "You want to",
+              "With"
+            ],
+            "widths": [
+              1.2,
+              2.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Not before OnAfterRenderAsync",
+            "kind": "box",
+            "items": [],
+            "sub": "While prerendering there’s no browser. The page answers 500.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 454,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "At the end",
+            "kind": "box",
+            "items": [],
+            "sub": "Dispose modules and objects, and expect a JSDisconnectedException.",
+            "tone": "amber",
+            "at": {
+              "x": 514,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 544,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The pasted complaint",
+      "text": "This one I found while measuring, and it surprised me. There’s no exception in your code, and the user sees nothing wrong. Only the text is missing.",
+      "keyIdea": "With *InteractiveServer* put a `maxlength` on every text box, and never trust that a text has arrived.",
+      "sim": {
+        "title": "The pasted complaint",
+        "source": "local",
+        "note": "Local run: a published Blazor Web App on .NET 10 in headless Chromium, with InteractiveServer. 16,300 characters got through, 16,400 didn’t. WebAssembly has no such limit.",
+        "zones": [
+          {
+            "id": "w",
+            "label": "shop.example/complaint",
+            "sub": "",
+            "tone": "slate",
+            "look": "window",
+            "pageW": 380,
+            "x": 20,
+            "y": 70,
+            "w": 380,
+            "h": 190,
+            "tx": 90,
+            "ty": 80,
+            "tw": 420,
+            "th": 190
+          },
+          {
+            "id": "l",
+            "label": "On the line",
+            "sub": "",
+            "tone": "blue",
+            "icon": "link",
+            "layout": "column",
+            "cellW": 250,
+            "cellH": 72,
+            "tCellW": 265,
+            "tCellH": 54,
+            "x": 420,
+            "y": 70,
+            "w": 270,
+            "h": 190,
+            "tx": 10,
+            "ty": 282,
+            "tw": 285,
+            "th": 150
+          },
+          {
+            "id": "s",
+            "label": "On the server",
+            "sub": "",
+            "tone": "teal",
+            "icon": "server",
+            "layout": "column",
+            "cellW": 250,
+            "cellH": 72,
+            "tCellW": 265,
+            "tCellH": 54,
+            "x": 710,
+            "y": 70,
+            "w": 270,
+            "h": 190,
+            "tx": 305,
+            "ty": 282,
+            "tw": 285,
+            "th": 150
+          }
+        ],
+        "actors": [
+          {
+            "id": "i",
+            "kind": "input",
+            "label": "To whom it may concern: …",
+            "tone": "slate"
+          },
+          {
+            "id": "sv",
+            "kind": "button",
+            "label": "Save",
+            "tone": "teal"
+          },
+          {
+            "id": "r",
+            "kind": "text",
+            "label": "Rejoining the server…",
+            "tone": "red"
+          },
+          {
+            "id": "m",
+            "kind": "object",
+            "label": "one message",
+            "tone": "blue",
+            "sub": "80 KB, the text twice",
+            "w": 230,
+            "h": 56,
+            "tw": 250,
+            "th": 46
+          },
+          {
+            "id": "m2",
+            "kind": "object",
+            "label": "one message",
+            "tone": "green",
+            "sub": "80 KB, the text twice",
+            "w": 230,
+            "h": 56,
+            "tw": 250,
+            "th": 46
+          },
+          {
+            "id": "li",
+            "kind": "object",
+            "label": "at most 32 KB",
+            "tone": "amber",
+            "sub": "per message",
+            "w": 230,
+            "h": 56,
+            "tw": 250,
+            "th": 46
+          },
+          {
+            "id": "t",
+            "kind": "object",
+            "label": "_text",
+            "tone": "teal",
+            "sub": "0 characters",
+            "w": 230,
+            "h": 56,
+            "tw": 250,
+            "th": 46
+          },
+          {
+            "id": "e",
+            "kind": "object",
+            "label": "saved",
+            "tone": "red",
+            "sub": "an empty complaint",
+            "w": 230,
+            "h": 56,
+            "tw": 250,
+            "th": 46
+          }
+        ],
+        "counters": [
+          {
+            "id": "b",
+            "label": "In the box",
+            "value": "…"
+          },
+          {
+            "id": "n",
+            "label": "In .NET",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A customer is angry. They have written 40,000 characters in Word and paste them into the form.",
+            "ms": 2500,
+            "set": {
+              "i": {
+                "in": "w",
+                "box": [
+                  20,
+                  14,
+                  340,
+                  60
+                ]
+              },
+              "sv": {
+                "in": "w",
+                "box": [
+                  20,
+                  92,
+                  110,
+                  44
+                ]
+              },
+              "t": {
+                "in": "s",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "b": "40,000",
+              "n": "0"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "They leave the box. The browser sends the text to the server, in **one** message, and there it’s in twice: as the event, and as the new value of the box.",
+            "ms": 3500,
+            "set": {
+              "m": {
+                "in": "l",
+                "slot": 0
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The server accepts 32 KB per message. This one is bigger, so it doesn’t read it, and **closes the connection**.",
+            "ms": 3000,
+            "set": {
+              "li": {
+                "in": "s",
+                "slot": 1
+              },
+              "m": {
+                "state": "blocked"
+              },
+              "r": {
+                "in": "w",
+                "box": [
+                  150,
+                  99,
+                  210,
+                  30
+                ]
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Blazor connects again, in less than a second. The message goes away. The text is still in the box, and everything looks fine.",
+            "ms": 3200,
+            "set": {
+              "r": {
+                "state": "gone"
+              },
+              "li": {
+                "state": "live"
+              },
+              "m": {
+                "state": "gone"
+              },
+              "i": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "But .NET never got it. The customer clicks **Save**, and you store an empty complaint. Nobody sees an error.",
+            "ms": 3100,
+            "set": {
+              "i": {
+                "state": "live"
+              },
+              "sv": {
+                "state": "hot"
+              },
+              "li": {
+                "state": "gone"
+              },
+              "t": {
+                "state": "hot"
+              },
+              "e": {
+                "in": "s",
+                "slot": 1,
+                "state": "blocked"
+              }
+            },
+            "counters": {
+              "n": "0"
+            },
+            "tones": {
+              "n": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "So limit the box to what fits, and check on the server that a text is there. If you really need long texts, raise the limit.",
+            "ms": 3200,
+            "set": {
+              "e": {
+                "state": "gone"
+              },
+              "sv": {
+                "state": "live"
+              },
+              "m2": {
+                "in": "l",
+                "slot": 0
+              },
+              "t": {
+                "state": "live",
+                "sub": "40,000 characters"
+              }
+            },
+            "counters": {
+              "n": "40,000"
+            },
+            "tones": {
+              "n": "ok"
+            },
+            "lines": [
+              2,
+              3
+            ]
+          }
+        ],
+        "code": "<textarea @bind=\"_text\"></textarea>\n<textarea @bind=\"_text\" maxlength=\"10000\"></textarea>\n@* Program.cs: … .AddHubOptions(o => o.MaximumReceiveMessageSize = 256 * 1024); *@",
+        "lang": "razor",
+        "predict": {
+          "prompt": "With `InteractiveServer`, somebody pastes 40,000 characters into a text box and leaves it. What happens?",
+          "options": [
+            "It works, only a little more slowly",
+            "The connection breaks, and .NET doesn’t get the text",
+            "The text is cut off at 32,000 characters"
+          ],
+          "answer": 1,
+          "explanation": "A message to the server may have 32 KB. If it’s bigger, the server closes the connection. The box still shows the text.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "./Chart.razor.js   ·   next to Chart.razor, loaded when it’s needed",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Calling JavaScript, the tidy way",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "load your own file",
+                  "JS.InvokeAsync<IJSObjectReference>(\"import\", …)"
+                ],
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "call a function in it",
+                  "module.InvokeAsync<double[]>(\"heights\", 100)"
+                ],
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "create an object",
+                  "InvokeConstructorAsync(\"Chart\", …)   .NET 10"
+                ],
+                "tone": "blue",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "read or set a property",
+                  "GetValueAsync, SetValueAsync   .NET 10"
+                ],
+                "tone": "blue",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "be called back",
+                  "DotNetObjectReference and [JSInvokable]"
+                ],
+                "tone": "violet",
+                "id": "4"
+              },
+              {
+                "cells": [
+                  "not wait, WebAssembly only",
+                  "IJSInProcessRuntime, [JSImport]"
+                ],
+                "tone": "slate",
+                "id": "5"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "You want to",
+              "With"
+            ],
+            "widths": [
+              1.2,
+              2.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Not before OnAfterRenderAsync",
+            "kind": "box",
+            "items": [],
+            "sub": "While prerendering there’s no browser. The page answers 500.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 454,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "At the end",
+            "kind": "box",
+            "items": [],
+            "sub": "Dispose modules and objects, and expect a JSDisconnectedException.",
+            "tone": "amber",
+            "at": {
+              "x": 514,
+              "y": 392,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 544,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Two questions for state: **whose** is it, and **how long** must it live? One for JavaScript: **how often** do I cross the border?\n\nIn an interview, start with the singleton. It shows that you know what a server is: one process, many people.",
+      "scene": {
+        "code": "Whose state is it, how long does it live, and how far away is the browser?",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "State",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "one for everybody",
+                "value": "AddSingleton",
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "text": "one per open page",
+                "value": "AddScoped",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "survives F5",
+                "value": "the address",
+                "tone": "green",
+                "id": "2"
+              },
+              {
+                "text": "belongs to a person",
+                "value": "the database",
+                "tone": "green",
+                "id": "3"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "JavaScript",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "first call",
+                "value": "OnAfterRenderAsync",
+                "tone": "violet",
+                "id": "0"
+              },
+              {
+                "text": "many calls",
+                "value": "one big one",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "long texts",
+                "value": "maxlength",
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "text": "at the end",
+                "value": "DisposeAsync",
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 514,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 290,
+              "w": 576
+            }
+          },
+          {
+            "id": "p",
+            "title": "Measured with InteractiveServer",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "10.2 s → 107 ms",
+                "value": "100 questions, or one",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "11 → 1",
+                "value": "calls per resize",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "16,400",
+                "value": "characters are too many",
+                "tone": "red",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 490,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "First I ask **whose** the state is. With *InteractiveServer* all users share one process. A **singleton** there belongs to everybody, which is right for prices and wrong for a basket. **Scoped** is one per circuit, so per open page, not per user. In WebAssembly the whole app belongs to one tab, so the difference doesn’t show.\n\nThen I ask how long it has to live. Fields and scoped services are gone after a **reload**. Filters and page numbers go into the **address**, settings into `localStorage`, and what belongs to a person into the **database**.\n\n**JavaScript** I call from `OnAfterRenderAsync`, because there’s no browser while prerendering. I load a module next to the component. With *InteractiveServer* every call is a round trip, so I bundle: one call with 100 values instead of 100 calls.\n\nIf JavaScript calls back, I give it a `DotNetObjectReference`, and in `DisposeAsync` I stop the listener and dispose the references.\n\nAnd I keep the 32 KB per message in mind. Long texts need a `maxlength` or a higher limit.",
+    "codeCaption": "ColumnChart.razor",
+    "code": "@implements IAsyncDisposable\n@inject IJSRuntime JS\n\n<div @ref=\"_box\" style=\"height: 20rem\"></div>\n\n@code {\n    [Parameter, EditorRequired] public double[] Values { get; set; } = [];\n    [Parameter] public EventCallback<int> Picked { get; set; }\n\n    private ElementReference _box;\n    private IJSObjectReference? _module, _chart;\n    private DotNetObjectReference<ColumnChart>? _self;\n    private bool _changed;\n\n    protected override void OnParametersSet() => _changed = true;\n\n    // 1. Not earlier: only now there's an element, and a browser.\n    protected override async Task OnAfterRenderAsync(bool firstRender)\n    {\n        if (firstRender)\n        {\n            // 2. A module of its own, loaded once.\n            _module = await JS.InvokeAsync<IJSObjectReference>(\"import\", \"./ColumnChart.razor.js\");\n            _self = DotNetObjectReference.Create(this);\n            _chart = await _module.InvokeAsync<IJSObjectReference>(\"create\", _box, _self);\n        }\n\n        if (_changed && _chart is not null)\n        {\n            _changed = false;\n            // 3. All values in one call, not one call per column.\n            await _chart.InvokeVoidAsync(\"draw\", Values);\n        }\n    }\n\n    [JSInvokable]\n    public Task OnPicked(int index) => InvokeAsync(() => Picked.InvokeAsync(index));\n\n    // 4. JavaScript stops listening, .NET lets go of its references.\n    public async ValueTask DisposeAsync()\n    {\n        try\n        {\n            if (_chart is not null) { await _chart.InvokeVoidAsync(\"destroy\"); await _chart.DisposeAsync(); }\n            if (_module is not null) { await _module.DisposeAsync(); }\n        }\n        catch (JSDisconnectedException) { /* the page is gone already */ }\n        _self?.Dispose();\n    }\n}",
+    "codeLang": "razor",
+    "codeStandalone": false,
+    "traps": [
+      "Keeping the data of a user in a singleton. On a server all users share it.",
+      "Thinking that scoped means “per user”. It’s one per open page, and a reload makes a new one.",
+      "Calling JavaScript in `OnInitializedAsync`. While prerendering that’s an exception.",
+      "Calling JavaScript in a loop. With InteractiveServer every call costs a round trip.",
+      "Never removing listeners. Each visit adds one, and they all call .NET.",
+      "A text box without `maxlength`. Above 32 KB per message the server closes the connection, and the text is lost.",
+      "Trusting values from `localStorage`. Everybody can change them."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "A team moves an app from WebAssembly to `InteractiveServer`. Afterwards customers see each other’s addresses. What’s the likely cause?",
+      "options": [
+        "The browser’s cache",
+        "A singleton that holds the address",
+        "Missing HTTPS"
+      ],
+      "answer": 1,
+      "explanation": "In WebAssembly each tab had its own singleton. On the server there’s one for everybody."
+    },
+    {
+      "prompt": "Ada fills her basket in one tab. In a second tab it’s empty. The basket is in a scoped service. Is that a bug in Blazor?",
+      "options": [
+        "Yes",
+        "No, scoped means one per open page",
+        "No, the second tab is only slow"
+      ],
+      "answer": 1,
+      "explanation": "Each tab has its own circuit, and with it its own scoped services."
+    },
+    {
+      "prompt": "Where does the page number of a list belong?",
+      "options": [
+        "Into a field",
+        "Into the address",
+        "Into a singleton"
+      ],
+      "answer": 1,
+      "explanation": "Then a reload, the back button and a link to a colleague all work."
+    },
+    {
+      "prompt": "100 calls to JavaScript take 41 ms in WebAssembly and 10.2 s with `InteractiveServer`. Why?",
+      "options": [
+        "The server is slower",
+        "Each call travels to the browser and back",
+        "JavaScript is slower there"
+      ],
+      "answer": 1,
+      "explanation": "With a round trip of 100 ms, a hundred calls one after the other take ten seconds."
+    },
+    {
+      "prompt": "What do you pass to JavaScript so that it can call a method of your component?",
+      "options": [
+        "A `DotNetObjectReference`",
+        "The component’s name",
+        "An `EventCallback`"
+      ],
+      "answer": 0,
+      "explanation": "And you dispose it at the end, or the component stays in memory."
+    }
+  ]
+}

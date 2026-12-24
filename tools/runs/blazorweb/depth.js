@@ -52,4 +52,4 @@ async function errors(context) {
 }
 
 const jobs = { life, steps, route, callback, errors, stays, clock }, wanted = process.argv.slice(2).filter(a => !a.startsWith('--'));
-withServer(async app => { const browser = await chromium.launch(); try { for (const j of wanted.length ? wanted : Object.keys(jobs)) { console.log(`== ${j}`); const context = await browser.newContext(); await jobs[j](context, app, browser); await context.close(); } } finally { await browser.close(); } }).catch(e => { console.error(e); process.exitCode = 1; });
+withServer(async app => { const browser = await chromium.launch(); try { for (const j of wanted.length ? wanted : Object.keys(jobs)) { console.log(`== ${j}`); const context = await browser.newContext(); await jobs[j](context, app, browser); await context.close(); } } finally { await browser.close(); } }, '--retained', '0').catch(e => { console.error(e); process.exitCode = 1; });
