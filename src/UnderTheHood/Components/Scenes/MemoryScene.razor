@@ -8,17 +8,27 @@
     <g class="sc-panel-group">
         <rect class="sc-panel" x="@N(L.StackX)" y="@N(L.Top)" width="@N(L.StackW)" height="@N(L.Bottom - L.Top)" rx="16" />
         <g><text class="sc-panel-title" x="@N(L.StackX + 16)" y="@N(L.Top + 28)">Stack</text></g>
-        @{ var stackSub = Frame.StackLabel.Length > 0 ? Frame.StackLabel : "one per thread · grows ↑"; var heapSub = Frame.HeapLabel.Length > 0 ? Frame.HeapLabel : "shared · GC"; }
-        <g><text class="sc-panel-sub" x="@N(Tall ? L.StackX + 16 : L.StackX + L.StackW - 16)" y="@N(L.Top + (Tall ? 50 : 28))" text-anchor="@(Tall ? "start" : "end")" textLength="@Fit(stackSub, L.StackW - 32, 6.6)" lengthAdjust="spacingAndGlyphs">@stackSub</text></g>
+        @{ var stackSub = Frame.StackLabel.Length > 0 ? Frame.StackLabel : "one per thread · grows ↑"; var heapSub = Frame.HeapLabel.Length > 0 ? Frame.HeapLabel : "shared · GC";
+           var stackFit = TextFit.In(TextFit.Sans(stackSub, 13), Tall ? L.StackW - 32 : L.StackW - 90, 13); var heapFit = TextFit.In(TextFit.Sans(heapSub, 13), Tall ? L.HeapW - 32 : L.HeapW - 170, 13); }
+        <g><text class="sc-panel-sub" x="@N(Tall ? L.StackX + 16 : L.StackX + L.StackW - 16)" y="@N(L.Top + (Tall ? 50 : 28))" text-anchor="@(Tall ? "start" : "end")" textLength="@stackFit.Length" style="@stackFit.Style" lengthAdjust="spacingAndGlyphs">@stackSub</text></g>
         <rect class="sc-panel heap" x="@N(L.HeapX)" y="@N(L.Top)" width="@N(L.HeapW)" height="@N(L.Bottom - L.Top)" rx="16" />
         <g><text class="sc-panel-title" x="@N(L.HeapX + 16)" y="@N(L.Top + 28)">Managed heap</text></g>
-        <g><text class="sc-panel-sub" x="@N(Tall ? L.HeapX + 16 : L.HeapX + L.HeapW - 16)" y="@N(L.Top + (Tall ? 50 : 28))" text-anchor="@(Tall ? "start" : "end")" textLength="@Fit(heapSub, Tall ? L.HeapW - 32 : L.HeapW - 170, 6.6)" lengthAdjust="spacingAndGlyphs">@heapSub</text></g>
+        <g><text class="sc-panel-sub" x="@N(Tall ? L.HeapX + 16 : L.HeapX + L.HeapW - 16)" y="@N(L.Top + (Tall ? 50 : 28))" text-anchor="@(Tall ? "start" : "end")" textLength="@heapFit.Length" style="@heapFit.Style" lengthAdjust="spacingAndGlyphs">@heapSub</text></g>
         @foreach (var band in _bands)
         {
             <g @key="@("band-" + band.Name)">
                 <rect class="sc-band" x="@N(L.HeapX + 10)" y="@N(band.Y)" width="@N(L.HeapW - 20)" height="@N(band.H)" rx="10" />
                 <g><text class="sc-band-label" x="@N(L.HeapX + L.HeapW - 20)" y="@N(band.Y + 18)" text-anchor="end">@band.Name</text></g>
             </g>
+        }
+    </g>
+
+    @* Pointers run in the gaps between boxes (PointerRoute). *@
+    <g class="sc-pointers">
+        @foreach (var p in _pointers)
+        {
+            <path @key="@p.Key" class="@($"sc-ptr{(p.Dead ? " dead" : "")}")" d="@p.Path" style="@($"d: path('{p.Path}');")" pathLength="1" />
+            <circle @key="@(p.Key + "-tip")" class="@($"sc-ptr-tip{(p.Dead ? " dead" : "")}")" r="5" cx="@N(p.TipX)" cy="@N(p.TipY)" />
         }
     </g>
 
@@ -30,10 +40,23 @@
                 <rect class="sc-box" width="@N(f.W)" height="@N(f.H)" rx="10" />
                 <rect class="sc-box-head" width="@N(f.W)" height="@N(L.HeadH)" rx="10" />
                 <rect class="sc-box-head-fill" x="1" y="@N(L.HeadH - 10)" width="@N(f.W - 2)" height="10" />
-                <g><text class="sc-box-title" x="14" y="@N(L.HeadH / 2 + 6)" textLength="@Fit(f.Frame.Name, f.W - 28 - (f.Frame.State is "hot" or "new" ? 84 : 0), 9.1)" lengthAdjust="spacingAndGlyphs">@f.Frame.Name</text></g>
+                @{
+                    var titleRoom = f.W - 28 - (f == _running ? 72 : 0);
+                    var (owner, method) = TextFit.Mono(f.Frame.Name, 15) > titleRoom ? Split(f.Frame.Name) : ("", f.Frame.Name);
+                    var running = "◀ running";
+                    if (f == _running && TextFit.Mono(method, 15) > titleRoom) { running = "◀"; titleRoom += 58; }
+                    var baseline = L.HeadH / 2 + (owner.Length > 0 ? 13 : 6);
+                    var title = TextFit.In(TextFit.Mono(method, 15), titleRoom, 15);
+                }
+                @if (owner.Length > 0)
+                {
+                    var type = TextFit.In(TextFit.Mono(owner, 12), f.W - 28, 12);
+                    <g><text class="sc-box-owner" x="14" y="17" textLength="@type.Length" style="@type.Style" lengthAdjust="spacingAndGlyphs">@owner</text></g>
+                }
+                <g><text class="sc-box-title" x="14" y="@N(baseline)" textLength="@title.Length" style="@title.Style" lengthAdjust="spacingAndGlyphs">@method</text></g>
                 @if (f == _running)
                 {
-                    <g><text class="sc-sp" x="@N(f.W - 12)" y="@N(L.HeadH / 2 + 6)" text-anchor="end">◀ running</text></g>
+                    <g><text class="sc-sp" x="@N(f.W - 12)" y="@N(baseline)" text-anchor="end">@running</text></g>
                 }
                 @if (f.Frame.Slots.Count == 0)
                 {
@@ -48,16 +71,7 @@
                         {
                             <rect class="sc-slot-fill" x="6" y="@N(y + 4)" width="@N(f.W - 12)" height="@N(L.SlotH - 8)" rx="6" />
                         }
-                        <g><text class="sc-slot-name" x="14" y="@N(y + L.SlotH / 2 + 6)">@s.Name</text></g>
-                        @if (s.Ref.Length > 0)
-                        {
-                            <circle class="sc-ref-dot" cx="@N(f.W - 22)" cy="@N(y + L.SlotH / 2)" r="6" />
-                            <g><text class="sc-slot-value ref" x="@N(f.W - 36)" y="@N(y + L.SlotH / 2 + 6)" text-anchor="end" textLength="@Fit(s.Value, f.W - 64 - s.Name.Length * 9.1, 7.3)" lengthAdjust="spacingAndGlyphs">@(s.Value.Length > 0 ? s.Value : "ref")</text></g>
-                        }
-                        else
-                        {
-                            <g><text class="sc-slot-value" x="@N(f.W - 14)" y="@N(y + L.SlotH / 2 + 6)" text-anchor="end" textLength="@Fit(s.Value, f.W - 42 - s.Name.Length * 9.1, 9.1)" lengthAdjust="spacingAndGlyphs">@s.Value</text></g>
-                        }
+                        @Slot(s, f.W, y + L.SlotH / 2 + 6, _leftward.Contains($"{f.Frame.Id}.{s.Name}"))
                     </g>
                 }
             </g>
@@ -74,10 +88,15 @@
                 {
                     <rect class="sc-box-head-fill obj" x="1" y="@N(L.HeadH - 10)" width="@N(o.W - 2)" height="10" />
                 }
-                <g><text class="sc-box-title" x="14" y="@N(L.HeadH / 2 + 6)" textLength="@Fit(o.Obj.Type, o.W - 28 - (o.Obj.State == "garbage" ? (o.W >= 220 ? 90 : 16) : 0), 9.1)" lengthAdjust="spacingAndGlyphs">@o.Obj.Type</text></g>
-                @if (o.Obj.State == "garbage")
+                @{
+                    var typeNeed = TextFit.Mono(o.Obj.Type, 15);
+                    var garbage = o.Obj.State != "garbage" ? "" : typeNeed <= o.W - 118 ? "unreachable" : "✗";
+                    var name = TextFit.In(typeNeed, o.W - 28 - (garbage.Length > 1 ? 90 : garbage.Length * 16), 15);
+                }
+                <g><text class="sc-box-title" x="14" y="@N(L.HeadH / 2 + 6)" textLength="@name.Length" style="@name.Style" lengthAdjust="spacingAndGlyphs">@o.Obj.Type</text></g>
+                @if (garbage.Length > 0)
                 {
-                    <g><text class="sc-garbage" x="@N(o.W - 12)" y="@N(L.HeadH / 2 + 5)" text-anchor="end">@(o.W >= 220 ? "unreachable" : "✗")</text></g>
+                    <g><text class="sc-garbage" x="@N(o.W - 12)" y="@N(L.HeadH / 2 + 5)" text-anchor="end">@garbage</text></g>
                 }
                 @for (var i = 0; i < o.Obj.Fields.Count; i++)
                 {
@@ -88,56 +107,60 @@
                         {
                             <rect class="sc-slot-fill" x="6" y="@N(y + 4)" width="@N(o.W - 12)" height="@N(L.SlotH - 8)" rx="6" />
                         }
-                        <g><text class="sc-slot-name" x="14" y="@N(y + L.SlotH / 2 + 6)">@s.Name</text></g>
-                        @if (s.Ref.Length > 0)
-                        {
-                            <circle class="sc-ref-dot" cx="@N(o.W - 22)" cy="@N(y + L.SlotH / 2)" r="6" />
-                            <g><text class="sc-slot-value ref" x="@N(o.W - 36)" y="@N(y + L.SlotH / 2 + 6)" text-anchor="end" textLength="@Fit(s.Value, o.W - 64 - s.Name.Length * 9.1, 7.3)" lengthAdjust="spacingAndGlyphs">@(s.Value.Length > 0 ? s.Value : "ref")</text></g>
-                        }
-                        else
-                        {
-                            <g><text class="sc-slot-value" x="@N(o.W - 14)" y="@N(y + L.SlotH / 2 + 6)" text-anchor="end" textLength="@Fit(s.Value, o.W - 42 - s.Name.Length * 9.1, 9.1)" lengthAdjust="spacingAndGlyphs">@s.Value</text></g>
-                        }
+                        @Slot(s, o.W, y + L.SlotH / 2 + 6, _leftward.Contains($"{o.Obj.Id}.{s.Name}"))
                     </g>
                 }
             </g>
         </g>
     }
-
-    @* Pointers last, so they draw over the boxes. *@
-    <g class="sc-pointers">
-        @foreach (var p in _pointers)
-        {
-            <path @key="@p.Key" class="@($"sc-ptr{(p.Dead ? " dead" : "")}")" d="@p.Path" style="@($"d: path('{p.Path}');")" pathLength="1" />
-            <circle @key="@(p.Key + "-tip")" class="@($"sc-ptr-tip{(p.Dead ? " dead" : "")}")" r="5" cx="@N(p.TipX)" cy="@N(p.TipY)" />
-        }
-    </g>
 </g>
 
 @code {
     [Parameter, EditorRequired] public SceneFrame Frame { get; set; } = new();
     [Parameter] public bool Tall { get; set; }
 
-    private sealed record Layout(double StackX, double StackW, double HeapX, double HeapW, double Top, double Bottom,
-                                 int HeapCols, double HeadH, double SlotH, double Gap);
+    /// <summary>How far down the panels reach; zero for the full canvas.</summary>
+    [Parameter] public double Bottom { get; set; }
 
-    private Layout L => Tall
-        ? new Layout(12, 282, 306, 282, 84, 808, 1, 40, 36, 12)
-        : new Layout(24, 380, 448, 528, 84, 604, 2, 40, 34, 12);
+    private MemoryLayout L => MemoryLayout.For(Tall, Bottom > 0 ? Bottom : Tall ? MemoryLayout.TallBottom : MemoryLayout.WideBottom);
 
-    private sealed record PlacedFrame(MemFrame Frame, double X, double Y, double W, double H);
-    private sealed record PlacedObject(HeapObject Obj, double X, double Y, double W, double H);
+    // A local or field: its name on the left, its value on the right. A reference has a dot on the edge its pointer leaves from.
+    private static RenderFragment Slot(Slot s, double width, double y, bool leftward) => __builder =>
+    {
+        var isRef = s.Ref.Length > 0;
+        var shown = isRef && s.Value.Length == 0 ? "ref" : s.Value;
+        var size = isRef ? 12.0 : 15.0;
+        var (nameNeed, valueNeed) = (TextFit.Mono(s.Name, 15), TextFit.Mono(shown, size));
+        var room = TextFit.Share(nameNeed, valueNeed, width - (isRef ? 40 : 38));
+        var (name, value) = (TextFit.In(nameNeed, room.First, 15), TextFit.In(valueNeed, room.Second, size));
+        <g><text class="sc-slot-name" x="14" y="@N(y)" textLength="@name.Length" style="@name.Style" lengthAdjust="spacingAndGlyphs">@s.Name</text></g>
+        @if (isRef)
+        {
+            <circle class="sc-ref-dot" cx="@N(leftward ? 0 : width)" cy="@N(y - 6)" r="6" />
+        }
+        <g><text class="@($"sc-slot-value{(isRef ? " ref" : "")}")" x="@N(width - (isRef ? 16 : 14))" y="@N(y)" text-anchor="end" textLength="@value.Length" style="@value.Style" lengthAdjust="spacingAndGlyphs">@shown</text></g>
+    };
+
+    // "Type.Method()" becomes the type above and the method below.
+    private static (string Owner, string Method) Split(string title)
+    {
+        var call = title.IndexOf('(');
+        var dot = title.LastIndexOf('.', call < 0 ? title.Length - 1 : call);
+        return dot > 0 ? (title[..dot], title[(dot + 1)..]) : ("", title);
+    }
+
+    private sealed record PlacedFrame(MemFrame Frame, double X, double Y, double W, double H) { public SceneBox Box => new(X, Y, W, H); }
+    private sealed record PlacedObject(HeapObject Obj, double X, double Y, double W, double H) { public SceneBox Box => new(X, Y, W, H); }
     private sealed record Pointer(string Key, string Path, double TipX, double TipY, bool Dead);
 
     private List<PlacedFrame> _frames = [];
     private List<PlacedObject> _objects = [];
     private List<Pointer> _pointers = [];
+    // The references ("owner.name") whose target is to the left of them.
+    private HashSet<string> _leftward = [];
     private PlacedFrame? _running;
     private sealed record Band(string Name, double Y, double H);
     private List<Band> _bands = [];
-
-    // An object with no fields is just its header.
-    private double ObjectH(HeapObject o) => o.Fields.Count == 0 ? L.HeadH : L.HeadH + o.Fields.Count * L.SlotH + 6;
 
     protected override void OnParametersSet()
     {
@@ -148,7 +171,7 @@
         var bottom = l.Bottom - 16;
         foreach (var f in Frame.Stack)
         {
-            var h = l.HeadH + Math.Max(1, f.Slots.Count) * l.SlotH + 6;
+            var h = l.FrameH(f);
             bottom -= h;
             _frames.Add(new PlacedFrame(f, l.StackX + 16, bottom, w, h));
             bottom -= l.Gap;
@@ -160,24 +183,24 @@
         if (Frame.Regions.Count == 0)
         {
             // Objects fill the heap column by column, in the order they were allocated.
-            var colW = (l.HeapW - 16 - 16 * l.HeapCols) / l.HeapCols;
-            var colY = Enumerable.Repeat(l.Top + (Tall ? 64 : 48), l.HeapCols).ToArray();
+            var colW = (l.HeapW - 32 - l.ColGap * (l.HeapCols - 1)) / l.HeapCols;
+            var colY = Enumerable.Repeat(l.HeapTop, l.HeapCols).ToArray();
             for (var i = 0; i < Frame.Heap.Count; i++)
             {
                 var o = Frame.Heap[i];
                 var col = i % l.HeapCols;
-                var h = ObjectH(o);
-                _objects.Add(new PlacedObject(o, l.HeapX + 16 + col * (colW + 16), colY[col], colW, h));
+                var h = l.ObjectH(o);
+                _objects.Add(new PlacedObject(o, l.HeapX + 16 + col * (colW + l.ColGap), colY[col], colW, h));
                 colY[col] += h + l.Gap + 14;
             }
         }
         else
         {
             // Bands split the heap top to bottom (gen 0 on top); each band lays its objects out in rows.
-            var top = l.Top + (Tall ? 60 : 44);
+            var top = l.BandTop;
             var bandH = (l.Bottom - 10 - top - (Frame.Regions.Count - 1) * 8) / Frame.Regions.Count;
-            var cols = Tall ? 2 : 3;
-            var colW = (l.HeapW - 36 - (cols - 1) * 12) / cols;
+            var cols = l.BandCols;
+            var colW = (l.HeapW - 36 - (cols - 1) * l.BandGap) / cols;
             for (var b = 0; b < Frame.Regions.Count; b++)
             {
                 var y0 = top + b * (bandH + 8);
@@ -189,24 +212,21 @@
                 {
                     var col = i % cols;
                     if (col == 0 && i > 0) { rowY += rowH + 18; rowH = 0; }
-                    var h = ObjectH(inBand[i]);
-                    _objects.Add(new PlacedObject(inBand[i], l.HeapX + 18 + col * (colW + 12), rowY, colW, h));
+                    var h = l.ObjectH(inBand[i]);
+                    _objects.Add(new PlacedObject(inBand[i], l.HeapX + 18 + col * (colW + l.BandGap), rowY, colW, h));
                     rowH = Math.Max(rowH, h);
                 }
             }
         }
 
-        var byId = _objects.ToDictionary(o => o.Obj.Id);
         _pointers = [];
+        _leftward = [];
         foreach (var f in _frames)
         {
             for (var i = 0; i < f.Frame.Slots.Count; i++)
             {
                 var s = f.Frame.Slots[i];
-                if (s.Ref.Length == 0 || !byId.TryGetValue(s.Ref, out var target)) continue;
-                var sx = f.X + f.W - 22;
-                var sy = f.Y + l.HeadH + i * l.SlotH + l.SlotH / 2;
-                _pointers.Add(Link($"{f.Frame.Id}.{s.Name}->{s.Ref}", sx, sy, target, f.Frame.State == "popped", s.RefField));
+                Link($"{f.Frame.Id}.{s.Name}", f.Box, f.Y + l.HeadH + (i + 0.5) * l.SlotH, s.Ref, s.RefField, f.Frame.State == "popped");
             }
         }
         foreach (var o in _objects)
@@ -214,38 +234,20 @@
             for (var i = 0; i < o.Obj.Fields.Count; i++)
             {
                 var s = o.Obj.Fields[i];
-                if (s.Ref.Length == 0 || !byId.TryGetValue(s.Ref, out var target)) continue;
-                var sx = o.X + o.W - 22;
-                var sy = o.Y + l.HeadH + i * l.SlotH + l.SlotH / 2;
-                _pointers.Add(Link($"{o.Obj.Id}.{s.Name}->{s.Ref}", sx, sy, target, o.Obj.State == "garbage", s.RefField));
+                Link($"{o.Obj.Id}.{s.Name}", o.Box, o.Y + l.HeadH + (i + 0.5) * l.SlotH, s.Ref, s.RefField, o.Obj.State == "garbage");
             }
         }
     }
 
-    // A curve from a slot's dot to the left edge of the target object's header (or its right edge when the target is to the left).
-    private Pointer Link(string key, double sx, double sy, PlacedObject t, bool dead, string field = "")
+    private void Link(string from, SceneBox box, double y, string target, string field, bool dead)
     {
-        var tx = t.X + 2;
-        var fi = field.Length > 0 ? t.Obj.Fields.FindIndex(x => x.Name == field) : -1;
-        var ty = fi >= 0 ? t.Y + L.HeadH + fi * L.SlotH + L.SlotH / 2 : t.Y + L.HeadH / 2;
-        if (tx < sx)
-        {
-            // Heap to heap with the target not to the right: come into the target from above or below, at its middle,
-            // rather than looping across the source's title. A target sharing the source's row is entered from below.
-            var cx = t.X + t.W / 2;
-            var below = t.Y > sy;
-            var ey = below ? t.Y : t.Y + t.H;
-            var lift = below ? -1 : 1;
-            var reach = Math.Max(36, Math.Abs(ey - sy) * 0.6);
-            return new Pointer(key, $"M{N(sx)} {N(sy)} C{N(sx + 44)} {N(sy)} {N(cx)} {N(ey + lift * reach)} {N(cx)} {N(ey + lift * 8)}", cx, ey + lift * 8, dead);
-        }
-        var dx = Math.Max(40, (tx - sx) * 0.5);
-        return new Pointer(key, $"M{N(sx)} {N(sy)} C{N(sx + dx)} {N(sy)} {N(tx - dx)} {N(ty)} {N(tx - 8)} {N(ty)}", tx - 8, ty, dead);
+        if (target.Length == 0 || _objects.Find(o => o.Obj.Id == target) is not { } t) return;
+        var fi = field.Length > 0 ? t.Obj.Fields.FindIndex(f => f.Name == field) : -1;
+        var ty = fi >= 0 ? t.Y + L.HeadH + (fi + 0.5) * L.SlotH : t.Y + L.HeadH / 2;
+        var route = PointerRoute.Find(box, y, t.Box, ty, _objects.ConvertAll(o => o.Box), Tall ? 34 : 21);
+        if (route.Leftward) { _leftward.Add(from); }
+        _pointers.Add(new Pointer($"{from}->{target}", route.Path, route.TipX, route.TipY, dead));
     }
-
-    // A text width to squeeze a label into when it would overflow (estimated from a monospace advance), or none.
-    private static string? Fit(string text, double available, double advance) =>
-        text.Length * advance > available ? N(Math.Max(20, available)) : null;
 
     private static string Css(string state) => state.Length == 0 ? "idle" : state;
     private static string Move(double x, double y) => $"transform: translate({N(x)}px, {N(y)}px);";

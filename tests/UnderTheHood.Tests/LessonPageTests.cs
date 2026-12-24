@@ -221,6 +221,30 @@ public class LessonPageTests : BunitTestBase
     }
 
     [Fact]
+    public void A_step_without_the_diagram_ends_its_full_screen_and_unlocks_the_page()
+    {
+        var cut = RenderLesson("gc-generations", 2);
+        cut.InvokeAsync(() => cut.Find(".diagram-card .tool-full").Click());
+        cut.WaitForAssertion(() => Assert.Equal("dialog", cut.Find(".diagram-card").GetAttribute("role")));
+        Assert.Equal(true, JSInterop.VerifyInvoke("uth.lockScroll").Arguments[1]);
+
+        cut.Render(p => p.Add(x => x.Step, 3)); // a simulation: the diagram is gone
+        cut.WaitForAssertion(() => Assert.NotNull(cut.Find(".sim-stage")));
+        cut.WaitForAssertion(() => Assert.Equal(false, JSInterop.Invocations["uth.lockScroll"].Last().Arguments[1]));
+        Assert.NotEmpty(JSInterop.Invocations["uth.showStep"]);
+    }
+
+    [Fact]
+    public void Long_code_goes_on_lines_and_the_scene_makes_room()
+    {
+        var cut = RenderLesson("boxing", 2);
+        Assert.Equal(["object o = n;", "// box: allocate, copy, store the reference"], cut.Find("svg.scene-tall").QuerySelectorAll(".sc-code-text").Select(t => t.TextContent));
+        Assert.Contains("translate(0px, 24px)", cut.Find("svg.scene-tall > .sc-move").GetAttribute("style"));
+        Assert.Single(cut.Find("svg.scene-wide").QuerySelectorAll(".sc-code-text"));
+        Assert.Contains("translate(0px, 0px)", cut.Find("svg.scene-wide > .sc-move").GetAttribute("style"));
+    }
+
+    [Fact]
     public void Sequence_chart_draws_actors_and_messages_and_reports_them()
     {
         var cut = RenderLesson("middleware-pipeline", 2);

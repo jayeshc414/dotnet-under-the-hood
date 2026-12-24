@@ -425,6 +425,21 @@ public class ContentValidationTests
                                 $"{where}: '{n.Id}' at {b} outside the {(tall ? "tall" : "wide")} canvas");
                         }
                     }
+                    // No box covers another, and stacked boxes keep a little air between them.
+                    foreach (var tall in new[] { false, true })
+                    {
+                        var boxes = f.Nodes.Select(n => (n.Id, Box: UnderTheHood.Services.StructLayout.NodeBox(n, tall))).ToList();
+                        if (f.Seq is { } chart) { boxes.Add(("sequence", UnderTheHood.Services.StructLayout.SeqBox(chart, tall))); }
+                        for (var a = 0; a < boxes.Count; a++)
+                        {
+                            for (var b = a + 1; b < boxes.Count; b++)
+                            {
+                                var (one, two) = (boxes[a].Box, boxes[b].Box);
+                                Assert.True(one.Right <= two.X || two.Right <= one.X || one.Bottom + 6 <= two.Y || two.Bottom + 6 <= one.Y,
+                                    $"{where}: '{boxes[a].Id}' and '{boxes[b].Id}' touch on the {(tall ? "tall" : "wide")} canvas");
+                            }
+                        }
+                    }
                     foreach (var e in f.Edges)
                     {
                         Assert.True(UnderTheHood.Services.StructLayout.Resolve(f, e.From, false) is not null, $"{where}: edge from '{e.From}'");

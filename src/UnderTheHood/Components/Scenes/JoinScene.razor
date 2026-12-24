@@ -30,14 +30,14 @@
     @if (Frame.Result is { } result)
     {
         var cols = result.Columns.Count;
-        var colW = L.ResultW / Math.Max(1, cols);
-        <g class="@(ResultRowH < 22 ? "sc-result sc-tight" : "sc-result")">
+        var xs = ColumnXs(result.Columns, result.Rows.Select(r => r.Cells), L.ResultW, 24);
+        <g class="sc-result">
             <g><text class="sc-col-title" x="@N(L.ResultX)" y="@N(L.ResultTop - 12)">@result.Title</text></g>
             <g class="sc-move" style="@Move(L.ResultX, L.ResultTop)">
                 <rect class="sc-grid-head" width="@N(L.ResultW)" height="@N(ResultRowH - 3)" rx="5" />
                 @for (var c = 0; c < cols; c++)
                 {
-                    <g><text class="sc-th" x="@N(c * colW + 12)" y="@N((ResultRowH - 3) / 2 + 4)">@result.Columns[c]</text></g>
+                    <g><text class="sc-th" x="@N(xs[c] + 12)" y="@N((ResultRowH - 3) / 2 + 4)">@result.Columns[c]</text></g>
                 }
             </g>
             @for (var r = 0; r < result.Rows.Count; r++)
@@ -49,7 +49,7 @@
                         @for (var c = 0; c < row.Cells.Count && c < cols; c++)
                         {
                             var v = row.Cells[c];
-                            <g><text class="@($"sc-cell-val{(v == "NULL" ? " null" : "")}")" x="@N(c * colW + 12)" y="@N((ResultRowH - 3) / 2 + 5)">@v</text></g>
+                            <g><text class="@($"sc-cell-val{(v == "NULL" ? " null" : "")}")" x="@N(xs[c] + 12)" y="@N((ResultRowH - 3) / 2 + 5)">@v</text></g>
                         }
                     </g>
                 </g>
@@ -66,33 +66,22 @@
     [Parameter, EditorRequired] public SceneFrame Frame { get; set; } = new();
     [Parameter] public bool Tall { get; set; }
 
-    private sealed record Layout(double LeftX, double LeftW, double RightX, double RightW, double TableTop,
-                                 double ResultX, double ResultW, double ResultTop, double ResultBottom);
-
-    private Layout L => Tall
-        ? new Layout(12, 214, 286, 302, 104, 12, 576, 470, 808)
-        : new Layout(24, 300, 520, 456, 100, 24, 952, 400, 612);
-
-    private int InputRows => Math.Max(Frame.Left?.Rows.Count ?? 0, Frame.Right?.Rows.Count ?? 0);
-
-    // Input rows share one height so links run straight across; it shrinks for long tables.
-    private double RowH => Math.Min(Tall ? 38 : 30, (L.ResultTop - 40 - L.TableTop) / Math.Max(6, InputRows + 1));
-
+    private JoinLayout L => JoinLayout.For(Tall);
+    private double RowH => L.RowH(Frame);
     private double RowY(int row) => L.TableTop + (row + 1) * RowH;
-
-    private double ResultRowH => Math.Min(Tall ? 38 : 30, (L.ResultBottom - 30 - L.ResultTop) / Math.Max(6, (Frame.Result?.Rows.Count ?? 0) + 1));
+    private double ResultRowH => L.ResultRowH(Frame);
 
     private RenderFragment Table(JoinTable t, string key, double x, double w, string side) => __builder =>
     {
         var cols = t.Columns.Count;
-        var colW = w / Math.Max(1, cols);
+        var xs = ColumnXs(t.Columns, t.Rows, w, 16);
         <g class="@($"sc-table {side}")">
             <g><text class="sc-col-title" x="@N(x)" y="@N(L.TableTop - 12)">@t.Name</text></g>
             <g class="sc-move" style="@Move(x, L.TableTop)">
                 <rect class="sc-grid-head" width="@N(w)" height="@N(RowH)" rx="6" />
                 @for (var c = 0; c < cols; c++)
                 {
-                    <g><text class="sc-th" x="@N(c * colW + 10)" y="@N(RowH / 2 + 5)">@t.Columns[c]</text></g>
+                    <g><text class="sc-th" x="@N(xs[c] + 10)" y="@N(RowH / 2 + 5)">@t.Columns[c]</text></g>
                 }
             </g>
             @for (var r = 0; r < t.Rows.Count; r++)
@@ -104,13 +93,25 @@
                         @for (var c = 0; c < t.Rows[r].Count && c < cols; c++)
                         {
                             var v = t.Rows[r][c];
-                            <g><text class="@($"sc-cell-val{(v == "NULL" ? " null" : "")}")" x="@N(c * colW + 10)" y="@N((RowH - 3) / 2 + 5)">@v</text></g>
+                            <g><text class="@($"sc-cell-val{(v == "NULL" ? " null" : "")}")" x="@N(xs[c] + 10)" y="@N((RowH - 3) / 2 + 5)">@v</text></g>
                         }
                     </g>
                 </g>
             }
         </g>
     };
+
+    // Equal columns, unless a text wouldn't fit its own: then each gets what its texts need first.
+    private static List<double> ColumnXs(List<string> columns, IEnumerable<List<string>> rows, double width, double pad)
+    {
+        var all = rows.ToList();
+        var need = Enumerable.Range(0, Math.Max(1, columns.Count)).Select(c => pad + Math.Max(
+            c < columns.Count ? TextFit.Sans(columns[c].ToUpperInvariant(), 12.6) : 0,
+            all.Count == 0 ? 0 : all.Max(r => c < r.Count ? TextFit.Mono(r[c], 15) : 0))).ToList();
+        var xs = new List<double> { 0 };
+        foreach (var w in StructLayout.Columns(need.Select(_ => 1.0).ToList(), need, width)) xs.Add(xs[^1] + w);
+        return xs;
+    }
 
     private static string Move(double x, double y) => $"transform: translate({N(x)}px, {N(y)}px);";
     private static string N(double v) => DiagramEngine.F(v);

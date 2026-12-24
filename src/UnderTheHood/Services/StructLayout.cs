@@ -32,7 +32,7 @@ public static class StructLayout
     {
         "rows" => HeadH + Math.Max(1, n.Items.Count) * RowH + Pad,
         "cells" => HeadH + CellH + Pad + 2,
-        "grid" => HeadH + ColH + Math.Max(1, n.Items.Count) * RowH + Pad,
+        "grid" => HeadH + ColH + (n.Items.Count == 0 ? RowH : GridRows(n, w).Sum()) + Pad,
         "chips" => HeadH + ChipRows(n, w) * (ChipH + ChipGap) + Pad,
         _ => HeadH + (n.Sub.Length > 0 ? 34 : 4),
     };
@@ -47,8 +47,11 @@ public static class StructLayout
                 for (var i = 0; i < n.Items.Count; i++) boxes.Add(new Box(6, HeadH + 4 + i * RowH, w - 12, RowH - 4));
                 break;
             case "grid":
-                for (var i = 0; i < n.Items.Count; i++) boxes.Add(new Box(6, HeadH + ColH + 4 + i * RowH, w - 12, RowH - 4));
+            {
+                var y = HeadH + ColH + 4;
+                foreach (var h in GridRows(n, w)) { boxes.Add(new Box(6, y, w - 12, h - 4)); y += h; }
                 break;
+            }
             case "cells":
             {
                 var cw = (w - 12) / Math.Max(1, n.Items.Count);
@@ -74,16 +77,69 @@ public static class StructLayout
     /// <summary>Whether items are full-width rows (arrows meet them at the sides).</summary>
     public static bool RowLike(StructNode n) => n.Kind is "rows" or "grid";
 
-    /// <summary>A grid's column edges (x of each column's left side, plus the right end), relative to the node.</summary>
+    /// <summary>
+    /// A grid's column edges (x of each column's left side, plus the right end), relative to the node. Columns share the
+    /// width as the lesson says, unless that would squeeze a text: then each gets what its texts need first.
+    /// </summary>
     public static List<double> ColumnXs(StructNode n, double w)
     {
         var count = Math.Max(1, n.Columns.Count);
         var weights = n.Widths.Count == count ? n.Widths : Enumerable.Repeat(1.0, count).ToList();
-        var total = weights.Sum();
+        double Need(int c, Func<string, int> letters) => ColumnPad + Math.Max(
+            c < n.Columns.Count ? NameWidth(n.Columns[c]) : 0,
+            n.Items.Count == 0 ? 0 : n.Items.Max(it => c < it.Cells.Count ? letters(it.Cells[c]) * CellFont * 0.6 : 0));
+        var need = Enumerable.Range(0, count).Select(c => Need(c, t => t.Length)).ToList();
+        // Too much for one line each: the columns that gain most by it break their longest texts in two.
+        var over = need.Sum() - (w - 12);
+        if (over > 0)
+        {
+            var halves = Enumerable.Range(0, count).Select(c => Need(c, t => CodeStrip.Halves(t).Max(l => l.Length))).ToList();
+            foreach (var c in Enumerable.Range(0, count).OrderByDescending(c => need[c] - halves[c]))
+            {
+                var less = Math.Min(over, need[c] - halves[c]);
+                need[c] -= less;
+                over -= less;
+                if (over <= 0) break;
+            }
+        }
         var xs = new List<double> { 6 };
-        foreach (var wt in weights) xs.Add(xs[^1] + (w - 12) * wt / total);
+        foreach (var cw in Columns(weights, need, w - 12)) xs.Add(xs[^1] + cw);
         return xs;
     }
+
+    public static double NameWidth(string column) => TextFit.Sans(column, ColumnFont, 1.09);
+
+    /// <summary>The lines of a grid cell: one, or two when the text is clearly too long for its column and has a place to break.</summary>
+    public static IReadOnlyList<string> CellLines(string text, double columnWidth) =>
+        TextFit.Mono(text, CellFont) * 0.94 <= columnWidth - ColumnPad ? [text] : CodeStrip.Halves(text);
+
+    /// <summary>How much taller a row gets for the second line of a cell.</summary>
+    public const double CellLineH = 17;
+
+    private static IEnumerable<double> GridRows(StructNode n, double w)
+    {
+        var xs = ColumnXs(n, w);
+        return n.Items.Select(it => it.Cells.Where((v, c) => c + 1 < xs.Count && CellLines(v, xs[c + 1] - xs[c]).Count > 1).Any() ? RowH + CellLineH : RowH);
+    }
+
+    /// <summary>The font sizes of a grid's cells and column names (in step with .st-gridval and .st-colname), and the space beside them.</summary>
+    public const double CellFont = 14.5, ColumnFont = 12.5, ColumnPad = 12;
+
+    /// <summary>Shares a width between columns by weight, or by need when a column would be too narrow for its texts.</summary>
+    public static IReadOnlyList<double> Columns(IReadOnlyList<double> weights, IReadOnlyList<double> need, double width)
+    {
+        var total = weights.Sum();
+        var byWeight = weights.Select(x => width * x / total).ToList();
+        if (need.Zip(byWeight).All(p => p.First <= p.Second)) return byWeight;
+        var wanted = need.Sum();
+        return wanted >= width
+            ? need.Select(x => x * width / wanted).ToList()
+            : need.Zip(weights).Select(p => p.First + (width - wanted) * p.Second / total).ToList();
+    }
+
+    /// <summary>Where the lowest box or the sequence chart of a step ends.</summary>
+    public static double Bottom(SceneFrame f, bool tall) =>
+        f.Nodes.Select(n => NodeBox(n, tall).Bottom).Append(f.Seq is { } seq ? SeqBox(seq, tall).Bottom : 0).Max();
 
     private static double ChipW(StructItem i) => (i.Text.Length + (i.Value.Length > 0 ? i.Value.Length + 1 : 0)) * 9 + 24;
 

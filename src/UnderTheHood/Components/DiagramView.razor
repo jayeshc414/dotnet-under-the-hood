@@ -2,6 +2,7 @@
    back or replaying animates instead of jumping. Parts that appear in this frame get an "enter" class
    (fade and slide in, staggered), and new arrows draw themselves along their path through a mask. *@
 @using System.Globalization
+@implements IAsyncDisposable
 
 <div class="@($"stage diagram-card{(_paused ? " paused" : "")}{(_full ? " full" : "")}")" id="@Uid"
      role="@(_full ? "dialog" : "figure")" aria-modal="@(_full ? "true" : null)"
@@ -45,13 +46,13 @@
     @if (SceneType is not null)
     {
     <div class="diagram-scroll scene-scroll">
-        <svg viewBox="0 0 1000 620" class="@($"scene scene-wide{(Instant ? " instant" : "")}")" role="img" aria-label="@AriaLabel" aria-describedby="@($"{Uid}-sdesc")">
+        <svg viewBox="0 0 1000 @N(SceneSize.Wide)" class="@($"scene scene-wide{(Instant ? " instant" : "")}")" role="img" aria-label="@AriaLabel" aria-describedby="@($"{Uid}-sdesc")">
             <title>@Caption</title>
             <desc id="@($"{Uid}-sdesc")">@SceneEngine.Describe(SceneType, SceneFrame)</desc>
-            <SceneCanvas Type="@SceneType" Frame="SceneFrame" />
+            <SceneCanvas Type="@SceneType" Frame="SceneFrame" PanelBottom="SceneSize.WidePanel" />
         </svg>
-        <svg viewBox="0 0 600 820" class="@($"scene scene-tall{(Instant ? " instant" : "")}")" aria-hidden="true">
-            <SceneCanvas Type="@SceneType" Frame="SceneFrame" Tall="true" />
+        <svg viewBox="0 0 600 @N(SceneSize.Tall)" class="@($"scene scene-tall{(Instant ? " instant" : "")}")" aria-hidden="true">
+            <SceneCanvas Type="@SceneType" Frame="SceneFrame" Tall="true" PanelBottom="SceneSize.TallPanel" />
         </svg>
     </div>
     }
@@ -266,6 +267,9 @@
     [Parameter] public string? SceneType { get; set; }
     [Parameter] public SceneFrame SceneFrame { get; set; } = new();
 
+    /// <summary>How much of the canvas the lesson's scenes need.</summary>
+    [Parameter] public SceneSize SceneSize { get; set; } = SceneSize.Full;
+
     /// <summary>The lesson title, for the scene's accessible name "{Lesson} — {Step}".</summary>
     [Parameter] public string LessonTitle { get; set; } = "";
     [Parameter] public IReadOnlyList<StageMetric> Metrics { get; set; } = [];
@@ -427,6 +431,18 @@
     private async Task OnStageKey(KeyboardEventArgs e)
     {
         if (_full && e.Key == "Escape") await ToggleFullAsync();
+    }
+
+    /// <summary>Leaving full screen for a step without this diagram (a simulation, the recap, another page) gives the page its scrolling back.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_full) { await JS.InvokeVoidAsync("uth.lockScroll", "#" + Uid, false); await JS.InvokeVoidAsync("uth.showStep"); }
+        }
+        catch (JSException) { }
+        catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { }
     }
 
     private async Task TryJs(string fn, string selector, bool? arg)
