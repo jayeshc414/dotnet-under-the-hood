@@ -1,4 +1,4 @@
-// Runs behind the Blazor parts of the frontend lessons: node run.js wait
+// Runs behind the Blazor parts of the frontend lessons: node run.js wait|rows|keys
 // Starts the app in this folder, drives it with a headless Chromium and stops it again.
 const { spawn } = require('child_process');
 const { withPage, median, ms } = require('../browser/lib');
@@ -35,5 +35,35 @@ async function wait() {
   }
 }
 
-const jobs = { wait };
+/** Runs `act` and returns which components rendered and how many texts and elements changed on the page. */
+const watch = async (page, act) => {
+  await page.evaluate(async () => { await DotNet.invokeMethodAsync('blazor', 'TakeCounts'); window.changes = []; window.seen = new MutationObserver(l => changes.push(...l)); seen.observe(document.getElementById('app'), { subtree: true, childList: true, characterData: true }); });
+  await act(); await page.waitForTimeout(100);
+  return page.evaluate(async () => { seen.disconnect(); return { runs: await DotNet.invokeMethodAsync('blazor', 'TakeCounts'), changes: changes.length }; });
+};
+
+// ---- one letter above 200 rows
+async function rows() {
+  await withPage(null, async page => {
+    await page.goto(url + '?rows'); await page.waitForSelector('#note');
+    for (const kind of ['the order as an object', 'its values one by one']) {
+      if (kind.startsWith('its')) { await page.click('#flat'); await page.waitForTimeout(100); }
+      await page.focus('#note'); const r = await watch(page, () => page.keyboard.type('a'));
+      console.log(`${kind}: ${JSON.stringify(r.runs)}, ${r.changes} change(s) on the page`);
+    }
+  });
+}
+
+// ---- a list without and with @key
+async function keys() {
+  await withPage(null, async page => {
+    await page.goto(url + '?keys'); await page.waitForSelector('#keyed');
+    for (const list of ['#plain', '#keyed']) { const inputs = page.locator(`${list} input`); await inputs.nth(0).fill('2'); await inputs.nth(2).fill('5'); }
+    const state = list => page.evaluate(l => [...document.querySelectorAll(`${l} li`)].map(li => `${li.textContent.trim()} ${li.querySelector('input').value}`).join(', '), list);
+    console.log('before:   ', await state('#plain')); await page.click('#remove'); await page.waitForTimeout(100);
+    console.log('no key:   ', await state('#plain')); console.log('with @key:', await state('#keyed'));
+  });
+}
+
+const jobs = { wait, rows, keys };
 withApp(async () => { for (const j of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(jobs)) { console.log(`== ${j}`); await jobs[j](); } }).catch(e => { console.error(e); process.exitCode = 1; });
