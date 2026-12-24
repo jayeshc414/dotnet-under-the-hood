@@ -133,6 +133,29 @@ public class ContentValidationTests
         Assert.All(course.Modules.Where(m => m.Id != module.Id).SelectMany(m => m.Lessons), l => Assert.Equal(0, l.Drills));
     }
 
+    [Theory]
+    [MemberData(nameof(AvailableLessonIds))]
+    public async Task Simulations_are_valid(string id)
+    {
+        var lesson = (await Content.GetLessonAsync(id))!;
+        for (var i = 0; i < lesson.Steps.Count; i++)
+        {
+            if (lesson.Steps[i].Sim is not { } sim) { continue; }
+            var errors = SimEngine.Validate(sim);
+            Assert.True(errors.Count == 0, $"{id} step {i + 1}: {string.Join("; ", errors)}");
+        }
+    }
+
+    [Fact]
+    public async Task Pilot_lessons_have_simulations()
+    {
+        foreach (var (id, steps) in new[] { ("gc-generations", new[] { 1, 3, 5 }), ("async-state-machine", new[] { 3 }), ("resilience-polly", new[] { 2, 4 }) })
+        {
+            var lesson = (await Content.GetLessonAsync(id))!;
+            foreach (var n in steps) { Assert.True(lesson.Steps[n - 1].Sim is not null, $"{id} step {n} has no simulation"); }
+        }
+    }
+
     [Fact]
     public async Task Lesson_files_match_the_outline()
     {

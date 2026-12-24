@@ -251,7 +251,7 @@
     {
       "title": "Retry with backoff and jitter",
       "kind": "insight",
-      "text": "Polly v8 builds a **`ResiliencePipeline`** from strategies. `AddRetry` with `MaxRetryAttempts = 3`, `BackoffType = Exponential` and `UseJitter = true` turned two 503s into a **200 after 3 calls**.\n\n**Backoff** waits longer each time; **jitter** randomizes the waits (116 ms and 35 ms in one run) so that many clients don't retry in lockstep. `ShouldHandle` decides what's transient: 5xx, 408 and `HttpRequestException` here. A **400** is the caller's mistake, so it got **1 call** and no retry.",
+      "text": "Polly v8 builds a **`ResiliencePipeline`** from strategies. `AddRetry` with `MaxRetryAttempts = 3`, `BackoffType = Exponential` and `UseJitter = true` turned two 503s into a **200 after 3 calls**.\n\n**Backoff** waits longer each time; **jitter** randomizes the waits (116 ms and 35 ms in one run) so that many clients don't retry in lockstep. `ShouldHandle` decides what's transient: 5xx, 408 and `HttpRequestException` here. A **400** is the caller's mistake, so it got **1 call** and no retry.\n\nRetry in **one** layer. If the gateway, a service and its client library each retry 3 times, one request becomes **3 × 3 × 3 = 27** calls on a dependency that is already failing. Move the sliders below to see it.\n\nRetry in **one** layer. If the gateway, a service and its client library each retry 3 times, one request becomes **3 × 3 × 3 = 27** calls on a dependency that is already failing. Move the sliders below to see it.\n\nRetry in **one** layer. If the gateway, a service and its client library each retry 3 times, one request becomes **3 × 3 × 3 = 27** calls on a dependency that is already failing. Move the sliders below to see it.\n\nRetry in **one** layer. If the gateway, a service and its client library each retry 3 times, one request becomes **3 × 3 × 3 = 27** calls on a dependency that is already failing. Move the sliders below to see it.",
       "show": [
         "pipe",
         "retry",
@@ -287,6 +287,40 @@
         ],
         "answer": 1,
         "explanation": "Randomized delays spread out the retry load."
+      },
+      "sim": {
+        "title": "Retries multiply across layers",
+        "model": "retry-amplification",
+        "note": "A model: calls reaching the database = attempts ^ retrying layers. Module 28's local run measured 27 for 3 attempts in 3 layers.",
+        "sliders": [
+          {
+            "id": "attempts",
+            "label": "Attempts per call",
+            "min": 1,
+            "max": 5,
+            "step": 1,
+            "value": 3
+          },
+          {
+            "id": "layers",
+            "label": "Layers that retry",
+            "min": 1,
+            "max": 3,
+            "step": 1,
+            "value": 3
+          }
+        ],
+        "predict": {
+          "prompt": "A gateway, two services and a database that is down. Every layer tries each call 3 times. How many calls hit the database for one user request?",
+          "options": [
+            "3",
+            "9",
+            "27",
+            "81"
+          ],
+          "answer": 2,
+          "explanation": "3 × 3 × 3 = 27. Retry in one layer only, and the database sees 3."
+        }
       }
     },
     {
@@ -347,6 +381,493 @@
         ],
         "answer": 1,
         "explanation": "Failing fast protects both sides."
+      },
+      "sim": {
+        "title": "A circuit breaker opening and closing",
+        "source": "local",
+        "note": "Local run from this lesson, Polly v8: failure ratio 0.5, minimum throughput 4, break 500 ms.",
+        "zones": [
+          {
+            "id": "client",
+            "label": "Caller",
+            "sub": "10 calls",
+            "tone": "blue",
+            "layout": "row",
+            "cellW": 34,
+            "cellH": 34,
+            "x": 20,
+            "y": 150,
+            "w": 220,
+            "h": 330,
+            "tx": 10,
+            "ty": 90,
+            "tw": 580,
+            "th": 140
+          },
+          {
+            "id": "cb",
+            "label": "Circuit breaker",
+            "sub": "closed",
+            "tone": "green",
+            "layout": "row",
+            "cellW": 34,
+            "cellH": 34,
+            "x": 290,
+            "y": 150,
+            "w": 300,
+            "h": 330,
+            "tx": 10,
+            "ty": 260,
+            "tw": 580,
+            "th": 220
+          },
+          {
+            "id": "svc",
+            "label": "Service",
+            "sub": "down",
+            "tone": "red",
+            "layout": "row",
+            "cellW": 34,
+            "cellH": 34,
+            "x": 640,
+            "y": 150,
+            "w": 340,
+            "h": 330,
+            "tx": 10,
+            "ty": 510,
+            "tw": 580,
+            "th": 140
+          },
+          {
+            "id": "rej",
+            "label": "Rejected at once",
+            "sub": "BrokenCircuitException",
+            "tone": "amber",
+            "layout": "row",
+            "cellW": 34,
+            "cellH": 34,
+            "x": 290,
+            "y": 500,
+            "w": 690,
+            "h": 100,
+            "tx": 10,
+            "ty": 670,
+            "tw": 580,
+            "th": 140
+          }
+        ],
+        "actors": [
+          {
+            "id": "state",
+            "kind": "note",
+            "label": "Closed: calls go through",
+            "tone": "green",
+            "w": 260
+          },
+          {
+            "id": "c0",
+            "kind": "request",
+            "label": "1",
+            "tone": "blue"
+          },
+          {
+            "id": "c1",
+            "kind": "request",
+            "label": "2",
+            "tone": "blue"
+          },
+          {
+            "id": "c2",
+            "kind": "request",
+            "label": "3",
+            "tone": "blue"
+          },
+          {
+            "id": "c3",
+            "kind": "request",
+            "label": "4",
+            "tone": "blue"
+          },
+          {
+            "id": "c4",
+            "kind": "request",
+            "label": "5",
+            "tone": "blue"
+          },
+          {
+            "id": "c5",
+            "kind": "request",
+            "label": "6",
+            "tone": "blue"
+          },
+          {
+            "id": "c6",
+            "kind": "request",
+            "label": "7",
+            "tone": "blue"
+          },
+          {
+            "id": "c7",
+            "kind": "request",
+            "label": "8",
+            "tone": "blue"
+          },
+          {
+            "id": "c8",
+            "kind": "request",
+            "label": "9",
+            "tone": "blue"
+          },
+          {
+            "id": "c9",
+            "kind": "request",
+            "label": "10",
+            "tone": "blue"
+          },
+          {
+            "id": "trial",
+            "kind": "request",
+            "label": "T",
+            "tone": "violet"
+          }
+        ],
+        "links": [
+          {
+            "id": "Lc",
+            "from": "client",
+            "to": "cb",
+            "tone": "blue"
+          },
+          {
+            "id": "Ls",
+            "from": "cb",
+            "to": "svc",
+            "tone": "red"
+          }
+        ],
+        "counters": [
+          {
+            "id": "reached",
+            "label": "Reached the service",
+            "value": "0"
+          },
+          {
+            "id": "rejected",
+            "label": "Rejected at once",
+            "value": "0"
+          },
+          {
+            "id": "time",
+            "label": "Total time",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The service is down. The breaker opens once at least 4 calls in the window failed at 50 % or more.",
+            "ms": 1800,
+            "set": {
+              "c0": {
+                "in": "client",
+                "slot": 0
+              },
+              "c1": {
+                "in": "client",
+                "slot": 1
+              },
+              "c2": {
+                "in": "client",
+                "slot": 2
+              },
+              "c3": {
+                "in": "client",
+                "slot": 3
+              },
+              "c4": {
+                "in": "client",
+                "slot": 4
+              },
+              "c5": {
+                "in": "client",
+                "slot": 5
+              },
+              "c6": {
+                "in": "client",
+                "slot": 6
+              },
+              "c7": {
+                "in": "client",
+                "slot": 7
+              },
+              "c8": {
+                "in": "client",
+                "slot": 8
+              },
+              "c9": {
+                "in": "client",
+                "slot": 9
+              },
+              "state": {
+                "x": 440,
+                "y": 120,
+                "tx": 300,
+                "ty": 245
+              }
+            },
+            "counters": {
+              "reached": "0",
+              "rejected": "0"
+            }
+          },
+          {
+            "caption": "Call 1 goes through the closed breaker and fails.",
+            "ms": 1000,
+            "set": {
+              "c0": {
+                "in": "svc",
+                "slot": 0,
+                "state": "failed"
+              }
+            },
+            "counters": {
+              "reached": "1"
+            },
+            "flow": [
+              "Lc",
+              "Ls"
+            ]
+          },
+          {
+            "caption": "Call 2 goes through the closed breaker and fails.",
+            "ms": 1000,
+            "set": {
+              "c1": {
+                "in": "svc",
+                "slot": 1,
+                "state": "failed"
+              }
+            },
+            "counters": {
+              "reached": "2"
+            },
+            "flow": [
+              "Lc",
+              "Ls"
+            ]
+          },
+          {
+            "caption": "Call 3 goes through the closed breaker and fails.",
+            "ms": 1000,
+            "set": {
+              "c2": {
+                "in": "svc",
+                "slot": 2,
+                "state": "failed"
+              }
+            },
+            "counters": {
+              "reached": "3"
+            },
+            "flow": [
+              "Lc",
+              "Ls"
+            ]
+          },
+          {
+            "caption": "Call 4 goes through the closed breaker and fails.",
+            "ms": 1000,
+            "set": {
+              "c3": {
+                "in": "svc",
+                "slot": 3,
+                "state": "failed"
+              }
+            },
+            "counters": {
+              "reached": "4"
+            },
+            "flow": [
+              "Lc",
+              "Ls"
+            ]
+          },
+          {
+            "caption": "4 calls, 4 failures: the breaker opens.",
+            "ms": 1800,
+            "set": {
+              "state": {
+                "label": "Open: fail fast",
+                "tone": "red"
+              }
+            },
+            "tones": {
+              "reached": "warn"
+            },
+            "focus": [
+              "cb"
+            ]
+          },
+          {
+            "caption": "Call 5 is rejected immediately, without touching the service.",
+            "ms": 1300,
+            "set": {
+              "c4": {
+                "in": "rej",
+                "slot": 0,
+                "state": "blocked"
+              }
+            },
+            "counters": {
+              "rejected": "1"
+            },
+            "flow": [
+              "Lc"
+            ]
+          },
+          {
+            "caption": "Call 6: rejected.",
+            "ms": 700,
+            "set": {
+              "c5": {
+                "in": "rej",
+                "slot": 1,
+                "state": "blocked"
+              }
+            },
+            "counters": {
+              "rejected": "2"
+            },
+            "flow": [
+              "Lc"
+            ]
+          },
+          {
+            "caption": "Call 7: rejected.",
+            "ms": 700,
+            "set": {
+              "c6": {
+                "in": "rej",
+                "slot": 2,
+                "state": "blocked"
+              }
+            },
+            "counters": {
+              "rejected": "3"
+            },
+            "flow": [
+              "Lc"
+            ]
+          },
+          {
+            "caption": "Call 8: rejected.",
+            "ms": 700,
+            "set": {
+              "c7": {
+                "in": "rej",
+                "slot": 3,
+                "state": "blocked"
+              }
+            },
+            "counters": {
+              "rejected": "4"
+            },
+            "flow": [
+              "Lc"
+            ]
+          },
+          {
+            "caption": "Call 9: rejected.",
+            "ms": 700,
+            "set": {
+              "c8": {
+                "in": "rej",
+                "slot": 4,
+                "state": "blocked"
+              }
+            },
+            "counters": {
+              "rejected": "5"
+            },
+            "flow": [
+              "Lc"
+            ]
+          },
+          {
+            "caption": "Call 10: rejected.",
+            "ms": 700,
+            "set": {
+              "c9": {
+                "in": "rej",
+                "slot": 5,
+                "state": "blocked"
+              }
+            },
+            "counters": {
+              "rejected": "6"
+            },
+            "flow": [
+              "Lc"
+            ]
+          },
+          {
+            "caption": "All 10 calls took 16 ms in total: failing fast protects the caller and gives the service room to recover.",
+            "ms": 2000,
+            "set": {},
+            "counters": {
+              "time": "16 ms"
+            },
+            "tones": {
+              "rejected": "ok"
+            }
+          },
+          {
+            "caption": "After the 500 ms break the breaker goes half-open and lets one trial call through.",
+            "ms": 1800,
+            "set": {
+              "state": {
+                "label": "Half-open: one trial",
+                "tone": "amber"
+              },
+              "trial": {
+                "in": "cb",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "focus": [
+              "cb"
+            ]
+          },
+          {
+            "caption": "The trial gets a 200, so the breaker closes again.",
+            "ms": 2400,
+            "set": {
+              "trial": {
+                "in": "svc",
+                "slot": 5,
+                "state": "done"
+              },
+              "state": {
+                "label": "Closed again",
+                "tone": "green"
+              }
+            },
+            "flow": [
+              "Ls"
+            ]
+          }
+        ],
+        "predict": {
+          "prompt": "The breaker opens after 4 failures. Of 10 calls to a dead service, how many reach it?",
+          "options": [
+            "4",
+            "7",
+            "10"
+          ],
+          "answer": 0,
+          "explanation": "4 reached it and 6 were rejected at once, all in 16 ms.",
+          "revealAt": 12
+        }
       }
     },
     {

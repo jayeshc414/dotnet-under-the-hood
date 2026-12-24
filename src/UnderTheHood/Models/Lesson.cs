@@ -83,6 +83,9 @@ public sealed record LessonStep
 
     /// <summary>The scene's state at this step, when the lesson has a <see cref="Lesson.Scene"/>.</summary>
     public SceneFrame? Scene { get; set; }
+
+    /// <summary>A playable simulation shown on the stage for this step, in place of the diagram or scene.</summary>
+    public SimSpec? Sim { get; set; }
 }
 
 /// <summary>A small card on the diagram stage, such as "Heap allocations: 1".</summary>

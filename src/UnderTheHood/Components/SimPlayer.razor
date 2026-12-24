@@ -1,0 +1,419 @@
+@* A playable simulation: actors move between zones over a timeline of keyframes. Play, pause, step, scrub and
+   change speed; optionally guess first, move sliders, and follow the code that is running. Actors keep their
+   identity by id, so moving to any keyframe animates from where things are to where they will be. *@
+@using System.Globalization
+@using UnderTheHood.Models
+@using UnderTheHood.Services
+@implements IDisposable
+@inject IJSRuntime JS
+
+<figure class="@($"stage sim-stage{(_full ? " full" : "")}")" id="@Uid" aria-label="@($"Simulation: {_spec.Title}")">
+    <div class="stage-top">
+        @if (_frame.Counters.Count > 0)
+        {
+            <ul class="stage-metrics sim-counters" aria-label="Readouts">
+                @foreach (var c in _frame.Counters)
+                {
+                    <li @key="c.Counter.Id" class="@($"metric{(string.IsNullOrEmpty(c.Tone) ? "" : " metric-" + c.Tone)}")">
+                        <span class="metric-label">@c.Counter.Label</span>
+                        <span class="metric-value"><span @key="c.Value" class="sim-count">@c.Value</span></span>
+                    </li>
+                }
+            </ul>
+        }
+        <div class="stage-tools" role="toolbar" aria-label="Simulation controls">
+            <span class="@($"sim-source src-{_spec.Source}")" title="@_spec.Note">@(_spec.Source == "model" ? "Model" : "Local run")</span>
+            <button type="button" class="tool tool-full" @onclick="ToggleFull"
+                    aria-label="@(_full ? "Exit full screen" : "Show the simulation full screen")" title="@(_full ? "Exit full screen" : "Full screen")">
+                <Icon Name="@(_full ? "close" : "expand")" />
+            </button>
+        </div>
+    </div>
+
+    <div class="sim-body@(_spec.Code.Length > 0 ? " with-code" : "")">
+        <div class="diagram-scroll scene-scroll sim-scroll">
+            @foreach (var tall in new[] { false, true })
+            {
+                var f = tall ? _tallFrame : _frame;
+                <svg viewBox="@(tall ? "0 0 600 820" : "0 0 1000 620")" class="@($"scene sim {(tall ? "scene-tall" : "scene-wide")}")"
+                     role="@(tall ? null : "img")" aria-hidden="@(tall ? "true" : null)" aria-label="@(tall ? null : _spec.Title)">
+                    @if (!tall)
+                    {
+                        <desc>@SimEngine.Describe(_spec, _frame)</desc>
+                    }
+                    <defs>
+                        <marker id="@($"{Uid}-arrow{(tall ? "-t" : "")}")" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                            <path d="M 1 1.2 L 8.6 5 L 1 8.8" class="sim-marker" />
+                        </marker>
+                    </defs>
+                    @foreach (var z in _spec.Zones)
+                    {
+                        var r = SimEngine.ZoneRect(z, tall);
+                        <g @key="@("z-" + z.Id)" class="@($"sim-zone tone-{z.Tone}{(f.Focus.Contains(z.Id) ? " focus" : "")}")">
+                            <rect x="@N(r.X)" y="@N(r.Y)" width="@N(r.W)" height="@N(r.H)" rx="12" />
+                            <text class="sim-zone-label" x="@N(r.X + 12)" y="@N(r.Y + 21)">@z.Label</text>
+                            @if (z.Sub.Length > 0)
+                            {
+                                <g><text class="sim-zone-sub" x="@N(r.X + r.W - 12)" y="@N(r.Y + 21)" text-anchor="end">@z.Sub</text></g>
+                            }
+                        </g>
+                    }
+                    @foreach (var l in _spec.Links)
+                    {
+                        var a = SimEngine.Anchor(_spec, f, l.From, tall);
+                        var b = SimEngine.Anchor(_spec, f, l.To, tall);
+                        if (a is null || b is null) { continue; }
+                        var (x1, y1, x2, y2) = SimEngine.LinkLine(a.Value, b.Value);
+                        var flowing = f.Flow.Contains(l.Id);
+                        var path = $"M {N(x1)} {N(y1)} L {N(x2)} {N(y2)}";
+                        <g @key="@("l-" + l.Id)" class="@($"sim-link tone-{l.Tone}{(flowing ? " flowing" : "")}{(l.Dashed ? " dashed" : "")}")">
+                            <path d="@path" marker-end="@($"url(#{Uid}-arrow{(tall ? "-t" : "")})")" />
+                            @if (l.Label.Length > 0)
+                            {
+                                <g><text class="sim-link-label" x="@N((x1 + x2) / 2)" y="@N((y1 + y2) / 2 - 8)" text-anchor="middle">@l.Label</text></g>
+                            }
+                            @if (flowing)
+                            {
+                                <circle @key="@("p" + f.Index)" class="sim-packet" r="5">
+                                    <animateMotion dur="0.9s" repeatCount="indefinite" path="@path" />
+                                </circle>
+                            }
+                        </g>
+                    }
+                    @foreach (var av in f.Actors)
+                    {
+                        var bx = av.Box;
+                        <g @key="@("a-" + av.Actor.Id)" class="@($"sim-actor kind-{av.Actor.Kind} state-{av.State} tone-{av.Tone}{(av.Visible ? "" : " off")}")"
+                           style="@($"transform: translate({N(bx.X)}px, {N(bx.Y)}px)")">
+                            @DrawActor(av)
+                        </g>
+                    }
+                </svg>
+            }
+            @if (_awaitingGuess && _spec.Predict is { } p)
+            {
+                <div class="sim-predict" role="group" aria-label="Guess first">
+                    <div class="sim-predict-card">
+                        <div class="sim-predict-eyebrow">Guess first</div>
+                        <p class="sim-predict-q"><InlineRich Text="@p.Prompt" /></p>
+                        <div class="sim-predict-options">
+                            @for (var i = 0; i < p.Options.Count; i++)
+                            {
+                                var choice = i;
+                                <button type="button" class="sim-guess" @onclick="() => GuessAsync(choice)">@p.Options[i]</button>
+                            }
+                        </div>
+                        <button type="button" class="sim-skip" @onclick="() => GuessAsync(-1)">Skip and just watch</button>
+                    </div>
+                </div>
+            }
+        </div>
+        @if (_spec.Code.Length > 0)
+        {
+            <pre class="sim-code" aria-label="Code"><code>@for (var i = 0; i < _codeLines.Length; i++)
+{
+    var lineNo = i + 1;
+    <span @key="lineNo" class="@($"sim-line{(_frame.Lines.Contains(lineNo) ? " on" : "")}")"><span class="sim-ln" aria-hidden="true">@lineNo</span>@foreach (var t in CSharpHighlighter.Tokenize(_codeLines[i]))
+{
+    var css = CodeBlock.CssFor(t.Kind);
+    if (css is null) { @t.Text } else { <span class="@css">@t.Text</span> }
+}
+</span>
+}</code></pre>
+        }
+    </div>
+
+    <p class="sim-caption" aria-live="polite"><span class="sim-step">@(_index + 1)/@_spec.Keys.Count</span> <InlineRich Text="@_frame.Caption" /></p>
+
+    @if (_revealed && _spec.Predict is { } rp)
+    {
+        var right = _guess == rp.Answer;
+        <div class="@($"sim-reveal {(_guess < 0 ? "neutral" : right ? "right" : "wrong")}")" role="status">
+            <strong>@(_guess < 0 ? "The answer:" : right ? "You called it:" : "Not quite.")</strong>@(" ")
+            @if (_guess >= 0 && !right)
+            {
+                <span>You said @rp.Options[_guess]; the answer is @rp.Options[rp.Answer].</span>
+            }
+            else
+            {
+                <span>@rp.Options[rp.Answer].</span>
+            }
+            @if (rp.Explanation.Length > 0)
+            {
+                @(" ")<span class="sim-reveal-why">@rp.Explanation</span>
+            }
+        </div>
+    }
+
+    <div class="sim-controls" role="toolbar" aria-label="Timeline">
+        <button type="button" class="tool" @onclick="RestartAsync" title="Restart" aria-label="Restart"><Icon Name="replay" /></button>
+        <button type="button" class="tool" @onclick="BackAsync" disabled="@(_index == 0)" title="Previous step" aria-label="Previous step"><span aria-hidden="true">‹</span></button>
+        <button type="button" class="tool sim-play" @onclick="TogglePlayAsync" aria-pressed="@(_playing ? "true" : "false")" disabled="@_awaitingGuess"
+                title="@(_playing ? "Pause" : "Play")"><Icon Name="@(_playing ? "pause" : "play")" /><span class="lbl">@(_playing ? "Pause" : AtEnd ? "Play again" : "Play")</span></button>
+        <button type="button" class="tool" @onclick="ForwardAsync" disabled="@(AtEnd || _awaitingGuess)" title="Next step" aria-label="Next step"><span aria-hidden="true">›</span></button>
+        <input type="range" class="sim-scrub" min="0" max="@(_spec.Keys.Count - 1)" step="1" value="@_index"
+               aria-label="Timeline position" disabled="@_awaitingGuess" @oninput="ScrubAsync" />
+        <button type="button" class="tool sim-speed" @onclick="CycleSpeed" title="Speed" aria-label="@($"Speed {SpeedLabel}")">@SpeedLabel</button>
+    </div>
+
+    @if (_spec.Sliders.Count > 0)
+    {
+        <div class="sim-sliders" aria-label="Try it">
+            <span class="sim-sliders-title">Try it</span>
+            @foreach (var s in _spec.Sliders)
+            {
+                var id = s.Id;
+                <label class="sim-slider">
+                    <span>@s.Label <b>@N(_values[id])@s.Unit</b></span>
+                    <input type="range" min="@N(s.Min)" max="@N(s.Max)" step="@N(s.Step)" value="@N(_values[id])"
+                           @onchange="e => SetSliderAsync(id, e.Value)" />
+                </label>
+            }
+        </div>
+    }
+    @if (_spec.Note.Length > 0)
+    {
+        <figcaption class="sim-note">@_spec.Note</figcaption>
+    }
+</figure>
+
+@code {
+    /// <summary>The simulation as stored in the lesson.</summary>
+    [Parameter, EditorRequired] public SimSpec Spec { get; set; } = new();
+
+    /// <summary>Start playing on its own after the first render (unless the user prefers reduced motion).</summary>
+    [Parameter] public bool AutoPlay { get; set; } = true;
+
+    private static int _uidSeed;
+    private readonly string Uid = $"sim{Interlocked.Increment(ref _uidSeed)}";
+
+    private SimSpec _base = new();
+    private SimSpec _spec = new();
+    private SimFrame _frame = SimEngine.At(new SimSpec(), 0, false);
+    private SimFrame _tallFrame = SimEngine.At(new SimSpec(), 0, true);
+    private string[] _codeLines = [];
+    private readonly Dictionary<string, double> _values = new(StringComparer.Ordinal);
+    private int _index;
+    private bool _playing;
+    private bool _full;
+    private bool _awaitingGuess;
+    private bool _revealed;
+    private int _guess = -1;
+    private double _speed = 1;
+    private CancellationTokenSource? _cts;
+
+    private bool AtEnd => _index >= _spec.Keys.Count - 1;
+    private string SpeedLabel => _speed switch { 0.5 => "0.5×", 2 => "2×", _ => "1×" };
+    private int RevealIndex => _spec.Predict is { RevealAt: >= 0 } p ? p.RevealAt : _spec.Keys.Count - 1;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(Spec, _base)) { return; }
+        _base = Spec;
+        _values.Clear();
+        foreach (var s in Spec.Sliders) { _values[s.Id] = s.Value; }
+        Rebuild();
+        _awaitingGuess = Spec.Predict is not null;
+        _guess = -1;
+        _revealed = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && AutoPlay && !_awaitingGuess && !await ReducedMotionAsync())
+        {
+            await PlayAsync();
+        }
+    }
+
+    private void Rebuild()
+    {
+        _spec = SimModels.Resolve(_base, _values);
+        _codeLines = _spec.Code.Length == 0 ? [] : _spec.Code.Replace("\r", "").Split('\n');
+        Show(0);
+    }
+
+    private void Show(int index)
+    {
+        _index = Math.Clamp(index, 0, Math.Max(0, _spec.Keys.Count - 1));
+        _frame = SimEngine.At(_spec, _index, false);
+        _tallFrame = SimEngine.At(_spec, _index, true);
+        if (_spec.Predict is not null && !_awaitingGuess && _index >= RevealIndex) { _revealed = true; }
+    }
+
+    private async Task<bool> ReducedMotionAsync()
+    {
+        try { return await JS.InvokeAsync<bool>("uth.prefersReducedMotion"); }
+        catch (JSException) { return false; }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    private void Stop()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
+        _playing = false;
+    }
+
+    private async Task PlayAsync()
+    {
+        Stop();
+        if (AtEnd) { Show(0); }
+        _playing = true;
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        StateHasChanged();
+        try
+        {
+            while (!cts.IsCancellationRequested && !AtEnd)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(_spec.Keys[_index].Ms / _speed), cts.Token);
+                Show(_index + 1);
+                StateHasChanged();
+            }
+        }
+        catch (TaskCanceledException)
+        {
+            return;
+        }
+        if (ReferenceEquals(_cts, cts))
+        {
+            _playing = false;
+            StateHasChanged();
+        }
+    }
+
+    private Task TogglePlayAsync()
+    {
+        if (_playing) { Stop(); return Task.CompletedTask; }
+        return PlayAsync();
+    }
+
+    private Task RestartAsync()
+    {
+        Stop();
+        Show(0);
+        return _awaitingGuess ? Task.CompletedTask : PlayAsync();
+    }
+
+    private Task BackAsync() { Stop(); Show(_index - 1); return Task.CompletedTask; }
+
+    private Task ForwardAsync() { Stop(); Show(_index + 1); return Task.CompletedTask; }
+
+    private Task ScrubAsync(ChangeEventArgs e)
+    {
+        Stop();
+        if (int.TryParse(e.Value?.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var i)) { Show(i); }
+        return Task.CompletedTask;
+    }
+
+    private void CycleSpeed() => _speed = _speed switch { 1 => 2, 2 => 0.5, _ => 1 };
+
+    private Task GuessAsync(int choice)
+    {
+        _guess = choice;
+        _awaitingGuess = false;
+        return PlayAsync();
+    }
+
+    private Task SetSliderAsync(string id, object? value)
+    {
+        if (!double.TryParse(value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) { return Task.CompletedTask; }
+        Stop();
+        _values[id] = v;
+        Rebuild();
+        return _awaitingGuess ? Task.CompletedTask : PlayAsync();
+    }
+
+    private void ToggleFull() => _full = !_full;
+
+    public void Dispose() => Stop();
+
+    private static string N(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static RenderFragment DrawActor(SimActorView av) => builder =>
+    {
+        var w = av.Box.W;
+        var h = av.Box.H;
+        var seq = 0;
+        void El(string name, params (string Attr, object Val)[] attrs)
+        {
+            builder.OpenElement(seq++, name);
+            foreach (var (a, v) in attrs) { builder.AddAttribute(seq++, a, v is double d ? N(d) : v); }
+            builder.CloseElement();
+        }
+        void Text(string cls, double x, double y, string text, string anchor = "middle")
+        {
+            if (text.Length == 0) { return; }
+            builder.OpenElement(seq++, "text");
+            builder.AddAttribute(seq++, "class", cls);
+            builder.AddAttribute(seq++, "x", N(x));
+            builder.AddAttribute(seq++, "y", N(y));
+            builder.AddAttribute(seq++, "text-anchor", anchor);
+            builder.AddContent(seq++, text);
+            builder.CloseElement();
+        }
+
+        switch (av.Actor.Kind)
+        {
+            case "request":
+            case "token":
+                El("circle", ("class", "sim-shape"), ("cx", w / 2), ("cy", h / 2), ("r", Math.Min(w, h) / 2));
+                Text("sim-label small", w / 2, h / 2 + 4, av.Label);
+                break;
+            case "thread":
+                El("rect", ("class", "sim-shape"), ("width", w), ("height", h), ("rx", h / 2));
+                El("circle", ("class", "sim-gear"), ("cx", h / 2), ("cy", h / 2), ("r", h / 2 - 7));
+                Text("sim-label", h + (w - h) / 2 - 4, h / 2 + 4, av.Label);
+                break;
+            case "message":
+                El("rect", ("class", "sim-shape"), ("width", w), ("height", h), ("rx", 4));
+                El("path", ("class", "sim-flap"), ("d", $"M 2 3 L {N(w / 2)} {N(h * 0.55)} L {N(w - 2)} 3"));
+                break;
+            case "lock":
+                El("path", ("class", "sim-shackle"), ("d", $"M {N(w * 0.25)} {N(h * 0.45)} V {N(h * 0.3)} A {N(w * 0.25)} {N(w * 0.25)} 0 0 1 {N(w * 0.75)} {N(h * 0.3)} V {N(h * 0.45)}"));
+                El("rect", ("class", "sim-shape"), ("y", h * 0.42), ("width", w), ("height", h * 0.58), ("rx", 4));
+                break;
+            case "db":
+                var ry = Math.Min(10, h * 0.16);
+                El("path", ("class", "sim-shape"), ("d", $"M 0 {N(ry)} A {N(w / 2)} {N(ry)} 0 0 1 {N(w)} {N(ry)} V {N(h - ry)} A {N(w / 2)} {N(ry)} 0 0 1 0 {N(h - ry)} Z"));
+                El("path", ("class", "sim-rim"), ("d", $"M 0 {N(ry)} A {N(w / 2)} {N(ry)} 0 0 0 {N(w)} {N(ry)}"));
+                Text("sim-label", w / 2, h / 2 + 8, av.Label);
+                break;
+            case "user":
+                El("circle", ("class", "sim-shape"), ("cx", w / 2), ("cy", h * 0.3), ("r", h * 0.22));
+                El("path", ("class", "sim-shape"), ("d", $"M {N(w * 0.12)} {N(h)} Q {N(w * 0.12)} {N(h * 0.56)} {N(w / 2)} {N(h * 0.56)} Q {N(w * 0.88)} {N(h * 0.56)} {N(w * 0.88)} {N(h)} Z"));
+                break;
+            case "service":
+            case "cache":
+                El("rect", ("class", "sim-shape"), ("width", w), ("height", h), ("rx", 10));
+                El("rect", ("class", "sim-band"), ("width", w), ("height", 6), ("rx", 3));
+                Text("sim-label", w / 2, av.Sub.Length > 0 ? h / 2 : h / 2 + 5, av.Label);
+                Text("sim-sub", w / 2, h / 2 + 17, av.Sub);
+                break;
+            case "note":
+                El("rect", ("class", "sim-shape sim-note-box"), ("width", w), ("height", h), ("rx", 8));
+                Text("sim-label", 12, h / 2 + 5, av.Label, "start");
+                break;
+            default:
+                El("rect", ("class", "sim-shape"), ("width", w), ("height", h), ("rx", 7));
+                Text("sim-label", w / 2, av.Sub.Length > 0 ? h / 2 - 1 : h / 2 + 5, av.Label);
+                Text("sim-sub", w / 2, h / 2 + 12, av.Sub);
+                break;
+        }
+
+        // State marks: a tick for done or marked, a cross for failed or dead.
+        if (av.State is "marked" or "done")
+        {
+            El("path", ("class", "sim-tick"), ("d", $"M {N(w - 15)} -2 l 5 5 l 9 -10"));
+        }
+        else if (av.State is "failed" or "dead")
+        {
+            var cx = av.Actor.Kind is "token" or "request" ? w / 2 : w - 8;
+            var cy = av.Actor.Kind is "token" or "request" ? h / 2 : 2;
+            var s = av.Actor.Kind is "token" or "request" ? Math.Min(w, h) * 0.22 : 5;
+            El("path", ("class", "sim-cross"), ("d", $"M {N(cx - s)} {N(cy - s)} L {N(cx + s)} {N(cy + s)} M {N(cx + s)} {N(cy - s)} L {N(cx - s)} {N(cy + s)}"));
+        }
+    };
+}
