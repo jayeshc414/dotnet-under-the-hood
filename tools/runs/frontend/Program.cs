@@ -1,6 +1,9 @@
 // The C# side of the frontend lessons: dotnet run -c Release -- await|whenall|longid|closures|delegate|dates
+// and dotnet run -c Release -- openapi [strict] [renamed], which prints the OpenAPI document of a small API.
 using System.Text.Json;
 using System.Text.Json.Serialization;
+
+if (args is ["openapi", .. var options]) { await OpenApi(options); return; }
 
 var jobs = new Dictionary<string, Func<Task>> { ["await"] = Await, ["whenall"] = WhenAll, ["longid"] = LongId, ["closures"] = Closures, ["delegate"] = Delegates, ["dates"] = Dates };
 foreach (var job in args.Length > 0 ? args : [.. jobs.Keys]) { Console.WriteLine($"== {job}"); await jobs[job](); }
@@ -77,6 +80,25 @@ static Task Dates()
     return Task.CompletedTask;
 }
 
+// An API that describes itself. tools/runs/typescript turns the document into types.
+static async Task OpenApi(string[] options)
+{
+    var builder = WebApplication.CreateBuilder();
+    builder.Logging.ClearProviders();
+    builder.WebHost.UseUrls("http://127.0.0.1:0");
+    builder.Services.AddOpenApi();
+    if (options.Contains("strict")) { builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.NumberHandling = JsonNumberHandling.Strict); }
+    await using var app = builder.Build();
+    app.MapOpenApi();
+    if (options.Contains("renamed")) { app.MapGet("/orders/{id}", (string id) => new After.Order(id, 84.10m, null)); }
+    else { app.MapGet("/orders/{id}", (string id) => new Before.Order(id, 84.10m, null)); }
+    await app.StartAsync();
+    using var http = new HttpClient();
+    Console.WriteLine(await http.GetStringAsync(app.Urls.First() + "/openapi/v1.json"));
+}
+
+internal static class Before { public sealed record Order(string Id, decimal Total, DateOnly? Delivery); }
+internal static class After { public sealed record Order(string Id, decimal Amount, DateOnly? Delivery); }
 internal sealed record Order(long Id, decimal Total);
 internal sealed record SafeOrder([property: JsonNumberHandling(JsonNumberHandling.WriteAsString | JsonNumberHandling.AllowReadingFromString)] long Id, decimal Total);
 internal sealed class Cart { public int Items; public int Add() => ++Items; }
