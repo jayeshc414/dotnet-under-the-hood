@@ -50,7 +50,10 @@ async function slowly(port, { rtt = 100, mbit = 10 } = {}) {
       from.on('end', () => later(() => to.end()));
     };
     pipe(client, target, false); pipe(target, client, true);
-    for (const s of [client, target]) { sockets.add(s); s.on('error', () => { }); s.on('close', () => { sockets.delete(s); client.destroy(); target.destroy(); }); }
+    for (const s of [client, target]) { sockets.add(s); s.on('error', () => { }); s.on('close', () => sockets.delete(s)); }
+    client.on('close', () => target.destroy());
+    // The server may hang up while its last bytes are still on the way: they arrive, and then the line ends.
+    target.on('close', failed => { if (failed) client.destroy(); });
   });
   await new Promise(r => server.listen(0, r));
   return { port: server.address().port, bytes, cut: () => { open = false; sockets.forEach(s => s.destroy()); }, mend: () => { open = true; }, close: () => { sockets.forEach(s => s.destroy()); server.close(); } };
