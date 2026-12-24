@@ -267,4 +267,55 @@ public class SimEngineTests
         Assert.Equal("8,160", Counter(spec, "lag"));
         Assert.Equal("waiting", SimEngine.At(spec, spec.Keys.Count - 1, false).Actors.Single(a => a.Actor.Id == "c3").State);
     }
+
+    [Theory]
+    // Chromium's widths for three boxes with 60, 120 and 240 px of content and 10 px gaps (tools/runs/browser, css.js flex).
+    [InlineData(300, new[] { 60.0, 120, 240 }, new[] { 60.0, 120, 240 })]
+    [InlineData(400, new[] { 60.0, 120, 240 }, new[] { 60.0, 120, 240 })]
+    [InlineData(500, new[] { 120.0, 120, 240 }, new[] { 80.0, 140, 260 })]
+    [InlineData(600, new[] { 170.0, 170, 240 }, new[] { 113.33, 173.33, 293.33 })]
+    [InlineData(700, new[] { 220.0, 220, 240 }, new[] { 146.67, 206.67, 326.67 })]
+    [InlineData(800, new[] { 260.0, 260, 260 }, new[] { 180.0, 240, 360 })]
+    [InlineData(900, new[] { 293.33, 293.33, 293.33 }, new[] { 213.33, 273.33, 393.33 })]
+    public void Flex_model_matches_the_browser(int row, double[] one, double[] auto)
+    {
+        Assert.All(SimModels.FlexWidths(row, fromContent: false).Zip(one), p => Assert.Equal(p.Second, p.First, 0.02));
+        Assert.All(SimModels.FlexWidths(row, fromContent: true).Zip(auto), p => Assert.Equal(p.Second, p.First, 0.02));
+    }
+
+    [Theory]
+    // Columns and card widths from Chromium for minmax(220px, 1fr) with a 16 px gap (tools/runs/browser, css.js grid).
+    [InlineData(480, 6, 2, 232, 2, 232)]
+    [InlineData(700, 6, 3, 222.67, 3, 222.67)]
+    [InlineData(700, 2, 3, 222.67, 2, 342)]
+    [InlineData(720, 2, 3, 229.33, 2, 352)]
+    [InlineData(960, 2, 4, 228, 2, 472)]
+    [InlineData(1200, 2, 5, 227.2, 2, 592)]
+    [InlineData(1200, 6, 5, 227.2, 5, 227.2)]
+    public void Grid_model_matches_the_browser(int row, int cards, int fillColumns, double fillWidth, int fitColumns, double fitWidth)
+    {
+        var (columns, width) = SimModels.GridColumns(row, cards, fit: false);
+        Assert.Equal(fillColumns, columns);
+        Assert.Equal(fillWidth, width, 0.02);
+        (columns, width) = SimModels.GridColumns(row, cards, fit: true);
+        Assert.Equal(fitColumns, columns);
+        Assert.Equal(fitWidth, width, 0.02);
+    }
+
+    public static TheoryData<string, string, double, double, double, double> CssSettings()
+    {
+        var data = new TheoryData<string, string, double, double, double, double>();
+        for (var w = 300; w <= 900; w += 100) { data.Add("flex-share", "", w, 300, 900, 1); }
+        foreach (var w in new[] { 460, 700, 960, 1200 }) { for (var c = 1; c <= 6; c++) { data.Add("grid-columns", "cards", w, 460, 1200, c); } }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(CssSettings))]
+    public void Css_models_stay_on_the_canvas(string model, string second, double width, double min, double max, double cards)
+    {
+        var spec = new SimSpec { Title = "test", Model = model, Sliders = [new SimSlider { Id = "width", Label = "Width", Min = min, Max = max, Value = width }] };
+        if (second.Length > 0) { spec.Sliders.Add(new SimSlider { Id = second, Label = "Cards", Min = 1, Max = 6, Value = cards }); }
+        Assert.Empty(SimEngine.Validate(spec));
+    }
 }

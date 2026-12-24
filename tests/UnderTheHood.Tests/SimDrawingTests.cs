@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using UnderTheHood.Components;
 using UnderTheHood.Models;
 using UnderTheHood.Services;
@@ -135,5 +136,20 @@ public class SimDrawingTests : BunitTestBase
         Assert.Equal("due", wide.QuerySelector(".sim-moment-label")!.TextContent);
         // A bar too short for its label is drawn without it.
         Assert.Equal(["layout"], wide.QuerySelectorAll(".sim-actor .sim-label").Select(t => t.TextContent));
+    }
+
+    /// <summary>An actor that isn't on stage yet already has its first state. A rule that sets the opacity of a state must not show it early.</summary>
+    [Fact]
+    public void A_state_never_shows_an_actor_before_its_time()
+    {
+        var css = File.ReadAllText(Path.Combine(TestContent.WwwRoot, "css", "app.css"));
+        var rules = Regex.Matches(css, @"(?<sel>[^{}]+)\{(?<body>[^{}]*)\}")
+            .Where(m => m.Groups["body"].Value.Contains("opacity:"))
+            .SelectMany(m => m.Groups["sel"].Value.Split(','))
+            .Select(s => s.Trim())
+            .Where(s => Regex.IsMatch(s, @"\.sim-actor\.state-[a-z]+(:not\(\.off\))?$"))
+            .ToList();
+        Assert.NotEmpty(rules);
+        Assert.All(rules, r => Assert.EndsWith(":not(.off)", r));
     }
 }

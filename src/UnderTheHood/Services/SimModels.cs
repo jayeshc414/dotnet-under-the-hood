@@ -19,6 +19,8 @@ public static partial class SimModels
         ["ttl-jitter"] = TtlJitter,
         ["consumer-group"] = ConsumerGroup,
         ["service-calls"] = ServiceCalls,
+        ["flex-share"] = FlexShare,
+        ["grid-columns"] = GridColumnsModel,
     };
 
     /// <summary>Bytes one boxed <c>int</c> takes on the 64-bit heap: object header, method table pointer, 4-byte value, padding. Measured with GC.GetAllocatedBytesForCurrentThread.</summary>
