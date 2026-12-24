@@ -1,0 +1,3116 @@
+{
+  "id": "js-event-loop",
+  "title": "The JavaScript event loop",
+  "intro": "`async` and `await` look the same in JavaScript and in C#, but underneath is something else: one thread, and a loop that hands it its work. Once you know the order in which it does that, frozen pages, late spinners and strange orders of output all have the same explanation.",
+  "caseStudy": {
+    "title": "The export that ignored “Cancel”",
+    "question": "A customer exports 200,000 orders to a CSV file, in the browser. For seconds nothing moves. The spinner stands still, and a click on *Cancel* does nothing until the file is there. A colleague says: “That can’t be. The function is `async`.” What do you say?",
+    "answer": "`async` only helps with **waiting**. Building the file is **computing**, and that keeps the one main thread busy. The click on *Cancel* sits in the queue until the export is over, and the spinner can’t turn because no frame is drawn.\n\nSo cut the work into pieces of about 10 ms and give way after each one with `scheduler.yield()`. In a run with 200,000 orders that cost 215 ms instead of 175, there was no long task any more, and *Cancel* stopped it at once. A worker would do as well."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "the main thread"
+      },
+      {
+        "tone": "amber",
+        "label": "a task"
+      },
+      {
+        "tone": "green",
+        "label": "a microtask, or good"
+      },
+      {
+        "tone": "teal",
+        "label": "another thread"
+      },
+      {
+        "tone": "red",
+        "label": "waits, or gets lost"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "One thread does it all",
+      "kind": "setup",
+      "text": "In the browser one thread runs your JavaScript, reacts to clicks, and works out the layout. No pool, no second thread that helps out. What keeps the page alive is the order in which this thread takes its work: the **event loop**.\n\nSeven lines of code are enough to see it. Guess the order before you look.",
+      "keyIdea": "A task runs to its end. Then all microtasks. Then the next task.",
+      "sim": {
+        "title": "Six lines of output",
+        "source": "local",
+        "note": "Local run in headless Chromium.",
+        "zones": [
+          {
+            "id": "m",
+            "label": "The main thread",
+            "sub": "",
+            "tone": "violet",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 270,
+            "cellH": 50,
+            "tCellW": 285,
+            "tCellH": 48,
+            "x": 20,
+            "y": 70,
+            "w": 560,
+            "h": 92,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 88
+          },
+          {
+            "id": "q",
+            "label": "Microtasks",
+            "sub": "all of them, before anything else",
+            "tone": "green",
+            "icon": "queue",
+            "layout": "row",
+            "cellW": 182,
+            "cellH": 50,
+            "tCellW": 190,
+            "tCellH": 48,
+            "x": 20,
+            "y": 174,
+            "w": 560,
+            "h": 92,
+            "tx": 10,
+            "ty": 178,
+            "tw": 580,
+            "th": 88
+          },
+          {
+            "id": "t",
+            "label": "Tasks",
+            "sub": "one at a time",
+            "tone": "amber",
+            "icon": "clock",
+            "layout": "row",
+            "cellW": 182,
+            "cellH": 50,
+            "tCellW": 190,
+            "tCellH": 48,
+            "x": 20,
+            "y": 278,
+            "w": 560,
+            "h": 92,
+            "tx": 10,
+            "ty": 276,
+            "tw": 580,
+            "th": 88
+          },
+          {
+            "id": "c",
+            "label": "Printed",
+            "sub": "",
+            "tone": "slate",
+            "icon": "terminal",
+            "look": "console",
+            "layout": "column",
+            "cellW": 2000,
+            "cellH": 43,
+            "tCellH": 32,
+            "x": 600,
+            "y": 70,
+            "w": 380,
+            "h": 300,
+            "tx": 10,
+            "ty": 374,
+            "tw": 580,
+            "th": 234
+          }
+        ],
+        "actors": [
+          {
+            "id": "s",
+            "kind": "object",
+            "label": "the script",
+            "tone": "violet",
+            "w": 255,
+            "h": 42,
+            "tw": 265,
+            "th": 42
+          },
+          {
+            "id": "a1",
+            "kind": "object",
+            "label": "then 1",
+            "tone": "green",
+            "w": 165,
+            "h": 42,
+            "tw": 172,
+            "th": 42
+          },
+          {
+            "id": "a2",
+            "kind": "object",
+            "label": "then 2",
+            "tone": "green",
+            "w": 165,
+            "h": 42,
+            "tw": 172,
+            "th": 42
+          },
+          {
+            "id": "mt",
+            "kind": "object",
+            "label": "microtask",
+            "tone": "green",
+            "w": 165,
+            "h": 42,
+            "tw": 172,
+            "th": 42
+          },
+          {
+            "id": "to",
+            "kind": "object",
+            "label": "timeout",
+            "tone": "amber",
+            "w": 165,
+            "h": 42,
+            "tw": 172,
+            "th": 42
+          },
+          {
+            "id": "l0",
+            "kind": "line",
+            "label": "script starts",
+            "tone": "slate"
+          },
+          {
+            "id": "l1",
+            "kind": "line",
+            "label": "script ends",
+            "tone": "slate"
+          },
+          {
+            "id": "l2",
+            "kind": "line",
+            "label": "then 1",
+            "tone": "green"
+          },
+          {
+            "id": "l3",
+            "kind": "line",
+            "label": "microtask",
+            "tone": "green"
+          },
+          {
+            "id": "l4",
+            "kind": "line",
+            "label": "then 2",
+            "tone": "green"
+          },
+          {
+            "id": "l5",
+            "kind": "line",
+            "label": "timeout",
+            "tone": "amber"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The browser runs the script. That is one **task**, and nothing interrupts it: line after line, to the end.",
+            "ms": 2300,
+            "set": {
+              "s": {
+                "in": "m",
+                "slot": 0
+              },
+              "l0": {
+                "in": "c",
+                "slot": 0
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "`setTimeout` runs nothing now. After 0 ms the browser puts a new **task** in the queue, and there it waits.",
+            "ms": 2600,
+            "set": {
+              "to": {
+                "in": "t",
+                "slot": 0
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "This promise has its value already. So its first `then` is ready, as a **microtask**. The second has to wait for the first.",
+            "ms": 2900,
+            "set": {
+              "a1": {
+                "in": "q",
+                "slot": 0
+              }
+            },
+            "lines": [
+              3,
+              4
+            ]
+          },
+          {
+            "caption": "`queueMicrotask` puts another one behind it.",
+            "ms": 1900,
+            "set": {
+              "mt": {
+                "in": "q",
+                "slot": 1
+              }
+            },
+            "lines": [
+              6
+            ]
+          },
+          {
+            "caption": "The last line prints. The script is over, and the main thread is free for the first time.",
+            "ms": 2300,
+            "set": {
+              "l1": {
+                "in": "c",
+                "slot": 1
+              },
+              "s": {
+                "state": "gone"
+              }
+            },
+            "lines": [
+              7
+            ]
+          },
+          {
+            "caption": "Now the microtasks, all of them. `then 1` prints, and only now `then 2` is ready. It goes to the **back** of the queue.",
+            "ms": 3000,
+            "set": {
+              "a1": {
+                "in": "m",
+                "slot": 0
+              },
+              "l2": {
+                "in": "c",
+                "slot": 2
+              },
+              "mt": {
+                "in": "q",
+                "slot": 0
+              },
+              "a2": {
+                "in": "q",
+                "slot": 1
+              }
+            },
+            "lines": [
+              4,
+              5
+            ]
+          },
+          {
+            "caption": "`microtask`, then `then 2`. One that is added on the way still runs in the same round.",
+            "ms": 2700,
+            "set": {
+              "a1": {
+                "state": "gone"
+              },
+              "mt": {
+                "in": "m",
+                "slot": 0
+              },
+              "l3": {
+                "in": "c",
+                "slot": 3
+              },
+              "a2": {
+                "in": "q",
+                "slot": 0
+              }
+            },
+            "lines": [
+              6
+            ]
+          },
+          {
+            "caption": "The queue must be **empty** before anything else gets a turn.",
+            "ms": 2000,
+            "set": {
+              "mt": {
+                "state": "gone"
+              },
+              "a2": {
+                "in": "m",
+                "slot": 0
+              },
+              "l4": {
+                "in": "c",
+                "slot": 4
+              }
+            },
+            "lines": [
+              5
+            ]
+          },
+          {
+            "caption": "Last of all the next task. The 0 in `setTimeout` never meant “now”. It meant “as soon as it’s your turn”.",
+            "ms": 2900,
+            "set": {
+              "a2": {
+                "state": "gone"
+              },
+              "to": {
+                "in": "m",
+                "slot": 0
+              },
+              "l5": {
+                "in": "c",
+                "slot": 5
+              }
+            },
+            "lines": [
+              2
+            ]
+          }
+        ],
+        "code": "console.log('script starts');\nsetTimeout(() => console.log('timeout'), 0);\nPromise.resolve()\n  .then(() => console.log('then 1'))\n  .then(() => console.log('then 2'));\nqueueMicrotask(() => console.log('microtask'));\nconsole.log('script ends');",
+        "lang": "ts",
+        "predict": {
+          "prompt": "The script has just printed `script ends`. What comes next?",
+          "options": [
+            "timeout, it waited longest",
+            "then 1",
+            "then 1 and then 2 together"
+          ],
+          "answer": 1,
+          "explanation": "Microtasks come before the next task, and `then 2` isn’t ready before `then 1` has run.",
+          "revealAt": 4
+        }
+      },
+      "scene": {
+        "code": "while (true) { run(oneTask); runAllMicrotasks(); if (timeForAFrame) draw(); }",
+        "nodes": [
+          {
+            "id": "t",
+            "title": "1. One task",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "the script",
+                "id": "0"
+              },
+              {
+                "text": "a click, a key",
+                "id": "1"
+              },
+              {
+                "text": "a timer that is due",
+                "id": "2"
+              },
+              {
+                "text": "an answer, a message",
+                "id": "3"
+              }
+            ],
+            "sub": "the oldest, clicks first",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 271
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "m",
+            "title": "2. All microtasks",
+            "kind": "rows",
+            "items": [
+              {
+                "text": ".then(…)",
+                "id": "0"
+              },
+              {
+                "text": "the rest after await",
+                "id": "1"
+              },
+              {
+                "text": "queueMicrotask(…)",
+                "id": "2"
+              }
+            ],
+            "sub": "until none is left",
+            "tone": "green",
+            "at": {
+              "x": 365,
+              "y": 90,
+              "w": 271
+            },
+            "tall": {
+              "x": 12,
+              "y": 290,
+              "w": 576
+            }
+          },
+          {
+            "id": "d",
+            "title": "3. Maybe a frame",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "requestAnimationFrame",
+                "id": "0"
+              },
+              {
+                "text": "style and layout",
+                "id": "1"
+              },
+              {
+                "text": "paint",
+                "id": "2"
+              }
+            ],
+            "sub": "about 60 a second",
+            "tone": "blue",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 271
+            },
+            "tall": {
+              "x": 12,
+              "y": 456,
+              "w": 576
+            }
+          },
+          {
+            "id": "n",
+            "title": "Nothing gets in between",
+            "kind": "box",
+            "items": [],
+            "sub": "While a task or a microtask runs, there is no click, no timer and no frame.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 622,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "t",
+            "to": "m"
+          },
+          {
+            "from": "m",
+            "to": "d"
+          }
+        ]
+      }
+    },
+    {
+      "title": "One task, all microtasks, maybe a frame",
+      "text": "The loop is short. It takes **one** task, such as a click, a timer or a message. When that’s done it empties the whole queue of microtasks: everything after a `then` or an `await`. If a frame is due, it draws. Then it starts again.\n\nThe word *all* can bite. In a test, promises that kept starting new promises held back a timer of 0 ms for half a second: 3.2 million microtasks went first.",
+      "question": {
+        "prompt": "A chain of promises starts a new promise each time one is done, without end. What happens to the page?",
+        "options": [
+          "Nothing, promises are asynchronous",
+          "It freezes: the microtasks never run out",
+          "The browser gives the others a turn after 100 ms"
+        ],
+        "answer": 1,
+        "explanation": "The loop leaves the microtask queue only when it’s empty. No click, no timer and no frame gets its turn."
+      },
+      "scene": {
+        "code": "while (true) { run(oneTask); runAllMicrotasks(); if (timeForAFrame) draw(); }",
+        "nodes": [
+          {
+            "id": "t",
+            "title": "1. One task",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "the script",
+                "id": "0"
+              },
+              {
+                "text": "a click, a key",
+                "id": "1"
+              },
+              {
+                "text": "a timer that is due",
+                "id": "2"
+              },
+              {
+                "text": "an answer, a message",
+                "id": "3"
+              }
+            ],
+            "sub": "the oldest, clicks first",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 271
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "m",
+            "title": "2. All microtasks",
+            "kind": "rows",
+            "items": [
+              {
+                "text": ".then(…)",
+                "id": "0"
+              },
+              {
+                "text": "the rest after await",
+                "id": "1"
+              },
+              {
+                "text": "queueMicrotask(…)",
+                "id": "2"
+              }
+            ],
+            "sub": "until none is left",
+            "tone": "green",
+            "at": {
+              "x": 365,
+              "y": 90,
+              "w": 271
+            },
+            "tall": {
+              "x": 12,
+              "y": 290,
+              "w": 576
+            }
+          },
+          {
+            "id": "d",
+            "title": "3. Maybe a frame",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "requestAnimationFrame",
+                "id": "0"
+              },
+              {
+                "text": "style and layout",
+                "id": "1"
+              },
+              {
+                "text": "paint",
+                "id": "2"
+              }
+            ],
+            "sub": "about 60 a second",
+            "tone": "blue",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 271
+            },
+            "tall": {
+              "x": 12,
+              "y": 456,
+              "w": 576
+            }
+          },
+          {
+            "id": "n",
+            "title": "Nothing gets in between",
+            "kind": "box",
+            "items": [],
+            "sub": "While a task or a microtask runs, there is no click, no timer and no frame.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 622,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "t",
+            "to": "m"
+          },
+          {
+            "from": "m",
+            "to": "d"
+          }
+        ]
+      }
+    },
+    {
+      "title": "await always steps aside",
+      "text": "`async` and `await` came to JavaScript from C#. They look the same, and most of the time they behave the same. One difference matters: what happens when there is nothing to wait for.\n\nThat’s common. A value from a cache is one example.",
+      "keyIdea": "In JavaScript the code after an `await` never runs at once, not even with a finished value.",
+      "sim": {
+        "title": "One program, two orders",
+        "source": "local",
+        "note": "Local runs: headless Chromium, and a console app on .NET 10.",
+        "zones": [
+          {
+            "id": "jm",
+            "label": "JavaScript: the main thread",
+            "sub": "",
+            "tone": "amber",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 230,
+            "cellH": 48,
+            "tCellW": 285,
+            "tCellH": 46,
+            "x": 20,
+            "y": 70,
+            "w": 470,
+            "h": 88,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 82
+          },
+          {
+            "id": "jq",
+            "label": "Microtasks",
+            "sub": "",
+            "tone": "green",
+            "icon": "queue",
+            "layout": "row",
+            "cellW": 230,
+            "cellH": 48,
+            "tCellW": 285,
+            "tCellH": 46,
+            "x": 20,
+            "y": 168,
+            "w": 470,
+            "h": 88,
+            "tx": 10,
+            "ty": 168,
+            "tw": 580,
+            "th": 82
+          },
+          {
+            "id": "jc",
+            "label": "Printed by JavaScript",
+            "sub": "",
+            "tone": "slate",
+            "icon": "terminal",
+            "look": "console",
+            "layout": "column",
+            "cellW": 2000,
+            "cellH": 30,
+            "tCellH": 30,
+            "x": 20,
+            "y": 266,
+            "w": 470,
+            "h": 132,
+            "tx": 10,
+            "ty": 256,
+            "tw": 580,
+            "th": 132
+          },
+          {
+            "id": "cm",
+            "label": "C#: the thread",
+            "sub": "",
+            "tone": "violet",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 230,
+            "cellH": 48,
+            "tCellW": 285,
+            "tCellH": 46,
+            "x": 510,
+            "y": 70,
+            "w": 470,
+            "h": 88,
+            "tx": 10,
+            "ty": 410,
+            "tw": 580,
+            "th": 82
+          },
+          {
+            "id": "cq",
+            "label": "Thread pool queue",
+            "sub": "",
+            "tone": "green",
+            "icon": "queue",
+            "layout": "row",
+            "cellW": 230,
+            "cellH": 48,
+            "tCellW": 285,
+            "tCellH": 46,
+            "x": 510,
+            "y": 168,
+            "w": 470,
+            "h": 88,
+            "tx": 10,
+            "ty": 498,
+            "tw": 580,
+            "th": 82
+          },
+          {
+            "id": "cc",
+            "label": "Printed by C#",
+            "sub": "",
+            "tone": "slate",
+            "icon": "terminal",
+            "look": "console",
+            "layout": "column",
+            "cellW": 2000,
+            "cellH": 30,
+            "tCellH": 30,
+            "x": 510,
+            "y": 266,
+            "w": 470,
+            "h": 132,
+            "tx": 10,
+            "ty": 586,
+            "tw": 580,
+            "th": 132
+          }
+        ],
+        "actors": [
+          {
+            "id": "js",
+            "kind": "object",
+            "label": "show()",
+            "tone": "amber",
+            "w": 212,
+            "h": 40,
+            "tw": 265,
+            "th": 40
+          },
+          {
+            "id": "jr",
+            "kind": "object",
+            "label": "the rest of show()",
+            "tone": "green",
+            "w": 212,
+            "h": 40,
+            "tw": 265,
+            "th": 40
+          },
+          {
+            "id": "jk",
+            "kind": "object",
+            "label": "the caller",
+            "tone": "slate",
+            "w": 212,
+            "h": 40,
+            "tw": 265,
+            "th": 40
+          },
+          {
+            "id": "cs",
+            "kind": "object",
+            "label": "Show()",
+            "tone": "violet",
+            "w": 212,
+            "h": 40,
+            "tw": 265,
+            "th": 40
+          },
+          {
+            "id": "cr",
+            "kind": "object",
+            "label": "the rest of Show()",
+            "tone": "green",
+            "w": 212,
+            "h": 40,
+            "tw": 265,
+            "th": 40
+          },
+          {
+            "id": "ck",
+            "kind": "object",
+            "label": "the caller",
+            "tone": "slate",
+            "w": 212,
+            "h": 40,
+            "tw": 265,
+            "th": 40
+          },
+          {
+            "id": "j1",
+            "kind": "line",
+            "label": "show starts",
+            "tone": "blue"
+          },
+          {
+            "id": "j2",
+            "kind": "line",
+            "label": "after the call",
+            "tone": "blue"
+          },
+          {
+            "id": "j3",
+            "kind": "line",
+            "label": "84",
+            "tone": "green"
+          },
+          {
+            "id": "c1",
+            "kind": "line",
+            "label": "show starts",
+            "tone": "blue"
+          },
+          {
+            "id": "c2",
+            "kind": "line",
+            "label": "84",
+            "tone": "green"
+          },
+          {
+            "id": "c3",
+            "kind": "line",
+            "label": "after the call",
+            "tone": "blue"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The same program in both languages. `show` prints a line, then awaits a price that is **already in the cache**.",
+            "ms": 2500,
+            "set": {
+              "js": {
+                "in": "jm",
+                "slot": 0
+              },
+              "cs": {
+                "in": "cm",
+                "slot": 0
+              },
+              "j1": {
+                "in": "jc",
+                "slot": 0
+              },
+              "c1": {
+                "in": "cc",
+                "slot": 0
+              }
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "Here is the `await`. Both sides get something that is finished already: a promise here, a `Task` there.",
+            "ms": 2500,
+            "set": {
+              "js": {
+                "state": "hot"
+              },
+              "cs": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "C# **asks first**: are you done? Yes. So the method simply goes on, as if there were no `await`. It prints 84.",
+            "ms": 2900,
+            "set": {
+              "c2": {
+                "in": "cc",
+                "slot": 1
+              },
+              "js": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "JavaScript doesn’t ask. After an `await` the rest of a function **always** goes into the queue, as a microtask.",
+            "ms": 2900,
+            "set": {
+              "js": {
+                "state": "gone"
+              },
+              "jk": {
+                "in": "jm",
+                "slot": 0
+              },
+              "jr": {
+                "in": "jq",
+                "slot": 0
+              },
+              "cs": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "So here the caller goes on first. In C# it gets its turn only now.",
+            "ms": 2500,
+            "set": {
+              "j2": {
+                "in": "jc",
+                "slot": 1
+              },
+              "cs": {
+                "state": "gone"
+              },
+              "ck": {
+                "in": "cm",
+                "slot": 0
+              },
+              "c3": {
+                "in": "cc",
+                "slot": 2
+              }
+            },
+            "lines": [
+              5,
+              6
+            ]
+          },
+          {
+            "caption": "The caller is done, the microtask runs: 84. The same program, another order.",
+            "ms": 2500,
+            "set": {
+              "jk": {
+                "state": "gone"
+              },
+              "jr": {
+                "in": "jm",
+                "slot": 0
+              },
+              "j3": {
+                "in": "jc",
+                "slot": 2
+              },
+              "ck": {
+                "state": "gone"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "C# gets the other order too, once something really has to wait. `await Task.Yield()` in front of the price forces it.",
+            "ms": 3000,
+            "set": {
+              "cr": {
+                "in": "cq",
+                "slot": 0
+              },
+              "c3": {
+                "in": "cc",
+                "slot": 1
+              },
+              "c2": {
+                "in": "cc",
+                "slot": 2
+              },
+              "jr": {
+                "state": "gone"
+              }
+            },
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "async function show() {             // async Task Show()\n  log('show starts');\n  log(await getPrice());            // in the cache: no waiting\n}\nshow();                             // nobody awaits it\nlog('after the call');",
+        "lang": "ts",
+        "predict": {
+          "prompt": "The price is in the cache, so there is nothing to wait for. What is printed second?",
+          "options": [
+            "84 in both",
+            "“after the call” in both",
+            "C#: 84. JavaScript: “after the call”"
+          ],
+          "answer": 2,
+          "explanation": "C# goes straight on when the task is finished. JavaScript always makes the detour through the queue.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "while (true) { run(oneTask); runAllMicrotasks(); if (timeForAFrame) draw(); }",
+        "nodes": [
+          {
+            "id": "t",
+            "title": "1. One task",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "the script",
+                "id": "0"
+              },
+              {
+                "text": "a click, a key",
+                "id": "1"
+              },
+              {
+                "text": "a timer that is due",
+                "id": "2"
+              },
+              {
+                "text": "an answer, a message",
+                "id": "3"
+              }
+            ],
+            "sub": "the oldest, clicks first",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 271
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "m",
+            "title": "2. All microtasks",
+            "kind": "rows",
+            "items": [
+              {
+                "text": ".then(…)",
+                "id": "0"
+              },
+              {
+                "text": "the rest after await",
+                "id": "1"
+              },
+              {
+                "text": "queueMicrotask(…)",
+                "id": "2"
+              }
+            ],
+            "sub": "until none is left",
+            "tone": "green",
+            "at": {
+              "x": 365,
+              "y": 90,
+              "w": 271
+            },
+            "tall": {
+              "x": 12,
+              "y": 290,
+              "w": 576
+            }
+          },
+          {
+            "id": "d",
+            "title": "3. Maybe a frame",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "requestAnimationFrame",
+                "id": "0"
+              },
+              {
+                "text": "style and layout",
+                "id": "1"
+              },
+              {
+                "text": "paint",
+                "id": "2"
+              }
+            ],
+            "sub": "about 60 a second",
+            "tone": "blue",
+            "at": {
+              "x": 706,
+              "y": 90,
+              "w": 271
+            },
+            "tall": {
+              "x": 12,
+              "y": 456,
+              "w": 576
+            }
+          },
+          {
+            "id": "n",
+            "title": "Nothing gets in between",
+            "kind": "box",
+            "items": [],
+            "sub": "While a task or a microtask runs, there is no click, no timer and no frame.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 622,
+              "w": 576
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "t",
+            "to": "m"
+          },
+          {
+            "from": "m",
+            "to": "d"
+          }
+        ]
+      }
+    },
+    {
+      "title": "What you can forget, and what not",
+      "text": "Some worries stay behind in C#. There is no `.Result` to deadlock with and no `ConfigureAwait`. Between two `await`s nobody else touches your variables, so there’s nothing to lock.\n\nBut *across* an `await` the world goes on. While you waited, the user may have clicked again, changed the search text or left the page. So check afterwards that your answer is still wanted.",
+      "question": {
+        "prompt": "A click handler reads `count`, awaits a request and then writes `count + 1`. The user clicks twice, quickly. Can one click get lost?",
+        "options": [
+          "No, JavaScript has a single thread",
+          "Yes, both may read the same value before either writes",
+          "Only with a worker"
+        ],
+        "answer": 1,
+        "explanation": "One thread prevents two lines at the same moment. It doesn’t prevent another click between the reading and the writing."
+      },
+      "scene": {
+        "code": "const answer = await fetch(url, { signal });   // no .Result, no ConfigureAwait",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Two languages, the same keyword",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Threads",
+                  "many, from the pool",
+                  "one main thread"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "After an await",
+                  "any free thread",
+                  "the same one, a microtask"
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Waiting by blocking",
+                  ".Result, can deadlock",
+                  "doesn’t exist"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  2
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "ConfigureAwait(false)",
+                  "in libraries",
+                  "nothing to configure"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  2
+                ],
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "lock",
+                  "for shared state",
+                  "not needed"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  2
+                ],
+                "id": "4"
+              },
+              {
+                "cells": [
+                  "Cancel",
+                  "CancellationToken",
+                  "AbortSignal"
+                ],
+                "id": "5"
+              },
+              {
+                "cells": [
+                  "Heavy computing",
+                  "Task.Run",
+                  "a worker"
+                ],
+                "tone": "amber",
+                "hotCells": [
+                  2
+                ],
+                "id": "6"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "",
+              "C# on a server",
+              "JavaScript"
+            ],
+            "widths": [
+              1.1,
+              1.2,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Wait for three things",
+      "text": "Most pages need several answers from the API. An `await` inside a loop is the obvious way to get them, and the slow one.\n\nAnd there’s a trap that finds everyone once: `forEach` with an `async` function.",
+      "keyIdea": "Start everything first, wait afterwards. That’s the same rule as with `Task.WhenAll`.",
+      "metrics": [
+        {
+          "label": "One after the other",
+          "value": "615 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "Promise.all",
+          "value": "312 ms",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "Wait for three things",
+        "source": "local",
+        "note": "Local runs in headless Chromium against a server with fixed delays, and the failing case on .NET 10 as well.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "Three requests",
+            "sub": "",
+            "tone": "blue",
+            "icon": "globe",
+            "axis": {
+              "to": 650,
+              "step": 100,
+              "unit": "ms",
+              "rows": [
+                "prices",
+                "stock",
+                "reviews"
+              ],
+              "marks": 1
+            },
+            "cellH": 54,
+            "tCellH": 60,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 242,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 270
+          }
+        ],
+        "actors": [
+          {
+            "id": "p",
+            "kind": "bar",
+            "label": "200 ms",
+            "tone": "blue"
+          },
+          {
+            "id": "s",
+            "kind": "bar",
+            "label": "300 ms",
+            "tone": "teal"
+          },
+          {
+            "id": "r",
+            "kind": "bar",
+            "label": "100 ms",
+            "tone": "violet"
+          },
+          {
+            "id": "n",
+            "kind": "mark",
+            "label": "the next line runs",
+            "tone": "green"
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "The next line runs after",
+            "value": "…"
+          },
+          {
+            "id": "a",
+            "label": "Answers by then",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A page needs prices, stock and reviews. The server takes 200, 300 and 100 ms. First with an `await` in a loop.",
+            "ms": 2500,
+            "set": {
+              "p": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  205
+                ]
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Each request starts only when the one before has its answer. So all the times add up: **615 ms**.",
+            "ms": 2800,
+            "set": {
+              "s": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  205,
+                  304
+                ]
+              },
+              "r": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  509,
+                  106
+                ]
+              },
+              "n": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  615
+                ]
+              }
+            },
+            "counters": {
+              "t": "615 ms",
+              "a": "3 of 3"
+            },
+            "tones": {
+              "t": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "They don’t need each other. Start all three, and only then wait: `Promise.all`. Now the slowest one decides: **312 ms**.",
+            "ms": 3000,
+            "set": {
+              "p": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  212
+                ]
+              },
+              "s": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  312
+                ]
+              },
+              "r": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  111
+                ]
+              },
+              "n": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  312
+                ]
+              }
+            },
+            "counters": {
+              "t": "312 ms"
+            },
+            "tones": {
+              "t": "ok"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "It’s the `Task.WhenAll` of JavaScript, with one difference: if the short one fails, `Promise.all` throws **at once**, after 101 ms. `Task.WhenAll` waited for all three, 305 ms.",
+            "ms": 3700,
+            "set": {
+              "r": {
+                "state": "failed",
+                "tone": "red"
+              },
+              "n": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  101
+                ],
+                "label": "Promise.all throws"
+              }
+            },
+            "counters": {
+              "t": "101 ms",
+              "a": "an error"
+            },
+            "tones": {
+              "t": "warn"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "And `forEach` with an `async` function? `forEach` throws the promises away. The next line runs after **1 ms**, with 0 answers.",
+            "ms": 3300,
+            "set": {
+              "p": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  1,
+                  214
+                ]
+              },
+              "s": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  1,
+                  313
+                ]
+              },
+              "r": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  1,
+                  116
+                ],
+                "tone": "violet",
+                "state": "live"
+              },
+              "n": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  1
+                ],
+                "label": "the next line runs, with nothing"
+              }
+            },
+            "counters": {
+              "t": "1 ms",
+              "a": "0 of 3"
+            },
+            "tones": {
+              "t": "risk",
+              "a": "risk"
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "An error in there reaches nobody either. It’s the `async void` of JavaScript.",
+            "ms": 2400,
+            "set": {
+              "s": {
+                "state": "failed",
+                "tone": "red"
+              }
+            },
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "for (const url of urls) answers.push(await get(url));\nconst answers = await Promise.all(urls.map(get));\nurls.forEach(async url => answers.push(await get(url)));   // don't",
+        "lang": "ts",
+        "predict": {
+          "prompt": "The three requests take 200, 300 and 100 ms. With `Promise.all`, after how long do you have all answers?",
+          "options": [
+            "About 600 ms",
+            "About 300 ms",
+            "About 100 ms"
+          ],
+          "answer": 1,
+          "explanation": "They run at the same time, so only the slowest one counts.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "const answer = await fetch(url, { signal });   // no .Result, no ConfigureAwait",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Two languages, the same keyword",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Threads",
+                  "many, from the pool",
+                  "one main thread"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "After an await",
+                  "any free thread",
+                  "the same one, a microtask"
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Waiting by blocking",
+                  ".Result, can deadlock",
+                  "doesn’t exist"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  2
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "ConfigureAwait(false)",
+                  "in libraries",
+                  "nothing to configure"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  2
+                ],
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "lock",
+                  "for shared state",
+                  "not needed"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  2
+                ],
+                "id": "4"
+              },
+              {
+                "cells": [
+                  "Cancel",
+                  "CancellationToken",
+                  "AbortSignal"
+                ],
+                "id": "5"
+              },
+              {
+                "cells": [
+                  "Heavy computing",
+                  "Task.Run",
+                  "a worker"
+                ],
+                "tone": "amber",
+                "hotCells": [
+                  2
+                ],
+                "id": "6"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "",
+              "C# on a server",
+              "JavaScript"
+            ],
+            "widths": [
+              1.1,
+              1.2,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The page that feels dead",
+      "text": "`async` makes *waiting* cheap. It does nothing for **computing**: sorting, parsing or exporting 200,000 rows keeps the main thread busy, whatever you write in front of the function.\n\nThe measure for this is INP, Interaction to Next Paint: the time from a click to the next picture on the screen. Up to 200 ms counts as good.",
+      "keyIdea": "`async` doesn’t mean “in the background”. Long work has to be cut up or moved away.",
+      "metrics": [
+        {
+          "label": "In one piece",
+          "value": "311 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "In pieces",
+          "value": "16 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "In a worker",
+          "value": "4 ms",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "A click in the middle of the work",
+        "source": "local",
+        "note": "Local runs in headless Chromium, median of five. Each bar of the split export stands for four pieces of 10 ms.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "A click after 100 ms",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 450,
+              "step": 50,
+              "unit": "ms",
+              "rows": [
+                "the click",
+                "main thread",
+                "a worker"
+              ],
+              "marks": 2
+            },
+            "cellH": 52,
+            "tCellH": 60,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 256,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 294
+          }
+        ],
+        "actors": [
+          {
+            "id": "w",
+            "kind": "bar",
+            "label": "waits for 311 ms",
+            "tone": "red"
+          },
+          {
+            "id": "c",
+            "kind": "mark",
+            "label": "click",
+            "tone": "violet"
+          },
+          {
+            "id": "one",
+            "kind": "bar",
+            "label": "the export, 400 ms in one piece",
+            "tone": "amber"
+          },
+          {
+            "id": "p0",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "p1",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "p2",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "p3",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "p4",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "p5",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "p6",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "p7",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "p8",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "p9",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "wk",
+            "kind": "bar",
+            "label": "the export, in a worker",
+            "tone": "teal"
+          },
+          {
+            "id": "h",
+            "kind": "mark",
+            "label": "handled",
+            "tone": "green"
+          }
+        ],
+        "counters": [
+          {
+            "id": "w",
+            "label": "The click waited",
+            "value": "…"
+          },
+          {
+            "id": "d",
+            "label": "The export took",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A page exports orders to a file. That’s 400 ms of plain computing on the main thread, in one piece.",
+            "ms": 2300,
+            "set": {
+              "one": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  400
+                ]
+              }
+            },
+            "counters": {
+              "d": "400 ms"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "After 100 ms somebody clicks. The browser sees the click at once and puts a task in the queue. And there it stays.",
+            "ms": 2700,
+            "set": {
+              "c": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  100
+                ]
+              },
+              "w": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  100,
+                  120
+                ],
+                "label": ""
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Only when the export is over does the click get its turn, **311 ms** later. For the user the page was dead. Good is under 200 ms.",
+            "ms": 3000,
+            "set": {
+              "w": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  100,
+                  311
+                ],
+                "label": "waits for 311 ms"
+              },
+              "h": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  411
+                ]
+              }
+            },
+            "counters": {
+              "w": "311 ms"
+            },
+            "tones": {
+              "w": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The same work in pieces of 10 ms, with `await scheduler.yield()` between them. Now the click waits for one piece at most: **16 ms**.",
+            "ms": 3200,
+            "set": {
+              "one": {
+                "state": "gone"
+              },
+              "p0": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0.0,
+                  38.4
+                ]
+              },
+              "p1": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  40.4,
+                  38.4
+                ]
+              },
+              "p2": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  80.8,
+                  38.4
+                ]
+              },
+              "p3": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  121.19999999999999,
+                  38.4
+                ]
+              },
+              "p4": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  161.6,
+                  38.4
+                ]
+              },
+              "p5": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  202.0,
+                  38.4
+                ]
+              },
+              "p6": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  242.39999999999998,
+                  38.4
+                ]
+              },
+              "p7": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  282.8,
+                  38.4
+                ]
+              },
+              "p8": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  323.2,
+                  38.4
+                ]
+              },
+              "p9": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  363.59999999999997,
+                  38.4
+                ]
+              },
+              "w": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  100,
+                  16
+                ],
+                "label": ""
+              },
+              "h": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  116
+                ]
+              }
+            },
+            "counters": {
+              "w": "16 ms",
+              "d": "404 ms"
+            },
+            "tones": {
+              "w": "ok"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "And the export takes hardly longer: 404 ms instead of 400.",
+            "ms": 1900,
+            "set": {},
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Or give the work to a **worker**. That’s a thread of its own, so the main thread has nothing to do: 4 ms.",
+            "ms": 2800,
+            "set": {
+              "p0": {
+                "state": "gone"
+              },
+              "p1": {
+                "state": "gone"
+              },
+              "p2": {
+                "state": "gone"
+              },
+              "p3": {
+                "state": "gone"
+              },
+              "p4": {
+                "state": "gone"
+              },
+              "p5": {
+                "state": "gone"
+              },
+              "p6": {
+                "state": "gone"
+              },
+              "p7": {
+                "state": "gone"
+              },
+              "p8": {
+                "state": "gone"
+              },
+              "p9": {
+                "state": "gone"
+              },
+              "wk": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  3,
+                  402
+                ]
+              },
+              "w": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  100,
+                  4
+                ],
+                "label": ""
+              },
+              "h": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  104
+                ]
+              }
+            },
+            "counters": {
+              "w": "4 ms",
+              "d": "407 ms"
+            },
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "exportAll(rows);                                          // 400 ms\nfor (const part of parts) { exportPart(part); await scheduler.yield(); }\nworker.postMessage(rows);                                 // another thread",
+        "lang": "ts",
+        "predict": {
+          "prompt": "The export runs for 400 ms in one piece. A user clicks after 100 ms. When does the click handler run?",
+          "options": [
+            "At once, clicks interrupt",
+            "After about 300 ms",
+            "Never, the click is lost"
+          ],
+          "answer": 1,
+          "explanation": "Nothing interrupts a running task. The click waits in the queue until the main thread is free.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "const answer = await fetch(url, { signal });   // no .Result, no ConfigureAwait",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Two languages, the same keyword",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Threads",
+                  "many, from the pool",
+                  "one main thread"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "After an await",
+                  "any free thread",
+                  "the same one, a microtask"
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Waiting by blocking",
+                  ".Result, can deadlock",
+                  "doesn’t exist"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  2
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "ConfigureAwait(false)",
+                  "in libraries",
+                  "nothing to configure"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  2
+                ],
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "lock",
+                  "for shared state",
+                  "not needed"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  2
+                ],
+                "id": "4"
+              },
+              {
+                "cells": [
+                  "Cancel",
+                  "CancellationToken",
+                  "AbortSignal"
+                ],
+                "id": "5"
+              },
+              {
+                "cells": [
+                  "Heavy computing",
+                  "Task.Run",
+                  "a worker"
+                ],
+                "tone": "amber",
+                "hotCells": [
+                  2
+                ],
+                "id": "6"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "",
+              "C# on a server",
+              "JavaScript"
+            ],
+            "widths": [
+              1.1,
+              1.2,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "How to give way",
+      "text": "Between two pieces you have to let the loop go round. An `await` on a finished promise isn’t enough, because microtasks come first. It needs a new **task**.\n\n`scheduler.yield()` is made for this: it’s quick, and you’re next in line again. Safari didn’t have it at the end of 2026, so keep `setTimeout` as a fallback. That one waits at least 4 ms each time once a few are nested, so make the pieces around 10 ms, not one row.",
+      "question": {
+        "prompt": "You cut a long loop into pieces and put `await Promise.resolve()` between them. The page still freezes. Why?",
+        "options": [
+          "The pieces are too big",
+          "It only makes a microtask, and all of those run before a click",
+          "Promise.resolve is blocking"
+        ],
+        "answer": 1,
+        "explanation": "The click is a task. It has its turn only when the microtasks are used up, and there is always another one."
+      },
+      "scene": {
+        "code": "for (const part of parts) { work(part); await giveWay(); }",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "40 pieces of 10 ms, and what gets its turn in between",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "nothing",
+                  "311 ms",
+                  "0",
+                  "after 400 ms",
+                  "400 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "await null",
+                  "311 ms",
+                  "0",
+                  "after 401 ms",
+                  "400 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "await scheduler.yield()",
+                  "16 ms",
+                  "4",
+                  "after 402 ms",
+                  "402 ms"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1,
+                  4
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "setTimeout(…, 0)",
+                  "5 ms",
+                  "35",
+                  "after 59 ms",
+                  "553 ms"
+                ],
+                "tone": "amber",
+                "hotCells": [
+                  4
+                ],
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Between the pieces",
+              "A click waits",
+              "Frames",
+              "A 50 ms timer runs",
+              "All the work"
+            ],
+            "widths": [
+              1.6,
+              1,
+              0.7,
+              1.2,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "A promise doesn’t give way",
+            "kind": "box",
+            "items": [],
+            "sub": "await null only queues a microtask, and those all run before the click.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 335,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "scheduler.yield() keeps your place",
+            "kind": "box",
+            "items": [],
+            "sub": "Clicks and some frames get in. Timers wait until you are done.",
+            "tone": "green",
+            "at": {
+              "x": 514,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 425,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "A second thread",
+      "text": "For really heavy things, such as images, large files or a search index, there are **web workers**: real threads. But they are not the threads you know from C#. A worker can’t see your variables, and it can’t touch the page.\n\nEverything goes back and forth as messages. Watch what that costs.",
+      "keyIdea": "A worker gets a copy or takes the thing over. It never shares it.",
+      "sim": {
+        "title": "100 MB for another thread",
+        "source": "local",
+        "note": "Local run in headless Chromium: an ArrayBuffer of 100,000,000 bytes, median of five.",
+        "zones": [
+          {
+            "id": "m",
+            "label": "The main thread",
+            "sub": "",
+            "tone": "violet",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 225,
+            "cellH": 106,
+            "tCellW": 280,
+            "tCellH": 106,
+            "x": 20,
+            "y": 70,
+            "w": 470,
+            "h": 150,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 150
+          },
+          {
+            "id": "w",
+            "label": "A worker",
+            "sub": "its own memory, its own event loop",
+            "tone": "teal",
+            "icon": "cpu",
+            "layout": "row",
+            "cellW": 225,
+            "cellH": 106,
+            "tCellW": 280,
+            "tCellH": 106,
+            "x": 510,
+            "y": 70,
+            "w": 470,
+            "h": 150,
+            "tx": 10,
+            "ty": 250,
+            "tw": 580,
+            "th": 150
+          }
+        ],
+        "actors": [
+          {
+            "id": "doc",
+            "kind": "object",
+            "label": "document",
+            "tone": "violet",
+            "w": 205,
+            "h": 78,
+            "tw": 256,
+            "th": 80
+          },
+          {
+            "id": "b",
+            "kind": "object",
+            "label": "the photo",
+            "tone": "blue",
+            "w": 205,
+            "h": 78,
+            "tw": 256,
+            "th": 80
+          },
+          {
+            "id": "cp",
+            "kind": "object",
+            "label": "a copy",
+            "tone": "blue",
+            "w": 205,
+            "h": 78,
+            "tw": 256,
+            "th": 80
+          },
+          {
+            "id": "res",
+            "kind": "object",
+            "label": "the thumbnail",
+            "tone": "green",
+            "w": 205,
+            "h": 78,
+            "tw": 256,
+            "th": 80
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "Main thread busy",
+            "value": "…"
+          },
+          {
+            "id": "l",
+            "label": "Left on this side",
+            "value": "100 MB"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A worker is a second thread with its **own** memory and its own event loop. It has no `document`: only the main thread can touch the page.",
+            "ms": 2900,
+            "set": {
+              "doc": {
+                "in": "m",
+                "slot": 1,
+                "sub": "the page"
+              },
+              "b": {
+                "in": "m",
+                "slot": 0,
+                "sub": "100 MB"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Threads in C# share their memory. Here a message is **copied**. For 100 MB the main thread was busy for **94 ms**, just with that.",
+            "ms": 3100,
+            "set": {
+              "cp": {
+                "in": "w",
+                "slot": 0,
+                "sub": "100 MB"
+              }
+            },
+            "counters": {
+              "t": "94 ms",
+              "l": "100 MB"
+            },
+            "tones": {
+              "t": "warn"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "The worker computes as long as it likes. On the main thread clicks and drawing go on.",
+            "ms": 2300,
+            "set": {
+              "cp": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Its answer comes back as a message, and the main thread puts it on the page. Send **small** things.",
+            "ms": 2500,
+            "set": {
+              "res": {
+                "in": "w",
+                "slot": 1,
+                "sub": "20 KB"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "Big data can be **handed over** instead: name it in the second argument. That took **0.1 ms**.",
+            "ms": 2800,
+            "set": {
+              "cp": {
+                "state": "gone"
+              },
+              "b": {
+                "in": "w",
+                "slot": 0,
+                "sub": "100 MB",
+                "state": "hot"
+              },
+              "res": {
+                "state": "gone"
+              }
+            },
+            "counters": {
+              "t": "0.1 ms"
+            },
+            "tones": {
+              "t": "ok"
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "But then it’s gone here: 0 bytes left. Never do two threads hold the same buffer, so nobody needs a `lock`.",
+            "ms": 2900,
+            "set": {
+              "b": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "l": "0 bytes"
+            },
+            "tones": {
+              "l": "warn"
+            },
+            "lines": [
+              4
+            ]
+          }
+        ],
+        "code": "const worker = new Worker(new URL('./resize.js', import.meta.url), { type: 'module' });\nworker.postMessage(photo);                 // a copy\nworker.onmessage = e => show(e.data);\nworker.postMessage(photo, [photo]);        // handed over",
+        "lang": "ts",
+        "predict": {
+          "prompt": "You send a photo to a worker with `postMessage(photo)`. What does the worker get?",
+          "options": [
+            "The same object, like a thread in C#",
+            "A copy",
+            "A link to the file"
+          ],
+          "answer": 1,
+          "explanation": "Workers don’t share memory with the page, so the data is copied, unless you hand it over.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "for (const part of parts) { work(part); await giveWay(); }",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "40 pieces of 10 ms, and what gets its turn in between",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "nothing",
+                  "311 ms",
+                  "0",
+                  "after 400 ms",
+                  "400 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "await null",
+                  "311 ms",
+                  "0",
+                  "after 401 ms",
+                  "400 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "await scheduler.yield()",
+                  "16 ms",
+                  "4",
+                  "after 402 ms",
+                  "402 ms"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1,
+                  4
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "setTimeout(…, 0)",
+                  "5 ms",
+                  "35",
+                  "after 59 ms",
+                  "553 ms"
+                ],
+                "tone": "amber",
+                "hotCells": [
+                  4
+                ],
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Between the pieces",
+              "A click waits",
+              "Frames",
+              "A 50 ms timer runs",
+              "All the work"
+            ],
+            "widths": [
+              1.6,
+              1,
+              0.7,
+              1.2,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "A promise doesn’t give way",
+            "kind": "box",
+            "items": [],
+            "sub": "await null only queues a microtask, and those all run before the click.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 335,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "scheduler.yield() keeps your place",
+            "kind": "box",
+            "items": [],
+            "sub": "Clicks and some frames get in. Timers wait until you are done.",
+            "tone": "green",
+            "at": {
+              "x": 514,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 425,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Blazor runs there too",
+      "text": "In Blazor WebAssembly your C# runs on the same main thread, with the same event loop. So the freeze is the same, and one habit from the server doesn’t help: **`Task.Run` has no other thread to run on.**\n\nThese are measured with a small app on .NET 10. `Task.Yield()` helps a little, because .NET runs several short pieces in a row before it lets the browser in. Moving the work to an API is often the simplest answer.",
+      "metrics": [
+        {
+          "label": "Task.Run",
+          "value": "304 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "Pieces, Task.Delay(1)",
+          "value": "10 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "// Blazor WebAssembly: C# runs on the main thread of the page",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "400 ms of C# work, and a click after 100 ms",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Spin(400)",
+                  "304 ms",
+                  "400 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "await Task.Run(() => Spin(400))",
+                  "304 ms",
+                  "400 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "pieces, await Task.CompletedTask",
+                  "305 ms",
+                  "400 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "pieces, await Task.Yield()",
+                  "36 to 64 ms",
+                  "409 ms"
+                ],
+                "tone": "amber",
+                "hotCells": [
+                  1
+                ],
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "pieces, await Task.Delay(1)",
+                  "10 ms",
+                  "562 ms"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "The code",
+              "The click waits",
+              "The work takes"
+            ],
+            "widths": [
+              2,
+              1,
+              1
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Blazor Server",
+            "kind": "box",
+            "items": [],
+            "sub": "C# runs on the server. The page stays free, each click makes a round trip.",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 358,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 352,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "C# in a web worker",
+            "kind": "box",
+            "items": [],
+            "sub": "A second .NET runtime on its own thread. .NET 11 has a template for it.",
+            "tone": "teal",
+            "at": {
+              "x": 514,
+              "y": 358,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 442,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "One task, all microtasks, maybe a frame. With that you can explain the order of any output, why a page freezes, and why a spinner doesn’t turn.\n\nIn an interview, say what the main thread is doing at each moment. For waiting, start things together. For computing, cut the work into pieces of about 10 ms, or give it to a worker or the server.",
+      "metrics": [
+        {
+          "label": "A good INP",
+          "value": "≤ 200 ms"
+        },
+        {
+          "label": "One frame",
+          "value": "16.7 ms"
+        }
+      ],
+      "scene": {
+        "code": "one task  →  all microtasks  →  maybe a frame  →  again",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "Who waits for whom",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "a promise",
+                "value": "before any timer",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "a click",
+                "value": "for the running task",
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "text": "a frame",
+                "value": "for it as well",
+                "tone": "red",
+                "id": "2"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "What to do",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "three requests",
+                "value": "Promise.all",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "a long loop",
+                "value": "in pieces, with yield",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "heavy work",
+                "value": "a worker",
+                "tone": "teal",
+                "id": "2"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 514,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 256,
+              "w": 576
+            }
+          },
+          {
+            "id": "p",
+            "title": "In C# terms",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "Task.WhenAll",
+                "value": "Promise.all",
+                "tone": "violet",
+                "id": "0"
+              },
+              {
+                "text": "Task.Run",
+                "value": "a worker",
+                "tone": "violet",
+                "id": "1"
+              },
+              {
+                "text": "async void",
+                "value": "forEach(async)",
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "text": "Token",
+                "value": "AbortSignal",
+                "tone": "violet",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 422,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "JavaScript in the browser has **one main thread** and an **event loop**. The loop takes one task, such as the script, a click or a timer, and runs it to the end. Then it runs **all microtasks**, which is everything after a `then` or an `await`, and then it may draw a frame. That’s why a resolved promise always comes before `setTimeout(…, 0)`.\n\nCompared with C#: an `await` in JavaScript **always** gives up the thread, even for a finished value, while C# just goes on. There’s no thread pool, so no `.Result`, no `ConfigureAwait` and no locks, but another event can change things while I wait. For several requests I use `Promise.all`. Unlike `Task.WhenAll` it throws at the first error.\n\n`async` doesn’t help with computing. A task of 400 ms makes a click wait until it’s over. I split it into pieces of about 10 ms with `scheduler.yield()` between them, or move it to a **web worker**, which gets its data as a copy or a transfer. In Blazor WebAssembly the same holds, and `Task.Run` doesn’t change it, because it runs on the same thread.",
+    "codeCaption": "export.js",
+    "code": "// 1. Give way: a new task, so that clicks get their turn. A finished promise isn't enough.\nconst giveWay = globalThis.scheduler?.yield\n  ? () => scheduler.yield()\n  : () => new Promise(resolve => setTimeout(resolve, 0));\n\nconst quote = value => `\"${String(value).replaceAll('\"', '\"\"')}\"`;\n\n// 2. Long work in pieces of about 10 ms, with progress and a way to stop.\nasync function toCsv(rows, { signal, onProgress }) {\n  const lines = [];\n  let pause = performance.now() + 10;\n  for (const [i, row] of rows.entries()) {\n    lines.push(Object.values(row).map(quote).join(','));\n    if (performance.now() >= pause) {\n      onProgress(i / rows.length);\n      await giveWay();\n      signal.throwIfAborted();          // like token.ThrowIfCancellationRequested()\n      pause = performance.now() + 10;\n    }\n  }\n  return lines.join('\\r\\n');\n}\n\nconst stop = new AbortController();\ncancelButton.onclick = () => stop.abort();\n\n// 3. Requests that don't need each other start together.\nconst [orders, customers] = await Promise.all([\n  getJson('/api/orders', { signal: stop.signal }),\n  getJson('/api/customers', { signal: stop.signal })\n]);\nconst csv = await toCsv(orders, { signal: stop.signal, onProgress: p => (bar.value = p) });",
+    "codeLang": "ts",
+    "codeStandalone": false,
+    "traps": [
+      "“`async` runs it in the background.” It doesn’t. The code runs on the same thread, up to the first `await` even at once.",
+      "“`setTimeout(…, 0)` runs immediately.” It runs after the current task, after all microtasks, and after whatever was in the queue before.",
+      "Splitting work with `await Promise.resolve()`: that never lets a click in.",
+      "`forEach(async …)`: nobody waits, and errors get lost. Use `for … of` or `Promise.all(list.map(…))`.",
+      "`Task.Run` in Blazor WebAssembly to keep the page alive. There is no second thread.",
+      "One `await` after the other for requests that don’t depend on each other."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "`setTimeout(a, 0); Promise.resolve().then(b); c();` In which order do they run?",
+      "options": [
+        "a, b, c",
+        "c, a, b",
+        "c, b, a",
+        "b, c, a"
+      ],
+      "answer": 2,
+      "explanation": "`c` belongs to the running script. Then the microtask `b`, then the task `a`."
+    },
+    {
+      "prompt": "A function is marked `async` and sorts a million rows. Is the page usable meanwhile?",
+      "options": [
+        "Yes, async functions run in the background",
+        "No, the sorting runs on the main thread",
+        "Only in Chrome"
+      ],
+      "answer": 1,
+      "explanation": "There is no waiting in it that could give up the thread. It has to be cut up or moved to a worker."
+    },
+    {
+      "prompt": "`items.forEach(async item => { await save(item); }); showDone();` When does “Done” appear?",
+      "options": [
+        "After the last item is saved",
+        "After the first one",
+        "At once, before anything is saved"
+      ],
+      "answer": 2,
+      "explanation": "`forEach` ignores the promises it gets back. In the run the next line came after 1 ms with 0 of 3 answers."
+    },
+    {
+      "prompt": "In a Blazor WebAssembly page a report takes 3 seconds to compute and freezes everything. What helps?",
+      "options": [
+        "`await Task.Run(…)`",
+        "`ConfigureAwait(false)`",
+        "Pieces with a short `Task.Delay` in between, or the work on the server",
+        "`Task.WhenAll`"
+      ],
+      "answer": 2,
+      "explanation": "C# runs on the main thread of the page there. `Task.Run` left the click waiting just as long, 304 ms in the test."
+    }
+  ]
+}
