@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using UnderTheHood.Models;
 using UnderTheHood.Services;
 
@@ -72,7 +73,7 @@ public class ContentValidationTests
     public async Task Every_lesson_in_the_outline_is_written()
     {
         // A module that is being written may still have planned lessons; every other one is complete.
-        string[] inProgress = ["frontend-web"];
+        string[] inProgress = [];
         var course = await Content.GetCourseAsync();
         Assert.Empty(course.Modules.Where(m => !inProgress.Contains(m.Id)).SelectMany(m => m.Lessons).Where(l => !l.Available).Select(l => l.Id));
     }
@@ -514,6 +515,19 @@ public class ContentValidationTests
             Assert.False(string.IsNullOrWhiteSpace(t.Definition));
             Assert.All(t.Lessons, l => Assert.True(course.FindLesson(l) is not null, $"{t.Term}: unknown lesson '{l}'"));
         });
+    }
+
+    /// <summary>The share card said "14 modules, .NET 9" long after both had changed. Nobody looks at it while working on the site.</summary>
+    [Fact]
+    public async Task Texts_outside_the_app_name_the_current_version_and_number_of_modules()
+    {
+        var modules = (await Content.GetCourseAsync()).Modules.Count;
+        foreach (var file in (string[])["README.md", "src/UnderTheHood/wwwroot/index.html", "tools/visual/share-card.html"])
+        {
+            var text = await File.ReadAllTextAsync(Path.Combine(TestContent.RepoRoot, file));
+            Assert.Contains($".NET {Environment.Version.Major}", text);
+            Assert.All(Regex.Matches(text, @"(\d+) modules"), m => Assert.True(int.Parse(m.Groups[1].Value) == modules, $"{file} says \"{m.Value}\", the course has {modules}"));
+        }
     }
 
     [Fact]

@@ -16,7 +16,8 @@ interview, a C# sample, common traps and a short quiz.
 - **Daily practice** (`#/practice/today`): five interview questions a day. "Again" brings a question back tomorrow,
   "Knew it" brings it back later each time, and a finished scenario comes back as a story to tell out loud.
 
-Curriculum: 28 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, real-time and push notifications, observability, Docker and Kubernetes, Azure and AI, ending with interview drills.
+Curriculum: 29 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, real-time and push notifications,
+observability, Docker and Kubernetes, Azure, AI and the frontend (the browser, JavaScript, TypeScript and React), ending with interview drills.
 See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
 
 ## Screenshots
@@ -100,7 +101,7 @@ src/UnderTheHood/            Blazor WebAssembly app
                              EdgeRoutes and PointerRoute lay out the scenes
   Models/                    Course, Lesson, Diagram, Sim, Scenario, ProgressData (+ source-generated JSON context)
   wwwroot/content/
-    course.json              the outline: 28 modules and every planned lesson
+    course.json              the outline: every module and lesson
     glossary.json            glossary terms
     lessons/<id>.json        one file per lesson
     scenarios.json           the scenario list

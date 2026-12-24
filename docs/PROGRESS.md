@@ -565,6 +565,25 @@ Slips found along the way:
 - Code and labels in scenes were squeezed on phones, in 181 steps to two thirds of their width or less, and 49 pairs of boxes overlapped. One note in the dictionary lesson ran under the buckets on wide screens.
 - The circuit breaker simulation kept the label "closed" while the breaker was open.
 
+## Overhaul, phase 3 (in progress)
+
+**Frontend for .NET developers** (module 27): eight lessons with 35 simulations. The player learned new things to draw: a browser window with page elements in it, a timeline with bars and marks, and code in JavaScript, TypeScript, TSX, CSS and HTML. Everything was measured in Chromium with the programs in [`tools/runs`](../tools/runs).
+
+- **How a browser renders:** one loop that reads and writes in turns took 1,607 ms against 8.6 ms in two passes; `transform` drew 30 of 30 frames while the page was busy, `left` none.
+- **HTML and accessibility:** a clickable `div` answers 0 of 2 keys; a skip link takes 41 key presses to 3; axe-core found 6 of 12 planted mistakes.
+- **CSS layout:** why a button stays grey, why the ellipsis needs `min-width: 0`, and why `z-index: 9999` loses.
+- **The event loop:** a click during an export waited 311 ms, 16 ms with the work in pieces, and 4 ms with a worker. In Blazor WebAssembly `Task.Run` doesn't help: 304 ms.
+- **JavaScript and TypeScript for C# developers:** large ids that change on the way, closures and `this`, dates that move by a day, and types that vanish at run time. An OpenAPI document turns C# records into TypeScript.
+- **React rendering:** one letter ran 204 functions for a single change on the page; with the state moved down it was 1, with the React Compiler 2. The same page in Blazor rendered 200 rows with an object as parameter and none with plain values.
+- **Effects and loading data:** two answers in the wrong order, five connections after five visits, a waterfall of 618 ms against 208 ms, and an error that takes seven seconds to show with the default retries. Blazor has the same race.
+
+The glossary has 40 new terms (579 in all).
+
+Slips found along the way:
+- The share card still said "14 modules" and ".NET 9". It names no numbers of its own any more, and a test compares the ones in the README with the course.
+- The first measurements of a click looked instant, because the time of the event was taken when the page woke up. Now one clock covers both.
+- `scheduler.yield()` lets clicks in but no timers, so a timer can't end the work. The lesson shows that.
+
 ## Next
 
-- Phase 3 of the overhaul: frontend, networking, production debugging, and NoSQL and search. See the plan.
+- The rest of phase 3: full-stack web apps, networking, production debugging, and NoSQL and search. See the plan.
