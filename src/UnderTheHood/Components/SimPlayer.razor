@@ -48,17 +48,28 @@
                         var r = fit.Map(SimEngine.ZoneRect(z, tall));
                         var labelX = z.Icon.Length > 0 ? 36 : 12;
                         var labelSize = SimText.Fit(z.Label, r.W - labelX - 10, SimEngine.ZoneLabelSize(tall), 10);
-                        <g @key="@("z-" + z.Id)" class="@($"sim-zone tone-{z.Tone}{(f.Focus.Contains(z.Id) ? " focus" : "")}")">
+                        <g @key="@("z-" + z.Id)" class="@($"sim-zone tone-{z.Tone}{(z.Look.Length > 0 ? " look-" + z.Look : "")}{(f.Focus.Contains(z.Id) ? " focus" : "")}")">
                             <rect x="@N(r.X)" y="@N(r.Y)" width="@N(r.W)" height="@N(r.H)" rx="12" />
                             <path class="sim-zone-head" d="@($"M {N(r.X + 1)} {N(r.Y + SimEngine.ZoneHead)} V {N(r.Y + 12)} a 11 11 0 0 1 11 -11 H {N(r.X + r.W - 12)} a 11 11 0 0 1 11 11 V {N(r.Y + SimEngine.ZoneHead)} Z")" />
-                            @if (SimIcons.PathFor(z.Icon) is { } icon)
+                            @if (z.Look == "window")
                             {
-                                <path class="sim-icon" d="@icon" transform="@($"translate({N(r.X + 11)} {N(r.Y + 6)}) scale(0.78)")" />
+                                @AddressBar(z, r, tall)
                             }
-                            <text class="sim-zone-label" x="@N(r.X + labelX)" y="@N(r.Y + 21)" style="@($"font-size: {N(labelSize)}px")">@z.Label</text>
-                            @if (SimEngine.SubFits(z, r.W, tall))
+                            else
                             {
-                                <g><text class="sim-zone-sub" x="@N(r.X + r.W - 12)" y="@N(r.Y + 20.5)" text-anchor="end" style="@($"font-size: {N(SimEngine.ZoneSubSize(tall))}px")">@z.Sub</text></g>
+                                @if (SimIcons.PathFor(z.Icon) is { } icon)
+                                {
+                                    <path class="sim-icon" d="@icon" transform="@($"translate({N(r.X + 11)} {N(r.Y + 6)}) scale(0.78)")" />
+                                }
+                                <g><text class="sim-zone-label" x="@N(r.X + labelX)" y="@N(r.Y + 21)" style="@($"font-size: {N(labelSize)}px")">@z.Label</text></g>
+                                @if (SimEngine.SubFits(z, r.W, tall))
+                                {
+                                    <g><text class="sim-zone-sub" x="@N(r.X + r.W - 12)" y="@N(r.Y + 20.5)" text-anchor="end" style="@($"font-size: {N(SimEngine.ZoneSubSize(tall))}px")">@z.Sub</text></g>
+                                }
+                            }
+                            @if (z.Axis is not null)
+                            {
+                                @Ruler(z, r.Y - SimEngine.ZoneRect(z, tall).Y, tall)
                             }
                         </g>
                     }
@@ -116,10 +127,10 @@
         </div>
         @if (_spec.Code.Length > 0)
         {
-            <pre class="sim-code" tabindex="0" aria-label="Code"><code>@for (var i = 0; i < _codeLines.Length; i++)
+            <pre class="sim-code" tabindex="0" aria-label="Code"><code>@for (var i = 0; i < _codeLines.Count; i++)
 {
     var lineNo = i + 1;
-    <span @key="lineNo" class="@($"sim-line{(_frame.Lines.Contains(lineNo) ? " on" : "")}")"><span class="sim-ln" aria-hidden="true">@lineNo</span>@foreach (var t in CSharpHighlighter.Tokenize(_codeLines[i]))
+    <span @key="lineNo" class="@($"sim-line{(_frame.Lines.Contains(lineNo) ? " on" : "")}")"><span class="sim-ln" aria-hidden="true">@lineNo</span>@foreach (var t in _codeLines[i])
 {
     var css = CodeBlock.CssFor(t.Kind);
     if (css is null) { @t.Text } else { <span class="@css">@t.Text</span> }
@@ -205,7 +216,7 @@
     private SimFrame _tallFrame = SimEngine.At(new SimSpec(), 0, true);
     private SimFit _fit = SimFit.For(new SimSpec(), false);
     private SimFit _tallFit = SimFit.For(new SimSpec(), true);
-    private string[] _codeLines = [];
+    private IReadOnlyList<IReadOnlyList<Token>> _codeLines = [];
     private readonly Dictionary<string, double> _values = new(StringComparer.Ordinal);
     private int _index;
     private bool _playing;
@@ -246,7 +257,7 @@
     private void Rebuild()
     {
         _spec = SimModels.Resolve(_base, _values);
-        _codeLines = _spec.Code.Length == 0 ? [] : _spec.Code.Replace("\r", "").Split('\n');
+        _codeLines = _spec.Code.Length == 0 ? [] : CodeHighlighter.TokenizeLines(_spec.Code.Replace("\r", ""), _spec.Lang);
         _fit = SimFit.For(_spec, false);
         _tallFit = SimFit.For(_spec, true);
         Show(0);
@@ -390,11 +401,67 @@
 
     private static string N(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 
+    /// <summary>The top of a browser window: three dots and the address.</summary>
+    private static RenderFragment AddressBar(SimZone z, SimRect r, bool tall) => __builder =>
+    {
+        var size = tall ? 16.0 : 13.5;
+        var (left, width) = (r.X + 60, r.W - 72);
+        var hasSub = z.Sub.Length > 0 && (z.Label.Length + z.Sub.Length + 3) * 0.6 * size + 24 <= width;
+        for (var i = 0; i < 3; i++)
+        {
+            <circle class="sim-dot" cx="@N(r.X + 17 + i * 15)" cy="@N(r.Y + 15.5)" r="4.5" />
+        }
+        <rect class="sim-address" x="@N(left)" y="@N(r.Y + 5)" width="@N(width)" height="21" rx="10.5" />
+        <g><text class="sim-url" x="@N(left + 12)" y="@N(r.Y + 15.5 + size * 0.35)" style="@($"font-size: {N(Math.Min(size, (width - 22) / Math.Max(1, z.Label.Length * 0.6)))}px")">@z.Label</text></g>
+        @if (hasSub)
+        {
+            <g><text class="sim-url sim-url-sub" x="@N(left + width - 12)" y="@N(r.Y + 15.5 + size * 0.35)" text-anchor="end" style="@($"font-size: {N(size)}px")">@z.Sub</text></g>
+        }
+    };
+
+    /// <summary>A timeline's ticks, the lines down from them, and its row titles.</summary>
+    private static RenderFragment Ruler(SimZone z, double dy, bool tall) => __builder =>
+    {
+        var axis = z.Axis!;
+        var area = SimEngine.AxisRect(z, tall);
+        var (rowH, size) = (SimEngine.AxisRowH(z, tall), tall ? 16.0 : 12.5);
+        var rowsEnd = area.Y + dy + Math.Max(1, axis.Rows.Count) * rowH;
+        if (axis.Step > 0)
+        {
+            var ticks = Enumerable.Range(0, 1 + (int)Math.Floor((axis.To - axis.From) / axis.Step + 0.001)).Select(i => axis.From + i * axis.Step).ToList();
+            var lastText = $"{N(ticks[^1])} {axis.Unit}".TrimEnd();
+            // The last tick may stand at the edge, so its text ends there; the one before it gives way when they would touch.
+            var lastX = SimEngine.AxisX(z, ticks[^1], tall);
+            var lastLeft = Math.Min(lastX + SimText.Ems(lastText) * size / 2, area.X + area.W) - SimText.Ems(lastText) * size;
+            foreach (var t in ticks)
+            {
+                var x = SimEngine.AxisX(z, t, tall);
+                var last = t == ticks[^1];
+                <path class="sim-grid" d="@($"M {N(x)} {N(area.Y + dy - 4)} V {N(area.Y + dy + area.H)}")" />
+                @if (last)
+                {
+                    <g><text class="sim-tick-label" x="@N(lastLeft)" y="@N(area.Y + dy - 9)" style="@($"font-size: {N(size)}px")">@lastText</text></g>
+                }
+                else if (x + SimText.Ems(N(t)) * size / 2 + 8 < lastLeft)
+                {
+                    <g><text class="sim-tick-label" x="@N(t == axis.From ? x - 2 : x)" y="@N(area.Y + dy - 9)" text-anchor="@(t == axis.From ? "start" : "middle")" style="@($"font-size: {N(size)}px")">@N(t)</text></g>
+                }
+            }
+        }
+        @for (var i = 0; i < axis.Rows.Count; i++)
+        {
+            var y = area.Y + dy + i * rowH;
+            <path class="sim-row-line" d="@($"M {N(area.X)} {N(y + rowH - 1)} H {N(area.X + area.W)}")" />
+            <g><text class="sim-row-title" x="@N(area.X)" y="@N(y + (tall ? 17 : 13.5))" style="@($"font-size: {N(tall ? 16 : 12.5)}px")">@axis.Rows[i]</text></g>
+        }
+    };
+
     private static RenderFragment DrawActor(SimActorView av, bool tall) => builder =>
     {
         var w = av.Box.W;
         var h = av.Box.H;
         var kind = av.Actor.Kind;
+        var bxRight = av.Box.X + w;
         var round = kind is "token" or "request";
         var icon = SimIcons.PathFor(av.Actor.Icon);
         var (labelMax, subMax) = tall ? (21.0, 17.0) : (15.0, 13.5);
@@ -432,6 +499,9 @@
             Text("sim-label", mid, cy - block / 2 + size * 0.88, av.Label, size);
             Text("sim-sub", mid, cy + block / 2 - sub * 0.18, av.Sub, sub);
         }
+        // A rectangle that may change size between keyframes: the size is a style too, so the change animates.
+        void Sized(string cls, double x, double y, double rw, double rh, double rx) =>
+            El("rect", ("class", cls), ("x", x), ("y", y), ("rx", rx), ("width", rw), ("height", rh), ("style", $"width: {N(rw)}px; height: {N(rh)}px"));
         // The ring that spreads once when an actor becomes the one to watch, and the soft shadow under solid things.
         void Halo(double rx) => El("rect", ("class", "sim-halo"), ("x", -3.0), ("y", -3.0), ("width", w + 6), ("height", h + 6), ("rx", rx + 3));
         void Shadow(double rx) => El("rect", ("class", "sim-shadow"), ("x", 1.0), ("y", 2.5), ("width", w), ("height", h), ("rx", rx));
@@ -486,6 +556,68 @@
             case "label":
                 Text("sim-sub", w / 2, h / 2 + 5, av.Label, SimText.Fit(av.Label, w, subMax, 8));
                 break;
+            case "line":
+                var os = Math.Clamp(w / Math.Max(1, av.Label.Length * 0.605), 8, tall ? 19 : 15);
+                Text("sim-out", 0, h / 2 + os * 0.34, av.Label, os, "start");
+                break;
+            case "bar":
+                Sized("sim-shape", 0, 0, w, h, Math.Min(4, w / 2));
+                var bs = SimText.Fit(av.Label, w - 12, Math.Min(tall ? 18 : 14, h * 0.66), 1);
+                if (bs >= (tall ? 12.5 : 10)) { Text("sim-label", 6, h / 2 + bs * 0.35, av.Label, bs, "start"); }
+                break;
+            case "mark":
+                // A moment: a line down the timeline with its name at the foot, on the side that has room.
+                El("path", ("class", "sim-moment"), ("d", $"M 1 0 V {N(h)}"));
+                var ks = tall ? 16.0 : 13.0;
+                var atEnd = bxRight + SimText.Ems(av.Label) * ks + 12 > (tall ? 590 : 990);
+                Text("sim-moment-label", atEnd ? -5 : 7, h - 4, av.Label, ks, atEnd ? "end" : "start");
+                break;
+            case "text":
+                if (av.Label.Length > 0)
+                {
+                    var top = av.Sub.Length > 0 ? h * 0.52 : h;
+                    var ps = SimText.Fit(av.Label, w, Math.Min(tall ? 22 : 18, top * 0.86), 8);
+                    Text("sim-label sim-page-text", 0, top / 2 + ps * 0.35, av.Label, ps, "start");
+                    Text("sim-sub", 0, h - h * 0.12, av.Sub, SimText.Fit(av.Sub, w, Math.Min(subMax, h * 0.36), 8), "start");
+                }
+                else
+                {
+                    // Lines of text too small to read: grey bars, the last one shorter.
+                    var rows = Math.Max(1, (int)Math.Round(h / 15));
+                    for (var i = 0; i < rows; i++)
+                    {
+                        Sized("sim-shape sim-greek", 0, i * h / rows + 3, w * (i == rows - 1 && rows > 1 ? 0.62 : i % 2 == 0 ? 1 : 0.93), Math.Min(7, h / rows - 4), 3);
+                    }
+                }
+                break;
+            case "image":
+                Sized("sim-shape", 0, 0, w, h, 6);
+                El("path", ("class", "sim-hills"), ("d", $"M 2 {N(h * 0.86)} L {N(w * 0.3)} {N(h * 0.42)} L {N(w * 0.48)} {N(h * 0.7)} L {N(w * 0.66)} {N(h * 0.36)} L {N(w - 2)} {N(h * 0.86)} V {N(h - 6)} Q {N(w - 2)} {N(h - 2)} {N(w - 6)} {N(h - 2)} H 6 Q 2 {N(h - 2)} 2 {N(h - 6)} Z"));
+                El("circle", ("class", "sim-hills"), ("cx", w * 0.8), ("cy", h * 0.24), ("r", Math.Min(w, h) * 0.09));
+                if (av.Label.Length > 0) { Text("sim-label", w / 2, h * 0.24, av.Label, SimText.Fit(av.Label, w * 0.62, labelMax, 8.5)); }
+                break;
+            case "button":
+                Halo(8);
+                Sized("sim-shape sim-button", 0, 0, w, h, Math.Min(8, h / 2));
+                var us = SimText.Fit(av.Label, w - 14, Math.Min(tall ? 21 : 16, h * 0.56), 8);
+                Text("sim-label sim-button-label", w / 2, h / 2 + us * 0.35, av.Label, us);
+                break;
+            case "input":
+                // With a sub: the field's label stands above it.
+                var fieldTop = av.Sub.Length > 0 ? h * 0.42 : 0;
+                Text("sim-sub sim-page-text", 0, fieldTop * 0.68, av.Sub, SimText.Fit(av.Sub, w, Math.Min(tall ? 18 : 14, h * 0.3), 8), "start");
+                Sized("sim-shape sim-field", 0, fieldTop, w, h - fieldTop, 5);
+                var fs = SimText.Fit(av.Label, w - 18, Math.Min(tall ? 20 : 15, (h - fieldTop) * 0.58), 8);
+                Text("sim-label sim-page-text", 9, fieldTop + (h - fieldTop) / 2 + fs * 0.35, av.Label, fs, "start");
+                break;
+            case "block":
+                Sized("sim-shape", 0, 0, w, h, 4);
+                Lines(4, w - 4);
+                break;
+            case "pointer":
+                El("circle", ("class", "sim-click"), ("cx", 1.0), ("cy", 1.0), ("r", 13.0));
+                El("path", ("class", "sim-pointer"), ("d", "M 0 0 V 19 L 4.6 14.8 L 7.8 22 L 11 20.500 L 7.9 13.6 H 14 Z"), ("transform", $"scale({N(Math.Max(0.7, h / 22))})"));
+                break;
             case "note":
                 El("rect", ("class", "sim-shape sim-note-box"), ("width", w), ("height", h), ("rx", 8));
                 var ns = SimText.Fit(av.Label, w - 22, labelMax, 8.5);
@@ -510,7 +642,8 @@
                 break;
         }
 
-        // State marks: a tick for done or marked, a cross for failed or dead.
+        // State marks: a tick for done or marked, a cross for failed or dead. Page parts, bars and output show their state by colour.
+        if (kind is "bar" or "mark" or "text" or "image" or "line" or "pointer") { return; }
         if (av.State is "marked" or "done")
         {
             var tx = round ? w / 2 + Math.Min(w, h) * 0.36 : w - 4;

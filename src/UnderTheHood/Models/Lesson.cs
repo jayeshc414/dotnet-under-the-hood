@@ -139,11 +139,14 @@ public sealed record WrapUp
     public string InterviewAnswer { get; set; } = "";
     public string Code { get; set; } = "";
     public string CodeCaption { get; set; } = "";
+
+    /// <summary>The language of <see cref="Code"/>, one of <see cref="Services.CodeHighlighter.Languages"/>.</summary>
+    public string CodeLang { get; set; } = "csharp";
     public List<string> Traps { get; set; } = [];
 
     /// <summary>
-    /// True when <see cref="Code"/> is a complete program that compiles against the base class library alone.
-    /// Set to false for samples that need NuGet packages or ASP.NET Core; the tests then skip compiling them.
+    /// True when <see cref="Code"/> is a complete C# program that compiles against the base class library alone.
+    /// Set to false for other languages and for samples that need NuGet packages or ASP.NET Core; the tests then skip compiling them.
     /// </summary>
     public bool CodeStandalone { get; set; } = true;
 }

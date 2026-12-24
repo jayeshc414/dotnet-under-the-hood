@@ -11,6 +11,9 @@ public class ContentValidationTests
 {
     private static readonly ContentService Content = TestContent.CreateService();
 
+    /// <summary>How many modules the course has. Other tests use it too, so adding one changes a single number.</summary>
+    internal const int Modules = 29;
+
     public static TheoryData<string> AvailableLessonIds()
     {
         var data = new TheoryData<string>();
@@ -34,12 +37,12 @@ public class ContentValidationTests
     }
 
     [Fact]
-    public async Task Course_has_twenty_eight_numbered_modules()
+    public async Task Course_has_its_modules_numbered_in_order()
     {
         var course = await Content.GetCourseAsync();
         Assert.Equal("Under the Hood .NET", course.Title);
-        Assert.Equal(28, course.Modules.Count);
-        Assert.Equal(Enumerable.Range(1, 28), course.Modules.Select(m => m.Number));
+        Assert.Equal(Modules, course.Modules.Count);
+        Assert.Equal(Enumerable.Range(1, Modules), course.Modules.Select(m => m.Number));
         Assert.All(course.Modules, m =>
         {
             Assert.False(string.IsNullOrWhiteSpace(m.Title));
@@ -65,40 +68,13 @@ public class ContentValidationTests
         });
     }
 
-    [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(4)]
-    [InlineData(5)]
-    [InlineData(6)]
-    [InlineData(7)]
-    [InlineData(8)]
-    [InlineData(9)]
-    [InlineData(10)]
-    [InlineData(11)]
-    [InlineData(12)]
-    [InlineData(13)]
-    [InlineData(14)]
-    [InlineData(15)]
-    [InlineData(16)]
-    [InlineData(17)]
-    [InlineData(18)]
-    [InlineData(19)]
-    [InlineData(20)]
-    [InlineData(21)]
-    [InlineData(22)]
-    [InlineData(23)]
-    [InlineData(24)]
-    [InlineData(25)]
-    [InlineData(26)]
-    [InlineData(27)]
-    [InlineData(28)]
-    public async Task Written_modules_are_complete(int number)
+    [Fact]
+    public async Task Every_lesson_in_the_outline_is_written()
     {
+        // A module that is being written may still have planned lessons; every other one is complete.
+        string[] inProgress = ["frontend-web"];
         var course = await Content.GetCourseAsync();
-        var module = course.Modules.Single(m => m.Number == number);
-        Assert.All(module.Lessons, l => Assert.True(l.Available, $"{l.Id} should be available"));
+        Assert.Empty(course.Modules.Where(m => !inProgress.Contains(m.Id)).SelectMany(m => m.Lessons).Where(l => !l.Available).Select(l => l.Id));
     }
 
     [Fact]
@@ -517,8 +493,13 @@ public class ContentValidationTests
     [MemberData(nameof(AvailableLessonIds))]
     public async Task Code_sample_highlights_losslessly(string id)
     {
-        var code = (await Content.GetLessonAsync(id))!.WrapUp.Code;
-        Assert.Equal(code, string.Concat(CSharpHighlighter.Tokenize(code).Select(t => t.Text)));
+        var lesson = (await Content.GetLessonAsync(id))!;
+        foreach (var (code, lang) in lesson.Steps.Select(s => s.Sim).OfType<SimSpec>().Select(s => (s.Code, s.Lang)).Append((lesson.WrapUp.Code, lesson.WrapUp.CodeLang)))
+        {
+            Assert.Contains(lang, CodeHighlighter.Languages);
+            Assert.Equal(code, string.Concat(CodeHighlighter.Tokenize(code, lang).Select(t => t.Text)));
+            Assert.Equal(code, string.Join('\n', CodeHighlighter.TokenizeLines(code, lang).Select(l => string.Concat(l.Select(t => t.Text)))));
+        }
     }
 
     [Fact]

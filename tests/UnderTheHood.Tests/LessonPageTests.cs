@@ -305,8 +305,8 @@ public class LessonPageTests : BunitTestBase
         var cut = RenderLesson("boxing", 1);
         cut.WaitForAssertion(() => Assert.NotNull(cut.Find("section#curriculum")));
         var cur = cut.Find("section#curriculum");
-        Assert.StartsWith("28 modules · ", cur.QuerySelector(".eyebrow")!.TextContent);
-        Assert.Equal(28, cur.QuerySelectorAll(".cur-card").Length);
+        Assert.StartsWith($"{ContentValidationTests.Modules} modules · ", cur.QuerySelector(".eyebrow")!.TextContent);
+        Assert.Equal(ContentValidationTests.Modules, cur.QuerySelectorAll(".cur-card").Length);
         Assert.Equal("page", cur.QuerySelector("a[href='#/boxing/1']")!.GetAttribute("aria-current"));
         Assert.True(cur.QuerySelectorAll(".cur-lessons .planned").Length > 0);
         Assert.True(cur.QuerySelectorAll(".faq details summary h3").Length >= 4);

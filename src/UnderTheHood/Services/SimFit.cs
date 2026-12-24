@@ -55,6 +55,8 @@ public sealed class SimFit
         foreach (var z in spec.Zones)
         {
             var r = SimEngine.ZoneRect(z, tall);
+            // The empty part of a page or a timeline means something, so those zones keep their height.
+            if (z.Look == "window" || z.Axis is not null) { used.Add((r.Y - Margin, r.Y + r.H + Margin)); continue; }
             used.Add((r.Y - Margin, Math.Min(r.Y + MinZone, r.Y + r.H)));
             used.Add((r.Y + r.H - 8, r.Y + r.H + Margin));
         }

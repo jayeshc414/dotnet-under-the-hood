@@ -1,6 +1,6 @@
 # Local runs
 
-The numbers in the course's simulations and scenarios come from these small .NET 10 programs. Each one prints
+The numbers in the course's simulations and scenarios come from these small programs, most of them for .NET 10. Each one prints
 what it measured; the simulation or scenario that uses it names the run in its note. They are not part of the
 solution, so CI does not build them.
 
@@ -18,6 +18,7 @@ solution, so CI does not build them.
 | `p99` | `dotnet run -c Release -- serve`, then in a second terminal `dotnet run -c Release -- load 1000 45` | Scenario: p99 after a deploy |
 | `incidents` | `dotnet run -c Release -- slow-deploy` (also `leak`, `double-charge`, `wrong-user`, `everyone-401`, `regex`; with SQL Server: `sniffing`, `deadlocks`, `migration`, `pool`, `rollout`; with SQL Server and Redis: `expiry`; with Redis: `stale-price`; with RabbitMQ: `backlog`, `shipped-twice`, `out-of-order`; with Docker and the image from `cluster`: `cpu-limit`) | Most of the scenarios. Each one names its file at the end |
 | `cluster` | `dotnet publish -c Release -o bin/publish && docker build -t uth-shop:1 .`, then `./probes.sh` (needs `kind`, `kubectl` and Docker) | Scenario: pods restart in a loop |
+| `browser` | `npm install`, then `node rendering.js thrash` (also `pipeline`, `animate`, `blocked`, `scripts`, `styles`, `skip`, `timeline`); every job drives a headless Chromium | How a browser draws a page |
 | `flaky` | `dotnet build -c Release`, then `./run.sh 60 4 before` (also `after`) | Scenario: two builds in five are red |
 
 `leak` and `regex` also call `dotnet-gcdump` and `dotnet-stack`. Set `UTH_GCDUMP` and `UTH_STACK` to their paths.

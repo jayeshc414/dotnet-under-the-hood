@@ -69,6 +69,9 @@ public sealed class ScenarioProof
     public string Title { get; set; } = "";
     public string Note { get; set; } = "";
     public string Code { get; set; } = "";
+
+    /// <summary>The language of <see cref="Code"/>, one of <see cref="Services.CodeHighlighter.Languages"/>.</summary>
+    public string Lang { get; set; } = "csharp";
     public string Output { get; set; } = "";
     /// <summary>Where the full program is in the repository, when <see cref="Code"/> shows only the part that matters.</summary>
     public string Source { get; set; } = "";

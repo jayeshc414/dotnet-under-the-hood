@@ -22,8 +22,11 @@ public sealed record SimSpec
     public List<SimCounter> Counters { get; set; } = [];
     public List<SimKey> Keys { get; set; } = [];
 
-    /// <summary>Optional C# shown beside the stage; each keyframe can highlight its running lines.</summary>
+    /// <summary>Optional code shown beside the stage; each keyframe can highlight its running lines.</summary>
     public string Code { get; set; } = "";
+
+    /// <summary>The language of <see cref="Code"/>, one of <see cref="Services.CodeHighlighter.Languages"/>.</summary>
+    public string Lang { get; set; } = "csharp";
 
     /// <summary>Optional question asked before the simulation plays, answered when it reaches <see cref="SimPredict.RevealAt"/>.</summary>
     public SimPredict? Predict { get; set; }
@@ -71,7 +74,39 @@ public sealed record SimZone
     public double TW { get; set; }
     public double TH { get; set; }
 
+    /// <summary>
+    /// "" for a plain labelled area, "window" for a browser window (the label is its address, and actors sit on the page
+    /// at <see cref="SimState.Box"/>), or "console" for program output.
+    /// </summary>
+    public string Look { get; set; } = "";
+
+    /// <summary>With the "window" look: how many page units fit across the window, on both canvases.</summary>
+    public double PageW { get; set; } = 400;
+
+    /// <summary>Makes the zone a timeline: actors sit at their <see cref="SimState.Span"/>, in the row given by their slot.</summary>
+    public SimAxis? Axis { get; set; }
+
     public static readonly IReadOnlySet<string> Layouts = new HashSet<string>(StringComparer.Ordinal) { "row", "column" };
+    public static readonly IReadOnlySet<string> Looks = new HashSet<string>(StringComparer.Ordinal) { "", "window", "console" };
+}
+
+/// <summary>The horizontal scale of a timeline zone, such as 0 to 120 ms, and its rows, such as "Main thread" and "Network".</summary>
+public sealed record SimAxis
+{
+    public double From { get; set; }
+    public double To { get; set; } = 100;
+
+    /// <summary>The distance between two ticks of the ruler; zero draws no ruler.</summary>
+    public double Step { get; set; }
+
+    /// <summary>Written after the last tick, such as "ms".</summary>
+    public string Unit { get; set; } = "";
+
+    /// <summary>Row titles from the top down. Empty for rows without a title, such as the levels of a flame graph.</summary>
+    public List<string> Rows { get; set; } = [];
+
+    /// <summary>Lines of text kept free under the rows for actors of kind "mark", whose slot is their line.</summary>
+    public int Marks { get; set; }
 }
 
 /// <summary>Something that moves: an object on the heap, a thread, a request, a message, a lock, a service...</summary>
@@ -99,6 +134,12 @@ public sealed record SimActor
     public static readonly IReadOnlySet<string> Kinds = new HashSet<string>(StringComparer.Ordinal)
     {
         "object", "thread", "request", "message", "token", "lock", "service", "db", "cache", "user", "note", "label",
+        // on a timeline: a stretch of time, and a moment
+        "bar", "mark",
+        // on a page in a browser window
+        "text", "image", "button", "input", "block", "pointer",
+        // in a console
+        "line",
     };
 }
 
@@ -168,6 +209,12 @@ public sealed record SimState
     /// <summary>Free placement on the tall canvas.</summary>
     public double? TX { get; set; }
     public double? TY { get; set; }
+
+    /// <summary>In a browser window: left, top, width and height in page units.</summary>
+    public List<double>? Box { get; set; }
+
+    /// <summary>On a timeline: the start and the duration, in the axis's unit. A mark needs only its moment.</summary>
+    public List<double>? Span { get; set; }
 
     /// <summary>One of <see cref="States"/>.</summary>
     public string? State { get; set; }

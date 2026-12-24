@@ -53,6 +53,7 @@ public static class SimEngine
         "user" => (40, 40),
         "note" => (200, 40),
         "label" => (80, 22),
+        "line" => (2000, 26),
         _ => (60, 36),
     };
 
@@ -64,6 +65,52 @@ public static class SimEngine
     public static bool SubFits(SimZone z, double width, bool tall) =>
         z.Sub.Length > 0
         && SimText.Ems(z.Label) * ZoneLabelSize(tall) + SimText.Ems(z.Sub) * ZoneSubSize(tall) + (z.Icon.Length > 0 ? 24 : 0) + 38 <= width;
+
+    /// <summary>The page inside a browser window: everything under its address bar.</summary>
+    public static SimRect PageRect(SimZone z, bool tall)
+    {
+        var r = ZoneRect(z, tall);
+        return new(r.X + 1, r.Y + ZoneHead, r.W - 2, r.H - ZoneHead - 1);
+    }
+
+    /// <summary>The height of a timeline's ruler, of a row's title and of one line of marks.</summary>
+    public static double RulerH(SimAxis axis, bool tall) => axis.Step > 0 ? tall ? 30 : 24 : 8;
+    public static double RowTitleH(SimAxis axis, bool tall) => axis.Rows.Count > 0 ? tall ? 24 : 19 : 0;
+    public static double MarkH(bool tall) => tall ? 24 : 20;
+
+    /// <summary>The part of a timeline zone that time runs across, under its ruler.</summary>
+    public static SimRect AxisRect(SimZone z, bool tall)
+    {
+        var r = ZoneRect(z, tall);
+        var top = ZoneHead + RulerH(z.Axis!, tall);
+        return new(r.X + 14, r.Y + top, r.W - 28, r.H - top - 6);
+    }
+
+    /// <summary>Where a moment falls on a timeline.</summary>
+    public static double AxisX(SimZone z, double at, bool tall)
+    {
+        var (area, axis) = (AxisRect(z, tall), z.Axis!);
+        return area.X + (at - axis.From) / (axis.To - axis.From) * area.W;
+    }
+
+    public static double AxisRowH(SimZone z, bool tall) => tall && z.TCellH > 0 ? z.TCellH : z.CellH;
+
+    /// <summary>The rectangle of a stretch of time in one row of a timeline. Very short ones are drawn 3 wide, so they can be seen.</summary>
+    public static SimRect SpanRect(SimZone z, int row, IReadOnlyList<double> span, bool tall)
+    {
+        var area = AxisRect(z, tall);
+        var (rowH, title) = (AxisRowH(z, tall), RowTitleH(z.Axis!, tall));
+        var x = AxisX(z, span[0], tall);
+        var end = AxisX(z, span[0] + (span.Count > 1 ? span[1] : 0), tall);
+        return new(x, area.Y + row * rowH + title, Math.Max(3, end - x - 1), rowH - title - 5);
+    }
+
+    /// <summary>The line of a mark: from the top of the rows down to its line of text.</summary>
+    public static SimRect MarkRect(SimZone z, int line, double at, bool tall)
+    {
+        var area = AxisRect(z, tall);
+        return new(AxisX(z, at, tall) - 1, area.Y, 2, area.H - (Math.Max(1, z.Axis!.Marks) - line - 1) * MarkH(tall));
+    }
 
     /// <summary>The rectangle of slot <paramref name="slot"/> inside a zone.</summary>
     public static SimRect SlotRect(SimZone z, int slot, bool tall)
@@ -182,6 +229,8 @@ public static class SimEngine
         Y = b.In is not null ? b.Y : b.Y ?? a.Y,
         TX = b.In is not null ? b.TX : b.TX ?? a.TX,
         TY = b.In is not null ? b.TY : b.TY ?? a.TY,
+        Box = b.Box ?? a.Box,
+        Span = b.Span ?? a.Span,
         State = b.State ?? a.State,
         Label = b.Label ?? a.Label,
         Sub = b.Sub ?? a.Sub,
@@ -204,6 +253,16 @@ public static class SimEngine
         var h = tall && a.TH > 0 ? a.TH : a.H > 0 ? a.H : dh;
         if (st.In is { } zid && zones.TryGetValue(zid, out var zone))
         {
+            if (zone.Look == "window" && st.Box is { Count: 4 } box)
+            {
+                var page = PageRect(zone, tall);
+                var k = page.W / zone.PageW;
+                return new SimRect(page.X + box[0] * k, page.Y + box[1] * k, box[2] * k, box[3] * k);
+            }
+            if (zone.Axis is not null && st.Span is { Count: > 0 } span)
+            {
+                return a.Kind == "mark" ? MarkRect(zone, st.Slot ?? 0, span[0], tall) : SpanRect(zone, st.Slot ?? 0, span, tall);
+            }
             var cell = SlotRect(zone, st.Slot ?? 0, tall);
             // Actors may grow a little on the tall canvas, where everything is drawn smaller.
             var grow = tall && zone.TW > 0 && a.TW <= 0 ? 1.2 : 1;
@@ -239,6 +298,7 @@ public static class SimEngine
         Check(!string.IsNullOrWhiteSpace(spec.Title), "sim has no title");
         Check(SimSpec.Sources.Contains(spec.Source), $"unknown source '{spec.Source}'");
         Check(spec.Keys.Count >= 2, "sim needs at least two keyframes");
+        Check(CodeHighlighter.Languages.Contains(spec.Lang), $"unknown language '{spec.Lang}'");
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var id in spec.Zones.Select(z => z.Id).Concat(spec.Actors.Select(a => a.Id)).Concat(spec.Links.Select(l => l.Id)))
@@ -255,6 +315,17 @@ public static class SimEngine
             Check(z.CellW >= 20 && z.CellH >= 20 && (z.TCellW is 0 or >= 20) && (z.TCellH is 0 or >= 20), $"zone '{z.Id}' has cells smaller than 20");
             Check(z.Lead >= 0, $"zone '{z.Id}' has a negative lead");
             Check(z.Icon.Length == 0 || SimIcons.Has(z.Icon), $"zone '{z.Id}' has unknown icon '{z.Icon}'");
+            Check(SimZone.Looks.Contains(z.Look), $"zone '{z.Id}' has unknown look '{z.Look}'");
+            Check(z.PageW > 0, $"zone '{z.Id}' has a page without a width");
+            if (z.Axis is { } axis)
+            {
+                Check(axis.To > axis.From && axis.Step >= 0, $"zone '{z.Id}' has a bad time axis");
+                foreach (var tall in new[] { false, true })
+                {
+                    var need = Math.Max(1, axis.Rows.Count) * AxisRowH(z, tall) + axis.Marks * MarkH(tall);
+                    Check(need <= AxisRect(z, tall).H + 1, $"zone '{z.Id}' has rows that need {need:0} of {AxisRect(z, tall).H:0} on the {(tall ? "tall" : "wide")} canvas");
+                }
+            }
             foreach (var tall in new[] { false, true })
             {
                 var r = ZoneRect(z, tall);
@@ -296,6 +367,8 @@ public static class SimEngine
                 Check(s.Slot is null or >= 0, $"{at} gives '{id}' a negative slot");
                 Check(s.State is null || SimState.States.Contains(s.State), $"{at} gives '{id}' unknown state '{s.State}'");
                 Check(s.Tone is null || DiagramElement.Tones.Contains(s.Tone), $"{at} gives '{id}' unknown tone '{s.Tone}'");
+                Check(s.Box is null or { Count: 4 } && s.Box?.Skip(2).All(v => v > 0) != false, $"{at} gives '{id}' a box that isn't left, top, width and height");
+                Check(s.Span is null or { Count: 1 or 2 } && s.Span?.Skip(1).All(v => v >= 0) != false, $"{at} gives '{id}' a span that isn't a start and a duration");
             }
             foreach (var id in key.Counters.Keys.Concat(key.Tones.Keys))
             {
@@ -317,6 +390,7 @@ public static class SimEngine
             {
                 var (cw, ch) = tall ? (TallW, TallH) : (WideW, WideH);
                 var taken = new HashSet<(string, double, double)>();
+                var spans = new List<(string Id, string Zone, double Row, double From, double To)>();
                 foreach (var a in At(spec, k, tall).Actors.Where(a => a.Visible))
                 {
                     var b = a.Box;
@@ -326,6 +400,16 @@ public static class SimEngine
                     var r = ZoneRect(zone, tall);
                     Check(b.X >= r.X - 0.5 && b.Y >= r.Y - 0.5 && b.X + b.W <= r.X + r.W + 0.5 && b.Y + b.H <= r.Y + r.H + 0.5,
                         $"keyframe {k + 1}: actor '{a.Actor.Id}' spills out of zone '{zone.Id}' on the {(tall ? "tall" : "wide")} canvas");
+                    // Things on a page may overlap (a pointer over a button); a row of a timeline does one thing at a time.
+                    if (zone.Look == "window" || a.Actor.Kind == "mark") { continue; }
+                    if (zone.Axis is not null)
+                    {
+                        // Three units of width stand for "very short", so neighbours may touch by that much.
+                        var clash = spans.FirstOrDefault(o => o.Zone == zone.Id && o.Row == b.Y && b.X + 3 < o.To && o.From + 3 < b.X + b.W);
+                        Check(clash.Id is null, $"keyframe {k + 1}: '{a.Actor.Id}' and '{clash.Id}' overlap in a row of '{zone.Id}' on the {(tall ? "tall" : "wide")} canvas");
+                        spans.Add((a.Actor.Id, zone.Id, b.Y, b.X, b.X + b.W));
+                        continue;
+                    }
                     Check(taken.Add((a.Zone, b.Cx, b.Cy)), $"keyframe {k + 1}: actor '{a.Actor.Id}' sits on top of another one in zone '{zone.Id}' on the {(tall ? "tall" : "wide")} canvas");
                 }
             }

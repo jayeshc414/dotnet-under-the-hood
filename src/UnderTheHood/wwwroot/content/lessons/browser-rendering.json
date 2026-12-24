@@ -1,0 +1,3061 @@
+{
+  "id": "browser-rendering",
+  "title": "How a browser draws a page",
+  "intro": "Your API answered in 40 ms, and the page still feels slow. The rest happens in the browser: it turns HTML into a tree, adds styles, computes a **layout**, paints and composites, on one thread that it shares with your JavaScript. Know those stages and most slow pages stop being a mystery.",
+  "caseStudy": {
+    "title": "The dashboard that froze after every refresh",
+    "question": "An orders dashboard shows 1,000 cards. After each refresh a small script lines the cards up: `for (const c of cards) c.style.height = c.offsetHeight + 10 + 'px'`. The API answers in 40 ms and the network tab is clean, yet the page freezes for a second and a half. Where does the time go, and how would you prove it?",
+    "answer": "The loop **reads** a height, **writes** a height, and reads the next one. Every write makes the layout out of date, so every read forces the browser to lay out the page again: **1,000 layouts**, 1,607 ms in our run. The Performance panel shows it as a dense row of purple *Layout* blocks, each marked as forced by that line.\n\nThe quick fix is two passes: read all heights, then write them. That took **8.6 ms**. The better fix is to delete the script: a CSS grid makes all cards in a row the same height for free."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "blue",
+        "label": "parse, DOM"
+      },
+      {
+        "tone": "violet",
+        "label": "style, script"
+      },
+      {
+        "tone": "amber",
+        "label": "layout"
+      },
+      {
+        "tone": "green",
+        "label": "paint, or good"
+      },
+      {
+        "tone": "red",
+        "label": "slow or blocked"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "From HTML to pixels",
+      "kind": "setup",
+      "text": "You send text; the user sees pixels. The browser gets from one to the other in stages: **parse** the HTML into a tree, work out the **styles**, compute the **layout**, **paint**, and **composite** the result on the screen.\n\nWatch the stages and their real times for a page with 1,000 order cards. Layout is the big one, and that is typical: it depends on every text, font and width on the page.",
+      "keyIdea": "One main thread does nearly all of it, and it is the same thread that runs your JavaScript.",
+      "metrics": [
+        {
+          "label": "Elements",
+          "value": "3,005"
+        },
+        {
+          "label": "Layout",
+          "value": "39.6 ms",
+          "tone": "warn",
+          "icon": "clock"
+        }
+      ],
+      "sim": {
+        "title": "From HTML to a frame",
+        "source": "local",
+        "note": "Local run: headless Chromium on Linux, 4 cores, the first load of a page with 1,000 cards, median of 5. The tree and the window show one card.",
+        "zones": [
+          {
+            "id": "html",
+            "label": "HTML",
+            "sub": "89 KB",
+            "tone": "slate",
+            "icon": "code",
+            "look": "console",
+            "layout": "column",
+            "cellW": 2000,
+            "cellH": 30,
+            "tCellH": 34,
+            "x": 20,
+            "y": 70,
+            "w": 250,
+            "h": 192,
+            "tx": 10,
+            "ty": 70,
+            "tw": 284,
+            "th": 212
+          },
+          {
+            "id": "dom",
+            "label": "DOM tree",
+            "sub": "",
+            "tone": "blue",
+            "icon": "tree",
+            "layout": "row",
+            "cellW": 72,
+            "cellH": 52,
+            "x": 290,
+            "y": 70,
+            "w": 320,
+            "h": 192,
+            "tx": 306,
+            "ty": 70,
+            "tw": 284,
+            "th": 212
+          },
+          {
+            "id": "win",
+            "label": "shop.example/orders",
+            "sub": "",
+            "tone": "slate",
+            "look": "window",
+            "pageW": 330,
+            "x": 630,
+            "y": 70,
+            "w": 350,
+            "h": 250,
+            "tx": 110,
+            "ty": 300,
+            "tw": 380,
+            "th": 236
+          },
+          {
+            "id": "t",
+            "label": "Main thread",
+            "sub": "",
+            "tone": "slate",
+            "icon": "cpu",
+            "axis": {
+              "to": 60,
+              "step": 10,
+              "unit": "ms"
+            },
+            "cellH": 44,
+            "tCellH": 56,
+            "x": 20,
+            "y": 340,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 560,
+            "tw": 580,
+            "th": 122
+          }
+        ],
+        "actors": [
+          {
+            "id": "l1",
+            "kind": "line",
+            "label": "<body>",
+            "tone": "slate"
+          },
+          {
+            "id": "l2",
+            "kind": "line",
+            "label": "  <h1>Orders</h1>",
+            "tone": "slate"
+          },
+          {
+            "id": "l3",
+            "kind": "line",
+            "label": "  <img src=\"kettle.png\">",
+            "tone": "slate"
+          },
+          {
+            "id": "l4",
+            "kind": "line",
+            "label": "  <p>Blue kettle…</p>",
+            "tone": "slate"
+          },
+          {
+            "id": "l5",
+            "kind": "line",
+            "label": "  <button>Reorder</button>",
+            "tone": "slate"
+          },
+          {
+            "id": "body",
+            "kind": "block",
+            "label": "body",
+            "tone": "blue",
+            "w": 80,
+            "h": 32,
+            "tw": 80,
+            "th": 36
+          },
+          {
+            "id": "h1",
+            "kind": "block",
+            "label": "h1",
+            "tone": "blue",
+            "w": 70,
+            "h": 40,
+            "tw": 64,
+            "th": 50
+          },
+          {
+            "id": "img",
+            "kind": "block",
+            "label": "img",
+            "tone": "blue",
+            "w": 70,
+            "h": 40,
+            "tw": 64,
+            "th": 50
+          },
+          {
+            "id": "p",
+            "kind": "block",
+            "label": "p",
+            "tone": "blue",
+            "w": 70,
+            "h": 40,
+            "tw": 64,
+            "th": 50
+          },
+          {
+            "id": "btn",
+            "kind": "block",
+            "label": "button",
+            "tone": "blue",
+            "w": 70,
+            "h": 40,
+            "tw": 64,
+            "th": 50
+          },
+          {
+            "id": "w1",
+            "kind": "block",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "w2",
+            "kind": "block",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "w3",
+            "kind": "block",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "w4",
+            "kind": "block",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "ph",
+            "kind": "text",
+            "label": "Orders",
+            "tone": "slate"
+          },
+          {
+            "id": "pi",
+            "kind": "image",
+            "label": "",
+            "tone": "teal"
+          },
+          {
+            "id": "pp",
+            "kind": "text",
+            "label": "",
+            "tone": "slate"
+          },
+          {
+            "id": "pb",
+            "kind": "button",
+            "label": "Reorder",
+            "tone": "teal"
+          },
+          {
+            "id": "b1",
+            "kind": "bar",
+            "label": "parse",
+            "tone": "blue"
+          },
+          {
+            "id": "b2",
+            "kind": "bar",
+            "label": "style",
+            "tone": "violet"
+          },
+          {
+            "id": "b3",
+            "kind": "bar",
+            "label": "layout: 39.6 ms",
+            "tone": "amber"
+          },
+          {
+            "id": "b4",
+            "kind": "bar",
+            "label": "paint",
+            "tone": "green"
+          },
+          {
+            "id": "b5",
+            "kind": "bar",
+            "label": "",
+            "tone": "teal"
+          }
+        ],
+        "links": [
+          {
+            "id": "k0",
+            "from": "body",
+            "to": "h1",
+            "tone": "blue"
+          },
+          {
+            "id": "k1",
+            "from": "body",
+            "to": "img",
+            "tone": "blue"
+          },
+          {
+            "id": "k2",
+            "from": "body",
+            "to": "p",
+            "tone": "blue"
+          },
+          {
+            "id": "k3",
+            "from": "body",
+            "to": "btn",
+            "tone": "blue"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The server answers with text: 89 KB of HTML with 1,000 order cards. The window is still blank.",
+            "ms": 2300,
+            "set": {
+              "l1": {
+                "in": "html",
+                "slot": 0
+              },
+              "l2": {
+                "in": "html",
+                "slot": 1
+              },
+              "l3": {
+                "in": "html",
+                "slot": 2
+              },
+              "l4": {
+                "in": "html",
+                "slot": 3
+              },
+              "l5": {
+                "in": "html",
+                "slot": 4
+              }
+            }
+          },
+          {
+            "caption": "**Parse.** The text becomes a tree of elements, the DOM. 3,005 elements took 3.0 ms.",
+            "ms": 2300,
+            "set": {
+              "body": {
+                "x": 450,
+                "y": 122,
+                "tx": 448,
+                "ty": 126,
+                "state": "live"
+              },
+              "h1": {
+                "x": 330,
+                "y": 210,
+                "tx": 344,
+                "ty": 226,
+                "state": "live"
+              },
+              "img": {
+                "x": 410,
+                "y": 210,
+                "tx": 414,
+                "ty": 226,
+                "state": "live"
+              },
+              "p": {
+                "x": 490,
+                "y": 210,
+                "tx": 484,
+                "ty": 226,
+                "state": "live"
+              },
+              "btn": {
+                "x": 570,
+                "y": 210,
+                "tx": 554,
+                "ty": 226,
+                "state": "live"
+              },
+              "b1": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  0,
+                  3.0
+                ]
+              }
+            }
+          },
+          {
+            "caption": "**Style.** For every element the browser finds the CSS rules that match and works out each property: 3.6 ms.",
+            "ms": 2500,
+            "set": {
+              "body": {
+                "x": 450,
+                "y": 122,
+                "tx": 448,
+                "ty": 126,
+                "state": "live"
+              },
+              "h1": {
+                "x": 330,
+                "y": 210,
+                "tx": 344,
+                "ty": 226,
+                "state": "live",
+                "sub": "28px"
+              },
+              "img": {
+                "x": 410,
+                "y": 210,
+                "tx": 414,
+                "ty": 226,
+                "state": "live",
+                "sub": "block"
+              },
+              "p": {
+                "x": 490,
+                "y": 210,
+                "tx": 484,
+                "ty": 226,
+                "state": "live",
+                "sub": "16px"
+              },
+              "btn": {
+                "x": 570,
+                "y": 210,
+                "tx": 554,
+                "ty": 226,
+                "state": "live",
+                "sub": "bold"
+              },
+              "b2": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  3.0,
+                  3.6
+                ]
+              }
+            }
+          },
+          {
+            "caption": "**Layout.** Every box gets its place and size. With this much text it is the expensive part: 39.6 ms.",
+            "ms": 2900,
+            "set": {
+              "w1": {
+                "in": "win",
+                "box": [
+                  18,
+                  14,
+                  120,
+                  30
+                ],
+                "state": "waiting"
+              },
+              "w2": {
+                "in": "win",
+                "box": [
+                  18,
+                  56,
+                  110,
+                  90
+                ],
+                "state": "waiting"
+              },
+              "w3": {
+                "in": "win",
+                "box": [
+                  146,
+                  58,
+                  164,
+                  46
+                ],
+                "state": "waiting"
+              },
+              "w4": {
+                "in": "win",
+                "box": [
+                  146,
+                  116,
+                  92,
+                  32
+                ],
+                "state": "waiting"
+              },
+              "b3": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  6.6,
+                  39.6
+                ]
+              }
+            }
+          },
+          {
+            "caption": "**Paint.** Boxes become drawing commands: text, borders, colours. 7.1 ms, with the preparation for it.",
+            "ms": 2500,
+            "set": {
+              "w1": {
+                "state": "gone"
+              },
+              "w2": {
+                "state": "gone"
+              },
+              "w3": {
+                "state": "gone"
+              },
+              "w4": {
+                "state": "gone"
+              },
+              "ph": {
+                "in": "win",
+                "box": [
+                  18,
+                  14,
+                  120,
+                  30
+                ]
+              },
+              "pi": {
+                "in": "win",
+                "box": [
+                  18,
+                  56,
+                  110,
+                  90
+                ]
+              },
+              "pp": {
+                "in": "win",
+                "box": [
+                  146,
+                  58,
+                  164,
+                  46
+                ]
+              },
+              "pb": {
+                "in": "win",
+                "box": [
+                  146,
+                  116,
+                  92,
+                  32
+                ]
+              },
+              "b4": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  46.2,
+                  7.1
+                ]
+              }
+            }
+          },
+          {
+            "caption": "**Composite.** The main thread hands the painted layers over in half a millisecond. Another thread puts them on the screen.",
+            "ms": 2600,
+            "set": {
+              "b5": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  53.3,
+                  1
+                ]
+              }
+            }
+          },
+          {
+            "caption": "Everything except the last step ran on one thread, the one your JavaScript uses too. While a script runs, nothing here can.",
+            "ms": 3000,
+            "set": {}
+          }
+        ]
+      },
+      "scene": {
+        "code": "<link rel=\"stylesheet\" href=\"/site.css\">   <!-- arrives after 400 ms -->",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "The same page, one stylesheet",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "for the screen",
+                  "428 ms",
+                  "415 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "media=\"print\"",
+                  "32 ms",
+                  "14 ms"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Stylesheet",
+              "First text",
+              "Script after it runs at"
+            ],
+            "widths": [
+              1.6,
+              1,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "w",
+            "title": "Why it waits",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "without the CSS the page would flash unstyled",
+                "id": "0"
+              },
+              {
+                "text": "a script may ask for styles, so it waits too",
+                "id": "1"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 256,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 250,
+              "w": 576
+            }
+          },
+          {
+            "id": "f",
+            "title": "What helps",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "small CSS for the first screen, inline",
+                "id": "0"
+              },
+              {
+                "text": "load the rest without blocking",
+                "id": "1"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 514,
+              "y": 256,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 382,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "A script can stop the page",
+      "text": "The parser reads the HTML from top to bottom. When it meets a plain `<script src>`, it stops, waits for the file and runs it, because old scripts may write into the page at that very spot.\n\nThat is why a script in the head can leave users looking at a white page. `defer` and `type=\"module\"` are the safe defaults: the page is parsed first, and the scripts run in order afterwards.",
+      "keyIdea": "Put scripts in the head with `defer` or `type=\"module\"`, and the parser never waits.",
+      "question": {
+        "prompt": "A script in the head runs `document.querySelector(\"#total\")` and gets null, although the element is in the page. The tag is `<script src=\"/total.js\">`. Why?",
+        "options": [
+          "The selector is wrong",
+          "The script ran before the parser reached the element",
+          "Scripts in the head can’t read the DOM",
+          "The element is hidden by CSS"
+        ],
+        "answer": 1,
+        "explanation": "In the run a plain script found 0 of 500 rows. With `defer` it found all 500."
+      },
+      "sim": {
+        "title": "One script, four ways to load it",
+        "source": "local",
+        "note": "Local run: headless Chromium on Linux, 4 cores, median of 5 loads. The local server holds app.js back for 400 ms.",
+        "zones": [
+          {
+            "id": "t",
+            "label": "What the user sees",
+            "sub": "",
+            "tone": "slate",
+            "icon": "eye",
+            "axis": {
+              "to": 500,
+              "step": 100,
+              "unit": "ms",
+              "rows": [
+                "<script>",
+                "<script async>",
+                "<script defer>",
+                "<script type=\"module\">"
+              ],
+              "marks": 1
+            },
+            "cellH": 62,
+            "tCellH": 84,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 328,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 426
+          }
+        ],
+        "actors": [
+          {
+            "id": "e0",
+            "kind": "bar",
+            "label": "blank",
+            "tone": "red"
+          },
+          {
+            "id": "e1",
+            "kind": "bar",
+            "label": "blank",
+            "tone": "red"
+          },
+          {
+            "id": "e2",
+            "kind": "bar",
+            "label": "blank",
+            "tone": "red"
+          },
+          {
+            "id": "e3",
+            "kind": "bar",
+            "label": "blank",
+            "tone": "red"
+          },
+          {
+            "id": "v0",
+            "kind": "bar",
+            "label": "text on screen",
+            "tone": "green"
+          },
+          {
+            "id": "v1",
+            "kind": "bar",
+            "label": "text on screen",
+            "tone": "green"
+          },
+          {
+            "id": "v2",
+            "kind": "bar",
+            "label": "text on screen",
+            "tone": "green"
+          },
+          {
+            "id": "v3",
+            "kind": "bar",
+            "label": "text on screen",
+            "tone": "green"
+          },
+          {
+            "id": "m",
+            "kind": "mark",
+            "label": "app.js runs, 414 ms",
+            "tone": "violet"
+          }
+        ],
+        "counters": [
+          {
+            "id": "f",
+            "label": "First text on screen",
+            "value": "…"
+          },
+          {
+            "id": "r",
+            "label": "Rows the script found",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A page with a heading and 500 rows loads one script from its head. The script takes 400 ms to arrive.",
+            "ms": 2300,
+            "set": {
+              "m": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  414
+                ]
+              }
+            }
+          },
+          {
+            "caption": "A plain script stops the parser: it might write into the page right here. So nothing is on screen for **432 ms**.",
+            "ms": 2900,
+            "set": {
+              "e0": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  0,
+                  432
+                ]
+              },
+              "v0": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  432,
+                  68
+                ]
+              }
+            },
+            "counters": {
+              "f": "432 ms"
+            },
+            "tones": {
+              "f": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "And when it finally runs, the page has 0 rows. What it wants to work on does not exist yet.",
+            "ms": 2500,
+            "set": {
+              "e0": {
+                "state": "failed"
+              }
+            },
+            "counters": {
+              "r": "0"
+            },
+            "tones": {
+              "r": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "With `async` the parser goes on. The first text is there after **32 ms**, and the script runs whenever it arrives.",
+            "ms": 2700,
+            "set": {
+              "e0": {
+                "state": "live"
+              },
+              "e1": {
+                "in": "t",
+                "slot": 1,
+                "span": [
+                  0,
+                  32
+                ]
+              },
+              "v1": {
+                "in": "t",
+                "slot": 1,
+                "span": [
+                  32,
+                  468
+                ]
+              }
+            },
+            "counters": {
+              "f": "32 ms",
+              "r": "500"
+            },
+            "tones": {
+              "f": "ok",
+              "r": ""
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Two async scripts can run in either order. If one needs the other, that is a bug waiting for a slow day.",
+            "ms": 2600,
+            "set": {},
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "`defer` keeps the order. The scripts run after parsing, just before DOMContentLoaded: all 500 rows were there.",
+            "ms": 2700,
+            "set": {
+              "e2": {
+                "in": "t",
+                "slot": 2,
+                "span": [
+                  0,
+                  32
+                ]
+              },
+              "v2": {
+                "in": "t",
+                "slot": 2,
+                "span": [
+                  32,
+                  468
+                ]
+              }
+            },
+            "counters": {
+              "r": "500"
+            },
+            "tones": {
+              "r": "ok"
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "A module behaves like `defer` without asking. That is what Vite and other bundlers put in your page.",
+            "ms": 2600,
+            "set": {
+              "e3": {
+                "in": "t",
+                "slot": 3,
+                "span": [
+                  0,
+                  32
+                ]
+              },
+              "v3": {
+                "in": "t",
+                "slot": 3,
+                "span": [
+                  32,
+                  468
+                ]
+              }
+            },
+            "lines": [
+              4
+            ]
+          }
+        ],
+        "code": "<script src=\"/app.js\"></script>                <!-- stops the parser -->\n<script async src=\"/app.js\"></script>          <!-- runs when it arrives -->\n<script defer src=\"/app.js\"></script>          <!-- after parsing, in order -->\n<script type=\"module\" src=\"/app.js\"></script>  <!-- like defer -->",
+        "lang": "html",
+        "predict": {
+          "prompt": "A plain `<script src>` in the head takes 400 ms to arrive. When does the user see the first text?",
+          "options": [
+            "After about 30 ms",
+            "After about 430 ms",
+            "When all images have loaded"
+          ],
+          "answer": 1,
+          "explanation": "The parser waits for the script, and what is not parsed cannot be drawn.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "<link rel=\"stylesheet\" href=\"/site.css\">   <!-- arrives after 400 ms -->",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "The same page, one stylesheet",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "for the screen",
+                  "428 ms",
+                  "415 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "media=\"print\"",
+                  "32 ms",
+                  "14 ms"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Stylesheet",
+              "First text",
+              "Script after it runs at"
+            ],
+            "widths": [
+              1.6,
+              1,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "w",
+            "title": "Why it waits",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "without the CSS the page would flash unstyled",
+                "id": "0"
+              },
+              {
+                "text": "a script may ask for styles, so it waits too",
+                "id": "1"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 256,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 250,
+              "w": 576
+            }
+          },
+          {
+            "id": "f",
+            "title": "What helps",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "small CSS for the first screen, inline",
+                "id": "0"
+              },
+              {
+                "text": "load the rest without blocking",
+                "id": "1"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 514,
+              "y": 256,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 382,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Stylesheets hold the first frame back",
+      "text": "CSS doesn’t stop the parser, but it stops the **first paint**. A page drawn without its styles would flash and jump, so the browser waits for every stylesheet in the head. In the run, one that took 400 ms moved the first text from **32 ms** to **428 ms**.\n\nScripts wait for it as well: a script after the stylesheet might ask for a colour or a size, so it only ran at **415 ms**. A stylesheet for another medium, here `media=\"print\"`, holds nothing back.",
+      "metrics": [
+        {
+          "label": "With the stylesheet",
+          "value": "428 ms",
+          "tone": "risk",
+          "icon": "clock"
+        },
+        {
+          "label": "Not in the way",
+          "value": "32 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "<link rel=\"stylesheet\" href=\"/site.css\">   <!-- arrives after 400 ms -->",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "The same page, one stylesheet",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "for the screen",
+                  "428 ms",
+                  "415 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "media=\"print\"",
+                  "32 ms",
+                  "14 ms"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Stylesheet",
+              "First text",
+              "Script after it runs at"
+            ],
+            "widths": [
+              1.6,
+              1,
+              1.4
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "w",
+            "title": "Why it waits",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "without the CSS the page would flash unstyled",
+                "id": "0"
+              },
+              {
+                "text": "a script may ask for styles, so it waits too",
+                "id": "1"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 256,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 250,
+              "w": 576
+            }
+          },
+          {
+            "id": "f",
+            "title": "What helps",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "small CSS for the first screen, inline",
+                "id": "0"
+              },
+              {
+                "text": "load the rest without blocking",
+                "id": "1"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 514,
+              "y": 256,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 382,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "What a change costs",
+      "text": "After the first frame every change runs part of the pipeline again. Which part depends on the **property**. Move a box with `left` and the browser lays out, paints and composites. Change its colour and it can skip layout. Use `transform` and the compositor does the work alone.\n\nThe table is one box animated for one second. `transform` needed **4.2 ms** of the main thread, `left` more than **50**.",
+      "keyIdea": "Changing geometry costs a layout. `transform` and `opacity` don’t.",
+      "question": {
+        "prompt": "Which of these can the browser animate without a layout or a paint?",
+        "options": [
+          "width",
+          "top",
+          "transform",
+          "box-shadow"
+        ],
+        "answer": 2,
+        "explanation": "The compositor moves the finished layer. The run showed 1 layout for `transform` and 61 for `left`."
+      },
+      "scene": {
+        "code": "box.style.left = \"200px\"   box.style.transform = \"translateX(200px)\"",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "One box, animated for one second",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "left",
+                  "61",
+                  "122",
+                  "52.1 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "background-color",
+                  "0",
+                  "122",
+                  "37.0 ms"
+                ],
+                "tone": "amber",
+                "hotCells": [
+                  2
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "transform",
+                  "1",
+                  "3",
+                  "4.2 ms"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  3
+                ],
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Property",
+              "Layouts",
+              "Paints",
+              "Main thread"
+            ],
+            "widths": [
+              1.8,
+              1,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Layout, paint, composite",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "width, top, font-size, margin",
+                "id": "0"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 284,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Paint, composite",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "color, box-shadow",
+                "id": "0"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 351,
+              "y": 290,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 382,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "Composite only",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "transform, opacity",
+                "id": "0"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 678,
+              "y": 290,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 480,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "One loop, 1,000 layouts",
+      "text": "The browser is lazy on purpose. When you change a style, it only notes that the layout is out of date and waits for more. But if you then **read** a size, it has to lay out the page at once, or its answer would be wrong.\n\nA loop that writes and reads in turns forces that every time round. This is **layout thrashing**, and it grows badly: 250 cards took 98 ms, 500 took 348 ms and 1,000 took 1,607 ms, because each layout also covers more cards.",
+      "keyIdea": "Read everything first, then write everything.",
+      "metrics": [
+        {
+          "label": "In turns",
+          "value": "1,607 ms",
+          "tone": "risk",
+          "icon": "clock"
+        },
+        {
+          "label": "In two passes",
+          "value": "8.6 ms",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "Two loops over 1,000 cards",
+        "source": "local",
+        "note": "Local run: headless Chromium on Linux, 4 cores, median of 5. The bars are the first 20 ms of the recorded timeline.",
+        "zones": [
+          {
+            "id": "t",
+            "label": "Main thread",
+            "sub": "",
+            "tone": "slate",
+            "icon": "cpu",
+            "axis": {
+              "to": 20,
+              "step": 5,
+              "unit": "ms",
+              "rows": [
+                "Read and write in turns",
+                "Read everything, then write"
+              ],
+              "marks": 1
+            },
+            "cellH": 76,
+            "tCellH": 100,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 232,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 290
+          }
+        ],
+        "actors": [
+          {
+            "id": "a0",
+            "kind": "bar",
+            "label": "layout",
+            "tone": "amber"
+          },
+          {
+            "id": "a1",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a2",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a3",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a4",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a5",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a6",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a7",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a8",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a9",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a10",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a11",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a12",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a13",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "a14",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "js",
+            "kind": "bar",
+            "label": "read, write",
+            "tone": "blue"
+          },
+          {
+            "id": "st",
+            "kind": "bar",
+            "label": "style",
+            "tone": "violet"
+          },
+          {
+            "id": "ly",
+            "kind": "bar",
+            "label": "one layout",
+            "tone": "amber"
+          },
+          {
+            "id": "fr",
+            "kind": "mark",
+            "label": "16.7 ms: a frame is due",
+            "tone": "red"
+          }
+        ],
+        "counters": [
+          {
+            "id": "l",
+            "label": "Layouts",
+            "value": "0"
+          },
+          {
+            "id": "t",
+            "label": "Time",
+            "value": "0 ms"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "1,000 cards should each get a fixed height: the height of their text plus 10 pixels. Reading `offsetHeight` looks harmless.",
+            "ms": 2600,
+            "set": {
+              "fr": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  16.7
+                ]
+              }
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "The loop writes a height. Now the layout is out of date, but the browser waits: more changes may follow.",
+            "ms": 2500,
+            "set": {},
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Then the next card is read. To give a true answer the browser must lay out the whole page **now**: 1.5 ms.",
+            "ms": 2700,
+            "set": {
+              "a0": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  0.39,
+                  1.5
+                ]
+              }
+            },
+            "counters": {
+              "l": "1",
+              "t": "1.9 ms"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Write, read, layout. Write, read, layout.",
+            "ms": 1700,
+            "set": {
+              "a1": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  2.02,
+                  1.09
+                ]
+              },
+              "a2": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  3.18,
+                  1.28
+                ]
+              },
+              "a3": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  4.56,
+                  1.09
+                ]
+              },
+              "a4": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  5.71,
+                  1.42
+                ]
+              },
+              "a5": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  7.2,
+                  1.05
+                ]
+              }
+            },
+            "counters": {
+              "l": "6",
+              "t": "8.3 ms"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "After a dozen cards the next frame is due, and the loop has 988 to go.",
+            "ms": 2300,
+            "set": {
+              "a6": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  8.31,
+                  1.11
+                ]
+              },
+              "a7": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  9.53,
+                  0.97
+                ]
+              },
+              "a8": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  10.55,
+                  0.99
+                ]
+              },
+              "a9": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  11.59,
+                  0.99
+                ]
+              },
+              "a10": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  12.72,
+                  1.2
+                ]
+              },
+              "a11": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  14.0,
+                  2.2
+                ]
+              }
+            },
+            "counters": {
+              "l": "12",
+              "t": "16.2 ms"
+            },
+            "tones": {
+              "t": "warn"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "1,000 layouts and **1,607 ms** later it is done. For 96 frames nothing on the page could move, not even a click.",
+            "ms": 3000,
+            "set": {
+              "a12": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  16.32,
+                  1.1
+                ]
+              },
+              "a13": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  17.5,
+                  1.1
+                ]
+              },
+              "a14": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  18.7,
+                  1.1
+                ]
+              }
+            },
+            "counters": {
+              "l": "1,000",
+              "t": "1,607 ms"
+            },
+            "tones": {
+              "l": "risk",
+              "t": "risk"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Now read all the heights first. Nothing has changed yet, so no read costs a layout.",
+            "ms": 2300,
+            "set": {
+              "js": {
+                "in": "t",
+                "slot": 1,
+                "span": [
+                  0,
+                  2.1
+                ]
+              }
+            },
+            "counters": {
+              "l": "0",
+              "t": "2.1 ms"
+            },
+            "tones": {
+              "l": "",
+              "t": ""
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "Then write them all. The browser lays the page out once: **8.6 ms** in total, and the frame is on time.",
+            "ms": 2900,
+            "set": {
+              "st": {
+                "in": "t",
+                "slot": 1,
+                "span": [
+                  2.11,
+                  1.62
+                ]
+              },
+              "ly": {
+                "in": "t",
+                "slot": 1,
+                "span": [
+                  3.74,
+                  4.22
+                ]
+              }
+            },
+            "counters": {
+              "l": "1",
+              "t": "8.6 ms"
+            },
+            "tones": {
+              "l": "ok",
+              "t": "ok"
+            },
+            "lines": [
+              5,
+              6
+            ]
+          }
+        ],
+        "code": "for (const c of cards)\n  c.style.height = c.offsetHeight + 10 + 'px';   // read, write, read, write…\n\nconst heights = cards.map(c => c.offsetHeight);  // all reads\ncards.forEach((c, i) =>\n  c.style.height = heights[i] + 10 + 'px');      // all writes",
+        "lang": "ts",
+        "predict": {
+          "prompt": "A loop reads the height of 1,000 cards and writes it back, card by card. How often does the browser lay out the page?",
+          "options": [
+            "Once",
+            "Twice",
+            "1,000 times"
+          ],
+          "answer": 2,
+          "explanation": "Every read comes after a write, so every read needs a fresh layout.",
+          "revealAt": 5
+        }
+      },
+      "scene": {
+        "code": "box.style.left = \"200px\"   box.style.transform = \"translateX(200px)\"",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "One box, animated for one second",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "left",
+                  "61",
+                  "122",
+                  "52.1 ms"
+                ],
+                "tone": "red",
+                "hotCells": [
+                  1
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "background-color",
+                  "0",
+                  "122",
+                  "37.0 ms"
+                ],
+                "tone": "amber",
+                "hotCells": [
+                  2
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "transform",
+                  "1",
+                  "3",
+                  "4.2 ms"
+                ],
+                "tone": "green",
+                "hotCells": [
+                  3
+                ],
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Property",
+              "Layouts",
+              "Paints",
+              "Main thread"
+            ],
+            "widths": [
+              1.8,
+              1,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Layout, paint, composite",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "width, top, font-size, margin",
+                "id": "0"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 284,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Paint, composite",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "color, box-shadow",
+                "id": "0"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 351,
+              "y": 290,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 382,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "Composite only",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "transform, opacity",
+                "id": "0"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 678,
+              "y": 290,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 480,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The frame budget",
+      "text": "A screen that refreshes 60 times a second leaves **16.7 ms** for a frame, and your code shares them with style, layout and paint. On a 120 Hz screen it is 8.3 ms. Miss it and a frame is dropped. Anything over **50 ms** counts as a *long task*.\n\nBlazor and React help here: they work out the differences first and then write to the page in one go, so a normal render costs one layout. You lose that when your own code measures elements between writes, for example with JS interop once per row.",
+      "metrics": [
+        {
+          "label": "60 Hz",
+          "value": "16.7 ms"
+        },
+        {
+          "label": "120 Hz",
+          "value": "8.3 ms"
+        },
+        {
+          "label": "Long task",
+          "value": "over 50 ms",
+          "tone": "warn",
+          "icon": "clock"
+        }
+      ],
+      "scene": {
+        "code": "60 frames a second   // one frame every 16.7 ms",
+        "nodes": [
+          {
+            "id": "f",
+            "title": "One frame: 16.7 ms",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "input",
+                "value": "clicks",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "script",
+                "value": "your code",
+                "tone": "violet",
+                "id": "1"
+              },
+              {
+                "text": "style",
+                "tone": "violet",
+                "id": "2"
+              },
+              {
+                "text": "layout",
+                "tone": "amber",
+                "id": "3"
+              },
+              {
+                "text": "paint",
+                "tone": "green",
+                "id": "4"
+              },
+              {
+                "text": "free",
+                "value": "the rest",
+                "tone": "slate",
+                "id": "5"
+              }
+            ],
+            "sub": "on the main thread",
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "l",
+            "title": "When it does not fit",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "over 16.7 ms",
+                "value": "a frame is dropped",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "over 50 ms",
+                "value": "a long task",
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "text": "over 200 ms",
+                "value": "a click feels slow",
+                "tone": "red",
+                "id": "2"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 216,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 210,
+              "w": 576
+            }
+          },
+          {
+            "id": "w",
+            "title": "Who writes to the page",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Blazor",
+                "value": "one batch of changes",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "React",
+                "value": "one commit",
+                "tone": "blue",
+                "id": "1"
+              },
+              {
+                "text": "your own loop",
+                "value": "it is up to you",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 514,
+              "y": 216,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 376,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Smooth while the page is busy",
+      "text": "The last stage runs on its own **compositor thread**. If an animation only touches `transform` or `opacity`, that thread can do it alone, even while your JavaScript blocks the main thread.\n\nThat makes a real difference for spinners and progress bars: they should keep moving exactly when the page is busiest. The same holds for scrolling, unless a scroll handler makes it wait.",
+      "keyIdea": "`transform` and `opacity` keep moving while the main thread is blocked.",
+      "sim": {
+        "title": "Half a second of JavaScript, two animations",
+        "source": "local",
+        "note": "Local run: headless Chromium on Linux, 4 cores, counting the frames drawn while a script blocked the main thread for 500 ms; the same in 5 runs.",
+        "zones": [
+          {
+            "id": "win",
+            "label": "shop.example",
+            "sub": "",
+            "tone": "slate",
+            "look": "window",
+            "pageW": 600,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 190,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 150
+          },
+          {
+            "id": "t",
+            "label": "Two threads",
+            "sub": "",
+            "tone": "slate",
+            "icon": "thread",
+            "axis": {
+              "to": 1000,
+              "step": 250,
+              "unit": "ms",
+              "rows": [
+                "Main thread",
+                "Compositor thread"
+              ]
+            },
+            "cellH": 62,
+            "tCellH": 84,
+            "x": 20,
+            "y": 285,
+            "w": 960,
+            "h": 184,
+            "tx": 10,
+            "ty": 250,
+            "tw": 580,
+            "th": 234
+          }
+        ],
+        "actors": [
+          {
+            "id": "la",
+            "kind": "text",
+            "label": "left",
+            "tone": "slate"
+          },
+          {
+            "id": "ta",
+            "kind": "text",
+            "label": "transform",
+            "tone": "slate"
+          },
+          {
+            "id": "lb",
+            "kind": "block",
+            "label": "",
+            "tone": "red"
+          },
+          {
+            "id": "tb",
+            "kind": "block",
+            "label": "",
+            "tone": "green"
+          },
+          {
+            "id": "m0",
+            "kind": "bar",
+            "label": "style, layout, paint each frame",
+            "tone": "amber"
+          },
+          {
+            "id": "js",
+            "kind": "bar",
+            "label": "your JavaScript: 500 ms",
+            "tone": "red"
+          },
+          {
+            "id": "m1",
+            "kind": "bar",
+            "label": "style, layout, paint",
+            "tone": "amber"
+          },
+          {
+            "id": "c0",
+            "kind": "bar",
+            "label": "frames",
+            "tone": "teal"
+          },
+          {
+            "id": "c1",
+            "kind": "bar",
+            "label": "30 frames, only for transform",
+            "tone": "green"
+          },
+          {
+            "id": "c2",
+            "kind": "bar",
+            "label": "frames",
+            "tone": "teal"
+          }
+        ],
+        "counters": [
+          {
+            "id": "l",
+            "label": "left: frames while busy",
+            "value": "…"
+          },
+          {
+            "id": "t",
+            "label": "transform: frames while busy",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Two boxes slide to the right for one second. One animates `left`, the other `transform`.",
+            "ms": 2200,
+            "set": {
+              "la": {
+                "in": "win",
+                "box": [
+                  12,
+                  12,
+                  90,
+                  26
+                ]
+              },
+              "ta": {
+                "in": "win",
+                "box": [
+                  12,
+                  58,
+                  90,
+                  26
+                ]
+              },
+              "lb": {
+                "in": "win",
+                "box": [
+                  110.0,
+                  8,
+                  42,
+                  34
+                ]
+              },
+              "tb": {
+                "in": "win",
+                "box": [
+                  110.0,
+                  54,
+                  42,
+                  34
+                ]
+              }
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "`left` moves a box in the layout, so every frame needs the main thread: style, layout and paint, 61 times.",
+            "ms": 2500,
+            "set": {
+              "lb": {
+                "in": "win",
+                "box": [
+                  220.0,
+                  8,
+                  42,
+                  34
+                ]
+              },
+              "tb": {
+                "in": "win",
+                "box": [
+                  220.0,
+                  54,
+                  42,
+                  34
+                ]
+              },
+              "m0": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  0,
+                  250
+                ]
+              },
+              "c0": {
+                "in": "t",
+                "slot": 1,
+                "span": [
+                  0,
+                  250
+                ]
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Now a script keeps the main thread busy for half a second. `left` can’t move: **0 frames**.",
+            "ms": 2500,
+            "set": {
+              "lb": {
+                "in": "win",
+                "box": [
+                  220,
+                  8,
+                  42,
+                  34
+                ],
+                "state": "blocked"
+              },
+              "tb": {
+                "in": "win",
+                "box": [
+                  330.0,
+                  54,
+                  42,
+                  34
+                ]
+              },
+              "js": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  250,
+                  500
+                ]
+              }
+            },
+            "counters": {
+              "l": "0"
+            },
+            "tones": {
+              "l": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "`transform` is worked out by the compositor thread. It never asked the main thread: **30 frames**, right on time.",
+            "ms": 2700,
+            "set": {
+              "lb": {
+                "in": "win",
+                "box": [
+                  220,
+                  8,
+                  42,
+                  34
+                ],
+                "state": "blocked"
+              },
+              "tb": {
+                "in": "win",
+                "box": [
+                  440.0,
+                  54,
+                  42,
+                  34
+                ]
+              },
+              "c1": {
+                "in": "t",
+                "slot": 1,
+                "span": [
+                  250,
+                  500
+                ]
+              }
+            },
+            "counters": {
+              "t": "30"
+            },
+            "tones": {
+              "t": "ok"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "When the script ends, `left` jumps to where it should have been. The user saw it hang.",
+            "ms": 2300,
+            "set": {
+              "lb": {
+                "in": "win",
+                "box": [
+                  440,
+                  8,
+                  42,
+                  34
+                ],
+                "state": "live"
+              },
+              "tb": {
+                "in": "win",
+                "box": [
+                  470.8,
+                  54,
+                  42,
+                  34
+                ]
+              },
+              "m1": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  750,
+                  250
+                ]
+              },
+              "c2": {
+                "in": "t",
+                "slot": 1,
+                "span": [
+                  750,
+                  250
+                ]
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Both arrive. Animate `transform` and `opacity`, and a busy page still feels alive.",
+            "ms": 2300,
+            "set": {
+              "lb": {
+                "in": "win",
+                "box": [
+                  550.0,
+                  8,
+                  42,
+                  34
+                ]
+              },
+              "tb": {
+                "in": "win",
+                "box": [
+                  550.0,
+                  54,
+                  42,
+                  34
+                ]
+              }
+            },
+            "lines": [
+              2
+            ]
+          }
+        ],
+        "code": "@keyframes slide  { to { left: 700px } }                     /* layout every frame */\n@keyframes glide  { to { transform: translateX(700px) } }    /* compositor only */",
+        "lang": "css",
+        "predict": {
+          "prompt": "A script blocks the main thread for 500 ms while two boxes slide. How many frames does the `transform` box get in that time?",
+          "options": [
+            "0",
+            "About 30",
+            "About 15"
+          ],
+          "answer": 1,
+          "explanation": "The compositor thread moves it without the main thread.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "60 frames a second   // one frame every 16.7 ms",
+        "nodes": [
+          {
+            "id": "f",
+            "title": "One frame: 16.7 ms",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "input",
+                "value": "clicks",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "script",
+                "value": "your code",
+                "tone": "violet",
+                "id": "1"
+              },
+              {
+                "text": "style",
+                "tone": "violet",
+                "id": "2"
+              },
+              {
+                "text": "layout",
+                "tone": "amber",
+                "id": "3"
+              },
+              {
+                "text": "paint",
+                "tone": "green",
+                "id": "4"
+              },
+              {
+                "text": "free",
+                "value": "the rest",
+                "tone": "slate",
+                "id": "5"
+              }
+            ],
+            "sub": "on the main thread",
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "l",
+            "title": "When it does not fit",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "over 16.7 ms",
+                "value": "a frame is dropped",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "over 50 ms",
+                "value": "a long task",
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "text": "over 200 ms",
+                "value": "a click feels slow",
+                "tone": "red",
+                "id": "2"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 216,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 210,
+              "w": 576
+            }
+          },
+          {
+            "id": "w",
+            "title": "Who writes to the page",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "Blazor",
+                "value": "one batch of changes",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "React",
+                "value": "one commit",
+                "tone": "blue",
+                "id": "1"
+              },
+              {
+                "text": "your own loop",
+                "value": "it is up to you",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 514,
+              "y": 216,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 376,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Lay out less",
+      "text": "A long page pays for boxes nobody sees yet. `content-visibility: auto` tells the browser to skip the inside of an element until it gets close to the screen. `contain-intrinsic-size` gives it a height to assume, so the scrollbar doesn’t jump.\n\nFor 5,000 cards the time in layout fell from **127.8 ms** to **42.7 ms** with one CSS rule. For really long lists, tens of thousands of rows, don’t create the elements at all: that’s *virtualisation*, and it has a scenario of its own.",
+      "metrics": [
+        {
+          "label": "5,000 cards",
+          "value": "127.8 ms",
+          "tone": "warn"
+        },
+        {
+          "label": "With one rule",
+          "value": "42.7 ms",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": ".card { content-visibility: auto; }",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Time spent in layout on the first load",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "1,000",
+                  "39.1 ms",
+                  "14.7 ms"
+                ],
+                "hotCells": [
+                  2
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "5,000",
+                  "127.8 ms",
+                  "42.7 ms"
+                ],
+                "hotCells": [
+                  2
+                ],
+                "id": "1"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Cards",
+              "As usual",
+              "content-visibility: auto"
+            ],
+            "widths": [
+              1,
+              1.2,
+              1.7
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Cards off the screen are skipped",
+            "kind": "box",
+            "items": [],
+            "sub": "their size is estimated until they scroll into view",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 256,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 250,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "All of them still exist",
+            "kind": "box",
+            "items": [],
+            "sub": "search, links and screen readers find them",
+            "tone": "green",
+            "at": {
+              "x": 514,
+              "y": 256,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "How to find it",
+      "text": "Open the **Performance** panel in the browser’s developer tools, record while the page is slow, and look at the main thread. Long yellow blocks are your JavaScript. A row of purple **Layout** blocks is thrashing, and the panel names the line that forced each one.\n\nSlow the CPU down in the same panel before you judge: a phone can easily be several times slower than your laptop. In production, Chromium browsers can report *long animation frames*, including which script caused them.",
+      "question": {
+        "prompt": "The Performance panel shows hundreds of short purple Layout blocks inside one click handler. What’s the likely cause?",
+        "options": [
+          "A large image",
+          "A loop that writes styles and reads sizes in turns",
+          "Too many CSS rules",
+          "A slow API"
+        ],
+        "answer": 1,
+        "explanation": "Each read after a write forces a layout. Group the reads and the writes."
+      },
+      "scene": {
+        "code": "new PerformanceObserver(report).observe({ type: \"long-animation-frame\", buffered: true });",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What you see, and what it means",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "one long yellow block",
+                  "your JavaScript held the thread"
+                ],
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "many purple Layout blocks",
+                  "a loop that reads and writes in turns"
+                ],
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "\"Forced reflow\"",
+                  "the line of code that asked for the layout"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "a red corner on a task",
+                  "longer than 50 ms"
+                ],
+                "tone": "amber",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "In the Performance panel",
+              "Meaning"
+            ],
+            "widths": [
+              1.2,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "On your machine",
+            "kind": "box",
+            "items": [],
+            "sub": "slow the CPU down 4 or 6 times: your laptop is not your user’s phone",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 335,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "In production",
+            "kind": "box",
+            "items": [],
+            "sub": "report long animation frames with the script that caused them",
+            "tone": "violet",
+            "at": {
+              "x": 514,
+              "y": 324,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 425,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Text becomes a tree, the tree gets styles, boxes get places, places get paint, and the compositor shows the frame. Scripts without `defer` and slow stylesheets delay the first one.\n\nAfter that it’s about what you change and when: read before you write, animate `transform` and `opacity`, keep tasks short, and don’t lay out what nobody can see.",
+      "metrics": [
+        {
+          "label": "Thrashing",
+          "value": "187 times slower",
+          "tone": "risk"
+        },
+        {
+          "label": "transform while busy",
+          "value": "30 of 30 frames",
+          "tone": "ok"
+        }
+      ],
+      "scene": {
+        "code": "parse → style → layout → paint → composite",
+        "nodes": [
+          {
+            "id": "p",
+            "title": "The pipeline",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "parse",
+                "value": "DOM",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "style",
+                "tone": "violet",
+                "id": "1"
+              },
+              {
+                "text": "layout",
+                "value": "places",
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "text": "paint",
+                "tone": "green",
+                "id": "3"
+              },
+              {
+                "text": "composite",
+                "tone": "teal",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "Before the first frame",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "scripts",
+                "value": "defer or type=\"module\"",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "stylesheets",
+                "value": "small ones first",
+                "tone": "green",
+                "id": "1"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 216,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 210,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "After it",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "reads, then writes",
+                "value": "one layout",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "animate",
+                "value": "transform, opacity",
+                "tone": "green",
+                "id": "1"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 514,
+              "y": 216,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 342,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "The browser parses HTML into the **DOM** and CSS into style rules, works out the computed **style** of each element, then does **layout** (size and position), **paint** (drawing commands) and **compositing** (putting layers on the screen). Nearly all of it happens on the **main thread**, which also runs JavaScript.\n\nFor the first paint, plain scripts block the parser and stylesheets block rendering, so I use `defer` or modules and keep the CSS for the first screen small. After that I think about which stages a change triggers. Changing geometry means layout. Reading `offsetHeight` right after a write forces a synchronous layout, and doing that in a loop is **layout thrashing**: I measured 1,000 cards at 1.6 s, and 9 ms with reads and writes in two passes. For animation I use `transform` and `opacity`, because the compositor thread can run them even while the main thread is busy. I'd confirm all of this in the Performance panel with CPU throttling, not by guessing.",
+    "codeCaption": "cards.ts",
+    "code": "// Bad: every read needs a fresh layout, because the line before it wrote a style.\nfunction equalHeightsSlow(cards: HTMLElement[]) {\n  for (const card of cards) card.style.height = `${card.offsetHeight + 10}px`;\n}\n\n// Good: all reads, then all writes. One layout.\nfunction equalHeights(cards: HTMLElement[]) {\n  const heights = cards.map(card => card.offsetHeight);\n  cards.forEach((card, i) => { card.style.height = `${heights[i] + 10}px`; });\n}\n\n// Often you need neither: a grid gives every card in a row the same height.\n//   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }\n\n// In production: which frames took too long, and which script was running?\nnew PerformanceObserver(list => {\n  for (const frame of list.getEntries()) {\n    if (frame.duration < 100) continue;\n    navigator.sendBeacon('/telemetry/frames', JSON.stringify({ ms: Math.round(frame.duration), page: location.pathname }));\n  }\n}).observe({ type: 'long-animation-frame', buffered: true });",
+    "codeLang": "ts",
+    "codeStandalone": false,
+    "traps": [
+      "A plain `<script src>` in the head: the parser waits for it, and so does the user.",
+      "Reading `offsetHeight`, `getBoundingClientRect` or `scrollTop` inside a loop that also writes styles.",
+      "Animating `left`, `top`, `width` or `height` when `transform` would do.",
+      "Judging speed on a fast laptop: slow the CPU down in the developer tools, or test on a real phone.",
+      "Putting `will-change` on everything: each layer costs memory, and too many make compositing slower.",
+      "Blaming the API first. In the thrashing case the network was idle: all of the time was spent on the main thread."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does `defer` change for an external script?",
+      "options": [
+        "It runs as soon as it has arrived",
+        "It runs after the document is parsed, in document order",
+        "It never blocks anything, not even other scripts",
+        "It loads only when the user scrolls"
+      ],
+      "answer": 1,
+      "explanation": "The parser goes on while the script loads. Deferred scripts run in order, just before DOMContentLoaded."
+    },
+    {
+      "prompt": "Why did the loop over 1,000 cards take 1.6 seconds?",
+      "options": [
+        "JavaScript loops are slow",
+        "Each write made the layout out of date and each read forced a new one",
+        "The cards had too much CSS",
+        "The garbage collector ran"
+      ],
+      "answer": 1,
+      "explanation": "1,000 forced layouts, against one when the reads came first."
+    },
+    {
+      "prompt": "A loading spinner freezes while a big JSON response is processed. What’s the best quick fix for the spinner itself?",
+      "options": [
+        "Animate it with `transform`",
+        "Animate it with `left`",
+        "Use a GIF with fewer frames",
+        "Raise the frame rate"
+      ],
+      "answer": 0,
+      "explanation": "A `transform` animation runs on the compositor thread. The long task still needs fixing, but the spinner keeps turning."
+    },
+    {
+      "prompt": "What does `content-visibility: auto` do?",
+      "options": [
+        "Hides the element",
+        "Skips style, layout and paint for the inside of elements far from the screen",
+        "Loads images lazily",
+        "Moves the element to its own thread"
+      ],
+      "answer": 1,
+      "explanation": "The elements stay in the page for search and screen readers. Only their rendering is postponed."
+    }
+  ]
+}
