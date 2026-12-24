@@ -45,6 +45,7 @@ public class HashRouteTests
     [InlineData("#/search", RouteKind.Search)]
     [InlineData("#/ABOUT", RouteKind.About)]
     [InlineData("#/practice", RouteKind.Practice)]
+    [InlineData("#/scenarios", RouteKind.Scenarios)]
     public void Fixed_pages(string uri, RouteKind kind) => Assert.Equal(kind, HashRoute.Parse(uri).Kind);
 
     [Fact]
@@ -72,6 +73,8 @@ public class HashRouteTests
         Assert.Equal(RouteKind.Module, HashRoute.Parse(HashRoute.ForModule("platform")).Kind);
         Assert.Equal("#/search", HashRoute.ForSearch("  "));
         Assert.Equal(RouteKind.Practice, HashRoute.Parse(HashRoute.ForPractice()).Kind);
+        Assert.Equal(new HashRoute(RouteKind.Scenario, "double-claim"), HashRoute.Parse(HashRoute.ForScenario("double-claim")));
+        Assert.Equal(RouteKind.NotFound, HashRoute.Parse("#/scenario").Kind);
     }
 
     [Theory]

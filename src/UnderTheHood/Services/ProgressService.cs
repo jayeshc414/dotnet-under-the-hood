@@ -75,6 +75,24 @@ public sealed class ProgressService(IKeyValueStore store, TimeProvider? clock = 
         }
     }
 
+    public async Task<ScenarioResult?> GetScenarioAsync(string scenarioId)
+    {
+        var data = await GetAsync();
+        return data.Scenarios.TryGetValue(scenarioId, out var r) ? r : null;
+    }
+
+    /// <summary>Records a finished scenario, keeping the best first-try score.</summary>
+    public async Task RecordScenarioAsync(string scenarioId, int firstTryBest, int stages)
+    {
+        var data = await GetAsync();
+        var old = data.Scenarios.TryGetValue(scenarioId, out var r) ? r.FirstTryBest : 0;
+        data.Scenarios[scenarioId] = new ScenarioResult
+        {
+            FirstTryBest = Math.Max(old, firstTryBest), Stages = stages, CompletedAt = _clock.GetUtcNow(),
+        };
+        await SaveAsync();
+    }
+
     public async Task ResetAsync()
     {
         _data = new ProgressData();
@@ -145,5 +163,6 @@ public sealed class ProgressService(IKeyValueStore store, TimeProvider? clock = 
         {
             Lessons = new Dictionary<string, LessonProgress>(data.Lessons ?? [], StringComparer.OrdinalIgnoreCase),
             Drills = new Dictionary<string, DrillMark>(data.Drills ?? [], StringComparer.OrdinalIgnoreCase),
+            Scenarios = new Dictionary<string, ScenarioResult>(data.Scenarios ?? [], StringComparer.OrdinalIgnoreCase),
         };
 }

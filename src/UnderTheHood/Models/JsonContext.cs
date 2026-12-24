@@ -10,6 +10,8 @@ namespace UnderTheHood.Models;
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
 [JsonSerializable(typeof(Course))]
 [JsonSerializable(typeof(Lesson))]
+[JsonSerializable(typeof(Scenario))]
+[JsonSerializable(typeof(List<ScenarioInfo>))]
 [JsonSerializable(typeof(List<GlossaryTerm>))]
 [JsonSerializable(typeof(ProgressData))]
 [JsonSerializable(typeof(StagePlay))]

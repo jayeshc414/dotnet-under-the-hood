@@ -1,0 +1,216 @@
+{
+  "id": "double-claim",
+  "title": "Two agents took the same ticket",
+  "setup": "A customer complains that two different agents replied to the same ticket within a minute, with conflicting answers. The audit log says both agents pressed **Take ticket** at almost the same moment, and both were told it was theirs.\n\nThe handler looks like this:\n\n`if (!await db.Assignments.AnyAsync(a => a.TicketId == id)) { db.Assignments.Add(new Assignment(id, me)); await db.SaveChangesAsync(); }`\n\nThe API runs on three instances.",
+  "stages": [
+    {
+      "title": "What happened",
+      "prompt": "Both agents passed the \"is it taken?\" check. How?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "Database log for ticket 4127",
+          "lines": [
+            {
+              "time": "09:14:03.118",
+              "level": "info",
+              "text": "SELECT COUNT(*) FROM assignments WHERE ticket_id = 4127  -- ana: 0"
+            },
+            {
+              "time": "09:14:03.119",
+              "level": "info",
+              "text": "SELECT COUNT(*) FROM assignments WHERE ticket_id = 4127  -- ben: 0"
+            },
+            {
+              "time": "09:14:03.121",
+              "level": "info",
+              "text": "INSERT INTO assignments(ticket_id, staff) VALUES (4127, 'ana')"
+            },
+            {
+              "time": "09:14:03.122",
+              "level": "info",
+              "text": "INSERT INTO assignments(ticket_id, staff) VALUES (4127, 'ben')"
+            }
+          ],
+          "caption": "An illustration of the sequence; the run in the debrief reproduces it."
+        },
+        {
+          "kind": "table",
+          "title": "The same handler, 200 simultaneous claims in a local run",
+          "columns": [
+            "Result",
+            "Tickets"
+          ],
+          "rows": [
+            [
+              "Two owners",
+              "110"
+            ],
+            [
+              "One owner",
+              "90"
+            ]
+          ],
+          "caption": "Both claims start together, with 2 ms of ordinary work between the check and the insert."
+        }
+      ],
+      "choices": [
+        {
+          "text": "A race: both requests ran the check before either had inserted, so both saw \"not taken\".",
+          "verdict": "best",
+          "consequence": "Check-then-act is two separate steps, and nothing stops another request from running between them. In the local run it happened on **110 of 200** simultaneous claims, with only 2 ms between the check and the insert."
+        },
+        {
+          "text": "EF Core cached the first query result.",
+          "verdict": "bad",
+          "consequence": "`AnyAsync` always runs SQL; the change tracker caches entities you loaded, not query answers. Each request also had its own DbContext."
+        },
+        {
+          "text": "One agent double-clicked the button.",
+          "verdict": "bad",
+          "consequence": "The two inserts have different staff names. Two people, two requests."
+        },
+        {
+          "text": "The two requests hit different API instances, so they could not see each other.",
+          "verdict": "bad",
+          "consequence": "They share one database, which is where the check runs. The run in the debrief reproduces the race in a single process."
+        }
+      ]
+    },
+    {
+      "title": "The fix",
+      "prompt": "How do you make sure a ticket can only ever have one owner?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Three ways to record the owner, 200 simultaneous claims each",
+          "columns": [
+            "Approach",
+            "Two owners",
+            "One owner",
+            "Claims told \"already taken\""
+          ],
+          "rows": [
+            [
+              "Check, then insert",
+              "110",
+              "90",
+              "90"
+            ],
+            [
+              "Unique index on ticket_id",
+              "0",
+              "200",
+              "200"
+            ],
+            [
+              "UPDATE ... WHERE owner IS NULL",
+              "0",
+              "200",
+              "200"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Let the database decide: a unique index on `assignments(ticket_id)`, or a conditional `UPDATE tickets SET owner = @me WHERE id = @id AND owner IS NULL` that checks rows affected.",
+          "verdict": "best",
+          "consequence": "The database applies the rule at the moment of the write, so there is no gap to race through. Both versions gave **0** double owners in 200 tries. The loser gets a clear signal: a unique-key error, or 0 rows affected."
+        },
+        {
+          "text": "Put a `lock` around the check and the insert.",
+          "verdict": "bad",
+          "consequence": "A C# lock only covers one process. With three instances, two requests on different instances still race."
+        },
+        {
+          "text": "Wrap the check and the insert in a SERIALIZABLE transaction.",
+          "verdict": "ok",
+          "consequence": "It is correct: range locks stop the second insert. But under load it brings blocking and deadlocks that you then have to retry, for a rule a unique index enforces for free."
+        },
+        {
+          "text": "Disable the button after the first click.",
+          "verdict": "bad",
+          "consequence": "That stops one person clicking twice. These were two people on two screens."
+        }
+      ]
+    },
+    {
+      "title": "After the fix ships",
+      "prompt": "With the unique index in place, the losing agent now gets a 500 error page. What should happen instead?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "API error log",
+          "lines": [
+            {
+              "time": "11:02:41.530",
+              "level": "error",
+              "text": "DbUpdateException: An error occurred while saving the entity changes."
+            },
+            {
+              "time": "11:02:41.530",
+              "level": "error",
+              "text": "  ---> SqlException (2601): Cannot insert duplicate key row in object 'dbo.Assignments' with unique index 'IX_Assignments_TicketId'."
+            },
+            {
+              "time": "11:02:41.531",
+              "level": "warn",
+              "text": "POST /tickets/5310/take responded 500 in 14 ms"
+            }
+          ],
+          "caption": "How SQL Server reports the violation through EF Core. The SQLite run in the debrief reports the same thing as error 19."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Catch the unique-key violation (SQL Server errors 2601 and 2627), return **409 Conflict** with who took it, and refresh the agent's screen.",
+          "verdict": "best",
+          "consequence": "The error is the expected outcome of the race, not a fault. The losing agent sees \"Ana took this ticket a moment ago\", and the error log stays clean for real problems."
+        },
+        {
+          "text": "Retry the insert a few times.",
+          "verdict": "bad",
+          "consequence": "It fails every time: the ticket really is taken. Retries just delay the bad news."
+        },
+        {
+          "text": "Check first, then insert, and keep the index as a backstop.",
+          "verdict": "ok",
+          "consequence": "The check makes the error rarer, but the race between check and insert still exists, so you still have to handle the violation. It costs an extra query on every claim."
+        },
+        {
+          "text": "Drop the index; the 500s are worse than the duplicates.",
+          "verdict": "bad",
+          "consequence": "You are back to two owners on simultaneous claims, which is what the customer complained about."
+        }
+      ]
+    }
+  ],
+  "debrief": "This is a **check-then-act race**. Reading \"is it taken?\" and writing \"it's mine\" are two steps, and another request can run in between. In the local run the original handler gave a ticket two owners in **110 of 200** simultaneous claims.\n\nThe fix is to let the database enforce the rule in a single write: a **unique index**, or a **conditional update** that checks rows affected. Then treat the \"you lost\" signal as a normal result: 409 Conflict and a refreshed screen, not a 500.\n\nThe same pattern shows up everywhere: coupon codes used twice, double bookings, two payments for one order. In an interview, name the pattern, say where the rule lives (the database, not the app), and say how the loser is told.",
+  "followUps": [
+    {
+      "question": "Why not optimistic concurrency with a row version?",
+      "answer": "That works when two people edit the **same row**: EF Core adds `WHERE RowVersion = @old` and throws `DbUpdateConcurrencyException` when it changed. Here the conflict is two **inserts** of different rows, so there is no shared row to version. A unique index is the right tool, or model ownership as a column on the ticket and use a conditional update."
+    },
+    {
+      "question": "Would READ COMMITTED SNAPSHOT or a transaction alone fix it?",
+      "answer": "No. Under the default isolation, both transactions read \"no assignment\" and both insert. Only SERIALIZABLE (range locks) prevents it, at the cost of blocking and deadlocks. A unique constraint is cheaper and clearer."
+    },
+    {
+      "question": "How would you find other places with the same bug?",
+      "answer": "Search for an existence check followed by an insert or update (`AnyAsync` / `FirstOrDefault` then `Add`). For each business rule that says \"only one\", ask whether a constraint enforces it. Add a concurrency test that fires two requests at once through a barrier, as the run here does."
+    }
+  ],
+  "proof": {
+    "title": "A .NET 10 console app with SQLite (WAL mode), two connections claiming the same ticket at the same moment",
+    "note": "A `Barrier` releases both claims together. Each approach ran 200 times. Approach A has 2 ms of work between the check and the insert, about the cost of a permission lookup.",
+    "code": "// Two staff press \"Take ticket\" at the same moment, 1000 times. Three ways to record who owns it.\nusing Microsoft.Data.Sqlite;\n\nvar file = Path.Combine(Path.GetTempPath(), $\"claim-{Guid.NewGuid():N}.db\");\nvar cs = $\"Data Source={file};Pooling=False;Default Timeout=5\";\nExec(cs, \"PRAGMA journal_mode=WAL;\");\nExec(cs, \"CREATE TABLE assignments(id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL, staff TEXT NOT NULL);\");\nExec(cs, \"CREATE TABLE tickets(id INTEGER PRIMARY KEY, owner TEXT NULL);\");\nExec(cs, \"CREATE TABLE assignments_unique(id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL, staff TEXT NOT NULL);\");\nExec(cs, \"CREATE UNIQUE INDEX ux_ticket ON assignments_unique(ticket_id);\");\n\nvar Trials = int.Parse(args.FirstOrDefault() ?? \"1000\");\nConsole.WriteLine($\"A check-then-insert: {await Run(\"A\")}\");\nConsole.WriteLine($\"B unique index:      {await Run(\"B\")}\");\nConsole.WriteLine($\"C conditional update:{await Run(\"C\")}\");\nFile.Delete(file);\n\nasync Task<string> Run(string mode)\n{\n    int doubles = 0, clean = 0, rejected = 0;\n    for (var t = 1; t <= Trials; t++)\n    {\n        if (mode == \"C\") Exec(cs, $\"INSERT INTO tickets(id, owner) VALUES ({t}, NULL);\");\n        using var barrier = new Barrier(2);\n        var results = await Task.WhenAll(Claim(mode, t, \"ana\", barrier), Claim(mode, t, \"ben\", barrier));\n        var winners = results.Count(r => r);\n        if (winners == 2) doubles++; else if (winners == 1) clean++;\n        rejected += results.Count(r => !r);\n    }\n    return $\"{doubles} tickets with two owners, {clean} with one, {rejected} claims told 'already taken'\";\n}\n\nTask<bool> Claim(string mode, int ticket, string staff, Barrier barrier) => Task.Run(() =>\n{\n    using var c = new SqliteConnection(cs);\n    c.Open();\n    switch (mode)\n    {\n        case \"A\":\n        {\n            barrier.SignalAndWait();             // both press the button together\n            var taken = Scalar(c, $\"SELECT COUNT(*) FROM assignments WHERE ticket_id = {ticket}\") > 0;\n            Thread.Sleep(2);                     // ordinary work between the check and the write: a permission lookup\n            if (taken) return false;\n            Exec(c, $\"INSERT INTO assignments(ticket_id, staff) VALUES ({ticket}, '{staff}')\");\n            return true;\n        }\n        case \"B\":\n        {\n            barrier.SignalAndWait();\n            try { Exec(c, $\"INSERT INTO assignments_unique(ticket_id, staff) VALUES ({ticket}, '{staff}')\"); return true; }\n            catch (SqliteException e) when (e.SqliteErrorCode == 19) { return false; } // UNIQUE constraint failed\n        }\n        default:\n        {\n            barrier.SignalAndWait();\n            using var cmd = c.CreateCommand();\n            cmd.CommandText = $\"UPDATE tickets SET owner = '{staff}' WHERE id = {ticket} AND owner IS NULL\";\n            return cmd.ExecuteNonQuery() == 1;   // 0 rows: someone else got there first\n        }\n    }\n});\n\nstatic void Exec(object target, string sql)\n{\n    if (target is string s) { using var c = new SqliteConnection(s); c.Open(); Exec(c, sql); return; }\n    using var cmd = ((SqliteConnection)target).CreateCommand(); cmd.CommandText = sql; cmd.ExecuteNonQuery();\n}\nstatic long Scalar(SqliteConnection c, string sql) { using var cmd = c.CreateCommand(); cmd.CommandText = sql; return (long)cmd.ExecuteScalar()!; }",
+    "output": "A check-then-insert: 110 tickets with two owners, 90 with one, 90 claims told 'already taken'\nB unique index:      0 tickets with two owners, 200 with one, 200 claims told 'already taken'\nC conditional update:0 tickets with two owners, 200 with one, 200 claims told 'already taken'"
+  },
+  "lessons": [
+    "indexes",
+    "transactions-isolation",
+    "locks-and-sync",
+    "change-tracking"
+  ]
+}

@@ -1,0 +1,190 @@
+@* One panel of scenario evidence. Charts have one y-axis, a hover readout and a table view; colour is never the only cue. *@
+@using System.Globalization
+
+<section class="@($"evidence kind-{Item.Kind}")" aria-label="@Item.Title">
+    <h4 class="ev-title">@Item.Title</h4>
+    @switch (Item.Kind)
+    {
+        case "chart":
+            @Chart()
+            break;
+        case "log":
+            <ol class="ev-log">
+                @foreach (var l in Item.Lines)
+                {
+                    <li class="@($"lvl-{l.Level}")"><span class="ev-time">@l.Time</span><span class="ev-lvl">@l.Level.ToUpperInvariant()</span><span class="ev-msg">@l.Text</span></li>
+                }
+            </ol>
+            break;
+        case "trace":
+            var total = Item.Spans.Max(s => s.Start + s.Ms);
+            <ol class="ev-trace" aria-label="@($"Trace, {ScenarioRules.Format(total)} ms in all")">
+                @foreach (var s in Item.Spans)
+                {
+                    <li class="@($"ev-span depth-{Math.Min(s.Depth, 4)}{(s.Tone == "slow" ? " slow" : "")}")">
+                        <span class="ev-span-name">@s.Name</span>
+                        <span class="ev-span-track">
+                            <span class="ev-span-bar" style="@Pct(s.Start, s.Ms, total)"></span>
+                        </span>
+                        <span class="ev-span-ms">@ScenarioRules.Format(s.Ms) ms@(s.Tone == "slow" ? " · slow" : "")</span>
+                    </li>
+                }
+            </ol>
+            break;
+        case "table":
+            <div class="ev-table-wrap">
+                <table class="ev-table">
+                    <thead><tr>@foreach (var c in Item.Columns) { <th scope="col">@c</th> }</tr></thead>
+                    <tbody>
+                        @foreach (var r in Item.Rows)
+                        {
+                            <tr>@foreach (var c in r) { <td>@c</td> }</tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            break;
+        default:
+            <div class="ev-note"><RichText Text="@Item.Text" /></div>
+            break;
+    }
+    @if (Item.Caption.Length > 0)
+    {
+        <p class="ev-caption"><InlineRich Text="@Item.Caption" /></p>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Evidence Item { get; set; } = default!;
+
+    private int? _hover;
+
+    // Chart geometry in viewBox units. Phones get a narrower canvas so text stays readable.
+    private const double H = 262, T = 28, B = 34;
+    private double W => _narrow ? 380 : 640;
+    private double L => _narrow ? 48 : 56;
+    private double R => _narrow ? 70 : 104;
+    private double PlotW => W - L - R;
+    private double PlotH => H - T - B;
+    private bool _narrow;
+
+    private static string Pct(double start, double ms, double total) =>
+        FormattableString.Invariant($"left: {start / total * 100:0.##}%; width: {Math.Max(ms / total * 100, 0.6):0.##}%");
+
+    private static string N(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
+
+    private double Px(int i) => L + (Item.X.Count == 1 ? 0 : i * PlotW / (Item.X.Count - 1));
+
+    private RenderFragment Chart() => __builder =>
+    {
+        var unit = Item.Unit.Length > 0 ? " " + Item.Unit : "";
+
+        @if (Item.Series.Count > 1)
+        {
+            <ul class="ev-legend">
+                @for (var k = 0; k < Item.Series.Count; k++)
+                {
+                    <li><span class="@($"ev-key s{k + 1}")" aria-hidden="true"></span>@Item.Series[k].Label</li>
+                }
+            </ul>
+        }
+        <div class="ev-chart-wrap">
+            @Plot(false)
+            @Plot(true)
+            @if (_hover is int hv)
+            {
+                _narrow = false;
+                <div class="ev-tip" role="status" style="@FormattableString.Invariant($"left: {Px(hv) / W * 100:0.#}%")">
+                    <b>@Item.X[hv]</b>
+                    @for (var k = 0; k < Item.Series.Count; k++)
+                    {
+                        <span><i class="@($"ev-key s{k + 1}")" aria-hidden="true"></i>@Item.Series[k].Label: @ScenarioRules.Format(Item.Series[k].Points[hv])@unit</span>
+                    }
+                </div>
+            }
+        </div>
+        <details class="ev-data">
+            <summary>Show as a table</summary>
+            <div class="ev-table-wrap">
+                <table class="ev-table">
+                    <thead><tr><th scope="col"></th>@foreach (var s in Item.Series) { <th scope="col">@s.Label@unit</th> }</tr></thead>
+                    <tbody>
+                        @for (var i = 0; i < Item.X.Count; i++)
+                        {
+                            var row = i;
+                            <tr><th scope="row">@Item.X[row]</th>@foreach (var s in Item.Series) { <td>@ScenarioRules.Format(s.Points[row])</td> }</tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    };
+
+    private RenderFragment Plot(bool narrow) => __builder =>
+    {
+        _narrow = narrow;
+        var max = ScenarioRules.NiceMax(Item.Series.SelectMany(s => s.Points).DefaultIfEmpty(0).Max());
+        double Py(double v) => T + PlotH - v / max * PlotH;
+        var ticks = Enumerable.Range(0, 5).Select(k => max * k / 4).ToList();
+        var labelEvery = Math.Max(1, (int)Math.Ceiling(Item.X.Count / (narrow ? 5.0 : 8.0)));
+        var ends = Item.Series.Select((s, k) => (k, y: Py(s.Points[^1]))).OrderBy(e => e.y).ToList();
+        if (ends.Count == 2 && ends[1].y - ends[0].y < 16)
+        {
+            var mid = (ends[0].y + ends[1].y) / 2;
+            ends = [(ends[0].k, mid - 8), (ends[1].k, mid + 8)];
+        }
+
+        <svg class="@($"ev-chart {(narrow ? "ev-narrow" : "ev-wide")}")" viewBox="0 0 @N(W) @N(H)" role="img" aria-label="@Describe()" @onmouseleave="() => _hover = null">
+                @foreach (var t in ticks)
+                {
+                    <line class="ev-grid" x1="@N(L)" x2="@N(W - R)" y1="@N(Py(t))" y2="@N(Py(t))" />
+                    <g><text class="ev-axis" x="@N(L - 8)" y="@N(Py(t) + 4)" text-anchor="end">@ScenarioRules.Format(t)</text></g>
+                }
+                @for (var i = 0; i < Item.X.Count; i += labelEvery)
+                {
+                    <g><text class="ev-axis" x="@N(Px(i))" y="@N(H - 12)" text-anchor="middle">@Item.X[i]</text></g>
+                }
+                @if (Item.Unit.Length > 0)
+                {
+                    <g><text class="ev-axis ev-unit" x="@N(L - 8)" y="@N(T - 14)" text-anchor="end">@Item.Unit</text></g>
+                }
+                @foreach (var m in Item.Marks)
+                {
+                    <g class="ev-mark">
+                        <line x1="@N(Px(m.At))" x2="@N(Px(m.At))" y1="@N(T)" y2="@N(T + PlotH)" />
+                        <g><text x="@N(Px(m.At) + 5)" y="@N(T + 12)">@m.Label</text></g>
+                    </g>
+                }
+                @for (var k = 0; k < Item.Series.Count; k++)
+                {
+                    var pts = string.Join(" ", Item.Series[k].Points.Select((v, i) => $"{N(Px(i))},{N(Py(v))}"));
+                    <polyline class="@($"ev-line s{k + 1}")" points="@pts" />
+                }
+                @foreach (var (k, y) in ends)
+                {
+                    <g><text class="ev-end" x="@N(W - R + 8)" y="@N(y + 4)">@Item.Series[k].Label</text></g>
+                }
+                @if (_hover is int h)
+                {
+                    <line class="ev-cross" x1="@N(Px(h))" x2="@N(Px(h))" y1="@N(T)" y2="@N(T + PlotH)" />
+                    @for (var k = 0; k < Item.Series.Count; k++)
+                    {
+                        <circle class="@($"ev-dot s{k + 1}")" cx="@N(Px(h))" cy="@N(Py(Item.Series[k].Points[h]))" r="4.5" />
+                    }
+                }
+                @for (var i = 0; i < Item.X.Count; i++)
+                {
+                    var idx = i;
+                    var half = PlotW / Math.Max(1, Item.X.Count - 1) / 2;
+                    <rect class="ev-hit" x="@N(Px(i) - half)" y="@N(T)" width="@N(half * 2)" height="@N(PlotH)" @onmouseenter="() => _hover = idx" />
+                }
+            </svg>
+    };
+
+    private string Describe()
+    {
+        var parts = Item.Series.Select(s => $"{s.Label} from {ScenarioRules.Format(s.Points[0])} to {ScenarioRules.Format(s.Points[^1])}, peak {ScenarioRules.Format(s.Points.Max())}");
+        var marks = Item.Marks.Count > 0 ? ". Marked: " + string.Join(", ", Item.Marks.Select(m => $"{m.Label} at {Item.X[m.At]}")) : "";
+        return $"{Item.Title}{(Item.Unit.Length > 0 ? $" ({Item.Unit})" : "")}: {string.Join("; ", parts)}{marks}.";
+    }
+}

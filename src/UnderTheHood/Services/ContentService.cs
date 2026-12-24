@@ -38,6 +38,33 @@ public sealed class ContentService(IContentSource source)
     public const string CoursePath = "content/course.json";
     public const string GlossaryPath = "content/glossary.json";
     public static string LessonPath(string id) => $"content/lessons/{id}.json";
+    public const string ScenarioListPath = "content/scenarios.json";
+    public static string ScenarioPath(string id) => $"content/scenarios/{id}.json";
+
+    private Task<List<ScenarioInfo>>? _scenarioList;
+    private readonly Dictionary<string, Task<Scenario?>> _scenarios = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<List<ScenarioInfo>> GetScenarioListAsync() =>
+        _scenarioList ??= ReadOrEmptyAsync(ScenarioListPath, ContentJsonContext.Default.ListScenarioInfo);
+
+    public Task<Scenario?> GetScenarioAsync(string id)
+    {
+        if (!_scenarios.TryGetValue(id, out var task))
+        {
+            task = LoadScenarioAsync(id);
+            _scenarios[id] = task;
+        }
+        return task;
+    }
+
+    private async Task<Scenario?> LoadScenarioAsync(string id)
+    {
+        var info = (await GetScenarioListAsync()).FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase));
+        return info is null ? null : await ReadAsync(ScenarioPath(info.Id), ContentJsonContext.Default.Scenario);
+    }
+
+    private async Task<List<ScenarioInfo>> ReadOrEmptyAsync(string path, System.Text.Json.Serialization.Metadata.JsonTypeInfo<List<ScenarioInfo>> info) =>
+        await ReadAsync(path, info) ?? [];
 
     private Task<Course>? _course;
     private Task<List<GlossaryTerm>>? _glossary;

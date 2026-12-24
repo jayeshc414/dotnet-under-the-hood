@@ -10,6 +10,8 @@ public enum RouteKind
     Search,
     About,
     Practice,
+    Scenarios,
+    Scenario,
     NotFound,
 }
 
@@ -24,7 +26,7 @@ public sealed record HashRoute(RouteKind Kind, string Id = "", int Step = 1, boo
 
     private static readonly HashSet<string> Reserved = new(StringComparer.OrdinalIgnoreCase)
     {
-        "module", "progress", "glossary", "search", "about", "practice",
+        "module", "progress", "glossary", "search", "about", "practice", "scenarios", "scenario",
     };
 
     public static bool IsReserved(string segment) => Reserved.Contains(segment);
@@ -64,6 +66,10 @@ public sealed record HashRoute(RouteKind Kind, string Id = "", int Step = 1, boo
                 return parts.Length == 1 ? new HashRoute(RouteKind.About) : NotFound;
             case "practice":
                 return parts.Length == 1 ? new HashRoute(RouteKind.Practice) : NotFound;
+            case "scenarios":
+                return parts.Length == 1 ? new HashRoute(RouteKind.Scenarios) : NotFound;
+            case "scenario":
+                return parts.Length == 2 ? new HashRoute(RouteKind.Scenario, parts[1]) : NotFound;
         }
 
         if (parts.Length == 1)
@@ -91,6 +97,8 @@ public sealed record HashRoute(RouteKind Kind, string Id = "", int Step = 1, boo
 
     public static string Home() => "#/";
     public static string ForPractice() => "#/practice";
+    public static string ForScenarios() => "#/scenarios";
+    public static string ForScenario(string id) => $"#/scenario/{Uri.EscapeDataString(id)}";
     public static string ForModule(string id) => $"#/module/{Uri.EscapeDataString(id)}";
     public static string ForLesson(string id, int step = 1) => $"#/{Uri.EscapeDataString(id)}/{step}";
     public static string ForRecap(string id) => $"#/{Uri.EscapeDataString(id)}/{RecapSegment}";

@@ -1,0 +1,326 @@
+{
+  "id": "backplane-outage",
+  "title": "Live updates froze, and nothing looked broken",
+  "setup": "A support desk app runs on **three API instances** behind a load balancer. Agents watch tickets update live through SignalR, and the instances share messages through a **Redis backplane**, so an update made on one instance reaches agents connected to the others.\n\nThis morning Redis failed over and was unreachable for about ten minutes. Afterwards, agents said the ticket screen \"froze\" and two of them answered a customer who had already been helped. No alert fired. The replay below is a local run with a 10-second outage, which behaves the same way at a smaller scale.",
+  "stages": [
+    {
+      "title": "Triage",
+      "prompt": "Agents say live updates stopped for a while, then came back on their own. What do you establish first?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Ticket updates delivered to 6 agents, per second",
+          "x": [
+            "0s",
+            "1s",
+            "2s",
+            "3s",
+            "4s",
+            "5s",
+            "6s",
+            "7s",
+            "8s",
+            "9s",
+            "10s",
+            "11s",
+            "12s",
+            "13s",
+            "14s",
+            "15s",
+            "16s",
+            "17s",
+            "18s",
+            "19s",
+            "20s",
+            "21s",
+            "22s",
+            "23s",
+            "24s",
+            "25s",
+            "26s",
+            "27s",
+            "28s",
+            "29s"
+          ],
+          "series": [
+            {
+              "label": "Sent",
+              "points": [
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6
+              ]
+            },
+            {
+              "label": "Delivered",
+              "points": [
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                2,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6,
+                6
+              ]
+            }
+          ],
+          "unit": "updates",
+          "marks": [
+            {
+              "at": 10,
+              "label": "Redis down"
+            },
+            {
+              "at": 20,
+              "label": "Redis back"
+            }
+          ],
+          "caption": "One update a second to a group of six agents, two on each instance. Hover for values."
+        },
+        {
+          "kind": "log",
+          "title": "API instance logs",
+          "lines": [
+            {
+              "time": "10.0s",
+              "level": "error",
+              "text": "Publish to group ticket-42 failed: RedisConnectionException"
+            },
+            {
+              "time": "11.0s",
+              "level": "error",
+              "text": "Publish to group ticket-42 failed: RedisConnectionException"
+            },
+            {
+              "time": "20.4s",
+              "level": "info",
+              "text": "Redis connection restored"
+            }
+          ],
+          "caption": "Ten publishes failed in all, one a second while Redis was down."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Line up the time window with the instances' logs and Redis's own metrics: was the backplane reachable?",
+          "verdict": "best",
+          "consequence": "The window matches the Redis outage to the second, and every publish in it failed. You now know the failure was **between the servers**, not between the browsers and the servers, which tells you where to look next."
+        },
+        {
+          "text": "Restart all three API instances.",
+          "verdict": "bad",
+          "consequence": "Redis is already back, so a restart fixes nothing. It does disconnect every agent at once and throws away the in-memory state you might have wanted to look at."
+        },
+        {
+          "text": "Ask the agents to refresh their browsers and close the ticket.",
+          "verdict": "ok",
+          "consequence": "A refresh does load the current state, so the agents are fine. But you have no cause, and the next failover will freeze the screens again."
+        },
+        {
+          "text": "Add more API instances so there is more capacity.",
+          "verdict": "bad",
+          "consequence": "Nothing was short of capacity. More instances means more of the traffic depends on the backplane, so the next outage hits more agents."
+        }
+      ]
+    },
+    {
+      "title": "Why nobody noticed",
+      "prompt": "During the outage every agent received **zero** updates, yet none of them saw an error. Why?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Each agent after the run",
+          "columns": [
+            "Agent",
+            "Instance",
+            "Updates received",
+            "Last version seen",
+            "Connection"
+          ],
+          "rows": [
+            [
+              "agent 0",
+              "instance 0",
+              "19 of 30",
+              "30",
+              "Connected"
+            ],
+            [
+              "agent 1",
+              "instance 1",
+              "19 of 30",
+              "30",
+              "Connected"
+            ],
+            [
+              "agent 2",
+              "instance 2",
+              "20 of 30",
+              "30",
+              "Connected"
+            ],
+            [
+              "agent 3",
+              "instance 0",
+              "19 of 30",
+              "30",
+              "Connected"
+            ],
+            [
+              "agent 4",
+              "instance 1",
+              "19 of 30",
+              "30",
+              "Connected"
+            ],
+            [
+              "agent 5",
+              "instance 2",
+              "20 of 30",
+              "30",
+              "Connected"
+            ]
+          ]
+        },
+        {
+          "kind": "note",
+          "title": "Versions each agent saw",
+          "text": "Every update carries a version number. Agents saw versions **1 to 10**, then nothing, then **21 or 22 onward**. Even the two agents on the instance that sent each update got nothing: with a Redis backplane, group messages go through Redis for every instance, including the sender's own."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Each browser's WebSocket to its instance stayed open. Only the link between the instances failed, so the clients had nothing to react to.",
+          "verdict": "best",
+          "consequence": "Right. SignalR clients notice a broken connection to *their* server. They cannot notice messages that never reached that server. The publish failed on the server side, was logged, and was dropped. The connection state said \"Connected\" the whole time."
+        },
+        {
+          "text": "SignalR's automatic reconnect hid the failure.",
+          "verdict": "bad",
+          "consequence": "No connection dropped, so nothing reconnected. Automatic reconnect also isn't on unless the client calls `WithAutomaticReconnect()`."
+        },
+        {
+          "text": "Redis buffered the messages and replayed them when it came back.",
+          "verdict": "bad",
+          "consequence": "Redis pub/sub keeps nothing: a message published while no one can receive it is gone. The table shows 10 or 11 updates missing for every agent."
+        },
+        {
+          "text": "The agents on the sending instance kept getting updates, so it looked like a partial outage.",
+          "verdict": "bad",
+          "consequence": "The run shows the opposite: all six agents, including the two on the sending instance, received nothing during the outage."
+        }
+      ]
+    },
+    {
+      "title": "The fix",
+      "prompt": "What stops the next failover from silently losing updates?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "What the API already has",
+          "text": "Tickets live in the database, which is the source of truth. The API can return a ticket with its current version, and the change history since any version. Live updates are pushed through SignalR only."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Treat a push as a hint: when a client sees a version gap or reconnects, it fetches the missed changes from the API. Alert on backplane publish failures.",
+          "verdict": "best",
+          "consequence": "This makes a lost message cost a quick refetch instead of a wrong screen. An agent who saw version 10 and then 21 asks for \"changes since 10\" and is correct again in one round trip. The alert means the next outage gets noticed while it is happening."
+        },
+        {
+          "text": "Make Redis highly available with a replica and automatic failover.",
+          "verdict": "ok",
+          "consequence": "Worth doing, and outages get shorter. But a failover still takes seconds, and messages published during it are still lost. On its own it makes the problem rarer, not safe."
+        },
+        {
+          "text": "Use sticky sessions and remove the backplane.",
+          "verdict": "bad",
+          "consequence": "Sticky sessions keep each browser on one instance, but an update made on instance 0 must still reach agents on instances 1 and 2. Without a backplane it never does, even when everything is healthy."
+        },
+        {
+          "text": "Move to a managed SignalR service.",
+          "verdict": "ok",
+          "consequence": "It takes the backplane off your hands, and it is a reasonable choice at scale. Clients still miss messages while they reconnect, though, so you still need the version check and refetch."
+        }
+      ]
+    }
+  ],
+  "debrief": "Redis was down, so every group message failed to publish and was **dropped**: 64 updates lost across six agents in ten seconds, with every connection still showing \"Connected\". Nothing on the client side could notice, because the client's own connection was healthy.\n\nThe lasting fix is a design rule: **real-time pushes are hints, the database is the truth.** Version every update. When a client sees a gap or reconnects, it fetches what it missed. Then add an alert on publish failures, and make the backplane highly available to shorten outages.\n\nIn an interview, tell it in that order: the symptom, how you proved where the break was (logs lined up with the Redis outage), why nothing alerted, and the design change, not just \"we restarted Redis\".",
+  "followUps": [
+    {
+      "question": "How does the SignalR Redis backplane work?",
+      "answer": "Each instance subscribes to Redis pub/sub channels. When code on one instance sends to a group, user or all clients, the message is published to Redis, and every instance (including the sender) delivers it to its own matching connections. Redis pub/sub does not store messages, so anything published while Redis is unreachable is lost."
+    },
+    {
+      "question": "Would a managed SignalR service have avoided this?",
+      "answer": "It removes the self-hosted backplane, and with it this particular failure. But clients still drop and reconnect (deploys, network changes, phones sleeping), and messages sent while they are away are not replayed. You still need versioned updates and a \"changes since\" endpoint."
+    },
+    {
+      "question": "How would you test that the fix works?",
+      "answer": "Run it the way this replay does: several instances, a real Redis, clients in groups, then stop Redis mid-stream. Assert that after Redis returns, every client ends at the latest version, and that the alert fired. Run it in CI against a Redis container."
+    }
+  ],
+  "proof": {
+    "title": "Three ASP.NET Core instances in one process on .NET 10, a real Redis server and six SignalR clients",
+    "note": "Redis is stopped with `redis-cli shutdown` at 10 seconds and started again at 20. One update per second is sent from a different instance each time.",
+    "code": "// Three SignalR servers share a Redis backplane. Agents connect to different servers and join a ticket group.\n// Each second a server publishes a ticket update to the group. Redis is stopped for a window, then started again.\nusing System.Diagnostics;\nusing Microsoft.AspNetCore.SignalR;\nusing Microsoft.AspNetCore.SignalR.Client;\n\nvar redisPort = 6390;\nvar redis = StartRedis(redisPort);\nawait Task.Delay(500);\n\nvar apps = new List<WebApplication>();\nfor (var i = 0; i < 3; i++)\n{\n    var b = WebApplication.CreateSlimBuilder();\n    b.Logging.ClearProviders();\n    b.WebHost.UseUrls($\"http://127.0.0.1:{5300 + i}\");\n    b.Services.AddSignalR().AddStackExchangeRedis($\"127.0.0.1:{redisPort},abortConnect=false,connectTimeout=500,syncTimeout=500\",\n        o => o.Configuration.ChannelPrefix = StackExchange.Redis.RedisChannel.Literal(\"desk\"));\n    var app = b.Build();\n    app.MapHub<DeskHub>(\"/hub\");\n    await app.StartAsync();\n    apps.Add(app);\n}\n\n// 6 agents: two on each server.\nvar received = new int[6];\nvar lastSeen = new int[6];\nvar clients = new List<HubConnection>();\nfor (var a = 0; a < 6; a++)\n{\n    var id = a;\n    var c = new HubConnectionBuilder().WithUrl($\"http://127.0.0.1:{5300 + a % 3}/hub\").Build();\n    c.On<int>(\"ticketUpdated\", v => { Interlocked.Increment(ref received[id]); lastSeen[id] = Math.Max(lastSeen[id], v); });\n    await c.StartAsync();\n    await c.InvokeAsync(\"Join\", \"ticket-42\");\n    clients.Add(c);\n}\nawait Task.Delay(500);\n\nvar log = new List<string>();\nvar sw = Stopwatch.StartNew();\nint version = 0, publishErrors = 0;\nconst int Seconds = 30, DownAt = 10, UpAt = 20;\nvar perSecond = new List<(int sec, int sent, int got, bool down)>();\nfor (var s = 0; s < Seconds; s++)\n{\n    if (s == DownAt) { Exec(\"redis-cli\", $\"-p {redisPort} shutdown nosave\"); log.Add($\"{s}s redis stopped\"); }\n    if (s == UpAt) { redis = StartRedis(redisPort); log.Add($\"{s}s redis started\"); }\n    var before = received.Sum();\n    version++;\n    var server = apps[s % 3];   // updates come from whichever instance handled the agent's reply\n    var hub = server.Services.GetRequiredService<IHubContext<DeskHub>>();\n    try { await hub.Clients.Group(\"ticket-42\").SendAsync(\"ticketUpdated\", version); }\n    catch (Exception e) { publishErrors++; if (publishErrors <= 2) log.Add($\"{s}s publish failed: {e.GetType().Name}\"); }\n    await Task.Delay(1000);\n    perSecond.Add((s, 6, received.Sum() - before, s >= DownAt && s < UpAt));\n}\n\nConsole.WriteLine(string.Join(\"\\n\", log));\nConsole.WriteLine(\"sec sent got down\");\nforeach (var p in perSecond) Console.WriteLine($\"{p.sec} {p.sent} {p.got} {p.down}\");\nConsole.WriteLine($\"versions published: {version}, publish errors: {publishErrors}\");\nfor (var a = 0; a < 6; a++) Console.WriteLine($\"agent {a} on server {a % 3}: received {received[a]} of {version}, last version {lastSeen[a]}\");\nConsole.WriteLine($\"connection states: {string.Join(\",\", clients.Select(c => c.State))}\");\nforeach (var c in clients) await c.DisposeAsync();\nforeach (var app in apps) await app.StopAsync();\nExec(\"redis-cli\", $\"-p {redisPort} shutdown nosave\");\n\nstatic Process StartRedis(int port) => Process.Start(new ProcessStartInfo(\"redis-server\", $\"--port {port} --save \\\"\\\" --appendonly no\") { RedirectStandardOutput = true })!;\nstatic void Exec(string f, string a) { using var p = Process.Start(new ProcessStartInfo(f, a) { RedirectStandardOutput = true, RedirectStandardError = true })!; p.WaitForExit(); }\n\npublic class DeskHub : Hub\n{\n    public Task Join(string group) => Groups.AddToGroupAsync(Context.ConnectionId, group);\n}",
+    "output": "10s redis stopped\n10s publish failed: RedisConnectionException\n11s publish failed: RedisConnectionException\n20s redis started\nsec sent got down\n0 6 6 False\n1 6 6 False\n2 6 6 False\n3 6 6 False\n4 6 6 False\n5 6 6 False\n6 6 6 False\n7 6 6 False\n8 6 6 False\n9 6 6 False\n10 6 0 True\n11 6 0 True\n12 6 0 True\n13 6 0 True\n14 6 0 True\n15 6 0 True\n16 6 0 True\n17 6 0 True\n18 6 0 True\n19 6 0 True\n20 6 2 False\n21 6 6 False\n22 6 6 False\n23 6 6 False\n24 6 6 False\n25 6 6 False\n26 6 6 False\n27 6 6 False\n28 6 6 False\n29 6 6 False\nversions published: 30, publish errors: 10\nagent 0 on server 0: received 19 of 30, last version 30\nagent 1 on server 1: received 19 of 30, last version 30\nagent 2 on server 2: received 20 of 30, last version 30\nagent 3 on server 0: received 19 of 30, last version 30\nagent 4 on server 1: received 19 of 30, last version 30\nagent 5 on server 2: received 20 of 30, last version 30\nconnection states: Connected,Connected,Connected,Connected,Connected,Connected"
+  },
+  "lessons": [
+    "signalr-hubs",
+    "signalr-auth-scale",
+    "redis-fundamentals",
+    "stackexchange-redis",
+    "health-checks"
+  ]
+}

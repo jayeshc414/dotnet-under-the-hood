@@ -9,8 +9,12 @@ interview, a C# sample, common traps and a short quiz.
 - **No backend, no login.** Progress and theme live in the browser's `localStorage`.
 - **Linkable steps:** hash routing, so any step has its own URL, e.g. `#/clr-basics/3` or `#/clr-basics/recap`.
 - **Data-driven:** lessons are JSON files. Adding one needs no UI code.
+- **Simulations:** some steps carry a playable animation (play, scrub, speed, guess first, a code stepper, and sliders
+  backed by small C# models). Their numbers come from local .NET 10 runs.
+- **Scenarios** (`#/scenarios`): production incidents to work through, with charts, logs and traces as evidence, a
+  decision at each stage, and a debrief that shows the program the evidence came from.
 
-Curriculum: 27 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, real-time and push notifications, observability, Docker and Kubernetes, Azure and AI, ending with interview drills.
+Curriculum: 28 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, real-time and push notifications, observability, Docker and Kubernetes, Azure and AI, ending with interview drills.
 See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
 
 ## Screenshots
@@ -82,15 +86,19 @@ regenerate it with `node tools/visual/share-card.js` after changing the card.
 ```
 src/UnderTheHood/            Blazor WebAssembly app
   App.razor                  hash router: picks the page from #/...
-  Pages/                     Home, Module, Lesson (player + recap), Progress, Glossary, Search, About
-  Components/                DiagramView, StepTimeline, QuestionCard, Quiz, CodeBlock, RichText…
-  Services/                  HashRoute, DiagramEngine, ContentService, ProgressService, SearchService,
+  Pages/                     Home, Module, Lesson (player + recap), Scenarios, Scenario, Practice, Progress,
+                             Glossary, Search, About
+  Components/                DiagramView, SimPlayer, EvidenceView, StepTimeline, QuestionCard, Quiz, CodeBlock…
+  Services/                  HashRoute, DiagramEngine, SimEngine, SimModels, ScenarioRules, ContentService,
+                             ProgressService, SearchService,
                              CSharpHighlighter, InlineText, ThemeService, INavigator
-  Models/                    Course, Lesson, Diagram, ProgressData (+ source-generated JSON context)
+  Models/                    Course, Lesson, Diagram, Sim, Scenario, ProgressData (+ source-generated JSON context)
   wwwroot/content/
-    course.json              the outline: 27 modules and every planned lesson
+    course.json              the outline: 28 modules and every planned lesson
     glossary.json            glossary terms
     lessons/<id>.json        one file per lesson
+    scenarios.json           the scenario list
+    scenarios/<id>.json      one file per scenario
 tests/UnderTheHood.Tests/    xUnit + bUnit tests, including content validation
 .github/workflows/ci.yml     build, test, publish; deploy to Pages from the default branch
 ```

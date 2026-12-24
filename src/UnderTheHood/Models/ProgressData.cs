@@ -8,6 +8,9 @@ public sealed record ProgressData
 
     /// <summary>Practice marks for interview drills, keyed by <c>lesson-id/drill-id</c>.</summary>
     public Dictionary<string, DrillMark> Drills { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Scenario results, keyed by scenario id.</summary>
+    public Dictionary<string, ScenarioResult> Scenarios { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed record DrillMark

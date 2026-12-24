@@ -1,0 +1,214 @@
+@* Works through one scenario: evidence, a decision per stage, the consequence of each pick, then the debrief. *@
+@inject ContentService Content
+@inject ProgressService Progress
+
+<PageTitle>@(_scenario?.Title ?? "Scenario") · Under the Hood .NET</PageTitle>
+<div class="page-narrow scenario-page">
+    @if (_loading)
+    {
+        <div class="spinner" role="status" aria-label="Loading the scenario"></div>
+    }
+    else if (_scenario is null || _info is null)
+    {
+        <h1>Scenario not found</h1>
+        <p><a href="@HashRoute.ForScenarios()">See all scenarios</a></p>
+    }
+    else
+    {
+        var s = _scenario;
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="@HashRoute.ForScenarios()">Scenarios</a></nav>
+        <header class="scenario-head">
+            <p class="scenario-meta"><span class="chip">@_info.Area</span><span>@(_info.Level == "senior" ? "Senior" : "Mid-level")</span><span>@_info.Minutes min</span></p>
+            <h1>@s.Title</h1>
+            <div class="scenario-setup"><RichText Text="@s.Setup" /></div>
+        </header>
+
+        <ol class="scenario-steps" aria-label="Stages">
+            @for (var i = 0; i < s.Stages.Count; i++)
+            {
+                var idx = i;
+                var state = i < _stage || Finished ? "done" : i == _stage ? "now" : "next";
+                <li class="@($"sstep {state}")" aria-current="@(state == "now" ? "step" : null)">
+                    @if (state == "done")
+                    {
+                        <button type="button" class="sstep-btn" @onclick="() => Review(idx)">@(i + 1). @s.Stages[i].Title</button>
+                    }
+                    else
+                    {
+                        <span>@(i + 1). @s.Stages[i].Title</span>
+                    }
+                </li>
+            }
+            <li class="@($"sstep {(Finished ? "now" : "next")}")">Debrief</li>
+        </ol>
+
+        @if (!Finished)
+        {
+            var st = s.Stages[_view];
+            var picks = _picks[_view];
+            var solved = picks.Any(p => st.Choices[p].Verdict == "best");
+            <section class="scenario-stage" aria-labelledby="stage-title">
+                <h2 id="stage-title">Stage @(_view + 1) of @s.Stages.Count: @st.Title</h2>
+                <div class="evidence-grid">
+                    @foreach (var ev in st.Evidence)
+                    {
+                        <EvidenceView Item="ev" />
+                    }
+                </div>
+                <h3 class="scenario-prompt"><InlineRich Text="@st.Prompt" /></h3>
+                <ul class="choices">
+                    @for (var c = 0; c < st.Choices.Count; c++)
+                    {
+                        var ci = c;
+                        var ch = st.Choices[c];
+                        var picked = picks.Contains(c);
+                        <li class="@($"choice{(picked ? " picked v-" + ch.Verdict : "")}")">
+                            <button type="button" class="choice-btn" disabled="@(picked || solved)" aria-pressed="@(picked ? "true" : "false")"
+                                    @onclick="() => Pick(ci)">
+                                <span class="choice-text"><InlineRich Text="@ch.Text" /></span>
+                                @if (picked)
+                                {
+                                    <span class="verdict">@VerdictLabel(ch.Verdict)</span>
+                                }
+                            </button>
+                            @if (picked)
+                            {
+                                <div class="consequence" role="status"><RichText Text="@ch.Consequence" /></div>
+                            }
+                        </li>
+                    }
+                </ul>
+                <div class="scenario-nav">
+                    @if (solved)
+                    {
+                        @if (_view < _stage)
+                        {
+                            <button type="button" class="btn" @onclick="() => _view = _stage">Back to stage @(_stage + 1)</button>
+                        }
+                        else
+                        {
+                            <button type="button" class="btn primary" @onclick="NextAsync">@(_stage + 1 < s.Stages.Count ? "Next stage" : "See the debrief") <Icon Name="next" /></button>
+                        }
+                    }
+                    else if (picks.Count > 0)
+                    {
+                        <p class="muted">Try another option.</p>
+                    }
+                </div>
+            </section>
+        }
+        else
+        {
+            <section class="scenario-debrief" aria-labelledby="debrief-title">
+                <h2 id="debrief-title">Debrief</h2>
+                <p class="score card">You picked the best move first time in <b>@FirstTryBest of @s.Stages.Count</b> stages.</p>
+                <RichText Text="@s.Debrief" />
+
+                <h3>What an interviewer asks next</h3>
+                @foreach (var f in s.FollowUps)
+                {
+                    <details class="followup card">
+                        <summary><InlineRich Text="@f.Question" /></summary>
+                        <RichText Text="@f.Answer" />
+                    </details>
+                }
+
+                @if (s.Proof is { } proof)
+                {
+                    <h3>Where the numbers came from</h3>
+                    <p>@proof.Title. <InlineRich Text="@proof.Note" /></p>
+                    <CodeBlock Code="@proof.Code" Caption="The program" />
+                    <pre class="proof-output" aria-label="What it printed">@proof.Output</pre>
+                }
+
+                @if (_lessons.Count > 0)
+                {
+                    <h3>Lessons behind this</h3>
+                    <ul class="scenario-lessons">
+                        @foreach (var (id, title) in _lessons)
+                        {
+                            <li><a href="@HashRoute.ForLesson(id)">@title</a></li>
+                        }
+                    </ul>
+                }
+                <div class="scenario-nav">
+                    <button type="button" class="btn" @onclick="Restart">Start again</button>
+                    <a class="btn primary" href="@HashRoute.ForScenarios()">All scenarios</a>
+                </div>
+            </section>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public string ScenarioId { get; set; } = "";
+
+    private bool _loading = true;
+    private Scenario? _scenario;
+    private ScenarioInfo? _info;
+    private List<(string Id, string Title)> _lessons = [];
+    private List<List<int>> _picks = [];
+    private int _stage;   // furthest stage reached
+    private int _view;    // stage on screen (earlier ones can be reviewed)
+    private bool _finished;
+    private string? _loadedId;
+
+    private bool Finished => _finished;
+    private int FirstTryBest => _scenario is null ? 0 :
+        _scenario.Stages.Select((st, i) => _picks[i].Count > 0 && st.Choices[_picks[i][0]].Verdict == "best").Count(b => b);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == ScenarioId) return;
+        _loadedId = ScenarioId;
+        _loading = true;
+        _info = (await Content.GetScenarioListAsync()).FirstOrDefault(i => string.Equals(i.Id, ScenarioId, StringComparison.OrdinalIgnoreCase));
+        _scenario = await Content.GetScenarioAsync(ScenarioId);
+        if (_scenario is not null)
+        {
+            var course = await Content.GetCourseAsync();
+            _lessons = _scenario.Lessons.Select(id => course.FindLesson(id)).OfType<(ModuleInfo Module, LessonInfo Lesson)>()
+                .Select(f => (f.Lesson.Id, f.Lesson.Title)).ToList();
+        }
+        Restart();
+        _loading = false;
+    }
+
+    private void Restart()
+    {
+        _picks = _scenario?.Stages.Select(_ => new List<int>()).ToList() ?? [];
+        _stage = _view = 0;
+        _finished = false;
+    }
+
+    private void Pick(int choice)
+    {
+        if (!_picks[_view].Contains(choice)) _picks[_view].Add(choice);
+    }
+
+    private void Review(int stage)
+    {
+        _finished = false;
+        _view = stage;
+    }
+
+    private async Task NextAsync()
+    {
+        if (_scenario is null) return;
+        if (_stage + 1 < _scenario.Stages.Count)
+        {
+            _stage++;
+            _view = _stage;
+            return;
+        }
+        _finished = true;
+        await Progress.RecordScenarioAsync(_scenario.Id, FirstTryBest, _scenario.Stages.Count);
+    }
+
+    private static string VerdictLabel(string v) => v switch
+    {
+        "best" => "Best move",
+        "ok" => "Works, but not the best",
+        _ => "Makes it worse",
+    };
+}
