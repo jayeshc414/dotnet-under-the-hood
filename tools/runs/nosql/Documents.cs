@@ -121,6 +121,9 @@ static class Documents
         await feed.StopAsync();
     }
 
+    /// <summary>One feed range for each physical partition: that's how a program finds out how many there are.</summary>
+    public static async Task RangesAsync() { var c = await NewAsync("ranges", "/customer"); Console.WriteLine($"feed ranges: {(await c.GetFeedRangesAsync()).Count}"); }
+
     record Doc(string Id, string Customer, string Status, int No);
     /// <summary>Order o1 changes five times, o2 is deleted, and the program that listens dies in the middle of a batch.</summary>
     public static async Task FeedAsync()

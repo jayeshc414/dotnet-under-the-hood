@@ -146,9 +146,29 @@ static class Search
         {
             var q = All(english, text); TopDocs? top = null; var plain = Median(20, () => top = s.Search(q, 10)); FacetResult? f = null;
             var with = Median(20, () => { var c = new FacetsCollector(); FacetsCollector.Search(s, q, 10, c); f = new SortedSetDocValuesFacetCounts(state, c).GetTopChildren(5, "category"); });
-            Console.WriteLine($"  {text}: {top!.TotalHits:N0} hits in {plain:0.0} ms, with counts {with:0.0} ms: " + string.Join(", ", f!.LabelValues.Select(l => $"{l.Label} {l.Value:0}")));
+            Console.WriteLine($"  {text}: {top!.TotalHits:N0} hits in {plain:0.0} ms, with counts {with:0.0} ms: " + string.Join(", ", f!.LabelValues.Select(l => $"{l.Label} {l.Value:0}")) + $"; lamps {s.Search(new BooleanQuery { { q, Occur.MUST }, { new TermQuery(new Term("category", "lamp")), Occur.MUST } }, 1).TotalHits}");
         }
         var filter = new BooleanQuery { { new TermQuery(new Term("text", "waterproof")), Occur.MUST }, { new TermQuery(new Term("category", "lamp")), Occur.MUST }, { NumericRangeQuery.NewInt32Range("price", 20, 50, true, true), Occur.MUST } }; TopDocs? cheap = null; var t = Median(20, () => cheap = s.Search(filter, 10)); Console.WriteLine($"  waterproof, category lamp, 20 to 50 euros: {cheap!.TotalHits:N0} hits in {t:0.0} ms");
+    }
+
+    /// <summary>When can a new product be found, and what does it cost to make each one visible at once?</summary>
+    public static void Fresh()
+    {
+        const int n = 3_000; var folder = Path.Combine(Path.GetTempPath(), "uth-fresh"); var english = new EnglishAnalyzer(V);
+        {
+            using var dir = new RAMDirectory(); using var w = new IndexWriter(dir, Config(english)); w.Commit(); using var before = DirectoryReader.Open(w, true); int Hits(IndexReader r) => new IndexSearcher(r).Search(new TermQuery(new Term("name", "lamp")), 1).TotalHits;
+            w.AddDocument([new TextField("name", "Desk lamp", Field.Store.NO)]); Console.WriteLine($"saved, asked at once: {Hits(before)} found"); using var after = DirectoryReader.OpenIfChanged(before, w, true); Console.WriteLine($"after a refresh: {Hits(after)} found");
+        }
+        foreach (var how in new[] { "commit after each", "refresh after each", "refresh once a second", "all at once" })
+        {
+            if (System.IO.Directory.Exists(folder)) { System.IO.Directory.Delete(folder, true); }
+            using var dir = FSDirectory.Open(folder); using var w = new IndexWriter(dir, Config(english)); w.Commit(); var r = DirectoryReader.Open(w, true); var last = Stopwatch.StartNew(); var t = Stopwatch.StartNew(); var times = 0;
+            void Refresh() { var newer = DirectoryReader.OpenIfChanged(r, w, true); if (newer is not null) { r.Dispose(); r = newer; } times++; }
+            for (var i = 1; i <= n; i++) { w.AddDocument(ToDocument(Make(i))); if (how.StartsWith("commit")) { w.Commit(); times++; } else if (how == "refresh after each" || (how.Contains("second") && last.ElapsedMilliseconds > 1_000)) { Refresh(); last.Restart(); } }
+            if (!how.StartsWith("commit")) { Refresh(); w.Commit(); }
+            Console.WriteLine($"  {how,-22} {n:N0} products in {t.Elapsed.TotalSeconds:0.00} s ({t.Elapsed.TotalMilliseconds / n:0.000} ms each), made visible {times:N0} times"); r.Dispose();
+        }
+        System.IO.Directory.Delete(folder, true);
     }
 
     /// <summary>The index needs another analyzer. Emptied and filled again, or built next to it and swapped?</summary>

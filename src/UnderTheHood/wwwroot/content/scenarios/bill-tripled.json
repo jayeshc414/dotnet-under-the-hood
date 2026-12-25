@@ -1,0 +1,371 @@
+{
+  "id": "bill-tripled",
+  "title": "The database bill has tripled",
+  "setup": "The shop keeps its orders in Azure Cosmos DB. The partition key is `/customer`, throughput scales automatically, nobody has worried about it for two years.\n\nIn January the finance department writes: \"Cosmos DB: $1,420 in October, **$4,223** in December. What have you done?\" You look: nothing. There was Black Friday, and it went well.",
+  "stages": [
+    {
+      "title": "What have you done?",
+      "prompt": "You have twenty minutes until the call with finance. What do you look at first?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Compared with October",
+          "caption": "October is 100.",
+          "x": [
+            "Sep",
+            "Oct",
+            "Nov",
+            "Dec"
+          ],
+          "series": [
+            {
+              "label": "Bill",
+              "points": [
+                98,
+                100,
+                187,
+                297
+              ]
+            },
+            {
+              "label": "Orders",
+              "points": [
+                97,
+                100,
+                131,
+                115
+              ]
+            }
+          ],
+          "unit": "%",
+          "marks": [
+            {
+              "at": 2,
+              "label": "Black Friday"
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "title": "The rest of the dashboard",
+          "caption": "",
+          "columns": [
+            "",
+            "October",
+            "December"
+          ],
+          "rows": [
+            [
+              "Answer time, median",
+              "9 ms",
+              "11 ms"
+            ],
+            [
+              "429, too many requests",
+              "0",
+              "0"
+            ],
+            [
+              "Stored",
+              "310 GB",
+              "340 GB"
+            ],
+            [
+              "Releases with changes in the data access",
+              "-",
+              "none"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Halve the maximum of the throughput right away.",
+          "verdict": "bad",
+          "consequence": "Then the bill is limited, and so is the shop: what goes beyond gets a 429. You'd be braking without knowing what is driving."
+        },
+        {
+          "text": "Split the request units by kind of operation, and then by question.",
+          "verdict": "best",
+          "consequence": "The bill **is** request units. Azure Monitor can split them by operation, and `RequestCharge` in your own log by question. Ten minutes, and you know who is using them."
+        },
+        {
+          "text": "Go through all the releases since October.",
+          "verdict": "ok",
+          "consequence": "A reasonable reflex. But the table already says that nothing changed in the data access. And the cause doesn't have to be in the code."
+        },
+        {
+          "text": "Move to another database.",
+          "verdict": "bad",
+          "consequence": "That would take a year, and you'd take the mistake with you, because you don't know it yet."
+        }
+      ]
+    },
+    {
+      "title": "Who is using it?",
+      "prompt": "The log knows the price of each question. What do you see in this table?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Request units a second in the busiest hour",
+          "caption": "",
+          "columns": [
+            "Question",
+            "Calls a second",
+            "RU each, Oct",
+            "RU each, Dec",
+            "RU/s in Dec"
+          ],
+          "rows": [
+            [
+              "my open orders",
+              "800",
+              "12.0",
+              "52.0",
+              "41,600"
+            ],
+            [
+              "order by id and key",
+              "2,500",
+              "1.0",
+              "1.0",
+              "2,500"
+            ],
+            [
+              "orders of a customer",
+              "600",
+              "3.4",
+              "3.4",
+              "2,040"
+            ],
+            [
+              "new order",
+              "120",
+              "9.0",
+              "9.0",
+              "1,080"
+            ],
+            [
+              "new status",
+              "90",
+              "11.0",
+              "11.0",
+              "990"
+            ]
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "\"My open orders\", unchanged for two years",
+          "caption": "",
+          "code": "var query = new QueryDefinition(\n    \"SELECT * FROM c WHERE c.email = @email \" +\n    \"AND c.status = 'open'\")\n    .WithParameter(\"@email\", user.Email);\nvar result = orders.GetItemQueryIterator<Order>(query);",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "One question makes up 86 percent. It isn't asked more often, each single one has become more expensive.",
+          "verdict": "best",
+          "consequence": "800 calls a second, before and after. But 52 units instead of 12. The code is the same, the answer is the same: one or two open orders. So something **around** the question must have changed."
+        },
+        {
+          "text": "There are too many calls with \"order by id and key\". 2,500 a second!",
+          "verdict": "bad",
+          "consequence": "The most frequent isn't the most expensive. They cost 1 unit each, that's 5 percent in total. It's the cheapest thing Cosmos DB has."
+        },
+        {
+          "text": "An index is missing for `email` and `status`.",
+          "verdict": "ok",
+          "consequence": "A good question, and quickly checked in the index metrics. But by default everything is in the index, and without one it would have been expensive in October already."
+        },
+        {
+          "text": "The orders have grown, that's why reading costs more.",
+          "verdict": "bad",
+          "consequence": "Then \"order by id and key\" would have become more expensive as well. It still costs 1."
+        }
+      ]
+    },
+    {
+      "title": "Why 52?",
+      "prompt": "You look for what was changed on the container itself. There is something from the days around Black Friday.",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "Activity log of the container",
+          "caption": "",
+          "lines": [
+            {
+              "time": "24 Nov",
+              "level": "info",
+              "text": "16:02  autoscale max 40,000 -> 200,000 RU/s, reason: \"Black Friday, to be safe\""
+            },
+            {
+              "time": "24 Nov",
+              "level": "info",
+              "text": "21:47  partition split completed"
+            },
+            {
+              "time": "30 Nov",
+              "level": "info",
+              "text": "09:15  autoscale max 200,000 -> 50,000 RU/s, reason: \"back to normal\""
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "How many partitions are there?",
+          "caption": "",
+          "code": "var ranges = await orders.GetFeedRangesAsync();\nConsole.WriteLine(ranges.Count);\n\n// a backup of the settings from October: 4\n// today: 20",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "The maximum is 50,000 now instead of 40,000. That's why.",
+          "verdict": "bad",
+          "consequence": "The maximum is only a lid. With autoscale you pay for what's really used in each hour, and at least a tenth of the maximum."
+        },
+        {
+          "text": "Black Friday is still running in some hidden place.",
+          "verdict": "bad",
+          "consequence": "The number of calls is the same as in October. Nobody is asking more."
+        },
+        {
+          "text": "200,000 needs 20 partitions, because each one ends at 10,000. They have stayed. And the question goes to every single one.",
+          "verdict": "best",
+          "consequence": "Raising the throughput **divides** the container, lowering it doesn't put it together again. The question has no partition key, so each partition has to look, for at least about 2.5 units each: 4 x 2.5 + 2 = 12, and 20 x 2.5 + 2 = 52. The mistake is two years old. Black Friday has only shown the price."
+        },
+        {
+          "text": "The question goes to all partitions, it lacks the key.",
+          "verdict": "ok",
+          "consequence": "Right, and that's the real mistake. But it was like that in October as well. In the call with finance you'll be asked why it's become expensive **now**."
+        }
+      ]
+    },
+    {
+      "title": "Down again",
+      "prompt": "You know the cause. What do you change today?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "What each way would cost",
+          "caption": "Calculated with the example rate from the documentation: 1.2 cents for 100 RU/s and an hour.",
+          "columns": [
+            "Way",
+            "RU for one call",
+            "RU/s in total",
+            "A month"
+          ],
+          "rows": [
+            [
+              "as it is",
+              "52",
+              "48,210",
+              "$4,223"
+            ],
+            [
+              "4 partitions again",
+              "12",
+              "16,210",
+              "$1,420"
+            ],
+            [
+              "the question carries the customer number",
+              "3.4",
+              "9,330",
+              "$817"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Merge the partitions back to four.",
+          "verdict": "ok",
+          "consequence": "That exists as a preview, with conditions and hours of waiting. It brings back October's price, and leaves the mistake where it is. After the next Black Friday you'd be here again."
+        },
+        {
+          "text": "Give the question the partition key. After signing in, the app knows the customer number anyway.",
+          "verdict": "best",
+          "consequence": "One line: `new QueryRequestOptions { PartitionKey = new PartitionKey(user.CustomerId) }`. The question goes to **one** partition and costs about 3.4 units. That's not only the price of October, it's a bit more than half of it. And it stays like that, no matter how many partitions there will be."
+        },
+        {
+          "text": "A cache of 30 seconds in front of it.",
+          "verdict": "ok",
+          "consequence": "That helps for a while, and after buying something people see an old list for half a minute. You'd be paying for a second system because of a missing line."
+        },
+        {
+          "text": "A new container with `/email` as the key.",
+          "verdict": "bad",
+          "consequence": "Then this question would be cheap, and all the others would be expensive. And people change their e-mail address, a partition key can't be changed."
+        }
+      ]
+    },
+    {
+      "title": "The next Black Friday",
+      "prompt": "Finance is happy. And how do you make sure that a letter from finance isn't your monitoring any more?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "What there was so far",
+          "caption": "",
+          "text": "An alarm for 429 and one for slow answers. Both have been quiet all the time: nothing was slow, and there was room enough. It was only expensive."
+        }
+      ],
+      "choices": [
+        {
+          "text": "An alarm when the bill is higher than last month.",
+          "verdict": "bad",
+          "consequence": "It comes weeks later, and every good month would set it off."
+        },
+        {
+          "text": "Write the `RequestCharge` of each named question into a metric. Alarm when a question becomes more expensive, and a look at the partitions before raising the throughput.",
+          "verdict": "best",
+          "consequence": "**The price of one question** is a number like the answer time: it belongs on the dashboard and into the review. An alarm on it would have gone off on the evening of 24 November. And a small wrapper that demands a partition key for every question keeps the next one from getting in."
+        },
+        {
+          "text": "Forbid questions without a partition key completely.",
+          "verdict": "ok",
+          "consequence": "A good default. But there are honest cases, a report once a night for example. Let them say so by name, then everybody sees it."
+        },
+        {
+          "text": "Never raise the throughput again.",
+          "verdict": "bad",
+          "consequence": "Then the shop stands still on Black Friday. The raise was right. It should only have been known what it leaves behind."
+        }
+      ]
+    }
+  ],
+  "debrief": "The question had been wrong for two years, and nobody could notice, because it was cheap. **A question to all partitions gets more expensive with every partition**, without anybody touching it. Usually that happens slowly, together with the data. Here it happened in one evening, because somebody had raised the throughput with the best intentions.\n\nThree things to take with you. With Cosmos DB you don't pay for data but for work, so find out who's doing the work: request units by operation, then by question. Look at the price of **one** call, not only at the sum. That's what separates \"more is being asked\" from \"each one costs more\". And raising the throughput divides the container for good; lowering it doesn't put it together again.\n\nIn an interview, don't stop at \"the partition key was missing\". Say why the bill rose **now**, and how you'd have noticed before finance did.",
+  "followUps": [
+    {
+      "question": "Wouldn't the app have become slower as well?",
+      "answer": "Hardly. The SDK asks the partitions at the same time, and each one has little to do. The median went from 9 to 11 ms, nobody looks up for that. Fan-out questions first show in the bill, later in the slowest one percent, and at the very end in 429."
+    },
+    {
+      "question": "When is a question without the partition key all right?",
+      "answer": "When it's rare: a report in the night, a search by the support a few times an hour. Rare times expensive is still cheap. If it's needed often, it gets a copy with a suitable key, filled by the change feed."
+    },
+    {
+      "question": "How would you raise the throughput for the next Black Friday?",
+      "answer": "First count: the highest value without dividing is the number of partitions times 10,000. With 20 partitions that's 200,000, so next time nothing would be divided at all. If more is needed, do it days before, because a division can take hours."
+    },
+    {
+      "question": "How do you explain this to the finance department?",
+      "answer": "\"We rent a warehouse. For Black Friday we put up walls and made 20 rooms out of 4. One of our people doesn't know in which room things are, and always walks through all of them. Since then they've been walking five times as far. Now they get a list with the room number.\""
+    }
+  ],
+  "proof": {
+    "title": "The same calls, before and after",
+    "note": "A model, not a measurement: the prices of the operations and the limits come from the documentation of Azure Cosmos DB, the numbers of calls are made up. The free emulator can't measure this, it says 1 to everything.",
+    "code": "// a question without the key: every partition has to look, and the answer itself costs something too\nstatic double OpenOrders(int partitions, bool withKey) => withKey ? 3.4 : 2 + 2.5 * partitions;\n\n// before: goes to all partitions\norders.GetItemQueryIterator<Order>(query);\n\n// after: goes to one\norders.GetItemQueryIterator<Order>(query, requestOptions: new QueryRequestOptions\n{\n    PartitionKey = new PartitionKey(user.CustomerId),\n});\n\n// and the price of each question, by its name, into a metric\ncharge.Record(page.RequestCharge, new KeyValuePair<string, object?>(\"question\", \"my-open-orders\"));",
+    "lang": "csharp",
+    "output": "October, 4 partitions: 16,210 RU/s, about $1,420 a month\n  my open orders           800 a second x 12.0 RU =  9,600 RU/s  59 %\n  order by id and key    2,500 a second x  1.0 RU =  2,500 RU/s  15 %\nDecember, 20 partitions: 48,210 RU/s, about $4,223 a month\n  my open orders           800 a second x 52.0 RU = 41,600 RU/s  86 %\n  order by id and key    2,500 a second x  1.0 RU =  2,500 RU/s   5 %\n20 partitions, question with the key: 9,330 RU/s, about $817 a month\n  my open orders           800 a second x  3.4 RU =  2,720 RU/s  29 %",
+    "source": "tools/runs/nosql/Partitions.cs"
+  },
+  "lessons": [
+    "cosmos-partitions",
+    "document-modelling",
+    "metrics"
+  ]
+}

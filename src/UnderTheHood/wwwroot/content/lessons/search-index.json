@@ -1,0 +1,3252 @@
+{
+  "id": "search-index",
+  "title": "How search works",
+  "intro": "How can a search find the right thing among a million products in five milliseconds, although the customer has mistyped? This lesson builds it up from the beginning: LIKE, the inverted index, analyzers, the order, and slips of the finger. Everything was tried out with a million products.",
+  "caseStudy": {
+    "title": "Clamps instead of lamps",
+    "question": "The shop’s search uses LIKE. Who types “lamp” gets clamps as well. Who types “lamps” gets nothing. With two words it takes more than half a second, and on Black Friday the database is at 100 %. “Can’t we just put an index on the column?”",
+    "answer": "Why doesn’t an ordinary index help here, and what does a real search do differently?"
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "teal",
+        "label": "Index"
+      },
+      {
+        "tone": "violet",
+        "label": "Question"
+      },
+      {
+        "tone": "blue",
+        "label": "Analyzer, points"
+      },
+      {
+        "tone": "green",
+        "label": "Right"
+      },
+      {
+        "tone": "amber",
+        "label": "Watch out"
+      },
+      {
+        "tone": "red",
+        "label": "Wrong or nothing"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "What a customer types",
+      "kind": "setup",
+      "text": "Nobody types what’s written in your database. And they won’t think it’s their fault.",
+      "keyIdea": "A search has two tasks: find the right ones, and put the best at the top.",
+      "scene": {
+        "code": "“Waterproof LAMPS”   ·   a million products   ·   200 ms at most",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What a search has to understand",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "LAMPS",
+                  "a lamp",
+                  "yes: one or many, capitals or not"
+                ],
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "lapm",
+                  "a lamp",
+                  "yes: fingers slip"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "lamp",
+                  "a clamp",
+                  "no! Just the same letters"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "waterproof lamps",
+                  "a waterproof lamp, a waterproof box",
+                  "both, but not in this order"
+                ],
+                "tone": "amber",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Typed",
+              "In the shop",
+              "Should it match?"
+            ],
+            "widths": [
+              1,
+              1.4,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The shop for this lesson",
+            "kind": "box",
+            "items": [],
+            "sub": "A million made-up products with a name and a description. 33,332 of them really are lamps. Each question goes to PostgreSQL and to Lucene.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 384,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "LIKE looks for letters",
+      "text": "You know SQL. So the first attempt goes like this.",
+      "keyIdea": "`LIKE '%…%'` reads every row and knows only letters. It finds clamps and misses “lamps”.",
+      "metrics": [
+        {
+          "label": "Lamps",
+          "value": "33,332"
+        },
+        {
+          "label": "Found",
+          "value": "66,665",
+          "tone": "risk"
+        },
+        {
+          "label": "Two words",
+          "value": "601 ms",
+          "tone": "risk"
+        }
+      ],
+      "sim": {
+        "title": "LIKE looks for letters",
+        "source": "local",
+        "note": "Local run: PostgreSQL 16 with a million products, everything in the memory already, the middle one of five.",
+        "zones": [
+          {
+            "id": "t",
+            "label": "A million products",
+            "sub": "",
+            "tone": "slate",
+            "icon": "table",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 76,
+            "tCellW": 140,
+            "tCellH": 80,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 190,
+            "tx": 10,
+            "ty": 144,
+            "tw": 580,
+            "th": 280
+          },
+          {
+            "id": "r",
+            "label": "Found",
+            "sub": "",
+            "tone": "teal",
+            "icon": "search",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 76,
+            "tCellW": 186,
+            "tCellH": 72,
+            "x": 20,
+            "y": 276,
+            "w": 960,
+            "h": 116,
+            "tx": 10,
+            "ty": 438,
+            "tw": 580,
+            "th": 116
+          }
+        ],
+        "actors": [
+          {
+            "id": "p1",
+            "kind": "object",
+            "label": "Quiet lamp 12",
+            "tone": "slate",
+            "w": 216,
+            "h": 56,
+            "tw": 130,
+            "th": 60
+          },
+          {
+            "id": "p2",
+            "kind": "object",
+            "label": "Black clamp 7",
+            "tone": "slate",
+            "w": 216,
+            "h": 56,
+            "tw": 130,
+            "th": 60
+          },
+          {
+            "id": "p3",
+            "kind": "object",
+            "label": "Oak chair 340",
+            "tone": "slate",
+            "w": 216,
+            "h": 56,
+            "tw": 130,
+            "th": 60
+          },
+          {
+            "id": "p4",
+            "kind": "object",
+            "label": "Small lamp 81",
+            "tone": "slate",
+            "w": 216,
+            "h": 56,
+            "tw": 130,
+            "th": 60
+          },
+          {
+            "id": "p5",
+            "kind": "object",
+            "label": "Steel clamp 9",
+            "tone": "slate",
+            "w": 216,
+            "h": 56,
+            "tw": 130,
+            "th": 60
+          },
+          {
+            "id": "p6",
+            "kind": "object",
+            "label": "Wool carpet 5",
+            "tone": "slate",
+            "w": 216,
+            "h": 56,
+            "tw": 130,
+            "th": 60
+          },
+          {
+            "id": "p7",
+            "kind": "object",
+            "label": "Round table 3",
+            "tone": "slate",
+            "w": 216,
+            "h": 56,
+            "tw": 130,
+            "th": 60
+          },
+          {
+            "id": "p8",
+            "kind": "object",
+            "label": "Large lamp 77",
+            "tone": "slate",
+            "w": 216,
+            "h": 56,
+            "tw": 130,
+            "th": 60
+          },
+          {
+            "id": "r1",
+            "kind": "object",
+            "label": "66,665 products",
+            "tone": "amber",
+            "sub": "half of them clamps",
+            "w": 290,
+            "h": 58,
+            "tw": 176,
+            "th": 58
+          },
+          {
+            "id": "r2",
+            "kind": "object",
+            "label": "0 products",
+            "tone": "red",
+            "sub": "“lamps”, with an s",
+            "w": 290,
+            "h": 58,
+            "tw": 176,
+            "th": 58
+          },
+          {
+            "id": "r3",
+            "kind": "object",
+            "label": "9,504 products",
+            "tone": "amber",
+            "sub": "two words: 601 ms",
+            "w": 290,
+            "h": 58,
+            "tw": 176,
+            "th": 58
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "One question",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A customer’s looking for a lamp. `LIKE '%lamp%'`: find me every name with these four letters in it.",
+            "ms": 2900,
+            "set": {
+              "p1": {
+                "in": "t",
+                "slot": 0
+              },
+              "p2": {
+                "in": "t",
+                "slot": 1
+              },
+              "p3": {
+                "in": "t",
+                "slot": 2
+              },
+              "p4": {
+                "in": "t",
+                "slot": 3
+              },
+              "p5": {
+                "in": "t",
+                "slot": 4
+              },
+              "p6": {
+                "in": "t",
+                "slot": 5
+              },
+              "p7": {
+                "in": "t",
+                "slot": 6
+              },
+              "p8": {
+                "in": "t",
+                "slot": 7
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The `%` in front means: it can be anywhere. So an ordinary index doesn’t help, and **all** million names are read.",
+            "ms": 3300,
+            "set": {
+              "p1": {
+                "state": "hot"
+              },
+              "p2": {
+                "state": "hot"
+              },
+              "p3": {
+                "state": "hot"
+              },
+              "p4": {
+                "state": "hot"
+              },
+              "p5": {
+                "state": "hot"
+              },
+              "p6": {
+                "state": "hot"
+              },
+              "p7": {
+                "state": "hot"
+              },
+              "p8": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "163 ms"
+            },
+            "tones": {
+              "t": "warn"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "And what does it find? Twice as much as there is. C-**lamp** has the same letters.",
+            "ms": 2900,
+            "set": {
+              "p1": {
+                "state": "live",
+                "tone": "green"
+              },
+              "p2": {
+                "state": "live",
+                "tone": "red"
+              },
+              "p3": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "p4": {
+                "state": "live",
+                "tone": "green"
+              },
+              "p5": {
+                "state": "live",
+                "tone": "red"
+              },
+              "p6": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "p7": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "p8": {
+                "state": "live",
+                "tone": "green"
+              },
+              "r1": {
+                "in": "r",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "163 ms"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The next one types **lamps**. Nothing! In every name it says “lamp”.",
+            "ms": 2600,
+            "set": {
+              "p1": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "p2": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "p3": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "p4": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "p5": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "p6": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "p7": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "p8": {
+                "state": "live",
+                "tone": "slate"
+              },
+              "r1": {
+                "state": "live"
+              },
+              "r2": {
+                "in": "r",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "185 ms"
+            },
+            "tones": {
+              "t": "risk"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Two words, in the name or the description: 601 ms, with a processor that reads nothing but letters.",
+            "ms": 3100,
+            "set": {
+              "r2": {
+                "state": "live"
+              },
+              "r3": {
+                "in": "r",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "601 ms"
+            },
+            "tones": {
+              "t": "risk"
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "`LIKE` compares **letters**. It knows no words, no plural, and no “better” or “worse”.",
+            "ms": 2900,
+            "set": {
+              "r3": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "select count(*) from items where name ilike '%lamp%'\nselect count(*) from items where name ilike '%lamps%'\n… where (name || ' ' || text) ilike '%waterproof%' and (name || ' ' || text) ilike '%lamp%'",
+        "lang": "text",
+        "predict": {
+          "prompt": "33,332 products are lamps. How many does `LIKE '%lamp%'` find?",
+          "options": [
+            "33,332",
+            "66,665",
+            "A bit less, because of big and small letters"
+          ],
+          "answer": 1,
+          "explanation": "Half of them are clamps. The letters l-a-m-p are in there as well.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "“Waterproof LAMPS”   ·   a million products   ·   200 ms at most",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What a search has to understand",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "LAMPS",
+                  "a lamp",
+                  "yes: one or many, capitals or not"
+                ],
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "lapm",
+                  "a lamp",
+                  "yes: fingers slip"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "lamp",
+                  "a clamp",
+                  "no! Just the same letters"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "waterproof lamps",
+                  "a waterproof lamp, a waterproof box",
+                  "both, but not in this order"
+                ],
+                "tone": "amber",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Typed",
+              "In the shop",
+              "Should it match?"
+            ],
+            "widths": [
+              1,
+              1.4,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The shop for this lesson",
+            "kind": "box",
+            "items": [],
+            "sub": "A million made-up products with a name and a description. 33,332 of them really are lamps. Each question goes to PostgreSQL and to Lucene.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 384,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The index at the back of the book",
+      "text": "So how do the others do that in a few milliseconds?",
+      "keyIdea": "An inverted index lists for each word which documents it’s in. A question only compares lists.",
+      "metrics": [
+        {
+          "label": "LIKE",
+          "value": "601 ms",
+          "tone": "risk"
+        },
+        {
+          "label": "Inverted index",
+          "value": "4.6 ms",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "The index at the back of the book",
+        "source": "local",
+        "note": "Local run: Lucene.NET 4.8 with a million products, median of 200. The picture shows three of them. Lucene is also what works inside of Elasticsearch and Azure AI Search.",
+        "zones": [
+          {
+            "id": "d",
+            "label": "Three products",
+            "sub": "",
+            "tone": "slate",
+            "icon": "doc",
+            "layout": "row",
+            "cellW": 310,
+            "cellH": 92,
+            "tCellW": 186,
+            "tCellH": 78,
+            "x": 20,
+            "y": 70,
+            "w": 330,
+            "h": 330,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 120
+          },
+          {
+            "id": "i",
+            "label": "The index: word → products",
+            "sub": "",
+            "tone": "teal",
+            "icon": "tree",
+            "layout": "row",
+            "cellW": 196,
+            "cellH": 84,
+            "tCellW": 186,
+            "tCellH": 84,
+            "x": 370,
+            "y": 70,
+            "w": 610,
+            "h": 210,
+            "tx": 10,
+            "ty": 214,
+            "tw": 580,
+            "th": 210
+          },
+          {
+            "id": "q",
+            "label": "waterproof lamp?",
+            "sub": "",
+            "tone": "green",
+            "icon": "search",
+            "layout": "row",
+            "cellW": 196,
+            "cellH": 64,
+            "tCellW": 186,
+            "tCellH": 70,
+            "x": 370,
+            "y": 296,
+            "w": 610,
+            "h": 104,
+            "tx": 10,
+            "ty": 438,
+            "tw": 580,
+            "th": 112
+          }
+        ],
+        "actors": [
+          {
+            "id": "d1",
+            "kind": "object",
+            "label": "1: Waterproof lamp",
+            "tone": "slate",
+            "w": 280,
+            "h": 70,
+            "tw": 176,
+            "th": 62
+          },
+          {
+            "id": "d2",
+            "kind": "object",
+            "label": "2: Black lamp",
+            "tone": "slate",
+            "w": 280,
+            "h": 70,
+            "tw": 176,
+            "th": 62
+          },
+          {
+            "id": "d3",
+            "kind": "object",
+            "label": "3: Waterproof box",
+            "tone": "slate",
+            "w": 280,
+            "h": 70,
+            "tw": 176,
+            "th": 62
+          },
+          {
+            "id": "w1",
+            "kind": "object",
+            "label": "black",
+            "tone": "teal",
+            "sub": "2",
+            "w": 176,
+            "h": 62,
+            "tw": 174,
+            "th": 64
+          },
+          {
+            "id": "w2",
+            "kind": "object",
+            "label": "box",
+            "tone": "teal",
+            "sub": "3",
+            "w": 176,
+            "h": 62,
+            "tw": 174,
+            "th": 64
+          },
+          {
+            "id": "w3",
+            "kind": "object",
+            "label": "lamp",
+            "tone": "teal",
+            "sub": "1, 2",
+            "w": 176,
+            "h": 62,
+            "tw": 174,
+            "th": 64
+          },
+          {
+            "id": "w4",
+            "kind": "object",
+            "label": "waterproof",
+            "tone": "teal",
+            "sub": "1, 3",
+            "w": 176,
+            "h": 62,
+            "tw": 174,
+            "th": 64
+          },
+          {
+            "id": "q1",
+            "kind": "object",
+            "label": "waterproof",
+            "tone": "violet",
+            "sub": "1, 3",
+            "w": 178,
+            "h": 48,
+            "tw": 174,
+            "th": 54
+          },
+          {
+            "id": "q2",
+            "kind": "object",
+            "label": "lamp",
+            "tone": "violet",
+            "sub": "1, 2",
+            "w": 178,
+            "h": 48,
+            "tw": 174,
+            "th": 54
+          },
+          {
+            "id": "q3",
+            "kind": "object",
+            "label": "in both: 1",
+            "tone": "green",
+            "sub": "that’s the answer",
+            "w": 178,
+            "h": 48,
+            "tw": 174,
+            "th": 54
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "A million products",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Think of the last pages of a cookery book: “tomato: 12, 48, 103”. Nobody leafs through the whole book for that.",
+            "ms": 3100,
+            "set": {
+              "d1": {
+                "in": "d",
+                "slot": 0
+              },
+              "d2": {
+                "in": "d",
+                "slot": 1
+              },
+              "d3": {
+                "in": "d",
+                "slot": 2
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "The search turns everything round in the same way. It goes through each product **once**, while saving, and takes it apart into words.",
+            "ms": 3500,
+            "set": {
+              "d1": {
+                "state": "hot"
+              },
+              "w3": {
+                "in": "i",
+                "slot": 2,
+                "sub": "1"
+              },
+              "w4": {
+                "in": "i",
+                "slot": 3,
+                "sub": "1"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "For each word there’s a list: which products is it in?",
+            "ms": 2500,
+            "set": {
+              "d1": {
+                "state": "live"
+              },
+              "d2": {
+                "state": "hot"
+              },
+              "d3": {
+                "state": "hot"
+              },
+              "w1": {
+                "in": "i",
+                "slot": 0
+              },
+              "w2": {
+                "in": "i",
+                "slot": 1
+              },
+              "w3": {
+                "in": "i",
+                "slot": 2,
+                "sub": "1, 2"
+              },
+              "w4": {
+                "in": "i",
+                "slot": 3,
+                "sub": "1, 3"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "And now somebody asks: “waterproof lamp”. The search fetches two lists.",
+            "ms": 2600,
+            "set": {
+              "d2": {
+                "state": "live"
+              },
+              "d3": {
+                "state": "live"
+              },
+              "w3": {
+                "state": "hot"
+              },
+              "w4": {
+                "state": "hot"
+              },
+              "q1": {
+                "in": "q",
+                "slot": 0
+              },
+              "q2": {
+                "in": "q",
+                "slot": 1
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "What’s in both? **1**. Done. It hasn’t opened a single product.",
+            "ms": 2700,
+            "set": {
+              "q3": {
+                "in": "q",
+                "slot": 2,
+                "state": "hot"
+              },
+              "d1": {
+                "state": "done"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "The same with a million: **4.6 ms** instead of 601. And only for the first time does the search know what a word is: “clamp” is another entry.",
+            "ms": 3900,
+            "set": {
+              "q3": {
+                "state": "live"
+              },
+              "w3": {
+                "state": "live"
+              },
+              "w4": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "t": "4.6 ms"
+            },
+            "tones": {
+              "t": "ok"
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "The price: building it took 20 seconds, it needs 65 MB, and each change has to go in there too.",
+            "ms": 3000,
+            "set": {},
+            "lines": []
+          }
+        ],
+        "code": "writer.AddDocument(product);                    // “waterproof” -> 1, 3      “lamp” -> 1, 2\n// question: the list of “waterproof” AND the list of “lamp”\nsearcher.Search(query, 10);                     // 4,740 hits, 4.6 ms",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "Two lists have been fetched. How many of the million product texts does the search have to read now?",
+          "options": [
+            "All of them",
+            "The ones with “waterproof”",
+            "None"
+          ],
+          "answer": 2,
+          "explanation": "The two lists are enough. The work was done earlier, when the products were saved.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "“Waterproof LAMPS”   ·   a million products   ·   200 ms at most",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What a search has to understand",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "LAMPS",
+                  "a lamp",
+                  "yes: one or many, capitals or not"
+                ],
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "lapm",
+                  "a lamp",
+                  "yes: fingers slip"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "lamp",
+                  "a clamp",
+                  "no! Just the same letters"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "waterproof lamps",
+                  "a waterproof lamp, a waterproof box",
+                  "both, but not in this order"
+                ],
+                "tone": "amber",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Typed",
+              "In the shop",
+              "Should it match?"
+            ],
+            "widths": [
+              1,
+              1.4,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The shop for this lesson",
+            "kind": "box",
+            "items": [],
+            "sub": "A million made-up products with a name and a description. 33,332 of them really are lamps. Each question goes to PostgreSQL and to Lucene.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 384,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "What becomes of a text",
+      "text": "The index is full of words. But what’s a word?",
+      "keyIdea": "An analyzer cuts, makes small, throws out and goes back to the stem. What comes out is in the index, nothing else.",
+      "sim": {
+        "title": "What becomes of a text",
+        "source": "local",
+        "note": "Local run: the output of the two analyzers of Lucene.NET 4.8. In newer versions the simple one keeps “the” and “for”.",
+        "zones": [
+          {
+            "id": "w",
+            "label": "What becomes of the text",
+            "sub": "",
+            "tone": "blue",
+            "icon": "gear",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 76,
+            "tCellW": 186,
+            "tCellH": 108,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 190,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 370
+          },
+          {
+            "id": "s",
+            "label": "Four stations",
+            "sub": "",
+            "tone": "slate",
+            "icon": "filter",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 76,
+            "tCellW": 140,
+            "tCellH": 72,
+            "x": 20,
+            "y": 276,
+            "w": 960,
+            "h": 116,
+            "tx": 10,
+            "ty": 464,
+            "tw": 580,
+            "th": 116
+          }
+        ],
+        "actors": [
+          {
+            "id": "x0",
+            "kind": "object",
+            "label": "The",
+            "tone": "slate",
+            "w": 214,
+            "h": 56,
+            "tw": 172,
+            "th": 76
+          },
+          {
+            "id": "x1",
+            "kind": "object",
+            "label": "waterproof",
+            "tone": "slate",
+            "w": 214,
+            "h": 56,
+            "tw": 172,
+            "th": 76
+          },
+          {
+            "id": "x2",
+            "kind": "object",
+            "label": "LAMPS:",
+            "tone": "slate",
+            "w": 214,
+            "h": 56,
+            "tw": 172,
+            "th": 76
+          },
+          {
+            "id": "x3",
+            "kind": "object",
+            "label": "running-shoes",
+            "tone": "slate",
+            "w": 214,
+            "h": 56,
+            "tw": 172,
+            "th": 76
+          },
+          {
+            "id": "x4",
+            "kind": "object",
+            "label": "for",
+            "tone": "slate",
+            "w": 214,
+            "h": 56,
+            "tw": 172,
+            "th": 76
+          },
+          {
+            "id": "x5",
+            "kind": "object",
+            "label": "children’s",
+            "tone": "slate",
+            "w": 214,
+            "h": 56,
+            "tw": 172,
+            "th": 76
+          },
+          {
+            "id": "x6",
+            "kind": "object",
+            "label": "rooms",
+            "tone": "slate",
+            "w": 214,
+            "h": 56,
+            "tw": 172,
+            "th": 76
+          },
+          {
+            "id": "x7",
+            "kind": "object",
+            "label": "shoes",
+            "tone": "slate",
+            "w": 214,
+            "h": 56,
+            "tw": 172,
+            "th": 76
+          },
+          {
+            "id": "s1",
+            "kind": "object",
+            "label": "cut",
+            "tone": "blue",
+            "sub": "at spaces, - and :",
+            "w": 214,
+            "h": 56,
+            "tw": 130,
+            "th": 58
+          },
+          {
+            "id": "s2",
+            "kind": "object",
+            "label": "make small",
+            "tone": "blue",
+            "sub": "LAMPS → lamps",
+            "w": 214,
+            "h": 56,
+            "tw": 130,
+            "th": 58
+          },
+          {
+            "id": "s3",
+            "kind": "object",
+            "label": "throw out",
+            "tone": "blue",
+            "sub": "the, for",
+            "w": 214,
+            "h": 56,
+            "tw": 130,
+            "th": 58
+          },
+          {
+            "id": "s4",
+            "kind": "object",
+            "label": "back to the stem",
+            "tone": "blue",
+            "sub": "lamps → lamp",
+            "w": 214,
+            "h": 56,
+            "tw": 130,
+            "th": 58
+          }
+        ],
+        "keys": [
+          {
+            "caption": "“The waterproof LAMPS: running-shoes for children’s rooms”. This text should go into the index. But as what?",
+            "ms": 2900,
+            "set": {
+              "x0": {
+                "in": "w",
+                "slot": 0
+              },
+              "x1": {
+                "in": "w",
+                "slot": 1
+              },
+              "x2": {
+                "in": "w",
+                "slot": 2
+              },
+              "x3": {
+                "in": "w",
+                "slot": 3
+              },
+              "x4": {
+                "in": "w",
+                "slot": 4
+              },
+              "x5": {
+                "in": "w",
+                "slot": 5
+              },
+              "x6": {
+                "in": "w",
+                "slot": 6
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "First it’s **cut**, not only at spaces: *running-shoes* becomes two words, and the colon goes.",
+            "ms": 2800,
+            "set": {
+              "s1": {
+                "in": "s",
+                "slot": 0,
+                "state": "hot"
+              },
+              "x2": {
+                "label": "LAMPS",
+                "state": "hot"
+              },
+              "x3": {
+                "label": "running",
+                "state": "hot"
+              },
+              "x7": {
+                "in": "w",
+                "slot": 7,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Then everything’s made **small**. Nobody should have to think about capitals.",
+            "ms": 2300,
+            "set": {
+              "s1": {
+                "state": "live"
+              },
+              "s2": {
+                "in": "s",
+                "slot": 1,
+                "state": "hot"
+              },
+              "x3": {
+                "state": "live"
+              },
+              "x7": {
+                "state": "live"
+              },
+              "x2": {
+                "label": "lamps"
+              },
+              "x0": {
+                "label": "the",
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Words that are in every text help nobody. *the* and *for* are thrown out.",
+            "ms": 2500,
+            "set": {
+              "s2": {
+                "state": "live"
+              },
+              "s3": {
+                "in": "s",
+                "slot": 2,
+                "state": "hot"
+              },
+              "x2": {
+                "state": "live"
+              },
+              "x0": {
+                "state": "dead"
+              },
+              "x4": {
+                "state": "dead"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "And now the most important thing: back to the **stem**. lamps → lamp, running → run, shoes → shoe, children’s → children.",
+            "ms": 3500,
+            "set": {
+              "s3": {
+                "state": "live"
+              },
+              "s4": {
+                "in": "s",
+                "slot": 3,
+                "state": "hot"
+              },
+              "x0": {
+                "state": "gone"
+              },
+              "x4": {
+                "state": "gone"
+              },
+              "x2": {
+                "label": "lamp",
+                "state": "hot",
+                "tone": "green"
+              },
+              "x3": {
+                "label": "run",
+                "state": "hot",
+                "tone": "green"
+              },
+              "x7": {
+                "label": "shoe",
+                "state": "hot",
+                "tone": "green"
+              },
+              "x5": {
+                "label": "children",
+                "state": "hot",
+                "tone": "green"
+              },
+              "x6": {
+                "label": "room",
+                "state": "hot",
+                "tone": "green"
+              },
+              "x1": {
+                "tone": "green"
+              }
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "These four stations are called an **analyzer**. Each language has its own, because in each one the endings are different.",
+            "ms": 3200,
+            "set": {
+              "s4": {
+                "state": "live"
+              },
+              "x2": {
+                "state": "live"
+              },
+              "x3": {
+                "state": "live"
+              },
+              "x7": {
+                "state": "live"
+              },
+              "x5": {
+                "state": "live"
+              },
+              "x6": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              4
+            ]
+          }
+        ],
+        "code": "“The waterproof LAMPS: running-shoes for children’s rooms”\nStandardAnalyzer:   waterproof | lamps | running | shoes | children’s | rooms\n                    // “the” and “for” are missing already\nEnglishAnalyzer:    waterproof | lamp | run | shoe | children | room",
+        "lang": "text"
+      },
+      "scene": {
+        "code": "“Waterproof LAMPS”   ·   a million products   ·   200 ms at most",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What a search has to understand",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "LAMPS",
+                  "a lamp",
+                  "yes: one or many, capitals or not"
+                ],
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "lapm",
+                  "a lamp",
+                  "yes: fingers slip"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "lamp",
+                  "a clamp",
+                  "no! Just the same letters"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "waterproof lamps",
+                  "a waterproof lamp, a waterproof box",
+                  "both, but not in this order"
+                ],
+                "tone": "amber",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Typed",
+              "In the shop",
+              "Should it match?"
+            ],
+            "widths": [
+              1,
+              1.4,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The shop for this lesson",
+            "kind": "box",
+            "items": [],
+            "sub": "A million made-up products with a name and a description. 33,332 of them really are lamps. Each question goes to PostgreSQL and to Lucene.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 384,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The same on both sides",
+      "text": "The question has to go the same way.",
+      "keyIdea": "Index and question need the same analyzer. If they don’t fit, there’s no error, only “nothing found”.",
+      "metrics": [
+        {
+          "label": "Same analyzer",
+          "value": "33 of 33",
+          "tone": "ok"
+        },
+        {
+          "label": "Different ones",
+          "value": "0 of 33",
+          "tone": "risk"
+        }
+      ],
+      "sim": {
+        "title": "The same on both sides",
+        "source": "local",
+        "note": "Local run: Lucene.NET 4.8 with a thousand products, 33 of them lamps.",
+        "zones": [
+          {
+            "id": "i",
+            "label": "In the index",
+            "sub": "",
+            "tone": "teal",
+            "icon": "db",
+            "layout": "column",
+            "cellW": 290,
+            "cellH": 82,
+            "tCellW": 262,
+            "tCellH": 70,
+            "x": 20,
+            "y": 70,
+            "w": 310,
+            "h": 290,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 180
+          },
+          {
+            "id": "q",
+            "label": "The question becomes",
+            "sub": "",
+            "tone": "violet",
+            "icon": "search",
+            "layout": "column",
+            "cellW": 290,
+            "cellH": 82,
+            "tCellW": 262,
+            "tCellH": 70,
+            "x": 350,
+            "y": 70,
+            "w": 310,
+            "h": 290,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 180
+          },
+          {
+            "id": "r",
+            "label": "33 lamps are there. Found:",
+            "sub": "",
+            "tone": "slate",
+            "icon": "flag",
+            "layout": "row",
+            "cellW": 280,
+            "cellH": 82,
+            "tCellW": 186,
+            "tCellH": 78,
+            "x": 680,
+            "y": 70,
+            "w": 300,
+            "h": 290,
+            "tx": 10,
+            "ty": 274,
+            "tw": 580,
+            "th": 120
+          }
+        ],
+        "actors": [
+          {
+            "id": "i1",
+            "kind": "object",
+            "label": "lamp",
+            "tone": "teal",
+            "sub": "English analyzer",
+            "w": 250,
+            "h": 60,
+            "tw": 236,
+            "th": 54
+          },
+          {
+            "id": "i2",
+            "kind": "object",
+            "label": "run",
+            "tone": "teal",
+            "sub": "English analyzer",
+            "w": 250,
+            "h": 60,
+            "tw": 236,
+            "th": 54
+          },
+          {
+            "id": "q1",
+            "kind": "object",
+            "label": "lamp",
+            "tone": "violet",
+            "sub": "from “Lamps”",
+            "w": 250,
+            "h": 60,
+            "tw": 236,
+            "th": 54
+          },
+          {
+            "id": "q2",
+            "kind": "object",
+            "label": "run",
+            "tone": "violet",
+            "sub": "from “running”",
+            "w": 250,
+            "h": 60,
+            "tw": 236,
+            "th": 54
+          },
+          {
+            "id": "r1",
+            "kind": "object",
+            "label": "Lamps: 33",
+            "tone": "green",
+            "w": 250,
+            "h": 60,
+            "tw": 174,
+            "th": 62
+          },
+          {
+            "id": "r2",
+            "kind": "object",
+            "label": "running: 33",
+            "tone": "green",
+            "w": 250,
+            "h": 60,
+            "tw": 174,
+            "th": 62
+          },
+          {
+            "id": "r3",
+            "kind": "object",
+            "label": "runs: 33",
+            "tone": "green",
+            "w": 250,
+            "h": 60,
+            "tw": 174,
+            "th": 62
+          }
+        ],
+        "keys": [
+          {
+            "caption": "In the index there’s *lamp* now, not “LAMPS:”. What happens to the **question**?",
+            "ms": 2300,
+            "set": {
+              "i1": {
+                "in": "i",
+                "slot": 0
+              },
+              "i2": {
+                "in": "i",
+                "slot": 1
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "It goes through the same analyzer. “Lamps” becomes *lamp* too, and the two find each other. Even “runs” finds “running”.",
+            "ms": 3400,
+            "set": {
+              "q1": {
+                "in": "q",
+                "slot": 0
+              },
+              "q2": {
+                "in": "q",
+                "slot": 1
+              },
+              "r1": {
+                "in": "r",
+                "slot": 0
+              },
+              "r2": {
+                "in": "r",
+                "slot": 1
+              },
+              "r3": {
+                "in": "r",
+                "slot": 2
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Then somebody tidies up and takes the simple analyzer for the question. That’s only one line, after all.",
+            "ms": 2700,
+            "set": {
+              "r1": {
+                "state": "gone"
+              },
+              "r2": {
+                "state": "gone"
+              },
+              "r3": {
+                "state": "gone"
+              },
+              "q1": {
+                "label": "lamps",
+                "state": "hot",
+                "sub": "simple analyzer"
+              },
+              "q2": {
+                "label": "running",
+                "state": "hot",
+                "sub": "simple analyzer"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "*lamps* and *lamp*: for the index these are two different words. **0** hits. No error, no warning. “Sadly nothing found.”",
+            "ms": 3700,
+            "set": {
+              "q1": {
+                "state": "failed"
+              },
+              "q2": {
+                "state": "failed"
+              },
+              "r1": {
+                "in": "r",
+                "slot": 0,
+                "label": "Lamps: 0",
+                "tone": "red",
+                "state": "failed"
+              },
+              "r2": {
+                "in": "r",
+                "slot": 1,
+                "label": "running: 0",
+                "tone": "red",
+                "state": "failed"
+              },
+              "r3": {
+                "in": "r",
+                "slot": 2,
+                "label": "runs: 0",
+                "tone": "red",
+                "state": "failed"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "So both sides need the **same** one. And if you want a better analyzer, the whole index has to be built again. It’s full of the old words.",
+            "ms": 3900,
+            "set": {
+              "q1": {
+                "label": "lamp",
+                "state": "live",
+                "sub": "English analyzer"
+              },
+              "q2": {
+                "label": "run",
+                "state": "live",
+                "sub": "English analyzer"
+              },
+              "r1": {
+                "label": "Lamps: 33",
+                "tone": "green",
+                "state": "hot"
+              },
+              "r2": {
+                "label": "running: 33",
+                "tone": "green",
+                "state": "hot"
+              },
+              "r3": {
+                "label": "runs: 33",
+                "tone": "green",
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "German has one more trap: *Schreibtischlampe* stays one single word. Who types “Lampe” doesn’t find it. For that you need an analyzer that takes words apart.",
+            "ms": 4100,
+            "set": {},
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "index: EnglishAnalyzer      question: EnglishAnalyzer       ->  Lamps 33, running 33, runs 33\nindex: EnglishAnalyzer      question: StandardAnalyzer      ->  Lamps  0, running  0, runs  0\nGermanAnalyzer:  Schreibtischlampen -> schreibtischlamp      Lampe -> lamp",
+        "lang": "text",
+        "predict": {
+          "prompt": "The index was built with the English analyzer. The question now goes through a simple one that only makes the letters small. “Lamps” finds how many of the 33?",
+          "options": [
+            "All 33",
+            "None",
+            "Only those with a plural in the text"
+          ],
+          "answer": 1,
+          "explanation": "The index only knows *lamp*. *lamps* isn’t in it, so there’s nothing to fetch.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "“Waterproof LAMPS”   ·   a million products   ·   200 ms at most",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What a search has to understand",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "LAMPS",
+                  "a lamp",
+                  "yes: one or many, capitals or not"
+                ],
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "lapm",
+                  "a lamp",
+                  "yes: fingers slip"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "lamp",
+                  "a clamp",
+                  "no! Just the same letters"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "waterproof lamps",
+                  "a waterproof lamp, a waterproof box",
+                  "both, but not in this order"
+                ],
+                "tone": "amber",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Typed",
+              "In the shop",
+              "Should it match?"
+            ],
+            "widths": [
+              1,
+              1.4,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The shop for this lesson",
+            "kind": "box",
+            "items": [],
+            "sub": "A million made-up products with a name and a description. 33,332 of them really are lamps. Each question goes to PostgreSQL and to Lucene.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 384,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Who comes first?",
+      "text": "4,740 hits. Nobody looks at more than ten.",
+      "keyIdea": "BM25: rare words count more, repeating helps less and less, and in a short text a hit is worth more.",
+      "sim": {
+        "title": "Who comes first?",
+        "source": "local",
+        "note": "Local run: Lucene.NET 4.8 with a thousand names, points from its own explanation (`Explain`). Newer versions leave out a constant factor, the order stays the same.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "“desk lamp”: how well does it fit?",
+            "sub": "",
+            "tone": "blue",
+            "icon": "gauge",
+            "axis": {
+              "to": 5,
+              "step": 1,
+              "unit": "",
+              "rows": [
+                "Desk lamp",
+                "Desk chair",
+                "Desk with two drawers, a shelf, a cable box and a small lamp",
+                "Lamp lamp lamp lamp lamp lamp",
+                "Waterproof lamp"
+              ]
+            },
+            "cellH": 54,
+            "tCellH": 62,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 330,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 376
+          },
+          {
+            "id": "w",
+            "label": "What counts",
+            "sub": "",
+            "tone": "slate",
+            "icon": "filter",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 72,
+            "tCellW": 186,
+            "tCellH": 70,
+            "x": 20,
+            "y": 416,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 472,
+            "tw": 580,
+            "th": 112
+          }
+        ],
+        "actors": [
+          {
+            "id": "ad",
+            "kind": "bar",
+            "label": "desk 3.22",
+            "tone": "blue"
+          },
+          {
+            "id": "al",
+            "kind": "bar",
+            "label": "lamp 1.28",
+            "tone": "amber"
+          },
+          {
+            "id": "bd",
+            "kind": "bar",
+            "label": "desk 3.22",
+            "tone": "blue"
+          },
+          {
+            "id": "cd",
+            "kind": "bar",
+            "label": "desk 1.53",
+            "tone": "blue"
+          },
+          {
+            "id": "cl",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "dl",
+            "kind": "bar",
+            "label": "lamp 1.89",
+            "tone": "amber"
+          },
+          {
+            "id": "el",
+            "kind": "bar",
+            "label": "lamp 1.28",
+            "tone": "amber"
+          },
+          {
+            "id": "w1",
+            "kind": "object",
+            "label": "rare words",
+            "tone": "blue",
+            "sub": "desk: in 48 of 1,000",
+            "w": 290,
+            "h": 54,
+            "tw": 176,
+            "th": 56
+          },
+          {
+            "id": "w2",
+            "kind": "object",
+            "label": "many times",
+            "tone": "amber",
+            "sub": "helps less and less",
+            "w": 290,
+            "h": 54,
+            "tw": 176,
+            "th": 56
+          },
+          {
+            "id": "w3",
+            "kind": "object",
+            "label": "short texts",
+            "tone": "green",
+            "sub": "2 words, not 13",
+            "w": 290,
+            "h": 54,
+            "tw": 176,
+            "th": 56
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Five products fit somehow. Who comes first? Each word gives points.",
+            "ms": 2300,
+            "set": {},
+            "lines": []
+          },
+          {
+            "caption": "**Lamp** is in 299 of 1,000 products. That says little: 1.28 points.",
+            "ms": 2600,
+            "set": {
+              "al": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  1.28
+                ]
+              },
+              "el": {
+                "in": "x",
+                "slot": 4,
+                "span": [
+                  0,
+                  1.28
+                ]
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "**Desk** is only in 48. Who has that is much closer: 3.22 points. Rare words count more.",
+            "ms": 3000,
+            "set": {
+              "al": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  3.22,
+                  1.28
+                ]
+              },
+              "ad": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  3.22
+                ],
+                "state": "hot"
+              },
+              "bd": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  3.22
+                ],
+                "state": "hot"
+              },
+              "w1": {
+                "in": "w",
+                "slot": 0
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "“Lamp” six times in the name? Good for 1.89 points instead of 1.28. More often helps, but less and less. That was the oldest trick for getting to the top.",
+            "ms": 4000,
+            "set": {
+              "ad": {
+                "state": "live"
+              },
+              "bd": {
+                "state": "live"
+              },
+              "dl": {
+                "in": "x",
+                "slot": 3,
+                "span": [
+                  0,
+                  1.89
+                ],
+                "state": "hot"
+              },
+              "w2": {
+                "in": "w",
+                "slot": 1
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "And the long name? It has **both** words, and still only gets 2.13. In thirteen words two hits mean less than in two.",
+            "ms": 3500,
+            "set": {
+              "dl": {
+                "state": "live"
+              },
+              "cd": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  1.53
+                ],
+                "state": "hot"
+              },
+              "cl": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  1.53,
+                  0.61
+                ],
+                "state": "hot"
+              },
+              "w3": {
+                "in": "w",
+                "slot": 2
+              }
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "Three ideas, one formula: **BM25**. Lucene, Elasticsearch and Azure AI Search sort like this unless you say otherwise.",
+            "ms": 3400,
+            "set": {
+              "cd": {
+                "state": "live"
+              },
+              "cl": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Look at second place: a desk **chair**, without any lamp. If all words have to be there, you must say so.",
+            "ms": 3300,
+            "set": {
+              "bd": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              5
+            ]
+          }
+        ],
+        "code": "lamp: in 299 of 1,000 names     ->  1.21      how rare it is, as a number\ndesk: in  48 of 1,000 names     ->  3.03\n6 times instead of once         ->  1.89 instead of 1.28 points\n13 words instead of 2           ->  not even half of the points\nOccur.SHOULD: one is enough     Occur.MUST: has to be there",
+        "lang": "text",
+        "predict": {
+          "prompt": "The question is “desk lamp”, one word is enough. Who’s in second place after the desk lamp?",
+          "options": [
+            "“Lamp lamp lamp lamp lamp lamp”",
+            "“Desk chair”",
+            "“Desk with two drawers, … and a small lamp”"
+          ],
+          "answer": 1,
+          "explanation": "*desk* is rare and the name is short: 3.22 points. That beats both words in a long name.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "“Waterproof LAMPS”   ·   a million products   ·   200 ms at most",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What a search has to understand",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "LAMPS",
+                  "a lamp",
+                  "yes: one or many, capitals or not"
+                ],
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "lapm",
+                  "a lamp",
+                  "yes: fingers slip"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "lamp",
+                  "a clamp",
+                  "no! Just the same letters"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "waterproof lamps",
+                  "a waterproof lamp, a waterproof box",
+                  "both, but not in this order"
+                ],
+                "tone": "amber",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Typed",
+              "In the shop",
+              "Should it match?"
+            ],
+            "widths": [
+              1,
+              1.4,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The shop for this lesson",
+            "kind": "box",
+            "items": [],
+            "sub": "A million made-up products with a name and a description. 33,332 of them really are lamps. Each question goes to PostgreSQL and to Lucene.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 384,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Slips of the finger",
+      "text": "And now the last one: “lapm”.",
+      "keyIdea": "One slip helps the one who mistypes, and disturbs the one who types correctly. So exact hits have to weigh more.",
+      "metrics": [
+        {
+          "label": "lapm",
+          "value": "33,332 lamps",
+          "tone": "ok"
+        },
+        {
+          "label": "lamp",
+          "value": "plus 33,333 clamps",
+          "tone": "risk"
+        }
+      ],
+      "sim": {
+        "title": "Slips of the finger",
+        "source": "local",
+        "note": "Local run: Lucene.NET 4.8 with a million products. The picture shows eight of the words.",
+        "zones": [
+          {
+            "id": "q",
+            "label": "Typed",
+            "sub": "",
+            "tone": "violet",
+            "icon": "keyboard",
+            "layout": "column",
+            "cellW": 280,
+            "cellH": 82,
+            "tCellW": 262,
+            "tCellH": 82,
+            "x": 20,
+            "y": 70,
+            "w": 300,
+            "h": 290,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 268
+          },
+          {
+            "id": "w",
+            "label": "The list of words",
+            "sub": "",
+            "tone": "teal",
+            "icon": "tree",
+            "layout": "row",
+            "cellW": 140,
+            "cellH": 62,
+            "tCellW": 131,
+            "tCellH": 56,
+            "x": 340,
+            "y": 70,
+            "w": 300,
+            "h": 290,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 268
+          },
+          {
+            "id": "r",
+            "label": "Found",
+            "sub": "",
+            "tone": "slate",
+            "icon": "search",
+            "layout": "row",
+            "cellW": 300,
+            "cellH": 82,
+            "tCellW": 186,
+            "tCellH": 78,
+            "x": 660,
+            "y": 70,
+            "w": 320,
+            "h": 290,
+            "tx": 10,
+            "ty": 362,
+            "tw": 580,
+            "th": 120
+          }
+        ],
+        "actors": [
+          {
+            "id": "q1",
+            "kind": "object",
+            "label": "lapm",
+            "tone": "violet",
+            "sub": "the finger was too quick",
+            "w": 250,
+            "h": 60,
+            "tw": 240,
+            "th": 60
+          },
+          {
+            "id": "q2",
+            "kind": "object",
+            "label": "lamp",
+            "tone": "violet",
+            "sub": "quite right",
+            "w": 250,
+            "h": 60,
+            "tw": 240,
+            "th": 60
+          },
+          {
+            "id": "vbed",
+            "kind": "object",
+            "label": "bed",
+            "tone": "teal",
+            "w": 124,
+            "h": 46,
+            "tw": 120,
+            "th": 44
+          },
+          {
+            "id": "vchair",
+            "kind": "object",
+            "label": "chair",
+            "tone": "teal",
+            "w": 124,
+            "h": 46,
+            "tw": 120,
+            "th": 44
+          },
+          {
+            "id": "vclamp",
+            "kind": "object",
+            "label": "clamp",
+            "tone": "teal",
+            "w": 124,
+            "h": 46,
+            "tw": 120,
+            "th": 44
+          },
+          {
+            "id": "vlamp",
+            "kind": "object",
+            "label": "lamp",
+            "tone": "teal",
+            "w": 124,
+            "h": 46,
+            "tw": 120,
+            "th": 44
+          },
+          {
+            "id": "vpan",
+            "kind": "object",
+            "label": "pan",
+            "tone": "teal",
+            "w": 124,
+            "h": 46,
+            "tw": 120,
+            "th": 44
+          },
+          {
+            "id": "vshelf",
+            "kind": "object",
+            "label": "shelf",
+            "tone": "teal",
+            "w": 124,
+            "h": 46,
+            "tw": 120,
+            "th": 44
+          },
+          {
+            "id": "vtent",
+            "kind": "object",
+            "label": "tent",
+            "tone": "teal",
+            "w": 124,
+            "h": 46,
+            "tw": 120,
+            "th": 44
+          },
+          {
+            "id": "vvase",
+            "kind": "object",
+            "label": "vase",
+            "tone": "teal",
+            "w": 124,
+            "h": 46,
+            "tw": 120,
+            "th": 44
+          },
+          {
+            "id": "r0",
+            "kind": "object",
+            "label": "0 products",
+            "tone": "red",
+            "sub": "without help",
+            "w": 264,
+            "h": 60,
+            "tw": 174,
+            "th": 62
+          },
+          {
+            "id": "r1",
+            "kind": "object",
+            "label": "33,332 products",
+            "tone": "green",
+            "sub": "one slip allowed",
+            "w": 264,
+            "h": 60,
+            "tw": 174,
+            "th": 62
+          },
+          {
+            "id": "r2",
+            "kind": "object",
+            "label": "66,665 products",
+            "tone": "red",
+            "sub": "the clamps are back",
+            "w": 264,
+            "h": 60,
+            "tw": 174,
+            "th": 62
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "One question",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Somebody types *lapm*. This word isn’t in the index. Nothing found.",
+            "ms": 2400,
+            "set": {
+              "q1": {
+                "in": "q",
+                "slot": 0
+              },
+              "vbed": {
+                "in": "w",
+                "slot": 0
+              },
+              "vchair": {
+                "in": "w",
+                "slot": 1
+              },
+              "vclamp": {
+                "in": "w",
+                "slot": 2
+              },
+              "vlamp": {
+                "in": "w",
+                "slot": 3
+              },
+              "vpan": {
+                "in": "w",
+                "slot": 4
+              },
+              "vshelf": {
+                "in": "w",
+                "slot": 5
+              },
+              "vtent": {
+                "in": "w",
+                "slot": 6
+              },
+              "vvase": {
+                "in": "w",
+                "slot": 7
+              },
+              "r0": {
+                "in": "r",
+                "slot": 0
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "So the search looks for words that are **one slip** away: one letter more, one less, a wrong one, or two swapped.",
+            "ms": 3300,
+            "set": {
+              "vbed": {
+                "state": "hot"
+              },
+              "vchair": {
+                "state": "hot"
+              },
+              "vclamp": {
+                "state": "hot"
+              },
+              "vlamp": {
+                "state": "hot"
+              },
+              "vpan": {
+                "state": "hot"
+              },
+              "vshelf": {
+                "state": "hot"
+              },
+              "vtent": {
+                "state": "hot"
+              },
+              "vvase": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "It doesn’t go through the million products for that. Only through the list of **words**, and that’s short.",
+            "ms": 3000,
+            "set": {
+              "vbed": {
+                "state": "live"
+              },
+              "vchair": {
+                "state": "live"
+              },
+              "vclamp": {
+                "state": "live"
+              },
+              "vlamp": {
+                "state": "hot",
+                "tone": "green"
+              },
+              "vpan": {
+                "state": "live"
+              },
+              "vshelf": {
+                "state": "live"
+              },
+              "vtent": {
+                "state": "live"
+              },
+              "vvase": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "*lamp* is one slip away. 33,332 products, in about a millisecond.",
+            "ms": 2500,
+            "set": {
+              "r0": {
+                "state": "dead"
+              },
+              "r1": {
+                "in": "r",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "1.3 ms"
+            },
+            "tones": {
+              "t": "ok"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Great, then let’s allow one slip in every word, always!",
+            "ms": 2100,
+            "set": {
+              "r1": {
+                "state": "live"
+              },
+              "q2": {
+                "in": "q",
+                "slot": 1
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "Now somebody types *lamp*, quite correctly. And one letter more, that’s … *clamp*.",
+            "ms": 2900,
+            "set": {
+              "vclamp": {
+                "state": "hot",
+                "tone": "red"
+              },
+              "r2": {
+                "in": "r",
+                "slot": 2,
+                "state": "failed"
+              }
+            },
+            "counters": {
+              "t": "9.7 ms"
+            },
+            "tones": {
+              "t": "warn"
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "So: exact hits first, with more points. Help only if there’s little to be found, and none for short words. Elasticsearch’s `AUTO` allows one slip from three letters on, two from six.",
+            "ms": 4300,
+            "set": {
+              "r2": {
+                "state": "dead"
+              },
+              "vclamp": {
+                "state": "live",
+                "tone": "teal"
+              },
+              "r1": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              4
+            ]
+          }
+        ],
+        "code": "new TermQuery(new Term(\"name\", \"lapm\"))              // 0 hits\nnew FuzzyQuery(new Term(\"name\", \"lapm\"), 1)          // lamp: 33,332 hits\nnew FuzzyQuery(new Term(\"name\", \"lamp\"), 1)          // lamp, clamp: 66,665 hits\nexact { Boost = 2 }, Occur.SHOULD   +   fuzzy { Boost = 0.5f }, Occur.SHOULD",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "One slip is allowed in every word now. Somebody types “lamp”, without a mistake. What do they find?",
+          "options": [
+            "Only lamps, it’s typed correctly",
+            "Lamps and clamps",
+            "Nothing, there’s no slip in it"
+          ],
+          "answer": 1,
+          "explanation": "The search can’t know that it was meant like that. *clamp* is one letter away, so it’s in.",
+          "revealAt": 4
+        }
+      },
+      "scene": {
+        "code": "“Waterproof LAMPS”   ·   a million products   ·   200 ms at most",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What a search has to understand",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "LAMPS",
+                  "a lamp",
+                  "yes: one or many, capitals or not"
+                ],
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "lapm",
+                  "a lamp",
+                  "yes: fingers slip"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "lamp",
+                  "a clamp",
+                  "no! Just the same letters"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "waterproof lamps",
+                  "a waterproof lamp, a waterproof box",
+                  "both, but not in this order"
+                ],
+                "tone": "amber",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Typed",
+              "In the shop",
+              "Should it match?"
+            ],
+            "widths": [
+              1,
+              1.4,
+              1.6
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The shop for this lesson",
+            "kind": "box",
+            "items": [],
+            "sub": "A million made-up products with a name and a description. 33,332 of them really are lamps. Each question goes to PostgreSQL and to Lucene.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 384,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Do you need a search server?",
+      "text": "Now you know what one can do. That doesn’t mean you need one.",
+      "question": {
+        "prompt": "An internal tool with 20,000 articles on PostgreSQL. People look for words in titles and texts. What do you try first?",
+        "options": [
+          "An Elasticsearch cluster",
+          "The full-text search of PostgreSQL",
+          "LIKE with % on both sides"
+        ],
+        "answer": 1,
+        "explanation": "It took 9.6 ms with a million products. A second server is only worth it when you need more than that."
+      },
+      "scene": {
+        "code": "Not every search needs a search server",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What you have already, and what comes on top",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "LIKE 'lam%', with an index",
+                  "names from the beginning",
+                  "not in the middle, no plural"
+                ],
+                "tone": "slate",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Full text in PostgreSQL",
+                  "words, stems, simple ranking",
+                  "slips only with an extension"
+                ],
+                "tone": "blue",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Full-Text Search in SQL Server",
+                  "words, stems, simple ranking",
+                  "little to adjust"
+                ],
+                "tone": "blue",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "Elasticsearch, OpenSearch",
+                  "everything in this lesson, much data",
+                  "a cluster you look after"
+                ],
+                "tone": "teal",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "Azure AI Search",
+                  "the same, plus vectors",
+                  "rented by size, a second store"
+                ],
+                "tone": "teal",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Tool",
+              "Good for",
+              "Its limit"
+            ],
+            "widths": [
+              1.5,
+              1.4,
+              1.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "“waterproof lamps”, a million products",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "601 ms",
+                "value": "LIKE, two words",
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "text": "9.6 ms",
+                "value": "PostgreSQL full text",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "4.6 ms",
+                "value": "Lucene",
+                "tone": "green",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 358,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 479,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "A search is an index that’s been turned round, plus an opinion about what’s good.\\n\\nIn an interview: “LIKE with a leading % reads every row and only knows letters. A search builds an inverted index: for every word a list of documents. An analyzer turns texts into words, and it has to be the same one for index and question. BM25 sorts by how rare a word is, how often it’s there and how long the text is.”",
+      "scene": {
+        "code": "Words, not letters   ·   the same on both sides   ·   the rare counts",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "The index",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "word → products",
+                "value": "a list",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "texts read",
+                "value": "none",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "price",
+                "value": "with each save",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The analyzer",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "LAMPS: → lamp",
+                "value": "both sides",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "changed",
+                "value": "build it again",
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "text": "mixed up",
+                "value": "0 hits",
+                "tone": "red",
+                "id": "2"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 351,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 256,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "The order",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "rare word",
+                "value": "more points",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "6 times",
+                "value": "a bit more",
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "text": "long text",
+                "value": "less",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 678,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 422,
+              "w": 576
+            }
+          },
+          {
+            "id": "p",
+            "title": "Measured with a million products",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "66,665",
+                "value": "LIKE: with clamps",
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "text": "601 → 4.6 ms",
+                "value": "with an index",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "33 → 0",
+                "value": "wrong analyzer",
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "text": "lapm → lamp",
+                "value": "1.3 ms",
+                "tone": "green",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 588,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "An ordinary index is sorted from the first letter on, so it can’t help with something that may stand anywhere. LIKE with a leading percent sign reads all rows, and it compares letters: lamp is in clamp, but lamps isn’t in lamp. A full-text search builds an inverted index: an analyzer cuts each text into words, makes them small and goes back to the stem, and for each word there’s a list of the documents it’s in. The question goes through the same analyzer and only compares lists. That took 4.6 ms instead of 601 with a million products. BM25 then sorts by how rare a word is, how often it appears and how long the text is. I’d start with the full-text search of the database that’s there already.",
+    "codeCaption": "A search engine in fifty lines: analyzer, inverted index and BM25. Runs without anything else.",
+    "code": "// A small search engine: analyzer, inverted index, BM25.\nstring[] products =\n[\n    \"Desk lamp\", \"Desk chair\", \"Black clamp\", \"Waterproof lamp\", \"Lamp lamp lamp lamp\",\n    \"Desk with two drawers, a shelf and a small lamp\", \"Garden chair\", \"Waterproof box\", \"Reading lamp\", \"Kitchen table\",\n];\nvar index = new Dictionary<string, Dictionary<int, int>>();                   // word -> (product, how often)\nvar length = new int[products.Length];\nfor (var id = 0; id < products.Length; id++)\n{\n    foreach (var word in Words(products[id]))\n    {\n        var list = index.TryGetValue(word, out var known) ? known : index[word] = [];\n        list[id] = list.GetValueOrDefault(id) + 1;\n        length[id]++;\n    }\n}\n\nConsole.WriteLine($\"contains \\\"lamp\\\": {products.Count(p => p.Contains(\"lamp\", StringComparison.OrdinalIgnoreCase))} products, one is a clamp\");\nConsole.WriteLine($\"in the index:    {index[\"lamp\"].Count} products\");\nforeach (var question in new[] { \"Lamps\", \"desk lamp\", \"LAMPS, waterproof\" })\n{\n    Console.WriteLine($\"\\n{question}\");\n    foreach (var (id, points) in Search(question).Take(3)) { Console.WriteLine($\"  {points:0.00}  {products[id]}\"); }\n}\n\nIEnumerable<(int Id, double Points)> Search(string question)\n{\n    const double k1 = 1.2, b = 0.75;\n    var average = length.Average();\n    var points = new Dictionary<int, double>();\n    foreach (var word in Words(question).Where(index.ContainsKey))\n    {\n        var list = index[word];\n        var rare = Math.Log(1 + (products.Length - list.Count + 0.5) / (list.Count + 0.5));      // few have it: many points\n        foreach (var (id, often) in list)\n        {\n            var part = often / (often + k1 * (1 - b + b * length[id] / average));                 // often: more, but less and less\n            points[id] = points.GetValueOrDefault(id) + rare * part;\n        }\n    }\n    return points.OrderByDescending(p => p.Value).Select(p => (p.Key, p.Value));\n}\n\n// The analyzer. The same one for the index and for the question!\nstatic IEnumerable<string> Words(string text) => text.ToLowerInvariant()\n    .Split([' ', ',', '.', '-', ':'], StringSplitOptions.RemoveEmptyEntries)\n    .Where(w => w is not (\"a\" or \"and\" or \"the\" or \"with\" or \"for\"))\n    .Select(w => w.Length > 3 && w.EndsWith('s') ? w[..^1] : w);                                  // a very simple stem",
+    "traps": [
+      "**LIKE with a percent sign in front.** It reads every row, finds clamps and misses “lamps”.",
+      "**Two different analyzers.** 0 of 33 hits, without any error. Test it with a word in the plural.",
+      "**Changing the analyzer and leaving the index as it is.** It’s full of the old words. It has to be built again.",
+      "**Allowing slips everywhere.** “lamp” finds clamps again. Exact hits need more points, short words need no help.",
+      "**Taking OR for granted.** With “desk lamp” a desk chair came second. Say so if all words have to be there.",
+      "**Setting up a search server for 5,000 rows.** PostgreSQL needed 9.6 ms for a million. A second store costs more than that."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why can’t an ordinary index help with LIKE '%lamp%'?",
+      "options": [
+        "It’s sorted by the beginning, and the beginning is unknown",
+        "It doesn’t know capital letters",
+        "It’s only for numbers"
+      ],
+      "answer": 0,
+      "explanation": "It’s like looking for all names in the phone book with “ann” somewhere in the middle: you have to read them all."
+    },
+    {
+      "prompt": "What’s in an inverted index?",
+      "options": [
+        "All documents, sorted backwards",
+        "For each word the documents it’s in",
+        "The last questions and their results"
+      ],
+      "answer": 1,
+      "explanation": "That’s why a question doesn’t have to open any document. It compares lists."
+    },
+    {
+      "prompt": "After a small change the search finds nothing for “shoes”, but it does for “shoe”. What’s the most likely reason?",
+      "options": [
+        "The products are gone",
+        "The question no longer goes through the same analyzer as the index",
+        "The index is too big"
+      ],
+      "answer": 1,
+      "explanation": "In the index there’s the stem *shoe*. If the question isn’t brought back to the stem, the two don’t meet."
+    },
+    {
+      "prompt": "With BM25, which word gives more points?",
+      "options": [
+        "The one that’s in nearly every document",
+        "The one that’s only in a few",
+        "The longest one"
+      ],
+      "answer": 1,
+      "explanation": "A word that everybody has doesn’t say anything about what’s being looked for."
+    }
+  ]
+}

@@ -30,6 +30,22 @@ static class Partitions
         foreach (var n in new[] { 1, 4, 20, 100 }) { Console.WriteLine($"  {n,3} partitions: read with id and key 1 RU; question with the key about 3 RU; question without the key at least {2.5 * n:0} RU"); }
     }
 
+    /// <summary>The scenario "The bill has tripled": the same calls, before and after the container was divided. The rate is the example from the documentation for autoscale, not today's price list.</summary>
+    public static void Bill()
+    {
+        const double rate = 0.012, hours = 730;          // dollars for 100 RU/s and an hour; hours in a month
+        (string Name, int PerSecond, Func<int, bool, double> Price)[] calls =
+        [
+            ("my open orders", 800, (n, withKey) => withKey ? 3.4 : 2 + 2.5 * n),          // asks every partition, unless it has the key
+            ("order by id and key", 2_500, (_, _) => 1), ("orders of a customer", 600, (_, _) => 3.4), ("new order", 120, (_, _) => 9), ("new status", 90, (_, _) => 11),
+        ];
+        foreach (var (title, partitions, withKey) in new[] { ("October, 4 partitions", 4, false), ("December, 20 partitions", 20, false), ("20 partitions, question with the key", 20, true) })
+        {
+            var total = calls.Sum(c => c.PerSecond * c.Price(partitions, withKey)); Console.WriteLine($"{title}: {total:N0} RU/s, about ${total / 100 * rate * hours:N0} a month");
+            foreach (var c in calls) { var p = c.Price(partitions, withKey); Console.WriteLine($"  {c.Name,-22} {c.PerSecond,5:N0} a second x {p,4:0.0} RU = {c.PerSecond * p,6:N0} RU/s  {c.PerSecond * p / total,4:P0}"); }
+        }
+    }
+
     /// <summary>A write in Europe is in Asia after 80 to 160 ms. How often does a user who's sent there see the old state?</summary>
     public static void Stale()
     {

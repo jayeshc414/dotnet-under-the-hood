@@ -622,7 +622,18 @@ Slips found along the way:
 - **Load tests and performance budgets:** a pause of two seconds; ten callers who wait for their answer report a p99 of 9 ms, 250 new ones a second 1,910 ms.
 - **Diagnosing in production:** who gets in through the diagnostic port, what each look costs (a trace nothing, a gcdump of ten million objects 1.6 s of standstill), tools for a container without tools, and a password in plain text in a crash dump.
 
-The glossary has 155 new terms in this phase (694 in all).
+**NoSQL and search** (module 31): six lessons with 35 simulations. The same shop in PostgreSQL, Redis, the Cosmos DB emulator and Lucene, with a million products for the search (`tools/runs/nosql`). What the emulator can't show, prices, several partitions and several regions, comes from a model with the numbers of the documentation, and is labelled as one.
+
+- **Choosing a data store:** a page takes 0.17 ms with joins, 0.11 ms as a document and 0.12 ms from Redis, so speed isn't the reason; a new name changes 1 row or 3,336 documents. Writing into two stores loses 60 of 5,000 orders without an error, an outbox none.
+- **Modelling documents:** five reads 18 ms, one document 3.7 ms; a product with all its reviews in it sends 7.7 GB until it hits the 2 MB limit; without an ETag half of all changes are lost.
+- **Cosmos DB: partition keys and request units:** the day as a key turns 64 % of the writes away, shop and customer none; a question without the key gets dearer with every partition.
+- **Cosmos DB: consistency and the change feed:** 100 ms after a write three of four readers still see the old state in another region; five changes are one entry in the feed and a delete is none.
+- **How search works:** `LIKE '%lamp%'` finds clamps as well and "lamps" not at all; an inverted index answers in 4.6 instead of 601 ms; the wrong analyzer on one side finds 0 of 33, without an error.
+- **Search in practice:** page 50,001 takes 2,124 ms, or 76 ms with "after the last one"; rebuilding in place gives wrong answers for four seconds, an alias for none; six judged questions raise a mark from 0.64 to 0.94, and one change that sounded good lowered it.
+
+**One data scenario** (29 in all): a database bill that tripled although nobody had changed the code. A throughput raised for Black Friday had divided the container into 20 partitions, and one question without its key pays for each of them.
+
+The glossary has 188 new terms in this phase (727 in all).
 
 Slips found along the way:
 - The share card still said "14 modules" and ".NET 9". It names no numbers of its own any more, and a test compares the ones in the README with the course.
@@ -636,8 +647,10 @@ Slips found along the way:
 - `dotnet-counters` shows totals in its live view and changes per second in its file. A file is therefore no place to read the number of threads from.
 - A helper container that sees the app's processes but not its `/tmp` can't connect with `-p`. It works through `/proc/1/root/tmp` with `--diagnostic-port`.
 - A rule for `dotnet-monitor` that should react to slow requests never fired in two runs. The lesson only shows the one that did.
+- The lesson on documents first said that there's no transaction over two partitions in Cosmos DB. That has changed: distributed transactions are a public preview. The lesson says both now.
+- The Cosmos DB emulator reports a price of 1 for everything and has a single partition. No lesson takes a price from it.
 - Boxes in the drawings showed `**` and backticks literally in five places, and two boxes covered the edge of their neighbour. Two new checks look for both in all lessons.
 
 ## Next
 
-- The rest of phase 3: NoSQL and search, scenarios 27 to 33, and the new lessons in older modules. See the plan.
+- The rest of phase 3: scenarios 28 to 33, and the new lessons in older modules. See the plan.
