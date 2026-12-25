@@ -1,0 +1,2702 @@
+{
+  "id": "proxies-load-balancers",
+  "title": "Proxies, load balancers and time limits",
+  "intro": "Why all your users suddenly have the same address, why one slow instance is enough to slow down everybody, and why an order is saved after the user has seen an error. With nginx, YARP and a company proxy, measured.",
+  "caseStudy": {
+    "title": "One order, two parcels",
+    "question": "A customer orders a coffee machine, sees “504 Gateway Time-out” after 30 seconds and clicks again. Two days later two machines arrive. The app’s log shows no error at all, only two orders. Who has made a mistake?",
+    "answer": "Nobody, and that’s the problem. The proxy waited 30 seconds and then answered itself. The app needed 34, didn’t hear that the caller had gone, and saved the order.\n\nThree things help: the app gives up **before** the proxy does, it passes on the `CancellationToken`, and every order carries a key, so that a second one is recognised as the same."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "the caller"
+      },
+      {
+        "tone": "amber",
+        "label": "the proxy"
+      },
+      {
+        "tone": "teal",
+        "label": "your app"
+      },
+      {
+        "tone": "green",
+        "label": "right"
+      },
+      {
+        "tone": "red",
+        "label": "wrong"
+      },
+      {
+        "tone": "slate",
+        "label": "no matter"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Everybody has the same address",
+      "kind": "setup",
+      "text": "Hardly any app stands on the internet all by itself. There’s nearly always something in front of it: nginx, a cloud load balancer, an ingress. It makes a lot of things easier. And it changes what your app believes about the world.",
+      "keyIdea": "Behind a proxy your app sees the proxy, not the caller. The truth is in the forwarded headers, and you have to say whom you believe.",
+      "sim": {
+        "title": "Everybody has the same address",
+        "source": "local",
+        "note": "Local run: nginx 1.24 with HTTPS in front of four .NET 10 apps with different settings, 20 ms away from the caller.",
+        "zones": [
+          {
+            "id": "a",
+            "label": "Caller, 10.77.0.1",
+            "sub": "",
+            "tone": "violet",
+            "icon": "user",
+            "layout": "row",
+            "cellW": 210,
+            "cellH": 100,
+            "tCellW": 265,
+            "tCellH": 66,
+            "x": 20,
+            "y": 70,
+            "w": 240,
+            "h": 150,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 112
+          },
+          {
+            "id": "n",
+            "label": "nginx, 10.77.0.2",
+            "sub": "",
+            "tone": "amber",
+            "icon": "shield",
+            "layout": "row",
+            "cellW": 310,
+            "cellH": 100,
+            "tCellW": 265,
+            "tCellH": 66,
+            "x": 280,
+            "y": 70,
+            "w": 340,
+            "h": 150,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 112
+          },
+          {
+            "id": "p",
+            "label": "Your app",
+            "sub": "",
+            "tone": "teal",
+            "icon": "server",
+            "layout": "row",
+            "cellW": 310,
+            "cellH": 100,
+            "tCellW": 540,
+            "tCellH": 66,
+            "x": 640,
+            "y": 70,
+            "w": 340,
+            "h": 150,
+            "tx": 10,
+            "ty": 206,
+            "tw": 580,
+            "th": 112
+          },
+          {
+            "id": "c",
+            "label": "What the app believes",
+            "sub": "",
+            "tone": "slate",
+            "icon": "terminal",
+            "look": "console",
+            "layout": "column",
+            "cellW": 2000,
+            "cellH": 34,
+            "tCellH": 40,
+            "x": 20,
+            "y": 234,
+            "w": 960,
+            "h": 144,
+            "tx": 10,
+            "ty": 332,
+            "tw": 580,
+            "th": 162
+          }
+        ],
+        "actors": [
+          {
+            "id": "r",
+            "kind": "object",
+            "label": "https://api.lab",
+            "tone": "violet",
+            "sub": "the orders, please",
+            "w": 190,
+            "h": 70,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "e",
+            "kind": "object",
+            "label": "http, a new letter",
+            "tone": "amber",
+            "sub": "from 10.77.0.2",
+            "w": 270,
+            "h": 70,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "m",
+            "kind": "object",
+            "label": "“Who’s there?”",
+            "tone": "teal",
+            "w": 270,
+            "h": 70,
+            "tw": 420,
+            "th": 60
+          },
+          {
+            "id": "l1",
+            "kind": "line",
+            "label": "RemoteIpAddress  10.77.0.2",
+            "tone": "red"
+          },
+          {
+            "id": "l2",
+            "kind": "line",
+            "label": "Scheme           http",
+            "tone": "red"
+          },
+          {
+            "id": "l3",
+            "kind": "line",
+            "label": "/secure          307, 307, 307 …",
+            "tone": "red"
+          },
+          {
+            "id": "k1",
+            "kind": "line",
+            "label": "RemoteIpAddress  10.77.0.1",
+            "tone": "green"
+          },
+          {
+            "id": "k2",
+            "kind": "line",
+            "label": "Scheme           https",
+            "tone": "green"
+          },
+          {
+            "id": "k3",
+            "kind": "line",
+            "label": "/secure          200",
+            "tone": "green"
+          },
+          {
+            "id": "x1",
+            "kind": "line",
+            "label": "RemoteIpAddress  1.2.3.4",
+            "tone": "red"
+          }
+        ],
+        "counters": [
+          {
+            "id": "s",
+            "label": "The caller is",
+            "value": "…"
+          },
+          {
+            "id": "h",
+            "label": "Came over",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Ada opens `https://api.lab`. Her connection ends at **nginx**. That’s where the certificate is.",
+            "ms": 2600,
+            "set": {
+              "r": {
+                "in": "a",
+                "slot": 0
+              },
+              "e": {
+                "in": "n",
+                "slot": 0,
+                "label": "nginx",
+                "sub": "has the certificate"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "nginx opens a connection of its own to your app. A new letter, in a new envelope, and without HTTPS.",
+            "ms": 2900,
+            "set": {
+              "e": {
+                "label": "http, a new letter",
+                "sub": "from 10.77.0.2",
+                "state": "hot"
+              },
+              "m": {
+                "in": "p",
+                "slot": 0
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Your app looks at the sender: **nginx**. Ada, Ben and ten thousand others have the same address. A limit “100 requests per address” now locks out everybody at once.",
+            "ms": 3900,
+            "set": {
+              "e": {
+                "state": "live"
+              },
+              "m": {
+                "state": "hot"
+              },
+              "l1": {
+                "in": "c",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "s": "nginx"
+            },
+            "tones": {
+              "s": "risk"
+            },
+            "lines": []
+          },
+          {
+            "caption": "And it believes that the call came over `http`. So it sends Ada to `https`. nginx asks again over http, and round it goes, until the browser gives up.",
+            "ms": 3700,
+            "set": {
+              "l2": {
+                "in": "c",
+                "slot": 1
+              },
+              "l3": {
+                "in": "c",
+                "slot": 2
+              }
+            },
+            "counters": {
+              "s": "nginx",
+              "h": "http"
+            },
+            "tones": {
+              "h": "risk"
+            },
+            "lines": []
+          },
+          {
+            "caption": "nginx writes on the envelope who was there: `X-Forwarded-For` and `X-Forwarded-Proto`. The middleware reads it. Still wrong!",
+            "ms": 3200,
+            "set": {
+              "e": {
+                "sub": "+ X-Forwarded-For"
+              },
+              "l3": {
+                "state": "gone"
+              }
+            },
+            "lines": [
+              1,
+              2,
+              3
+            ]
+          },
+          {
+            "caption": "Because it only believes proxies that it **knows**. At first that’s just your own computer. Name yours, and everything’s right.",
+            "ms": 3400,
+            "set": {
+              "l1": {
+                "state": "gone"
+              },
+              "l2": {
+                "state": "gone"
+              },
+              "k1": {
+                "in": "c",
+                "slot": 0,
+                "state": "hot"
+              },
+              "k2": {
+                "in": "c",
+                "slot": 1
+              },
+              "k3": {
+                "in": "c",
+                "slot": 2
+              }
+            },
+            "counters": {
+              "s": "Ada",
+              "h": "https"
+            },
+            "tones": {
+              "s": "ok",
+              "h": "ok"
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "Some people just trust everybody instead. Then a stranger writes `X-Forwarded-For: 1.2.3.4` on the envelope, and your app believes it.",
+            "ms": 3700,
+            "set": {
+              "k1": {
+                "state": "gone"
+              },
+              "k2": {
+                "state": "live"
+              },
+              "x1": {
+                "in": "c",
+                "slot": 0,
+                "state": "hot"
+              },
+              "r": {
+                "label": "a stranger",
+                "sub": "lies on the envelope",
+                "tone": "red"
+              }
+            },
+            "counters": {
+              "s": "1.2.3.4"
+            },
+            "tones": {
+              "s": "risk"
+            },
+            "lines": [
+              5
+            ]
+          }
+        ],
+        "code": "proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;      # nginx\nproxy_set_header X-Forwarded-Proto $scheme;\napp.UseForwardedHeaders();                                          // the app\noptions.KnownProxies.Add(IPAddress.Parse(\"10.77.0.2\"));\noptions.KnownIPNetworks.Clear(); options.KnownProxies.Clear(); options.ForwardLimit = null;   // !",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "Your app limits each address to 100 requests a minute. It has just moved behind nginx. What happens?",
+          "options": [
+            "The same as before",
+            "All users share one limit, because all come from nginx",
+            "Nobody is limited any more"
+          ],
+          "answer": 1,
+          "explanation": "Seen from the app there’s only one caller left: the proxy.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "A proxy speaks for somebody else. For whom?",
+        "nodes": [
+          {
+            "id": "f",
+            "title": "A forward proxy: for the callers",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "stands",
+                "value": "at the exit of a company",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "knows",
+                "value": "who may go where",
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "text": "you see it as",
+                "value": "HTTPS_PROXY",
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "text": "the server sees",
+                "value": "the company’s address",
+                "tone": "slate",
+                "id": "3"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "r",
+            "title": "A reverse proxy: for the servers",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "stands",
+                "value": "at the entrance to your apps",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "does",
+                "value": "HTTPS, spreading, limits",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "you see it as",
+                "value": "nginx, YARP, a gateway",
+                "tone": "teal",
+                "id": "2"
+              },
+              {
+                "text": "the app sees",
+                "value": "the proxy’s address",
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 514,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 312,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Your request often passes both",
+            "kind": "box",
+            "items": [],
+            "sub": "Out through the customer’s proxy, in through your own. Each one ends a connection and starts a new one.",
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 534,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "In front of whom?",
+      "text": "“Proxy” means deputy. The question is only whose.",
+      "question": {
+        "prompt": "A customer’s network only lets traffic out through one machine. What is that?",
+        "options": [
+          "A reverse proxy",
+          "A forward proxy",
+          "A load balancer"
+        ],
+        "answer": 1,
+        "explanation": "It stands for the callers. A reverse proxy stands for the servers."
+      },
+      "scene": {
+        "code": "A proxy speaks for somebody else. For whom?",
+        "nodes": [
+          {
+            "id": "f",
+            "title": "A forward proxy: for the callers",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "stands",
+                "value": "at the exit of a company",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "knows",
+                "value": "who may go where",
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "text": "you see it as",
+                "value": "HTTPS_PROXY",
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "text": "the server sees",
+                "value": "the company’s address",
+                "tone": "slate",
+                "id": "3"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "r",
+            "title": "A reverse proxy: for the servers",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "stands",
+                "value": "at the entrance to your apps",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "does",
+                "value": "HTTPS, spreading, limits",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "you see it as",
+                "value": "nginx, YARP, a gateway",
+                "tone": "teal",
+                "id": "2"
+              },
+              {
+                "text": "the app sees",
+                "value": "the proxy’s address",
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 514,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 312,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Your request often passes both",
+            "kind": "box",
+            "items": [],
+            "sub": "Out through the customer’s proxy, in through your own. Each one ends a connection and starts a new one.",
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 534,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "One slow instance out of three",
+      "text": "Two instances are twice as good as one? Only if the load is spread cleverly.",
+      "keyIdea": "Round robin spreads requests evenly. What counts is spreading the waiting.",
+      "metrics": [
+        {
+          "label": "Round robin",
+          "value": "276/s",
+          "tone": "risk"
+        },
+        {
+          "label": "Least requests",
+          "value": "575/s",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "One slow instance out of three",
+        "source": "local",
+        "note": "Local run: YARP in front of three instances, 60 callers for 8 seconds, 20 ms away. The callers are averages.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "Where the 60 callers stand",
+            "sub": "",
+            "tone": "blue",
+            "icon": "user",
+            "axis": {
+              "to": 60,
+              "step": 10,
+              "unit": "",
+              "rows": [
+                "instance 1, 50 ms",
+                "instance 2, 50 ms",
+                "instance 3, 500 ms"
+              ]
+            },
+            "cellH": 70,
+            "tCellH": 70,
+            "x": 20,
+            "y": 70,
+            "w": 620,
+            "h": 270,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 276
+          },
+          {
+            "id": "g",
+            "label": "Its share of the requests",
+            "sub": "",
+            "tone": "slate",
+            "icon": "server",
+            "layout": "row",
+            "cellW": 290,
+            "cellH": 66,
+            "tCellW": 184,
+            "tCellH": 62,
+            "x": 660,
+            "y": 70,
+            "w": 320,
+            "h": 246,
+            "tx": 10,
+            "ty": 360,
+            "tw": 580,
+            "th": 100
+          }
+        ],
+        "actors": [
+          {
+            "id": "b1",
+            "kind": "bar",
+            "label": "20",
+            "tone": "green"
+          },
+          {
+            "id": "b2",
+            "kind": "bar",
+            "label": "20",
+            "tone": "green"
+          },
+          {
+            "id": "b3",
+            "kind": "bar",
+            "label": "20",
+            "tone": "amber"
+          },
+          {
+            "id": "s1",
+            "kind": "object",
+            "label": "33 %",
+            "tone": "teal",
+            "sub": "instance 1",
+            "w": 230,
+            "h": 54,
+            "tw": 168,
+            "th": 52
+          },
+          {
+            "id": "s2",
+            "kind": "object",
+            "label": "33 %",
+            "tone": "teal",
+            "sub": "instance 2",
+            "w": 230,
+            "h": 54,
+            "tw": 168,
+            "th": 52
+          },
+          {
+            "id": "s3",
+            "kind": "object",
+            "label": "33 %",
+            "tone": "teal",
+            "sub": "instance 3",
+            "w": 230,
+            "h": 54,
+            "tw": 168,
+            "th": 52
+          }
+        ],
+        "counters": [
+          {
+            "id": "a",
+            "label": "Answers a second",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Three instances and 60 callers who don’t rest. The balancer deals out requests like cards: one, two, three, one, two, three. That’s **round robin**.",
+            "ms": 3500,
+            "set": {
+              "b1": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  20
+                ]
+              },
+              "b2": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  20
+                ]
+              },
+              "b3": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  20
+                ]
+              },
+              "s1": {
+                "in": "g",
+                "slot": 0
+              },
+              "s2": {
+                "in": "g",
+                "slot": 1
+              },
+              "s3": {
+                "in": "g",
+                "slot": 2
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Instance 3 has a bad day. It takes 500 ms instead of 50. The balancer doesn’t notice, and goes on dealing.",
+            "ms": 2900,
+            "set": {
+              "b3": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  20
+                ],
+                "state": "hot"
+              },
+              "s3": {
+                "state": "hot",
+                "tone": "amber"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "A few seconds later: **48 of 60** callers stand in front of the slow one. The other two are almost idle.",
+            "ms": 3300,
+            "set": {
+              "b1": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  7
+                ],
+                "label": "7"
+              },
+              "b2": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  7
+                ],
+                "label": "7"
+              },
+              "b3": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  48
+                ],
+                "label": "48",
+                "tone": "red",
+                "state": "live"
+              },
+              "s3": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "a": "276"
+            },
+            "tones": {
+              "a": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "One slow instance slows down everybody. And no health check rings, because it **does** answer.",
+            "ms": 2700,
+            "set": {},
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Now the next request goes to whoever has the fewest open ones. Instance 3 only gets 7 %, and twice as many answers come out.",
+            "ms": 3500,
+            "set": {
+              "b1": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  20
+                ],
+                "label": "20"
+              },
+              "b2": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  20
+                ],
+                "label": "20"
+              },
+              "b3": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  21
+                ],
+                "label": "21",
+                "tone": "green"
+              },
+              "s1": {
+                "label": "47 %"
+              },
+              "s2": {
+                "label": "46 %"
+              },
+              "s3": {
+                "label": "7 %"
+              }
+            },
+            "counters": {
+              "a": "575"
+            },
+            "tones": {
+              "a": "ok"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Even simpler: draw **two** at random and take the one with less to do. Nearly as good, and several balancers don’t have to talk to each other. YARP does that by default.",
+            "ms": 4000,
+            "set": {
+              "s1": {
+                "label": "46 %"
+              },
+              "s2": {
+                "label": "47 %"
+              }
+            },
+            "counters": {
+              "a": "574"
+            },
+            "tones": {
+              "a": "ok"
+            },
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "LoadBalancingPolicy = \"RoundRobin\"\nLoadBalancingPolicy = \"LeastRequests\"\nLoadBalancingPolicy = \"PowerOfTwoChoices\"     // YARP’s default",
+        "lang": "text",
+        "predict": {
+          "prompt": "Requests are dealt out evenly, and one of three instances is ten times slower. How many of the 60 callers stand at the slow one?",
+          "options": [
+            "20, a third",
+            "About 30",
+            "48"
+          ],
+          "answer": 2,
+          "explanation": "It gets a third of the requests, but keeps each ten times longer.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "A proxy speaks for somebody else. For whom?",
+        "nodes": [
+          {
+            "id": "f",
+            "title": "A forward proxy: for the callers",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "stands",
+                "value": "at the exit of a company",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "knows",
+                "value": "who may go where",
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "text": "you see it as",
+                "value": "HTTPS_PROXY",
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "text": "the server sees",
+                "value": "the company’s address",
+                "tone": "slate",
+                "id": "3"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "r",
+            "title": "A reverse proxy: for the servers",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "stands",
+                "value": "at the entrance to your apps",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "does",
+                "value": "HTTPS, spreading, limits",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "you see it as",
+                "value": "nginx, YARP, a gateway",
+                "tone": "teal",
+                "id": "2"
+              },
+              {
+                "text": "the app sees",
+                "value": "the proxy’s address",
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 514,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 312,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Your request often passes both",
+            "kind": "box",
+            "items": [],
+            "sub": "Out through the customer’s proxy, in through your own. Each one ends a connection and starts a new one.",
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 534,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "How deep does it look?",
+      "text": "There are balancers that only see connections, and others that read every request. That’s a popular interview question, and with gRPC it’s a real problem.",
+      "question": {
+        "prompt": "Ten instances of a gRPC service stand behind a layer 4 balancer. One of them is at 100 %, nine are bored. Why?",
+        "options": [
+          "gRPC is too fast",
+          "The caller has one connection, and it ends at one instance",
+          "Nine have failed the health check"
+        ],
+        "answer": 1,
+        "explanation": "You need a balancer that understands HTTP/2, or a client that spreads the calls itself."
+      },
+      "scene": {
+        "code": "How deep does the balancer look?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Two kinds",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "sees",
+                  "addresses and ports",
+                  "the whole request"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "spreads",
+                  "connections",
+                  "requests"
+                ],
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "can",
+                  "be very fast",
+                  "choose by path, retry, log"
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "HTTPS",
+                  "passes it on",
+                  "ends it"
+                ],
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "for example",
+                  "AWS NLB, Azure Load Balancer",
+                  "nginx, YARP, AWS ALB"
+                ],
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "",
+              "Layer 4",
+              "Layer 7"
+            ],
+            "widths": [
+              0.8,
+              1.3,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The trap with HTTP/2 and gRPC",
+            "kind": "box",
+            "items": [],
+            "sub": "They send everything over one connection. A layer 4 balancer spreads connections, so one instance gets it all.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 358,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 395,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The order that was saved anyway",
+      "text": "A 504 only says that somebody has stopped waiting. It says nothing about what your app is doing.",
+      "keyIdea": "After a time-out you don’t know whether it happened. Pass on the token, let the inside give up first, and make orders safe to repeat.",
+      "sim": {
+        "title": "The order that was saved anyway",
+        "source": "local",
+        "note": "Local run: nginx 1.24 in front of a .NET 10 app. With the token the app stopped after 2,003 ms, without it it finished after 5,003 ms.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "One order that takes five seconds today",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 6,
+              "step": 1,
+              "unit": "s",
+              "rows": [
+                "the caller",
+                "nginx",
+                "the app"
+              ],
+              "marks": 1
+            },
+            "cellH": 62,
+            "tCellH": 66,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 266,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 288
+          }
+        ],
+        "actors": [
+          {
+            "id": "m",
+            "kind": "mark",
+            "label": "nginx gives up",
+            "tone": "red"
+          },
+          {
+            "id": "c",
+            "kind": "bar",
+            "label": "waits",
+            "tone": "violet"
+          },
+          {
+            "id": "c2",
+            "kind": "bar",
+            "label": "504. “Oh, then once more.”",
+            "tone": "red"
+          },
+          {
+            "id": "n",
+            "kind": "bar",
+            "label": "waits, 2 s at most",
+            "tone": "amber"
+          },
+          {
+            "id": "a",
+            "kind": "bar",
+            "label": "reserves, charges, writes …",
+            "tone": "teal"
+          },
+          {
+            "id": "s",
+            "kind": "bar",
+            "label": "saved",
+            "tone": "green"
+          },
+          {
+            "id": "st",
+            "kind": "bar",
+            "label": "stopped",
+            "tone": "slate"
+          }
+        ],
+        "counters": [
+          {
+            "id": "c",
+            "label": "The caller gets",
+            "value": "…"
+          },
+          {
+            "id": "o",
+            "label": "Orders",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The payment service is slow today, so an order takes 5 seconds. nginx has been told to wait for 2.",
+            "ms": 2700,
+            "set": {
+              "c": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  2
+                ]
+              },
+              "n": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  2
+                ]
+              },
+              "a": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  2
+                ]
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Two seconds are over. nginx loses patience, and the caller gets a **504**.",
+            "ms": 2300,
+            "set": {
+              "m": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  2
+                ]
+              },
+              "n": {
+                "state": "done"
+              },
+              "c2": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  2,
+                  2.6
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "c": "504"
+            },
+            "tones": {
+              "c": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "And your app? It works on. Nobody has told it. Well, somebody has, but it isn’t listening.",
+            "ms": 2900,
+            "set": {
+              "c2": {
+                "state": "live"
+              },
+              "a": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  5
+                ]
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "At 5 seconds the order is **saved**. The caller has read “error” and has long since clicked again. Two orders.",
+            "ms": 3300,
+            "set": {
+              "s": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  5,
+                  0.9
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "o": "1, then 2"
+            },
+            "tones": {
+              "o": "risk"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Now it listens: the token `ct` says when the caller has gone. After 2 seconds the work stops, and nothing is saved.",
+            "ms": 3300,
+            "set": {
+              "s": {
+                "state": "gone"
+              },
+              "a": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  2
+                ],
+                "label": "works …"
+              },
+              "st": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  2,
+                  0.9
+                ]
+              }
+            },
+            "counters": {
+              "o": "0"
+            },
+            "tones": {
+              "o": "ok"
+            },
+            "lines": [
+              3,
+              4
+            ]
+          },
+          {
+            "caption": "And better still: whoever is further **inside** gives up earlier. Database 5 seconds, app 10, proxy 30, caller 100. Then the error comes from the place that knows the reason.",
+            "ms": 4200,
+            "set": {},
+            "lines": [
+              5
+            ]
+          }
+        ],
+        "code": "proxy_read_timeout 2s;                               # nginx, 60 s if you say nothing\napp.MapPost(\"/orders\", async (Order order) => …);\napp.MapPost(\"/orders\", async (Order order, CancellationToken ct) => {\n    await payments.ChargeAsync(order, ct); … });\ncaller 100 s  >  proxy 30 s  >  app 10 s  >  database 5 s",
+        "lang": "text",
+        "predict": {
+          "prompt": "After 2 seconds nginx gives up and answers 504. What does your app do, which would have needed 5?",
+          "options": [
+            "It stops, the connection is closed",
+            "It goes on and saves the order",
+            "It starts again"
+          ],
+          "answer": 1,
+          "explanation": "It only stops if your code passes on the `CancellationToken` and something looks at it.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "How deep does the balancer look?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Two kinds",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "sees",
+                  "addresses and ports",
+                  "the whole request"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "spreads",
+                  "connections",
+                  "requests"
+                ],
+                "hotCells": [
+                  1
+                ],
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "can",
+                  "be very fast",
+                  "choose by path, retry, log"
+                ],
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "HTTPS",
+                  "passes it on",
+                  "ends it"
+                ],
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "for example",
+                  "AWS NLB, Azure Load Balancer",
+                  "nginx, YARP, AWS ALB"
+                ],
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "",
+              "Layer 4",
+              "Layer 7"
+            ],
+            "widths": [
+              0.8,
+              1.3,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The trap with HTTP/2 and gRPC",
+            "kind": "box",
+            "items": [],
+            "sub": "They send everything over one connection. A layer 4 balancer spreads connections, so one instance gets it all.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 358,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 395,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "502, 503 or 504?",
+      "text": "Three numbers that many people mix up. Yet each points at another place.",
+      "question": {
+        "prompt": "Users report 504s. In your app’s log there isn’t a single error for that time. What does that mean?",
+        "options": [
+          "The users are mistaken",
+          "The app was too slow for the proxy, and may even have finished",
+          "The app was off"
+        ],
+        "answer": 1,
+        "explanation": "If it had been off, it would have been a 502. The 504 was written by the proxy."
+      },
+      "scene": {
+        "code": "5xx: who is speaking?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Read the number, then ask who said it",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "500",
+                  "your app",
+                  "an exception",
+                  "its log"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "502",
+                  "the proxy",
+                  "nobody there, or the line broke",
+                  "restarts, port, idle limits"
+                ],
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "503",
+                  "app or balancer",
+                  "not ready, or no healthy instance",
+                  "health checks"
+                ],
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "504",
+                  "the proxy",
+                  "too slow",
+                  "slow calls: the app may be done by now"
+                ],
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Code",
+              "Who says it?",
+              "What has happened?",
+              "Look at"
+            ],
+            "widths": [
+              0.6,
+              1.1,
+              1.8,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The app’s log has no 502 and no 504",
+            "kind": "box",
+            "items": [],
+            "sub": "It never sent them. You find them in the log of the proxy, together with the time it had waited.",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 403,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "They pass each other on the way",
+      "text": "Every few hours a single order fails with a 502. Only orders, never anything else, and nobody can repeat it. You’ll meet this one sooner or later.",
+      "keyIdea": "Whoever asks must hang up first. The proxy’s idle limit has to be shorter than your app’s.",
+      "metrics": [
+        {
+          "label": "The app first",
+          "value": "51 of 600",
+          "tone": "risk"
+        },
+        {
+          "label": "The proxy first",
+          "value": "0 of 600",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "They pass each other on the way",
+        "source": "local",
+        "note": "Local run: 600 callers with SocketsHttpHandler, which YARP uses too, came back after 1.9 to 3.1 seconds. The app closed idle connections after 2.",
+        "zones": [
+          {
+            "id": "p",
+            "label": "The proxy asks",
+            "sub": "",
+            "tone": "amber",
+            "icon": "shield",
+            "layout": "column",
+            "cellW": 190,
+            "cellH": 94,
+            "tCellW": 172,
+            "tCellH": 130,
+            "x": 20,
+            "y": 70,
+            "w": 220,
+            "h": 250,
+            "tx": 10,
+            "ty": 80,
+            "tw": 186,
+            "th": 330
+          },
+          {
+            "id": "l",
+            "label": "The line",
+            "sub": "",
+            "tone": "slate",
+            "icon": "plug",
+            "layout": "column",
+            "cellW": 450,
+            "cellH": 94,
+            "tCellW": 172,
+            "tCellH": 130,
+            "x": 260,
+            "y": 70,
+            "w": 480,
+            "h": 250,
+            "tx": 206,
+            "ty": 80,
+            "tw": 188,
+            "th": 330
+          },
+          {
+            "id": "a",
+            "label": "Your app",
+            "sub": "",
+            "tone": "teal",
+            "icon": "server",
+            "layout": "column",
+            "cellW": 190,
+            "cellH": 94,
+            "tCellW": 172,
+            "tCellH": 130,
+            "x": 760,
+            "y": 70,
+            "w": 220,
+            "h": 250,
+            "tx": 404,
+            "ty": 80,
+            "tw": 186,
+            "th": 330
+          }
+        ],
+        "actors": [
+          {
+            "id": "o",
+            "kind": "object",
+            "label": "a new order",
+            "tone": "violet",
+            "sub": "POST",
+            "w": 176,
+            "h": 72,
+            "tw": 160,
+            "th": 78
+          },
+          {
+            "id": "g",
+            "kind": "object",
+            "label": "“I’m closing”",
+            "tone": "red",
+            "sub": "idle for 2 s",
+            "w": 176,
+            "h": 72,
+            "tw": 160,
+            "th": 78
+          },
+          {
+            "id": "q",
+            "kind": "object",
+            "label": "the open line",
+            "tone": "green",
+            "sub": "from last time",
+            "w": 176,
+            "h": 72,
+            "tw": 160,
+            "th": 78
+          },
+          {
+            "id": "e",
+            "kind": "object",
+            "label": "502",
+            "tone": "red",
+            "sub": "for the user",
+            "w": 176,
+            "h": 72,
+            "tw": 160,
+            "th": 78
+          }
+        ],
+        "counters": [
+          {
+            "id": "e",
+            "label": "Errors",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The last request has been answered. The connection stays **open** for the next one. That saves two trips.",
+            "ms": 2700,
+            "set": {
+              "q": {
+                "in": "l",
+                "slot": 0
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Your app tidies up: whoever has been silent for 2 seconds is dropped. The goodbye sets off.",
+            "ms": 2500,
+            "set": {
+              "g": {
+                "in": "a",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "At the same moment there’s a new order. The proxy takes the open line. It can’t know anything of the goodbye yet.",
+            "ms": 3100,
+            "set": {
+              "g": {
+                "state": "live",
+                "in": "l",
+                "slot": 1
+              },
+              "o": {
+                "in": "p",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Each needs 50 ms for its way. They pass each other in the middle.",
+            "ms": 2300,
+            "set": {
+              "o": {
+                "state": "hot",
+                "in": "l",
+                "slot": 0
+              },
+              "q": {
+                "state": "gone"
+              },
+              "g": {
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "The order stands in front of a closed door. Has it been carried out or not? The proxy can’t know. So it doesn’t try again, and says **502**.",
+            "ms": 3500,
+            "set": {
+              "o": {
+                "in": "a",
+                "slot": 0,
+                "state": "failed"
+              },
+              "g": {
+                "in": "p",
+                "slot": 1,
+                "state": "live"
+              },
+              "e": {
+                "in": "p",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "e": "51 of 600"
+            },
+            "tones": {
+              "e": "risk"
+            },
+            "lines": []
+          },
+          {
+            "caption": "A GET is harmless. It’s quietly repeated on a new line, and nobody notices. That’s why it only ever hits the **orders**.",
+            "ms": 3300,
+            "set": {
+              "e": {
+                "state": "gone"
+              },
+              "o": {
+                "label": "GET",
+                "sub": "again, by itself",
+                "state": "live",
+                "tone": "green"
+              }
+            },
+            "counters": {
+              "e": "0 with GET"
+            },
+            "tones": {
+              "e": "ok"
+            },
+            "lines": []
+          },
+          {
+            "caption": "The cure: whoever **asks** hangs up first. If the proxy lets go after 1 second and the app after 2, there’s nobody left to cross.",
+            "ms": 3600,
+            "set": {
+              "g": {
+                "in": "p",
+                "slot": 1,
+                "label": "hangs up first",
+                "sub": "after 1 s",
+                "tone": "green"
+              },
+              "o": {
+                "label": "a new order",
+                "sub": "POST",
+                "tone": "violet"
+              },
+              "q": {
+                "in": "l",
+                "slot": 0,
+                "state": "live",
+                "label": "a new line",
+                "sub": "nothing to cross"
+              }
+            },
+            "counters": {
+              "e": "0 of 600"
+            },
+            "tones": {
+              "e": "ok"
+            },
+            "lines": [
+              2,
+              3
+            ]
+          }
+        ],
+        "code": "kestrel.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(2);     // never shorter than the proxy’s\nthe defaults:  Kestrel 130 s   >   nginx 60 s,  AWS ALB 60 s\nhandler.PooledConnectionIdleTimeout = TimeSpan.FromSeconds(1);",
+        "lang": "text",
+        "predict": {
+          "prompt": "Your app closes idle connections after 2 seconds, the proxy after 60. Every now and then an order fails with a 502, a GET never does. Why?",
+          "options": [
+            "Orders are larger",
+            "The proxy repeats a GET, but not an order",
+            "A GET uses another port"
+          ],
+          "answer": 1,
+          "explanation": "If it isn’t sure whether an order was carried out, it may not simply repeat it.",
+          "revealAt": 4
+        }
+      },
+      "scene": {
+        "code": "5xx: who is speaking?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Read the number, then ask who said it",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "500",
+                  "your app",
+                  "an exception",
+                  "its log"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "502",
+                  "the proxy",
+                  "nobody there, or the line broke",
+                  "restarts, port, idle limits"
+                ],
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "503",
+                  "app or balancer",
+                  "not ready, or no healthy instance",
+                  "health checks"
+                ],
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "504",
+                  "the proxy",
+                  "too slow",
+                  "slow calls: the app may be done by now"
+                ],
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Code",
+              "Who says it?",
+              "What has happened?",
+              "Look at"
+            ],
+            "widths": [
+              0.6,
+              1.1,
+              1.8,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The app’s log has no 502 and no 504",
+            "kind": "box",
+            "items": [],
+            "sub": "It never sent them. You find them in the log of the proxy, together with the time it had waited.",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 403,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The proxy at the customer’s",
+      "text": "If you work at customers’ sites, this is your first Monday: on your laptop everything works, in their network nothing does.",
+      "keyIdea": "`HTTPS_PROXY`, `NO_PROXY` and the company’s root certificate. Ask for all three before you travel.",
+      "sim": {
+        "title": "The proxy at the customer’s",
+        "source": "local",
+        "note": "Local run: a .NET 10 program behind a small proxy, once as a tunnel, once with certificates of its own.",
+        "zones": [
+          {
+            "id": "m",
+            "label": "Your program",
+            "sub": "",
+            "tone": "violet",
+            "icon": "code",
+            "layout": "row",
+            "cellW": 250,
+            "cellH": 100,
+            "tCellW": 265,
+            "tCellH": 66,
+            "x": 20,
+            "y": 70,
+            "w": 280,
+            "h": 150,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 112
+          },
+          {
+            "id": "c",
+            "label": "The proxy of the company",
+            "sub": "",
+            "tone": "amber",
+            "icon": "shield",
+            "layout": "row",
+            "cellW": 310,
+            "cellH": 100,
+            "tCellW": 265,
+            "tCellH": 66,
+            "x": 320,
+            "y": 70,
+            "w": 340,
+            "h": 150,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 112
+          },
+          {
+            "id": "o",
+            "label": "Outside, and inside",
+            "sub": "",
+            "tone": "teal",
+            "icon": "globe",
+            "layout": "row",
+            "cellW": 135,
+            "cellH": 100,
+            "tCellW": 280,
+            "tCellH": 66,
+            "x": 680,
+            "y": 70,
+            "w": 300,
+            "h": 150,
+            "tx": 10,
+            "ty": 206,
+            "tw": 580,
+            "th": 112
+          },
+          {
+            "id": "l",
+            "label": "What the proxy sees",
+            "sub": "",
+            "tone": "slate",
+            "icon": "eye",
+            "look": "console",
+            "layout": "column",
+            "cellW": 2000,
+            "cellH": 34,
+            "tCellH": 40,
+            "x": 20,
+            "y": 234,
+            "w": 960,
+            "h": 144,
+            "tx": 10,
+            "ty": 332,
+            "tw": 580,
+            "th": 162
+          }
+        ],
+        "actors": [
+          {
+            "id": "m1",
+            "kind": "object",
+            "label": "GET the prices",
+            "tone": "violet",
+            "w": 230,
+            "h": 70,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "t",
+            "kind": "object",
+            "label": "a tunnel",
+            "tone": "slate",
+            "sub": "the content is sealed",
+            "w": 280,
+            "h": 70,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "p1",
+            "kind": "object",
+            "label": "partner",
+            "tone": "teal",
+            "sub": "outside",
+            "w": 122,
+            "h": 70,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "p2",
+            "kind": "object",
+            "label": "stock",
+            "tone": "blue",
+            "sub": "10.77.0.3",
+            "w": 122,
+            "h": 70,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "l1",
+            "kind": "line",
+            "label": "CONNECT api.lab:8443",
+            "tone": "slate"
+          },
+          {
+            "id": "l2",
+            "kind": "line",
+            "label": "GET http://10.77.0.3:6001/   403",
+            "tone": "red"
+          },
+          {
+            "id": "l3",
+            "kind": "line",
+            "label": "GET /plain/   Authorization: Bearer ada",
+            "tone": "red"
+          }
+        ],
+        "counters": [
+          {
+            "id": "g",
+            "label": "Your program gets",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "At home your program called the partner directly. At the customer’s nothing leaves the house except through a **proxy**.",
+            "ms": 3100,
+            "set": {
+              "m1": {
+                "in": "m",
+                "slot": 0
+              },
+              "p1": {
+                "in": "o",
+                "slot": 0
+              },
+              "p2": {
+                "in": "o",
+                "slot": 1
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "`HTTPS_PROXY` tells .NET where it is. Now your program asks it for a **tunnel**: `CONNECT`. The proxy learns the name, nothing else.",
+            "ms": 3300,
+            "set": {
+              "m1": {
+                "state": "hot"
+              },
+              "t": {
+                "in": "c",
+                "slot": 0
+              },
+              "l1": {
+                "in": "l",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "g": "200"
+            },
+            "tones": {
+              "g": "ok"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Only now your **own** services also go there. And the proxy has never heard of them: 403.",
+            "ms": 2800,
+            "set": {
+              "m1": {
+                "state": "live",
+                "label": "GET the stock"
+              },
+              "p2": {
+                "state": "hot"
+              },
+              "t": {
+                "state": "waiting"
+              },
+              "l2": {
+                "in": "l",
+                "slot": 1
+              }
+            },
+            "counters": {
+              "g": "403"
+            },
+            "tones": {
+              "g": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "`NO_PROXY` lists the exceptions. In .NET `.lab` works, but `*.lab` and `10.77.0.0/16` have **no effect**, and nobody warns you.",
+            "ms": 3600,
+            "set": {
+              "l2": {
+                "state": "gone"
+              },
+              "p2": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "g": "200"
+            },
+            "tones": {
+              "g": "ok"
+            },
+            "lines": [
+              2,
+              3
+            ]
+          },
+          {
+            "caption": "The next company looks into the tunnel. Its proxy opens HTTPS and shows a certificate of its **own**. Your program doesn’t know who signed it: `PartialChain`.",
+            "ms": 3900,
+            "set": {
+              "m1": {
+                "label": "GET the prices",
+                "state": "failed",
+                "sub": "PartialChain"
+              },
+              "t": {
+                "label": "opened",
+                "sub": "a certificate of its own",
+                "state": "hot",
+                "tone": "red"
+              },
+              "l1": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "g": "an error"
+            },
+            "tones": {
+              "g": "risk"
+            },
+            "lines": []
+          },
+          {
+            "caption": "So the company’s root certificate has to go into your image. Now it works, and the proxy **reads along**. Even your token.",
+            "ms": 3500,
+            "set": {
+              "m1": {
+                "state": "live",
+                "sub": ""
+              },
+              "t": {
+                "state": "live"
+              },
+              "l3": {
+                "in": "l",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "g": "200"
+            },
+            "tones": {
+              "g": "warn"
+            },
+            "lines": [
+              4,
+              5
+            ]
+          },
+          {
+            "caption": "And please don’t switch off the check. Then you accept **any** certificate, not just the company’s.",
+            "ms": 2600,
+            "set": {
+              "l3": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              6
+            ]
+          }
+        ],
+        "code": "HTTPS_PROXY=http://proxy.customer.example:3128\nNO_PROXY=.lab,10.77.0.3            # works\nNO_PROXY=*.lab,10.77.0.0/16        # .NET ignores these\nCOPY company-root.crt /usr/local/share/ca-certificates/\nRUN update-ca-certificates\nServerCertificateCustomValidationCallback = (_, _, _, _) => true     // never",
+        "lang": "text",
+        "predict": {
+          "prompt": "With `HTTPS_PROXY` set, the partner works at last. But your own stock service suddenly answers 403. Who says that?",
+          "options": [
+            "The stock service, the token is wrong",
+            "The proxy, it doesn’t know this address",
+            "The partner"
+          ],
+          "answer": 1,
+          "explanation": "Once a proxy is set, everything goes there, unless `NO_PROXY` says otherwise.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "5xx: who is speaking?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Read the number, then ask who said it",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "500",
+                  "your app",
+                  "an exception",
+                  "its log"
+                ],
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "502",
+                  "the proxy",
+                  "nobody there, or the line broke",
+                  "restarts, port, idle limits"
+                ],
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "503",
+                  "app or balancer",
+                  "not ready, or no healthy instance",
+                  "health checks"
+                ],
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "504",
+                  "the proxy",
+                  "too slow",
+                  "slow calls: the app may be done by now"
+                ],
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Code",
+              "Who says it?",
+              "What has happened?",
+              "Look at"
+            ],
+            "widths": [
+              0.6,
+              1.1,
+              1.8,
+              1.8
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The app’s log has no 502 and no 504",
+            "kind": "box",
+            "items": [],
+            "sub": "It never sent them. You find them in the log of the proxy, together with the time it had waited.",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 403,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "A proxy cuts a call into two. Two connections, two time limits, two addresses. Almost everything in this lesson follows from that.\n\nIf something is strange in production and fine on your machine, draw all the stations in between on a piece of paper first.",
+      "scene": {
+        "code": "Two connections   ·   two time limits   ·   two addresses",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "The envelope",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "X-Forwarded-For",
+                "value": "who",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "X-Forwarded-Proto",
+                "value": "how",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "KnownProxies",
+                "value": "whom to believe",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Time",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "inside",
+                "value": "gives up first",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "CancellationToken",
+                "value": "passed on",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "idle",
+                "value": "the asker hangs up first",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 351,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 256,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "At the customer’s",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "HTTPS_PROXY",
+                "value": "the way out",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "NO_PROXY",
+                "value": ".lab, not *.lab",
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "text": "its root",
+                "value": "into the image",
+                "tone": "blue",
+                "id": "2"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 678,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 422,
+              "w": 576
+            }
+          },
+          {
+            "id": "p",
+            "title": "Measured",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "48 of 60",
+                "value": "at the slow one",
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "text": "575 vs 276",
+                "value": "answers a second",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "5.0 s",
+                "value": "saved, after a 504",
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "text": "51 of 600",
+                "value": "orders lost in passing",
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 588,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A **reverse proxy** stands in front of my apps. It ends HTTPS, spreads requests over the instances and protects them. A **forward proxy** stands at the exit of a network and speaks for the callers.\n\nFor the app this means: it sees the proxy’s address and often plain HTTP. The real values come in `X-Forwarded-For` and `X-Forwarded-Proto`. I read them with `UseForwardedHeaders`, but only from proxies I know, because anybody can write such a header.\n\nTo spread the load I prefer least requests or power of two choices. Round robin lets one slow instance hold up everybody. For time limits: whoever is further inside gives up first, and the `CancellationToken` is passed on, otherwise an app carries on after a **504** and saves the order anyway. **502** means nobody there or the connection broke, **503** not ready, **504** too slow. And idle connections: whoever asks hangs up first.",
+    "codeCaption": "The networks come from the settings. In a container with a changing proxy address, `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` believes the last station, whoever it is.",
+    "code": "using Microsoft.AspNetCore.HttpOverrides;\n\nvar builder = WebApplication.CreateBuilder(args);\n\nbuilder.Services.Configure<ForwardedHeadersOptions>(options =>\n{\n    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;\n    foreach (var network in builder.Configuration.GetSection(\"Proxy:Networks\").Get<string[]>() ?? [])\n    {\n        options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));   // whom do we believe?\n    }\n});\n\nbuilder.WebHost.ConfigureKestrel(kestrel =>\n    kestrel.Limits.KeepAliveTimeout = TimeSpan.FromSeconds(130));   // longer than the proxy's\n\nbuilder.Services.AddRequestTimeouts(options => options.DefaultPolicy = new()\n{\n    Timeout = TimeSpan.FromSeconds(10)                              // shorter than the proxy's\n});\n\nvar app = builder.Build();\napp.UseForwardedHeaders();      // first of all, so that everything after it knows the real caller\napp.UseHttpsRedirection();\napp.UseRequestTimeouts();       // cancels the token below\n\napp.MapPost(\"/orders\", async (Order order, CancellationToken ct) =>\n{\n    await Task.Delay(200, ct);  // payment, database: everything gets the token\n    return Results.Created($\"/orders/{order.Id}\", order);\n});\napp.Run();\n\nrecord Order(int Id, decimal Total);",
+    "codeStandalone": false,
+    "traps": [
+      "Forgetting `UseForwardedHeaders`, or putting it after the redirect. Then there’s an endless loop, and all users have the same address.",
+      "Clearing both lists and setting `ForwardLimit = null`. Now anybody can choose their own address.",
+      "Repeating an order after a 504. It may have been saved long ago. Use an idempotency key.",
+      "An app that closes idle connections sooner than the proxy. That gives a 502 now and then, and only for orders.",
+      "gRPC behind a layer 4 balancer: one connection, one instance, no spreading.",
+      "`NO_PROXY=*.svc` in .NET. It has to be `.svc`, and address ranges don’t work at all.",
+      "Switching off the certificate check because of the company’s proxy. Install its root certificate instead."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Behind a proxy, `RemoteIpAddress` is the same for all users. What’s missing?",
+      "options": [
+        "A larger server",
+        "`UseForwardedHeaders` with the known proxies",
+        "CORS"
+      ],
+      "answer": 1,
+      "explanation": "The proxy writes the real address into `X-Forwarded-For`. The app has to read and believe it."
+    },
+    {
+      "prompt": "One of three instances is ten times slower. Which policy suffers most?",
+      "options": [
+        "Round robin",
+        "Least requests",
+        "Power of two choices"
+      ],
+      "answer": 0,
+      "explanation": "It goes on sending a third there, although most callers are already waiting at that instance."
+    },
+    {
+      "prompt": "The proxy answers 504 for an order. What do you know for sure?",
+      "options": [
+        "The order wasn’t saved",
+        "The order was saved",
+        "Only that the proxy has stopped waiting"
+      ],
+      "answer": 2,
+      "explanation": "The app may still be at it. Whether it was saved can only be found out by asking."
+    },
+    {
+      "prompt": "Which idle limit has to be shorter?",
+      "options": [
+        "The proxy’s",
+        "The app’s",
+        "They have to be equal"
+      ],
+      "answer": 0,
+      "explanation": "Whoever sends the requests should hang up first. Then no order can meet a goodbye on the way."
+    },
+    {
+      "prompt": "In a company’s network your program reports `PartialChain` for every HTTPS address. What’s likely?",
+      "options": [
+        "All partners have expired certificates",
+        "A proxy opens HTTPS and shows a certificate of its own",
+        "DNS is down"
+      ],
+      "answer": 1,
+      "explanation": "Its root certificate has to be installed in your image or on your server."
+    }
+  ]
+}

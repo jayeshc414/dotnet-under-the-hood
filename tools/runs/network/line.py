@@ -40,9 +40,10 @@ def main():
                     if dice.random() * 100 < o.loss or start - now > o.queue / 1000: lost[side] += 1; continue
                     free[side] = start + len(packet) * 8 / (o.mbit * 1e6); n += 1
                     heapq.heappush(waiting, (free[side] + o.rtt / 2000, n, 1 - side, packet))
-            now = time.monotonic()
+            now = time.monotonic(); cut = os.path.exists('/tmp/uth-cut')                         # a file that cuts the cable, as long as it's there
             while waiting and waiting[0][0] <= now:
                 _, _, to, packet = heapq.heappop(waiting)
+                if cut: lost[1 - to] += 1; continue
                 try: os.write(cards[to], packet)
                 except OSError: pass
         print(f'line: {o.rtt:g} ms, {o.mbit:g} Mbit/s, {o.loss:g} % loss; {sent[0]} packets there ({lost[0]} lost), {sent[1]} back ({lost[1]} lost)', file=sys.stderr)

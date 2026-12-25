@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # nginx and YARP in front of a few apps, over the line of ../line.py: ./proxy/run.sh "--rtt 20 --mbit 100" caller gateway balance idle company
+# or, about connections that stay open: upgrade quiet events cut return deploy
 # Linux, as root, with nginx (apt install nginx-light). Build the lab first (see ../run.sh).
 set -u; here=$(cd "$(dirname "$0")" && pwd); line=$1; shift
 mkdir -p /etc/netns/uth-a /tmp/uth-nginx && echo "nameserver 10.77.0.2" > /etc/netns/uth-a/resolv.conf

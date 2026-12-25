@@ -19,7 +19,7 @@ static class Behind
         var apps = new List<WebApplication>
         {
             App(6001), App(6002, forwarded: _ => { }), App(6003, forwarded: o => { o.KnownIPNetworks.Clear(); o.KnownProxies.Clear(); o.ForwardLimit = null; }), App(6004, forwarded: o => o.KnownProxies.Add(IPAddress.Parse("10.77.0.2"))),
-            App(6011, wait: 50), App(6012, wait: 50), App(6013, wait: 500), App(6020, keepAlive: 2), Balancer(7001, "RoundRobin"), Balancer(7002, "LeastRequests"), Balancer(7003, "PowerOfTwoChoices"),
+            App(6011, wait: 50), App(6012, wait: 50), App(6013, wait: 500), App(6020, keepAlive: 2), Balancer(7001, "RoundRobin"), Balancer(7002, "LeastRequests"), Balancer(7003, "PowerOfTwoChoices"), Open.App(6030, 1),
         };
         await Task.WhenAll(apps.Select(a => a.StartAsync())); _ = CompanyProxyAsync(3128, open: false); _ = CompanyProxyAsync(3129, open: true); _ = NameServer.RunAsync(IPAddress.Any);
         Console.WriteLine("ready"); await apps[0].WaitForShutdownAsync();
@@ -69,7 +69,7 @@ static class Behind
                     var (host, to) = (parts[1].Split(':')[0], int.Parse(parts[1].Split(':')[1])); await from.WriteAsync("HTTP/1.1 200 Connection established\r\n\r\n"u8.ToArray()); using var server = new TcpClient(); await server.ConnectAsync("10.77.0.2", to);
                     if (!open) { await Task.WhenAny(from.CopyToAsync(server.GetStream()), server.GetStream().CopyToAsync(from)); return; }
                     using var mine = new SslStream(from); await mine.AuthenticateAsServerAsync(Certificates.Company(host)); using var theirs = new SslStream(server.GetStream(), false, (_, _, _, _) => true); await theirs.AuthenticateAsClientAsync(host);
-                    var buffer = new byte[8000]; var n = await mine.ReadAsync(buffer); Log.Enqueue("reads inside: " + Encoding.UTF8.GetString(buffer, 0, n).Split("\r\n")[0]); await theirs.WriteAsync(buffer.AsMemory(0, n)); await Task.WhenAny(mine.CopyToAsync(theirs), theirs.CopyToAsync(mine));
+                    var buffer = new byte[8000]; var n = await mine.ReadAsync(buffer); Log.Enqueue("reads inside: " + Encoding.UTF8.GetString(buffer, 0, n).Trim().Replace("\r\n", ", ")); await theirs.WriteAsync(buffer.AsMemory(0, n)); await Task.WhenAny(mine.CopyToAsync(theirs), theirs.CopyToAsync(mine));
                 }
                 catch (Exception e) { Log.Enqueue($"the connection ends: {e.GetType().Name}"); }
             });
@@ -109,7 +109,7 @@ static class Behind
         {
             using var c = new HttpClient(new SocketsHttpHandler { UseProxy = false }); var url = $"http://10.77.0.2:{port}/"; await Task.WhenAll(Enumerable.Range(0, 60).Select(_ => c.GetStringAsync(url))); var stop = Stopwatch.StartNew(); var all = new ConcurrentBag<(string At, double Ms)>();
             await Task.WhenAll(Enumerable.Range(0, 60).Select(async _ => { while (stop.Elapsed.TotalSeconds < 8) { var w = Stopwatch.StartNew(); var at = await c.GetStringAsync(url); all.Add((at, w.Ms())); } }));
-            var o = all.Select(a => a.Ms).Order().ToArray(); Tell.Line($"{policy,-16} {o.Length / 8.0,5:0} answers a second, half within {o[o.Length / 2]:0} ms, 95 % within {o[o.Length * 95 / 100]:0} ms; shares: {string.Join(", ", all.GroupBy(a => a.At).OrderBy(g => g.Key).Select(g => $"{g.Key} {g.Count() * 100.0 / o.Length:0} %"))}");
+            var o = all.Select(a => a.Ms).Order().ToArray(); Tell.Line($"{policy,-16} {o.Length / 8.0,5:0} answers a second, half within {o[o.Length / 2]:0} ms, 95 % within {o[o.Length * 95 / 100]:0} ms; shares: {string.Join(", ", all.GroupBy(a => a.At).OrderBy(g => g.Key).Select(g => $"{g.Key} {g.Count() * 100.0 / o.Length:0} % ({g.Sum(a => a.Ms) / 8000:0} of 60 callers wait there)"))}");
         }
     }
 
@@ -133,13 +133,13 @@ static class Behind
     public static async Task CompanyAsync(string[] args)
     {
         await LogAsync();
-        foreach (var (what, url, proxy, no) in new[] {
-            ("a partner, no variables", "https://api.lab:8443/plain/", "", ""), ("a partner, HTTPS_PROXY", "https://api.lab:8443/plain/", "http://10.77.0.2:3128", ""), ("our own service", "http://10.77.0.3:6001/", "http://10.77.0.2:3128", ""),
-            ("our own service, NO_PROXY=10.77.0.3", "http://10.77.0.3:6001/", "http://10.77.0.2:3128", "10.77.0.3"), ("our own service, NO_PROXY=10.77.0.0/16", "http://10.77.0.3:6001/", "http://10.77.0.2:3128", "10.77.0.0/16"), ("shop.lab, NO_PROXY=.lab", "http://shop.lab:6001/", "http://10.77.0.2:3128", ".lab"), ("shop.lab, NO_PROXY=*.lab", "http://shop.lab:6001/", "http://10.77.0.2:3128", "*.lab"), ("a proxy that opens HTTPS", "https://api.lab:8443/plain/", "http://10.77.0.2:3129", "") })
+        foreach (var (what, url, proxy, no, trust) in new[] {
+            ("a partner, no variables", "https://api.lab:8443/plain/", "", "", ""), ("a partner, HTTPS_PROXY", "https://api.lab:8443/plain/", "http://10.77.0.2:3128", "", ""), ("our own service", "http://10.77.0.3:6001/", "http://10.77.0.2:3128", "", ""),
+            ("our own service, NO_PROXY=10.77.0.3", "http://10.77.0.3:6001/", "http://10.77.0.2:3128", "10.77.0.3", ""), ("our own service, NO_PROXY=10.77.0.0/16", "http://10.77.0.3:6001/", "http://10.77.0.2:3128", "10.77.0.0/16", ""), ("shop.lab, NO_PROXY=.lab", "http://shop.lab:6001/", "http://10.77.0.2:3128", ".lab", ""), ("shop.lab, NO_PROXY=*.lab", "http://shop.lab:6001/", "http://10.77.0.2:3128", "*.lab", ""), ("a proxy that opens HTTPS", "https://api.lab:8443/plain/", "http://10.77.0.2:3129", "", ""), ("the same, its certificate installed", "https://api.lab:8443/plain/", "http://10.77.0.2:3129", "", Path.Combine(Certificates.Folder, "company.crt")) })
         {
-            var start = new ProcessStartInfo(Environment.ProcessPath!, ["ask", url]) { RedirectStandardOutput = true }; if (proxy != "") { start.Environment["HTTP_PROXY"] = start.Environment["HTTPS_PROXY"] = proxy; start.Environment["NO_PROXY"] = no; }
+            var start = new ProcessStartInfo(Environment.ProcessPath!, ["ask", url]) { RedirectStandardOutput = true }; if (proxy != "") { start.Environment["HTTP_PROXY"] = start.Environment["HTTPS_PROXY"] = proxy; start.Environment["NO_PROXY"] = no; } if (trust != "") { start.Environment["SSL_CERT_FILE"] = trust; }
             using var p = Process.Start(start)!; var got = (await p.StandardOutput.ReadToEndAsync()).Trim(); await p.WaitForExitAsync(); Tell.Line($"{what,-40} {got}\n{"",41}the proxy saw: {await LogAsync() switch { "" => "nothing", var l => l }}");
         }
     }
-    public static async Task AskAsync(string[] args) { try { using var c = Client(h => h.UseProxy = true); using var r = await c.GetAsync(args[0]); Tell.Line($"{(int)r.StatusCode} {await r.Content.ReadAsStringAsync()}"); } catch (Exception e) { Tell.Line($"{e.GetType().Name}: {e.Message}{(e.InnerException is { } i ? $" <- {i.Message}" : "")}"); } }
+    public static async Task AskAsync(string[] args) { try { using var c = Client(h => { h.UseProxy = true; if (Environment.GetEnvironmentVariable("SSL_CERT_FILE") is not null) { h.SslOptions.CertificateChainPolicy = null; } }); c.DefaultRequestHeaders.Authorization = new("Bearer", "ada"); using var r = await c.GetAsync(args[0]); Tell.Line($"{(int)r.StatusCode} {await r.Content.ReadAsStringAsync()}"); } catch (Exception e) { Tell.Line($"{e.GetType().Name}: {e.Message}{(e.InnerException is { } i ? $" <- {i.Message}" : "")}"); } }
 }
