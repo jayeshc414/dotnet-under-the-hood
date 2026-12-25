@@ -50,6 +50,7 @@ public static class ScenarioRules
     {
         if (!Evidence.Kinds.Contains(ev.Kind)) { yield return $"unknown kind '{ev.Kind}'"; yield break; }
         if (string.IsNullOrWhiteSpace(ev.Title)) yield return "no title";
+        foreach (var plain in ev.Columns.Concat(ev.Lines.Select(l => l.Text)).Append(ev.Title).Where(t => t.Contains('`') || t.Contains("**"))) yield return $"titles, column heads and log lines are plain text: '{plain}'";
         switch (ev.Kind)
         {
             case "chart":

@@ -588,6 +588,12 @@ Slips found along the way:
 - **Bundles, compression and caching:** a start page from 428 KB to 58 KB, a second visit from 26 questions to one, an empty Blazor app from 7.6 MB to 2.2 MB by trimming, and AOT with six times the speed for nearly twice the size.
 - **Testing a web app:** seven faults on four levels; `Task.Delay` turns 24 of 100 tests red, a shared customer 83 of 100.
 
+**Three frontend scenarios** (25 in all):
+
+- An order list with 10,000 rows: 19.2 s until it's there and 7.4 s of standstill per letter; with only the visible rows in the page 4.6 s and 0.14 s, with 50 rows from the server 2.8 s and 0.15 s.
+- Signing in works on localhost and nowhere else: the same app under seven host names, the CORS rules with their messages, a browser that blocks cookies of other sites, and an attacking page.
+- A Blazor portal that takes 37.4 s to open: 12.7 s with compressed files, 9.5 s with the Excel export on demand, half a second as a static page. Full trimming made the app half as big and cut out its own pages.
+
 The glossary has 81 new terms in this phase (620 in all).
 
 Slips found along the way:
@@ -600,4 +606,4 @@ Slips found along the way:
 
 ## Next
 
-- The rest of phase 3: scenarios 21 to 33, networking, production debugging, NoSQL and search, and the new lessons in older modules. See the plan.
+- The rest of phase 3: networking, production debugging, NoSQL and search, scenarios 24 to 33, and the new lessons in older modules. See the plan.

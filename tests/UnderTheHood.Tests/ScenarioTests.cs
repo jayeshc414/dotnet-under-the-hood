@@ -243,6 +243,21 @@ public class ScenarioPageTests : BunitTestBase
     }
 
     [Fact]
+    public void Table_evidence_shows_bold_and_code_and_other_code_languages_are_coloured()
+    {
+        var table = new Evidence { Kind = "table", Title = "Two places", Columns = ["Cookie", "Next call"], Rows = [["`SameSite=Lax`", "**401**"]] };
+        Assert.Empty(ScenarioRules.ValidateEvidence(table));
+        var cut = Render<EvidenceView>(p => p.Add(x => x.Item, table));
+        Assert.Equal("401", cut.Find("td strong").TextContent);
+        Assert.Equal("SameSite=Lax", cut.Find("td code").TextContent);
+        Assert.Contains(ScenarioRules.ValidateEvidence(new Evidence { Kind = "table", Title = "The `cookie`", Columns = ["a"], Rows = [["b"]] }), e => e.Contains("plain text"));
+
+        var razor = new Evidence { Kind = "code", Title = "The page", Lang = "razor", Code = "<td>@order.Number</td>" };
+        Assert.Empty(ScenarioRules.ValidateEvidence(razor));
+        Assert.NotEmpty(Render<EvidenceView>(p => p.Add(x => x.Item, razor)).FindAll("code span"));
+    }
+
+    [Fact]
     public void Unknown_scenario_says_so()
     {
         var cut = Render<ScenarioPage>(p => p.Add(x => x.ScenarioId, "nope"));
