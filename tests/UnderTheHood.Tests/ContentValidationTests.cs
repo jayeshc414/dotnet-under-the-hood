@@ -13,7 +13,7 @@ public class ContentValidationTests
     private static readonly ContentService Content = TestContent.CreateService();
 
     /// <summary>How many modules the course has. Other tests use it too, so adding one changes a single number.</summary>
-    internal const int Modules = 30;
+    internal const int Modules = 31;
 
     public static TheoryData<string> AvailableLessonIds()
     {
@@ -73,7 +73,7 @@ public class ContentValidationTests
     public async Task Every_lesson_in_the_outline_is_written()
     {
         // A module that is being written may still have planned lessons; every other one is complete.
-        string[] inProgress = [];
+        string[] inProgress = ["networking"];
         var course = await Content.GetCourseAsync();
         Assert.Empty(course.Modules.Where(m => !inProgress.Contains(m.Id)).SelectMany(m => m.Lessons).Where(l => !l.Available).Select(l => l.Id));
     }
