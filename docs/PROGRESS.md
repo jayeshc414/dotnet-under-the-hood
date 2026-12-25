@@ -577,13 +577,27 @@ Slips found along the way:
 - **React rendering:** one letter ran 204 functions for a single change on the page; with the state moved down it was 1, with the React Compiler 2. The same page in Blazor rendered 200 rows with an object as parameter and none with plain values.
 - **Effects and loading data:** two answers in the wrong order, five connections after five visits, a waterfall of 618 ms against 208 ms, and an error that takes seven seconds to show with the default retries. Blazor has the same race.
 
-The glossary has 40 new terms (579 in all).
+**Full-stack web apps with .NET** (module 28): eight lessons with 45 simulations, on Blazor and React side by side.
+
+- **Forms:** the same rule in the page and in the API, field names that don't fit together, double submits with and without an idempotency key.
+- **Signing in from a single-page app:** what an injected script can take from `localStorage` and what it can still do with a cookie; a backend for frontend with YARP.
+- **Blazor render modes:** in every prerendered mode there is text after 0.32 s, but a click counts after 1.3 s (Server), 2.6 s (Auto) or 3.2 s (WebAssembly). A component that works on the first visit with Auto fails on the second.
+- **Blazor components:** a timer without `InvokeAsync` ends the whole server process; `Action` leaves the parent at 0 where `EventCallback` shows 3; 50 visits without `Dispose` leave 50 listeners and 29 MB.
+- **Blazor state and JavaScript:** a singleton shows Ada's basket to Grace; 100 JavaScript calls take 10.2 s one by one and 0.1 s in one; a pasted text over 32 KB ends the circuit.
+- **Core Web Vitals:** the biggest picture after 2.7 s drawn by a script, after 0.7 s in the HTML and in a fitting size; 0.4 s on a fast computer is 6.4 s for others.
+- **Bundles, compression and caching:** a start page from 428 KB to 58 KB, a second visit from 26 questions to one, an empty Blazor app from 7.6 MB to 2.2 MB by trimming, and AOT with six times the speed for nearly twice the size.
+- **Testing a web app:** seven faults on four levels; `Task.Delay` turns 24 of 100 tests red, a shared customer 83 of 100.
+
+The glossary has 81 new terms in this phase (620 in all).
 
 Slips found along the way:
 - The share card still said "14 modules" and ".NET 9". It names no numbers of its own any more, and a test compares the ones in the README with the course.
 - The first measurements of a click looked instant, because the time of the event was taken when the page woke up. Now one clock covers both.
 - `scheduler.yield()` lets clicks in but no timers, so a timer can't end the work. The lesson shows that.
+- Without a caching rule a browser asked for all files in one run and for none in the next. It takes a tenth of the file's age as its lifetime, so both are right; the run now sets the date of the files.
+- `MapFallbackToFile` sends no caching rule, not even with `MapStaticAssets`. A page opened by a deep link can get stuck in a cache.
+- The helper that pretends to be a slow line hung up before its last bytes had arrived. Large downloads broke off; now it delivers them first.
 
 ## Next
 
-- The rest of phase 3: full-stack web apps, networking, production debugging, and NoSQL and search. See the plan.
+- The rest of phase 3: scenarios 21 to 33, networking, production debugging, NoSQL and search, and the new lessons in older modules. See the plan.

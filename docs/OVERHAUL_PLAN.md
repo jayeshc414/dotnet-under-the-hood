@@ -2,7 +2,7 @@
 
 A plan to turn the course from text plus diagrams into something you **watch, play with and get tested on like a real job**. It covers every area of a full-stack .NET developer's work, and adds a track for **forward deployed engineers (FDEs)**: engineers who build and ship inside a customer's environment.
 
-**Status:** phases 0, 1 and 2 are built and live. Phase 3 is being built: the first frontend module is live. [`PROGRESS.md`](PROGRESS.md) lists what each part brought.
+**Status:** phases 0, 1 and 2 are built and live. Phase 3 is being built: both frontend modules are live. [`PROGRESS.md`](PROGRESS.md) lists what each part brought.
 
 ---
 

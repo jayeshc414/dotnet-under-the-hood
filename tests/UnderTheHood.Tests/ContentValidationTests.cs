@@ -73,7 +73,7 @@ public class ContentValidationTests
     public async Task Every_lesson_in_the_outline_is_written()
     {
         // A module that is being written may still have planned lessons; every other one is complete.
-        string[] inProgress = ["fullstack-web"];
+        string[] inProgress = [];
         var course = await Content.GetCourseAsync();
         Assert.Empty(course.Modules.Where(m => !inProgress.Contains(m.Id)).SelectMany(m => m.Lessons).Where(l => !l.Available).Select(l => l.Id));
     }
