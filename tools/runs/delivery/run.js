@@ -1,4 +1,4 @@
-// Runs behind "Bundles, compression and caching": node run.js sizes|zip|headers|first|again|far|stale|deploy|blazor
+// Runs behind "Bundles, compression and caching": node run.js sizes|zip|headers|first|again|far|stale|deploy|blazor|portal
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs'), http = require('http'), path = require('path'), zlib = require('zlib');
 const { chromium } = require('playwright');
@@ -107,25 +107,28 @@ async function zip(browser) {
 
 // ---- a Blazor WebAssembly app, published in five ways and opened by a phone. Relinking and AOT need: dotnet workload install wasm-tools
 const ways = { untrimmed: ['-p:WasmBuildNative=false', '-p:PublishTrimmed=false'], trimmed: ['-p:WasmBuildNative=false'], relinked: [], invariant: ['-p:InvariantGlobalization=true'], aot: ['-p:RunAOTCompilation=true'] };
+/** With --only=trimmed only that one; may be given several times. */
+const chosen = () => Object.keys(ways).filter(w => !process.argv.some(a => a.startsWith('--only=')) || process.argv.includes(`--only=${w}`));
 function publishBlazor() {
-  for (const [name, options] of Object.entries(ways)) {
+  for (const name of chosen()) {
+    const options = ways[name];
     const from = here('dist/blazor', name), start = Date.now(); fs.rmSync(from, { recursive: true, force: true }); fs.cpSync(here('blazor'), path.join(from, 'src'), { recursive: true, filter: f => !/\/(bin|obj)$/.test(f) });
     dotnet('publish', path.join(from, 'src'), '-c', 'Release', '-o', path.join(from, 'out'), ...options); console.log(`published ${name} in ${Math.round((Date.now() - start) / 1000)} s`);
   }
 }
-/** Serves a folder with its files compressed at publish time, as a good static host does. */
-function host(root) {
+/** Serves a folder: with the files that publishing compressed (br, gz), or as they are (raw), which is what a host does that knows nothing about them. */
+function host(root, how = 'br') {
   const types = { html: 'text/html', js: 'text/javascript', wasm: 'application/wasm', json: 'application/json', dat: 'application/octet-stream' };
   const server = http.createServer((q, r) => {
     const name = new URL(q.url, 'http://x').pathname, file = path.join(root, name === '/' ? 'index.html' : name); if (!fs.existsSync(file)) { r.writeHead(404).end(); return; }
-    const body = fs.readFileSync(fs.existsSync(`${file}.br`) ? `${file}.br` : file); r.writeHead(200, { 'content-type': types[file.split('.').pop()] ?? 'text/plain', 'cache-control': /\.[a-z0-9]{10}\./.test(name) ? 'max-age=31536000, immutable' : 'no-cache', 'content-length': body.length, ...(fs.existsSync(`${file}.br`) && { 'content-encoding': 'br' }) }); r.end(body);
+    const packed = how !== 'raw' && fs.existsSync(`${file}.${how}`), body = fs.readFileSync(packed ? `${file}.${how}` : file); r.writeHead(200, { 'content-type': types[file.split('.').pop()] ?? 'text/plain', 'cache-control': /\.[a-z0-9]{10}\./.test(name) ? 'max-age=31536000, immutable' : 'no-cache', 'content-length': body.length, ...(packed && { 'content-encoding': how === 'br' ? 'br' : 'gzip' }) }); r.end(body);
   });
   return new Promise(ok => server.listen(8093, () => ok(server)));
 }
 async function blazor(browser) {
   if (!process.argv.includes('--no-build')) publishBlazor();
-  for (const name of Object.keys(ways).filter(w => !process.argv.some(a => a.startsWith('--only=')) || process.argv.includes(`--only=${w}`))) {
-    const root = here('dist/blazor', name, 'out/wwwroot'), server = await host(root), line = await slowly(8093, { rtt: 150, mbit: 4 }), context = await browser.newContext(), out = [];
+  for (const how of (process.argv.find(a => a.startsWith('--host=')) ?? '--host=br').slice(7).split(',')) for (const name of chosen()) {
+    const root = here('dist/blazor', name, 'out/wwwroot'), server = await host(root, how), line = await slowly(8093, { rtt: 150, mbit: 4 }), context = await browser.newContext(), out = [];
     for (const visit of ['first', 'second']) {
       line.cut(); await wait(50); line.mend(); const before = line.bytes.down, page = await context.newPage(); page.on('pageerror', e => console.log(e.message)); const cdp = await context.newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
       const start = Date.now(); await page.goto(`http://localhost:${line.port}/`, { waitUntil: 'commit' }); await page.waitForSelector('#ready', { timeout: 90000 }); const t = Date.now() - start, n = await page.evaluate(() => performance.getEntriesByType('resource').filter(e => e.transferSize > 0).length + 1);
@@ -134,9 +137,27 @@ async function blazor(browser) {
       await page.close();
     }
     const all = fs.readdirSync(path.join(root, '_framework')).filter(f => /\.(wasm|js|dat)$/.test(f)).map(f => fs.statSync(path.join(root, '_framework', f)).size);
-    console.log(`${name.padEnd(10)} ${all.length} files, ${kb(all.reduce((a, b) => a + b))} on the disk; ${out.join('; ')}`); await context.close(); line.close(); server.closeAllConnections(); server.close();
+    console.log(`${how} ${name.padEnd(10)} ${all.length} files, ${kb(all.reduce((a, b) => a + b))} on the disk; ${out.join('; ')}`); await context.close(); line.close(); server.closeAllConnections(); server.close();
   }
 }
 
-const jobs = { sizes, zip, headers, first, again, far, stale, deploy, blazor }, wanted = process.argv.slice(2).filter(a => !a.startsWith('--'));
-(async () => { if (!process.argv.includes('--no-build') && wanted.join() !== 'blazor') await prepare(); const browser = await chromium.launch(); try { for (const j of wanted.length ? wanted : Object.keys(jobs).filter(j => j !== 'blazor')) { console.log(`== ${j}`); await jobs[j](browser); } } finally { await browser.close(); } })().catch(e => { console.error(e); process.exit(1); });
+// ---- the scenario "eight seconds": a customer portal with an Excel export, as it was deployed and after each repair
+async function portal(browser) {
+  if (!process.argv.includes('--no-build')) for (const lazy of ['false', 'true']) { const src = here('dist/portal', `src-${lazy}`); fs.rmSync(src, { recursive: true, force: true }); fs.cpSync(here('portal'), src, { recursive: true, filter: f => !/\/(bin|obj)$/.test(f) }); dotnet('publish', path.join(src, 'app'), '-c', 'Release', '-o', here('dist/portal', lazy === 'true' ? 'lazy' : 'eager'), `-p:Lazy=${lazy}`); }
+  for (const [name, folder, how] of [['as deployed', 'eager', 'raw'], ['Brotli', 'eager', 'br'], ['and the export on demand', 'lazy', 'br']]) {
+    const root = here('dist/portal', folder, 'wwwroot'), server = await host(root, how), line = await slowly(8093, { rtt: 150, mbit: 4 }), context = await browser.newContext(), out = [];
+    for (const visit of ['first', 'second']) {
+      line.cut(); await wait(50); line.mend(); const before = line.bytes.down, page = await context.newPage(); page.on('pageerror', e => console.log(e.message)); const cdp = await context.newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+      const start = Date.now(); await page.goto(`http://localhost:${line.port}/`, { waitUntil: 'commit' }); await page.waitForSelector('#ready', { timeout: 90000 }); out.push(`${visit} visit ${((Date.now() - start) / 1000).toFixed(1)} s, ${kb(line.bytes.down - before)}`);
+      if (visit === 'first') {
+        const list = await page.evaluate(() => performance.getEntriesByType('resource').map(e => ({ name: e.name.split('/').pop().replace(/\.[a-z0-9]{10}\./, '.'), kb: Math.round(e.transferSize / 1024), at: Math.round(e.startTime), end: Math.round(e.responseEnd) })).sort((a, b) => b.kb - a.kb)); console.log(`${name}: ${list.length} files, last one after ${Math.max(...list.map(l => l.end))} ms; ${list.slice(0, 8).map(l => `${l.name} ${l.kb}`).join(', ')}`);
+        const more = line.bytes.down, t = Date.now(); await page.click('#to-export'); await page.waitForSelector('#export', { timeout: 60000 }); out.push(`the export page ${((Date.now() - t) / 1000).toFixed(1)} s, ${kb(line.bytes.down - more)}`); await page.click('#make'); await page.waitForFunction(() => document.querySelector('#file').textContent.includes('bytes'), null, { timeout: 60000 }); out.push(await page.textContent('#file'));
+      }
+      await page.close();
+    }
+    console.log(`  ${out.join('; ')}`); await context.close(); line.close(); server.closeAllConnections(); server.close();
+  }
+}
+
+const jobs = { sizes, zip, headers, first, again, far, stale, deploy, blazor, portal }, wanted = process.argv.slice(2).filter(a => !a.startsWith('--'));
+(async () => { if (!process.argv.includes('--no-build') && !['blazor', 'portal'].includes(wanted.join())) await prepare(); const browser = await chromium.launch(); try { for (const j of wanted.length ? wanted : Object.keys(jobs).filter(j => j !== 'blazor' && j !== 'portal')) { console.log(`== ${j}`); await jobs[j](browser); } } finally { await browser.close(); } })().catch(e => { console.error(e); process.exit(1); });

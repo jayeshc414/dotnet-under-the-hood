@@ -1,4 +1,4 @@
-// Runs behind the lessons on Blazor in depth: node run.js first|twice|stream|database|auto|again|clicks|memory|tunnel
+// Runs behind the lessons on Blazor in depth: node run.js first|phone|twice|stream|database|auto|again|clicks|memory|tunnel
 // Publishes the app in this folder (skip that with --no-publish), starts it and looks at it with a headless Chromium.
 const { spawn, execFileSync } = require('child_process');
 const path = require('path');
@@ -39,6 +39,14 @@ async function first(browser) {
   for (const p of ['/static', '/server', '/wasm', '/auto', '/server/plain', '/wasm/plain']) {
     const slow = await slowly(8095), context = await browser.newContext();
     const { seen } = await visit(context, slow.port, p, { clicks: p !== '/static' }); console.log(line(p, seen, slow.bytes.down)); await context.close(); slow.close();
+  }
+}
+// ---- the same as a phone: 4 Mbit/s, a round trip of 150 ms, a quarter of the processor
+async function phone(browser) {
+  for (const p of ['/wasm/plain', '/wasm', '/server', '/auto', '/static']) {
+    const slow = await slowly(8095, { rtt: 150, mbit: 4 }), context = await browser.newContext(), page = await context.newPage(); await page.addInitScript(watcher);
+    const cdp = await context.newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 }); await page.goto(`http://localhost:${slow.port}${p}`, { waitUntil: 'commit' });
+    await page.waitForFunction(clicks => seen.orders && (seen.clicked || !clicks), p !== '/static', { timeout: 40000 }).catch(() => { }); console.log(line(p, await page.evaluate(() => { clearInterval(clicking); return seen; }), slow.bytes.down)); await context.close(); slow.close();
   }
 }
 // ---- how often are the orders loaded, and does the page flicker?
@@ -100,7 +108,7 @@ async function tunnel(browser) {
   }
 }
 
-const jobs = { first, twice, stream, database, auto, again, clicks, memory, tunnel }, wanted = process.argv.slice(2).filter(a => !a.startsWith('--'));
+const jobs = { first, phone, twice, stream, database, auto, again, clicks, memory, tunnel }, wanted = process.argv.slice(2).filter(a => !a.startsWith('--'));
 if (require.main === module) withServer(async () => { const browser = await chromium.launch(); try {
   // The first request of a mode compiles its code on the server. That's not what we want to measure.
   for (const p of ['/static', '/server', '/server/kept', '/wasm', '/wasm/kept', '/auto']) { const c = await browser.newContext(); await visit(c, 8095, p, { clicks: p !== '/static' }); await c.close(); }
