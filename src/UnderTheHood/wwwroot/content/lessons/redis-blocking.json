@@ -1,0 +1,2697 @@
+{
+  "id": "redis-blocking",
+  "title": "Waiting without a thread: BLPOP and streams",
+  "intro": "All commands run on a single thread, one after the other. And still there’s a command that says “I’ll wait until something’s there”, for minutes if need be. How does that fit together? This lesson shows how my server lets thousands of clients wait without holding up a single one, and what happens to a job whose worker crashes.",
+  "caseStudy": {
+    "title": "Ten jobs that nobody did",
+    "question": "Orders go into a Redis list, and workers fetch them with `BLPOP`. After each deployment a few orders are missing. They aren’t in the list any more, there’s no error in the log, and nobody has worked on them.",
+    "answer": "`BLPOP` takes the job out of the list and hands it over. If the worker is stopped before it’s done, nobody knows about the job any more: with a crash at every tenth job, 10 of 100 were gone. `BLMOVE` keeps a copy in a second list. A stream with a consumer group also remembers who had it and since when, and another worker can take it over."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "teal",
+        "label": "Executor, list, stream"
+      },
+      {
+        "tone": "blue",
+        "label": "Workers"
+      },
+      {
+        "tone": "amber",
+        "label": "Waiting, or open"
+      },
+      {
+        "tone": "violet",
+        "label": "Producer, state"
+      },
+      {
+        "tone": "green",
+        "label": "Has got something"
+      },
+      {
+        "tone": "red",
+        "label": "Lost"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Asking or waiting",
+      "kind": "setup",
+      "text": "A worker needs jobs, and it doesn’t know when the next one comes.",
+      "keyIdea": "Asking more often costs questions, asking less often costs time. Waiting costs neither.",
+      "scene": {
+        "code": "A worker is waiting for jobs   ·   50 jobs, one every 50 to 250 ms",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Asking again and again, or waiting?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "The worker",
+              "Questions",
+              "A job waits",
+              "At worst"
+            ],
+            "widths": [
+              1.5,
+              0.9,
+              1,
+              0.9
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "LPOP every 100 ms",
+                  "153",
+                  "52 ms",
+                  "102 ms"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "LPOP every 10 ms",
+                  "734",
+                  "8.9 ms",
+                  "15.8 ms"
+                ],
+                "tone": "amber"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "BLPOP: “tell me”",
+                  "50",
+                  "1.0 ms",
+                  "6.0 ms"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "BLPOP q 0",
+            "kind": "box",
+            "items": [],
+            "sub": "“Give me the first one from q. If there’s none, I’ll wait, as long as it takes.” One question per job, and nobody asks in vain.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Waiting without a thread",
+      "text": "But who waits, if there’s only one thread?",
+      "keyIdea": "The command doesn’t wait. It leaves a note and returns.",
+      "metrics": [
+        {
+          "label": "Waiting",
+          "value": "5,000"
+        },
+        {
+          "label": "Threads",
+          "value": "24",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "Waiting without a thread",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores. Job “park”: PING is the median of 5,000.",
+        "zones": [
+          {
+            "id": "w",
+            "label": "Clients in BLPOP",
+            "sub": "",
+            "tone": "blue",
+            "icon": "user",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 64,
+            "tCellW": 140,
+            "tCellH": 66,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 106
+          },
+          {
+            "id": "e",
+            "label": "The only thread that runs commands",
+            "sub": "",
+            "tone": "teal",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 66,
+            "tCellW": 186,
+            "tCellH": 66,
+            "x": 20,
+            "y": 140,
+            "w": 960,
+            "h": 106,
+            "tx": 10,
+            "ty": 132,
+            "tw": 580,
+            "th": 106
+          },
+          {
+            "id": "r",
+            "label": "Waiting for “jobs”, in order",
+            "sub": "",
+            "tone": "amber",
+            "icon": "queue",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 64,
+            "tCellW": 140,
+            "tCellH": 66,
+            "x": 20,
+            "y": 262,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 254,
+            "tw": 580,
+            "th": 106
+          }
+        ],
+        "actors": [
+          {
+            "id": "c0",
+            "kind": "object",
+            "label": "worker 1",
+            "tone": "blue",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "c1",
+            "kind": "object",
+            "label": "worker 2",
+            "tone": "blue",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "c2",
+            "kind": "object",
+            "label": "worker 3",
+            "tone": "blue",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "c3",
+            "kind": "object",
+            "label": "… 5,000",
+            "tone": "blue",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "b0",
+            "kind": "object",
+            "label": "worker 1",
+            "tone": "amber",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "b1",
+            "kind": "object",
+            "label": "worker 2",
+            "tone": "amber",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "b2",
+            "kind": "object",
+            "label": "worker 3",
+            "tone": "amber",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "b3",
+            "kind": "object",
+            "label": "… 5,000",
+            "tone": "amber",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "x",
+            "kind": "object",
+            "label": "BLPOP jobs 0",
+            "tone": "teal",
+            "w": 297,
+            "h": 52,
+            "tw": 176,
+            "th": 56
+          },
+          {
+            "id": "g",
+            "kind": "object",
+            "label": "PING",
+            "tone": "green",
+            "w": 297,
+            "h": 52,
+            "tw": 176,
+            "th": 56
+          }
+        ],
+        "links": [
+          {
+            "id": "l1",
+            "from": "w",
+            "to": "e",
+            "label": "",
+            "tone": "slate"
+          },
+          {
+            "id": "l2",
+            "from": "e",
+            "to": "r",
+            "label": "",
+            "tone": "slate"
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "Threads",
+            "value": "17"
+          },
+          {
+            "id": "p",
+            "label": "PING of another client",
+            "value": "67 µs"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "All commands run on **one** thread. If that one waited for a job, nobody could bring a job any more.",
+            "ms": 3000,
+            "set": {
+              "c0": {
+                "in": "w",
+                "slot": 0
+              },
+              "x": {
+                "in": "e",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ],
+            "flow": [
+              "l1"
+            ]
+          },
+          {
+            "caption": "So the command doesn’t wait. It finds nothing, puts a note into a list, “worker 1 wants something from jobs”, and is finished.",
+            "ms": 3442,
+            "set": {
+              "b0": {
+                "in": "r",
+                "slot": 0,
+                "state": "hot"
+              },
+              "x": {
+                "state": "done"
+              },
+              "c0": {
+                "state": "waiting"
+              }
+            },
+            "lines": [
+              3,
+              4
+            ],
+            "flow": [
+              "l2"
+            ]
+          },
+          {
+            "caption": "Only the connection has an unfinished `Task` now. A task is an object, not a thread.",
+            "ms": 2728,
+            "set": {
+              "b0": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              6
+            ]
+          },
+          {
+            "caption": "5,000 of them: **24 threads**, and another client’s `PING` takes as long as before.",
+            "ms": 2711,
+            "set": {
+              "x": {
+                "state": "gone"
+              },
+              "c1": {
+                "in": "w",
+                "slot": 1,
+                "state": "waiting"
+              },
+              "c2": {
+                "in": "w",
+                "slot": 2,
+                "state": "waiting"
+              },
+              "c3": {
+                "in": "w",
+                "slot": 3,
+                "state": "waiting"
+              },
+              "b1": {
+                "in": "r",
+                "slot": 1
+              },
+              "b2": {
+                "in": "r",
+                "slot": 2
+              },
+              "b3": {
+                "in": "r",
+                "slot": 3
+              },
+              "g": {
+                "in": "e",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "24",
+              "p": "68 µs"
+            },
+            "tones": {
+              "t": "ok",
+              "p": "ok"
+            },
+            "lines": []
+          },
+          {
+            "caption": "Not quite for free: each one is a connection with its buffers. The process grew from 52 to 190 MB.",
+            "ms": 2966,
+            "set": {
+              "g": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "While it waits, the connection also keeps an ear on the socket. If the worker hangs up, its note is crossed out, and no job is taken out for somebody who’s gone.",
+            "ms": 4037,
+            "set": {
+              "c1": {
+                "state": "dead"
+              },
+              "b1": {
+                "state": "dead"
+              }
+            },
+            "lines": [
+              6
+            ]
+          }
+        ],
+        "code": "if (i < 0)                                    // nothing there\n{\n    ctx.Block(a, keys, timeout, BlockedNullReply.Array);     // write it down …\n    return;                                   // … and on to the next command\n}\nawait Task.WhenAny(blocked.Completion, delay, read);         // the connection waits, without a thread",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "5,000 clients hang in `BLPOP`. How many threads does the server have then, instead of 17?",
+          "options": [
+            "About 5,017",
+            "24",
+            "17 plus one for each core and list"
+          ],
+          "answer": 1,
+          "explanation": "A waiting client is an object in a list and an unfinished task. Nobody stands around for it.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "A worker is waiting for jobs   ·   50 jobs, one every 50 to 250 ms",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Asking again and again, or waiting?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "The worker",
+              "Questions",
+              "A job waits",
+              "At worst"
+            ],
+            "widths": [
+              1.5,
+              0.9,
+              1,
+              0.9
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "LPOP every 100 ms",
+                  "153",
+                  "52 ms",
+                  "102 ms"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "LPOP every 10 ms",
+                  "734",
+                  "8.9 ms",
+                  "15.8 ms"
+                ],
+                "tone": "amber"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "BLPOP: “tell me”",
+                  "50",
+                  "1.0 ms",
+                  "6.0 ms"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "BLPOP q 0",
+            "kind": "box",
+            "items": [],
+            "sub": "“Give me the first one from q. If there’s none, I’ll wait, as long as it takes.” One question per job, and nobody asks in vain.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "First finish, then hand out",
+      "text": "Now a job comes in. Two even.",
+      "keyIdea": "The push finishes, then the waiting ones are served, the oldest first.",
+      "sim": {
+        "title": "First finish, then hand out",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores. Job “order”: three workers in BLPOP, then RPUSH q a b.",
+        "zones": [
+          {
+            "id": "p",
+            "label": "The producer",
+            "sub": "",
+            "tone": "violet",
+            "icon": "user",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 64,
+            "tCellW": 131,
+            "tCellH": 66,
+            "x": 20,
+            "y": 20,
+            "w": 472,
+            "h": 104,
+            "tx": 10,
+            "ty": 10,
+            "tw": 282,
+            "th": 106
+          },
+          {
+            "id": "q",
+            "label": "The list q",
+            "sub": "",
+            "tone": "teal",
+            "icon": "queue",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 64,
+            "tCellW": 131,
+            "tCellH": 66,
+            "x": 508,
+            "y": 20,
+            "w": 472,
+            "h": 104,
+            "tx": 308,
+            "ty": 10,
+            "tw": 282,
+            "th": 106
+          },
+          {
+            "id": "w",
+            "label": "Waiting, the oldest first",
+            "sub": "",
+            "tone": "amber",
+            "icon": "clock",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 64,
+            "tCellW": 186,
+            "tCellH": 66,
+            "x": 20,
+            "y": 140,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 132,
+            "tw": 580,
+            "th": 106
+          },
+          {
+            "id": "d",
+            "label": "Has got something",
+            "sub": "",
+            "tone": "green",
+            "icon": "check",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 64,
+            "tCellW": 186,
+            "tCellH": 66,
+            "x": 20,
+            "y": 260,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 254,
+            "tw": 580,
+            "th": 106
+          }
+        ],
+        "actors": [
+          {
+            "id": "c",
+            "kind": "object",
+            "label": "RPUSH q a b",
+            "tone": "violet",
+            "w": 210,
+            "h": 50,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "a",
+            "kind": "object",
+            "label": "answer: 2",
+            "tone": "violet",
+            "w": 210,
+            "h": 50,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "j1",
+            "kind": "object",
+            "label": "a",
+            "tone": "teal",
+            "w": 210,
+            "h": 50,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "j2",
+            "kind": "object",
+            "label": "b",
+            "tone": "teal",
+            "w": 210,
+            "h": 50,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "w0",
+            "kind": "object",
+            "label": "worker 1",
+            "tone": "amber",
+            "w": 297,
+            "h": 50,
+            "tw": 176,
+            "th": 56
+          },
+          {
+            "id": "w1",
+            "kind": "object",
+            "label": "worker 2",
+            "tone": "amber",
+            "w": 297,
+            "h": 50,
+            "tw": 176,
+            "th": 56
+          },
+          {
+            "id": "w2",
+            "kind": "object",
+            "label": "worker 3",
+            "tone": "amber",
+            "w": 297,
+            "h": 50,
+            "tw": 176,
+            "th": 56
+          }
+        ],
+        "links": [],
+        "counters": [],
+        "keys": [
+          {
+            "caption": "Three workers are waiting, and they came in this order.",
+            "ms": 2400,
+            "set": {
+              "w0": {
+                "in": "w",
+                "slot": 0
+              },
+              "w1": {
+                "in": "w",
+                "slot": 1
+              },
+              "w2": {
+                "in": "w",
+                "slot": 2
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Two jobs come in. Should `RPUSH` hand them to the workers straight away? No. It would be in the middle of its own work.",
+            "ms": 3323,
+            "set": {
+              "c": {
+                "in": "p",
+                "slot": 0,
+                "state": "hot"
+              },
+              "j1": {
+                "in": "q",
+                "slot": 0,
+                "state": "hot"
+              },
+              "j2": {
+                "in": "q",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "It finishes first and answers **2**. On the way it only notes: “something has changed in q”.",
+            "ms": 2864,
+            "set": {
+              "c": {
+                "state": "done"
+              },
+              "a": {
+                "in": "p",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Now it’s the workers’ turn, the one who has waited longest first. The server runs `BLPOP` again for worker 1, and this time there’s something there.",
+            "ms": 3816,
+            "set": {
+              "a": {
+                "state": "live"
+              },
+              "w0": {
+                "in": "d",
+                "slot": 0,
+                "state": "hot",
+                "label": "worker 1: a",
+                "tone": "green"
+              },
+              "j1": {
+                "state": "gone"
+              }
+            },
+            "lines": [
+              2,
+              3
+            ]
+          },
+          {
+            "caption": "Then worker 2. Worker 3 keeps its place at the front.",
+            "ms": 2400,
+            "set": {
+              "w0": {
+                "state": "live"
+              },
+              "w1": {
+                "in": "d",
+                "slot": 1,
+                "state": "hot",
+                "label": "worker 2: b",
+                "tone": "green"
+              },
+              "j2": {
+                "state": "gone"
+              },
+              "w2": {
+                "in": "w",
+                "slot": 0
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "Running the same command again has a nice side: there’s only one piece of code for “take one”, for every command that waits.",
+            "ms": 3408,
+            "set": {
+              "w1": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "def.Handler(ctx, args);                       // RPUSH, all of it, with its answer\nif (Blocking.HasReady && !client.InExec)\n    ServeBlocked(now);                        // then: who’s been waiting for this key?",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "Three workers wait. `RPUSH q a b` puts two jobs in, and both are taken away at once. What does `RPUSH` answer?",
+          "options": [
+            "0, because the list is empty afterwards",
+            "2",
+            "It gets no answer until the workers are done"
+          ],
+          "answer": 1,
+          "explanation": "The answer belongs to the moment in which the command ran. Then there were two in the list. `LLEN` right after it says 0.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "A worker is waiting for jobs   ·   50 jobs, one every 50 to 250 ms",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Asking again and again, or waiting?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "The worker",
+              "Questions",
+              "A job waits",
+              "At worst"
+            ],
+            "widths": [
+              1.5,
+              0.9,
+              1,
+              0.9
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "LPOP every 100 ms",
+                  "153",
+                  "52 ms",
+                  "102 ms"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "LPOP every 10 ms",
+                  "734",
+                  "8.9 ms",
+                  "15.8 ms"
+                ],
+                "tone": "amber"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "BLPOP: “tell me”",
+                  "50",
+                  "1.0 ms",
+                  "6.0 ms"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "BLPOP q 0",
+            "kind": "box",
+            "items": [],
+            "sub": "“Give me the first one from q. If there’s none, I’ll wait, as long as it takes.” One question per job, and nobody asks in vain.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Nobody sees the middle",
+      "text": "What if the job is part of a transaction?",
+      "keyIdea": "Handing out happens after `EXEC`. What a transaction takes back never existed for others.",
+      "sim": {
+        "title": "Nobody sees the middle",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores. Job “order”: the transaction and the log are from the run.",
+        "zones": [
+          {
+            "id": "t",
+            "label": "MULTI … EXEC",
+            "sub": "",
+            "tone": "violet",
+            "icon": "box",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 64,
+            "tCellW": 186,
+            "tCellH": 66,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 106
+          },
+          {
+            "id": "q",
+            "label": "The list q",
+            "sub": "",
+            "tone": "teal",
+            "icon": "queue",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 64,
+            "tCellW": 131,
+            "tCellH": 66,
+            "x": 20,
+            "y": 140,
+            "w": 472,
+            "h": 104,
+            "tx": 10,
+            "ty": 132,
+            "tw": 282,
+            "th": 106
+          },
+          {
+            "id": "w",
+            "label": "Waiting",
+            "sub": "",
+            "tone": "amber",
+            "icon": "clock",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 64,
+            "tCellW": 131,
+            "tCellH": 66,
+            "x": 508,
+            "y": 140,
+            "w": 472,
+            "h": 104,
+            "tx": 308,
+            "ty": 132,
+            "tw": 282,
+            "th": 106
+          }
+        ],
+        "actors": [
+          {
+            "id": "t0",
+            "kind": "object",
+            "label": "RPUSH x",
+            "tone": "violet",
+            "w": 297,
+            "h": 50,
+            "tw": 176,
+            "th": 56
+          },
+          {
+            "id": "t1",
+            "kind": "object",
+            "label": "LPOP",
+            "tone": "violet",
+            "w": 297,
+            "h": 50,
+            "tw": 176,
+            "th": 56
+          },
+          {
+            "id": "t2",
+            "kind": "object",
+            "label": "RPUSH y",
+            "tone": "violet",
+            "w": 297,
+            "h": 50,
+            "tw": 176,
+            "th": 56
+          },
+          {
+            "id": "x",
+            "kind": "object",
+            "label": "x",
+            "tone": "teal",
+            "w": 210,
+            "h": 50,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "y",
+            "kind": "object",
+            "label": "y",
+            "tone": "teal",
+            "w": 210,
+            "h": 50,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "k3",
+            "kind": "object",
+            "label": "worker 3",
+            "tone": "amber",
+            "w": 210,
+            "h": 50,
+            "tw": 121,
+            "th": 56
+          }
+        ],
+        "links": [],
+        "counters": [],
+        "keys": [
+          {
+            "caption": "A worker is waiting for `q`. Somebody else sends a transaction.",
+            "ms": 2400,
+            "set": {
+              "k3": {
+                "in": "w",
+                "slot": 0
+              },
+              "t0": {
+                "in": "t",
+                "slot": 0
+              },
+              "t1": {
+                "in": "t",
+                "slot": 1
+              },
+              "t2": {
+                "in": "t",
+                "slot": 2
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "`x` goes in. The worker would be ready, but we’re in the middle of a transaction. It has to wait.",
+            "ms": 2949,
+            "set": {
+              "t0": {
+                "state": "hot"
+              },
+              "x": {
+                "in": "q",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "`x` is taken out again. If the worker had been given it, this `LPOP` would now find nothing.",
+            "ms": 2864,
+            "set": {
+              "t0": {
+                "state": "done"
+              },
+              "t1": {
+                "state": "hot"
+              },
+              "x": {
+                "state": "gone"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "`y` goes in, and `EXEC` is finished.",
+            "ms": 2400,
+            "set": {
+              "t1": {
+                "state": "done"
+              },
+              "t2": {
+                "state": "hot"
+              },
+              "y": {
+                "in": "q",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              4,
+              5
+            ]
+          },
+          {
+            "caption": "Only now is it handed out: worker 3 gets **y**. It never found out about `x`.",
+            "ms": 2609,
+            "set": {
+              "t2": {
+                "state": "done"
+              },
+              "y": {
+                "state": "gone"
+              },
+              "k3": {
+                "state": "hot",
+                "label": "worker 3: y",
+                "tone": "green"
+              }
+            },
+            "lines": [
+              5
+            ]
+          },
+          {
+            "caption": "And a `BLPOP` *inside* a transaction? It doesn’t wait at all but answers “nothing there”. Otherwise the whole server would stand still.",
+            "ms": 3595,
+            "set": {
+              "k3": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "MULTI                      BLPOP q 0        (worker 3 is waiting)\nRPUSH q x\nLPOP q\nRPUSH q y\nEXEC   ->  1, x, 1         worker 3 gets …",
+        "lang": "text",
+        "predict": {
+          "prompt": "A transaction puts `x` in, takes it out again and puts `y` in. What does the waiting worker get?",
+          "options": [
+            "x",
+            "y",
+            "x and then y"
+          ],
+          "answer": 1,
+          "explanation": "It’s only served after `EXEC`. By then `x` is gone, as if it had never been there.",
+          "revealAt": 4
+        }
+      },
+      "scene": {
+        "code": "A worker is waiting for jobs   ·   50 jobs, one every 50 to 250 ms",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Asking again and again, or waiting?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "The worker",
+              "Questions",
+              "A job waits",
+              "At worst"
+            ],
+            "widths": [
+              1.5,
+              0.9,
+              1,
+              0.9
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "LPOP every 100 ms",
+                  "153",
+                  "52 ms",
+                  "102 ms"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "LPOP every 10 ms",
+                  "734",
+                  "8.9 ms",
+                  "15.8 ms"
+                ],
+                "tone": "amber"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "BLPOP: “tell me”",
+                  "50",
+                  "1.0 ms",
+                  "6.0 ms"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "BLPOP q 0",
+            "kind": "box",
+            "items": [],
+            "sub": "“Give me the first one from q. If there’s none, I’ll wait, as long as it takes.” One question per job, and nobody asks in vain.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Job or timeout?",
+      "text": "A waiting time has an end. And sometimes the job comes at exactly that moment.",
+      "keyIdea": "One atomic state decides who was first. The loser knows it and keeps quiet.",
+      "metrics": [
+        {
+          "label": "Tries",
+          "value": "2,000"
+        },
+        {
+          "label": "Lost",
+          "value": "0",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "Two want to finish at the same time",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores. Job “race”: BLPOP with 20 ms, and a job that comes after 18 to 22 ms, 2,000 times.",
+        "zones": [
+          {
+            "id": "s",
+            "label": "The executor: here’s a job",
+            "sub": "",
+            "tone": "teal",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 66,
+            "tCellW": 131,
+            "tCellH": 66,
+            "x": 20,
+            "y": 20,
+            "w": 472,
+            "h": 106,
+            "tx": 10,
+            "ty": 10,
+            "tw": 282,
+            "th": 106
+          },
+          {
+            "id": "t",
+            "label": "The clock: time’s up",
+            "sub": "",
+            "tone": "amber",
+            "icon": "clock",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 66,
+            "tCellW": 131,
+            "tCellH": 66,
+            "x": 508,
+            "y": 20,
+            "w": 472,
+            "h": 106,
+            "tx": 308,
+            "ty": 10,
+            "tw": 282,
+            "th": 106
+          },
+          {
+            "id": "z",
+            "label": "The state of the waiting client",
+            "sub": "",
+            "tone": "violet",
+            "icon": "flag",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 64,
+            "tCellW": 140,
+            "tCellH": 66,
+            "x": 20,
+            "y": 142,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 132,
+            "tw": 580,
+            "th": 106
+          }
+        ],
+        "actors": [
+          {
+            "id": "a",
+            "kind": "object",
+            "label": "TryBeginServe",
+            "tone": "teal",
+            "w": 210,
+            "h": 52,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "b",
+            "kind": "object",
+            "label": "TryAbandon",
+            "tone": "amber",
+            "w": 210,
+            "h": 52,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "z0",
+            "kind": "object",
+            "label": "Waiting",
+            "tone": "violet",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "z1",
+            "kind": "object",
+            "label": "Serving",
+            "tone": "teal",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "z2",
+            "kind": "object",
+            "label": "Done",
+            "tone": "green",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "z3",
+            "kind": "object",
+            "label": "Abandoned",
+            "tone": "amber",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "a",
+            "label": "Got the job",
+            "value": "…"
+          },
+          {
+            "id": "b",
+            "label": "Time was up",
+            "value": "…"
+          },
+          {
+            "id": "c",
+            "label": "Lost or twice",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "`BLPOP q 0.02`: wait for 20 ms at most. Two threads can end that: the executor with a job, and the connection with its clock.",
+            "ms": 3425,
+            "set": {
+              "z0": {
+                "in": "z",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "If both just did it, the job would be out of the list, and the worker would have been told “nothing”.",
+            "ms": 3017,
+            "set": {
+              "a": {
+                "in": "s",
+                "slot": 0,
+                "state": "hot"
+              },
+              "b": {
+                "in": "t",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "So there’s one number, and `CompareExchange`: “change it from Waiting to Serving, **but only if it’s still Waiting**”. The processor does that in one piece.",
+            "ms": 3952,
+            "set": {
+              "b": {
+                "state": "waiting"
+              },
+              "z0": {
+                "state": "done"
+              },
+              "z1": {
+                "in": "z",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The clock comes a moment later and gets `false`. It writes nothing and waits for the job that’s on its way.",
+            "ms": 3119,
+            "set": {
+              "a": {
+                "state": "done"
+              },
+              "b": {
+                "state": "failed"
+              },
+              "z1": {
+                "state": "done"
+              },
+              "z2": {
+                "in": "z",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "The other way round it’s the same: if the clock was first, the executor skips this worker, and the job goes to the next one or stays in the list.",
+            "ms": 3765,
+            "set": {
+              "z1": {
+                "state": "gone"
+              },
+              "z2": {
+                "state": "gone"
+              },
+              "z3": {
+                "in": "z",
+                "slot": 3,
+                "state": "hot"
+              },
+              "a": {
+                "state": "failed"
+              },
+              "b": {
+                "state": "done"
+              }
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "2,000 times on the edge: 781 got the job, 1,219 heard “nothing”. **No** job was lost, none came twice.",
+            "ms": 3034,
+            "set": {
+              "z3": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "a": "781",
+              "b": "1,219",
+              "c": "0"
+            },
+            "tones": {
+              "c": "ok"
+            },
+            "lines": []
+          }
+        ],
+        "code": "bool TryBeginServe() => Interlocked.CompareExchange(ref _state, Serving, Waiting) == Waiting;\nbool TryAbandon()    => Interlocked.CompareExchange(ref _state, Abandoned, Waiting) == Waiting;",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "A job arrives at the very moment the waiting time ends. What must not happen?",
+          "options": [
+            "That the worker gets “nothing” although a job was there",
+            "That the job is taken out of the list and the worker gets “nothing”",
+            "That the worker gets the job a little late"
+          ],
+          "answer": 1,
+          "explanation": "Then the job is lost. “Nothing” is all right as long as the job is still in the list for the next one.",
+          "revealAt": 5
+        }
+      },
+      "scene": {
+        "code": "A worker is waiting for jobs   ·   50 jobs, one every 50 to 250 ms",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Asking again and again, or waiting?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "The worker",
+              "Questions",
+              "A job waits",
+              "At worst"
+            ],
+            "widths": [
+              1.5,
+              0.9,
+              1,
+              0.9
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "LPOP every 100 ms",
+                  "153",
+                  "52 ms",
+                  "102 ms"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "LPOP every 10 ms",
+                  "734",
+                  "8.9 ms",
+                  "15.8 ms"
+                ],
+                "tone": "amber"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "BLPOP: “tell me”",
+                  "50",
+                  "1.0 ms",
+                  "6.0 ms"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "BLPOP q 0",
+            "kind": "box",
+            "items": [],
+            "sub": "“Give me the first one from q. If there’s none, I’ll wait, as long as it takes.” One question per job, and nobody asks in vain.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The worker crashes",
+      "text": "So the server doesn’t lose anything. Is that enough?",
+      "keyIdea": "`BLPOP` forgets a job as soon as it’s handed over. `BLMOVE` keeps it until you’re done.",
+      "metrics": [
+        {
+          "label": "BLPOP",
+          "value": "10 of 100 gone",
+          "tone": "risk"
+        },
+        {
+          "label": "BLMOVE",
+          "value": "0 gone",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "The worker dies with a job in its hands",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores. Job “lost”: 100 jobs, and every worker crashes at its tenth.",
+        "zones": [
+          {
+            "id": "q",
+            "label": "The list",
+            "sub": "",
+            "tone": "teal",
+            "icon": "queue",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 66,
+            "tCellW": 131,
+            "tCellH": 66,
+            "x": 20,
+            "y": 20,
+            "w": 472,
+            "h": 106,
+            "tx": 10,
+            "ty": 10,
+            "tw": 282,
+            "th": 106
+          },
+          {
+            "id": "w",
+            "label": "The worker",
+            "sub": "",
+            "tone": "blue",
+            "icon": "user",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 66,
+            "tCellW": 131,
+            "tCellH": 66,
+            "x": 508,
+            "y": 20,
+            "w": 472,
+            "h": 106,
+            "tx": 308,
+            "ty": 10,
+            "tw": 282,
+            "th": 106
+          },
+          {
+            "id": "d",
+            "label": "A second list: “doing”",
+            "sub": "",
+            "tone": "amber",
+            "icon": "box",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 66,
+            "tCellW": 131,
+            "tCellH": 66,
+            "x": 20,
+            "y": 142,
+            "w": 472,
+            "h": 106,
+            "tx": 10,
+            "ty": 132,
+            "tw": 282,
+            "th": 106
+          },
+          {
+            "id": "r",
+            "label": "Lost, of 100 jobs",
+            "sub": "",
+            "tone": "slate",
+            "icon": "check",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 66,
+            "tCellW": 131,
+            "tCellH": 66,
+            "x": 508,
+            "y": 142,
+            "w": 472,
+            "h": 106,
+            "tx": 308,
+            "ty": 132,
+            "tw": 282,
+            "th": 106
+          }
+        ],
+        "actors": [
+          {
+            "id": "j",
+            "kind": "object",
+            "label": "job9",
+            "tone": "teal",
+            "w": 210,
+            "h": 52,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "k",
+            "kind": "object",
+            "label": "job19",
+            "tone": "teal",
+            "w": 210,
+            "h": 52,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "w1",
+            "kind": "object",
+            "label": "worker 1",
+            "tone": "blue",
+            "w": 210,
+            "h": 52,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "w2",
+            "kind": "object",
+            "label": "worker 2",
+            "tone": "blue",
+            "w": 210,
+            "h": 52,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "g",
+            "kind": "object",
+            "label": "BLPOP: 10",
+            "tone": "red",
+            "w": 210,
+            "h": 52,
+            "tw": 121,
+            "th": 56
+          },
+          {
+            "id": "h",
+            "kind": "object",
+            "label": "BLMOVE: none",
+            "tone": "green",
+            "w": 210,
+            "h": 52,
+            "tw": 121,
+            "th": 56,
+            "sub": "10 in “doing”"
+          }
+        ],
+        "links": [],
+        "counters": [],
+        "keys": [
+          {
+            "caption": "`BLPOP` gives the job away. From now on only the worker knows about it.",
+            "ms": 2507,
+            "set": {
+              "j": {
+                "in": "q",
+                "slot": 0
+              },
+              "w1": {
+                "in": "w",
+                "slot": 0
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "And then the worker crashes. 100 jobs, a crash at every tenth: 90 done, **10 gone for ever**.",
+            "ms": 2881,
+            "set": {
+              "j": {
+                "in": "w",
+                "slot": 1,
+                "state": "dead"
+              },
+              "w1": {
+                "state": "dead"
+              },
+              "g": {
+                "in": "r",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "`BLMOVE` waits in the same way, but it moves the job to a second list. In one step, so it’s always in one of the two.",
+            "ms": 3289,
+            "set": {
+              "j": {
+                "state": "gone"
+              },
+              "w1": {
+                "state": "gone"
+              },
+              "k": {
+                "in": "d",
+                "slot": 0,
+                "state": "hot"
+              },
+              "w2": {
+                "in": "w",
+                "slot": 0
+              },
+              "g": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "The worker takes it out of there when it’s **finished**, not when it begins.",
+            "ms": 2592,
+            "set": {
+              "w2": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "If this one crashes, `job19` is still in “doing”. 90 done, 10 waiting there, none gone.",
+            "ms": 2779,
+            "set": {
+              "w2": {
+                "state": "dead"
+              },
+              "k": {
+                "state": "marked"
+              },
+              "h": {
+                "in": "r",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Somebody has to look in there now and then and put old ones back. But since when has it been there, and who had it? The list doesn’t say.",
+            "ms": 3629,
+            "set": {
+              "h": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "BLPOP q 0                                    // taken out, and gone from the server\n\nBLMOVE q doing LEFT RIGHT 0                  // taken out and put down in \"doing\", in one step\nLREM doing 1 job9                            // when it’s done",
+        "lang": "text",
+        "predict": {
+          "prompt": "A worker has taken a job with `BLPOP` and crashes. Where’s the job?",
+          "options": [
+            "Back in the list",
+            "With the next worker",
+            "Nowhere"
+          ],
+          "answer": 2,
+          "explanation": "The server has handed it over and forgotten it. It can’t know that nobody will finish it.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "A worker is waiting for jobs   ·   50 jobs, one every 50 to 250 ms",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Asking again and again, or waiting?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "The worker",
+              "Questions",
+              "A job waits",
+              "At worst"
+            ],
+            "widths": [
+              1.5,
+              0.9,
+              1,
+              0.9
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "LPOP every 100 ms",
+                  "153",
+                  "52 ms",
+                  "102 ms"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "LPOP every 10 ms",
+                  "734",
+                  "8.9 ms",
+                  "15.8 ms"
+                ],
+                "tone": "amber"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "BLPOP: “tell me”",
+                  "50",
+                  "1.0 ms",
+                  "6.0 ms"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "BLPOP q 0",
+            "kind": "box",
+            "items": [],
+            "sub": "“Give me the first one from q. If there’s none, I’ll wait, as long as it takes.” One question per job, and nobody asks in vain.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "A stream remembers",
+      "text": "What the second list was missing, a stream brings along.",
+      "keyIdea": "Handed out, pending, confirmed. Whatever stays pending too long is taken over by somebody else.",
+      "sim": {
+        "title": "A stream remembers who has what",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores. Job “lost”, with XREADGROUP.",
+        "zones": [
+          {
+            "id": "s",
+            "label": "The stream: nothing is taken out",
+            "sub": "",
+            "tone": "teal",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 64,
+            "tCellW": 140,
+            "tCellH": 66,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 106
+          },
+          {
+            "id": "p",
+            "label": "Pending: handed out, not confirmed",
+            "sub": "",
+            "tone": "amber",
+            "icon": "clock",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 68,
+            "tCellW": 131,
+            "tCellH": 68,
+            "x": 20,
+            "y": 140,
+            "w": 472,
+            "h": 108,
+            "tx": 10,
+            "ty": 132,
+            "tw": 282,
+            "th": 108
+          },
+          {
+            "id": "w",
+            "label": "The group “workers”",
+            "sub": "",
+            "tone": "blue",
+            "icon": "user",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 68,
+            "tCellW": 131,
+            "tCellH": 68,
+            "x": 508,
+            "y": 140,
+            "w": 472,
+            "h": 108,
+            "tx": 308,
+            "ty": 132,
+            "tw": 282,
+            "th": 108
+          }
+        ],
+        "actors": [
+          {
+            "id": "e0",
+            "kind": "object",
+            "label": "job7",
+            "tone": "teal",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "e1",
+            "kind": "object",
+            "label": "job8",
+            "tone": "teal",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "e2",
+            "kind": "object",
+            "label": "job9",
+            "tone": "teal",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "e3",
+            "kind": "object",
+            "label": "job10",
+            "tone": "teal",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "p9",
+            "kind": "object",
+            "label": "job9: w0",
+            "tone": "amber",
+            "w": 210,
+            "h": 54,
+            "tw": 121,
+            "th": 58,
+            "sub": "delivered once"
+          },
+          {
+            "id": "w0",
+            "kind": "object",
+            "label": "w0",
+            "tone": "blue",
+            "w": 210,
+            "h": 54,
+            "tw": 121,
+            "th": 58
+          },
+          {
+            "id": "h",
+            "kind": "object",
+            "label": "helper",
+            "tone": "green",
+            "w": 210,
+            "h": 54,
+            "tw": 121,
+            "th": 58
+          }
+        ],
+        "links": [
+          {
+            "id": "l",
+            "from": "s",
+            "to": "w",
+            "label": "",
+            "tone": "slate"
+          },
+          {
+            "id": "m",
+            "from": "p",
+            "to": "w",
+            "label": "",
+            "tone": "slate"
+          }
+        ],
+        "counters": [
+          {
+            "id": "d",
+            "label": "Done",
+            "value": "…"
+          },
+          {
+            "id": "o",
+            "label": "Open",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A stream is a log. Reading takes nothing out; the group only remembers how far it has got.",
+            "ms": 2830,
+            "set": {
+              "e0": {
+                "in": "s",
+                "slot": 0
+              },
+              "e1": {
+                "in": "s",
+                "slot": 1
+              },
+              "e2": {
+                "in": "s",
+                "slot": 2
+              },
+              "e3": {
+                "in": "s",
+                "slot": 3
+              },
+              "w0": {
+                "in": "w",
+                "slot": 0
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "`XREADGROUP … BLOCK` waits just like `BLPOP`: the same notes, the same order, the same code. `>` means “something nobody has had yet”.",
+            "ms": 3578,
+            "set": {
+              "e2": {
+                "state": "hot"
+              },
+              "w0": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ],
+            "flow": [
+              "l"
+            ]
+          },
+          {
+            "caption": "When it’s handed out, the server writes it into the **pending list**: which entry, who, since when, how often.",
+            "ms": 3170,
+            "set": {
+              "p9": {
+                "in": "p",
+                "slot": 0,
+                "state": "hot"
+              },
+              "e2": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "`w0` crashes. The entry is still there, and so is the note. After 100 jobs: 90 confirmed, 10 open, and each with its name.",
+            "ms": 3374,
+            "set": {
+              "w0": {
+                "state": "dead"
+              },
+              "p9": {
+                "state": "marked"
+              }
+            },
+            "counters": {
+              "d": "90",
+              "o": "10"
+            },
+            "tones": {
+              "o": "warn"
+            },
+            "lines": []
+          },
+          {
+            "caption": "A helper asks: “what has been lying there for too long?”. It got **all ten** in one call, and now they’re written down as its own.",
+            "ms": 3510,
+            "set": {
+              "h": {
+                "in": "w",
+                "slot": 1,
+                "state": "hot"
+              },
+              "p9": {
+                "state": "hot",
+                "label": "job9: helper",
+                "sub": "delivered again"
+              }
+            },
+            "lines": [
+              4
+            ],
+            "flow": [
+              "m"
+            ]
+          },
+          {
+            "caption": "It does the work and confirms. So a job can be done **twice**, if the first one only died just before `XACK`. The work has to be able to bear that.",
+            "ms": 3799,
+            "set": {
+              "p9": {
+                "state": "gone"
+              },
+              "h": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "d": "100",
+              "o": "0"
+            },
+            "tones": {
+              "o": "ok",
+              "d": "ok"
+            },
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "XADD s * job job9                                       // at the end, with an id that only grows\nXREADGROUP GROUP workers w0 BLOCK 0 STREAMS s >         // wait for something new, for me\nXACK s workers 1798183321272-4                          // done\nXAUTOCLAIM s workers helper 60000 0                     // whatever’s been lying there for a minute",
+        "lang": "text",
+        "predict": {
+          "prompt": "A worker reads an entry from a stream and crashes. What does the server know about it?",
+          "options": [
+            "Nothing, as with BLPOP",
+            "Which entry it was, who has it, since when and how often",
+            "Only that one is missing"
+          ],
+          "answer": 1,
+          "explanation": "That’s the pending list of the group. An entry stays in it until somebody confirms it.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "A worker is waiting for jobs   ·   50 jobs, one every 50 to 250 ms",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Asking again and again, or waiting?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "The worker",
+              "Questions",
+              "A job waits",
+              "At worst"
+            ],
+            "widths": [
+              1.5,
+              0.9,
+              1,
+              0.9
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "LPOP every 100 ms",
+                  "153",
+                  "52 ms",
+                  "102 ms"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "LPOP every 10 ms",
+                  "734",
+                  "8.9 ms",
+                  "15.8 ms"
+                ],
+                "tone": "amber"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "BLPOP: “tell me”",
+                  "50",
+                  "1.0 ms",
+                  "6.0 ms"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "BLPOP q 0",
+            "kind": "box",
+            "items": [],
+            "sub": "“Give me the first one from q. If there’s none, I’ll wait, as long as it takes.” One question per job, and nobody asks in vain.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Your turn",
+      "text": "List or stream?",
+      "question": {
+        "prompt": "A service sends invoices by email. A worker can be stopped at any time, and no invoice may be left out. What do you build?",
+        "options": [
+          "BLPOP, and the worker logs an error if it crashes",
+          "A stream with a consumer group, and a check whether the invoice has been sent already",
+          "BLPOP with two workers for each job"
+        ],
+        "answer": 1,
+        "explanation": "The group makes sure that an open invoice is picked up again. The check is for the case that the first worker had sent it and died just before `XACK`."
+      },
+      "scene": {
+        "code": "A worker is waiting for jobs   ·   50 jobs, one every 50 to 250 ms",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Asking again and again, or waiting?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "The worker",
+              "Questions",
+              "A job waits",
+              "At worst"
+            ],
+            "widths": [
+              1.5,
+              0.9,
+              1,
+              0.9
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "LPOP every 100 ms",
+                  "153",
+                  "52 ms",
+                  "102 ms"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "LPOP every 10 ms",
+                  "734",
+                  "8.9 ms",
+                  "15.8 ms"
+                ],
+                "tone": "amber"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "BLPOP: “tell me”",
+                  "50",
+                  "1.0 ms",
+                  "6.0 ms"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "BLPOP q 0",
+            "kind": "box",
+            "items": [],
+            "sub": "“Give me the first one from q. If there’s none, I’ll wait, as long as it takes.” One question per job, and nobody asks in vain.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "A note instead of a thread, handing out after the command, one number for the race, and a pending list for the worst case.\n\nIn an interview: “A blocking command registers the client and returns, and the connection awaits a TaskCompletionSource. After each command, or after EXEC, ready keys are served in FIFO order. A compare-and-swap settles job against timeout. For jobs that mustn’t get lost I use a consumer group: at least once, with idempotent work.”",
+      "scene": {
+        "code": "A worker is waiting for jobs   ·   50 jobs, one every 50 to 250 ms",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Asking again and again, or waiting?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "The worker",
+              "Questions",
+              "A job waits",
+              "At worst"
+            ],
+            "widths": [
+              1.5,
+              0.9,
+              1,
+              0.9
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "LPOP every 100 ms",
+                  "153",
+                  "52 ms",
+                  "102 ms"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "LPOP every 10 ms",
+                  "734",
+                  "8.9 ms",
+                  "15.8 ms"
+                ],
+                "tone": "amber"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "BLPOP: “tell me”",
+                  "50",
+                  "1.0 ms",
+                  "6.0 ms"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "BLPOP q 0",
+            "kind": "box",
+            "items": [],
+            "sub": "“Give me the first one from q. If there’s none, I’ll wait, as long as it takes.” One question per job, and nobody asks in vain.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 340,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Redis runs all commands on one thread, and yet BLPOP can wait for minutes. The trick is that the command doesn’t wait: it finds nothing, writes the client into a queue for this key and returns. In my .NET version the connection then awaits a TaskCompletionSource, so 5,000 waiting clients needed 24 threads. When something is pushed, the push finishes first. After it, or after the whole transaction, the server runs the waiting command again for the one who has waited longest. A timeout can happen at the same moment, so there’s one atomic state, and CompareExchange decides who wins. In 2,000 tries on the edge no job was lost. But BLPOP hands the job over and forgets it. If the worker may crash, I’d take BLMOVE into a second list, or better a stream with a consumer group: it keeps every entry in a pending list until XACK, and another worker can claim it. That’s at least once, so the work has to be idempotent.",
+    "codeCaption": "A queue whose readers wait without a thread, with the race between job and timeout decided by one number.",
+    "code": "var queue = new WaitingList();\n\n// 5,000 readers wait. How many threads does that take?\nvar readers = Enumerable.Range(0, 5_000).Select(_ => queue.TakeAsync(Timeout.InfiniteTimeSpan)).ToArray();\nConsole.WriteLine($\"{readers.Count(r => !r.IsCompleted):N0} waiting, {ThreadPool.ThreadCount} threads in the pool\");\nqueue.Add(\"hello\");\nConsole.WriteLine($\"the first in line got \\\"{await readers[0]}\\\", waiting: {readers.Count(r => !r.IsCompleted):N0}\");\n\n// A job at the very moment the time is up, 200 times\nint served = 0, empty = 0, lost = 0;\nfor (var i = 0; i < 200; i++)\n{\n    var one = new WaitingList();\n    var taking = one.TakeAsync(TimeSpan.FromMilliseconds(5));\n    await Task.Delay(4 + i % 4);\n    one.Add(\"job\");\n    if (await taking is not null) { served++; }\n    else if (await one.TakeAsync(TimeSpan.Zero) is not null) { empty++; }      // still there for the next one\n    else { lost++; }\n}\nConsole.WriteLine($\"{served} served, {empty} timed out, {lost} lost\");\n\nsealed class WaitingList\n{\n    sealed class Waiter\n    {\n        int _state;                                                            // 0 waiting, 1 served, 2 given up\n        public readonly TaskCompletionSource<string> Got = new(TaskCreationOptions.RunContinuationsAsynchronously);\n        public bool TryServe() => Interlocked.CompareExchange(ref _state, 1, 0) == 0;\n        public bool TryGiveUp() => Interlocked.CompareExchange(ref _state, 2, 0) == 0;\n    }\n\n    readonly Queue<string> _jobs = new();\n    readonly Queue<Waiter> _waiting = new();\n    readonly Lock _gate = new();                                               // in Redis: the one executor thread\n\n    public void Add(string job)\n    {\n        lock (_gate)\n        {\n            while (_waiting.TryDequeue(out var next))\n            {\n                if (next.TryServe()) { next.Got.SetResult(job); return; }      // whoever has given up is skipped\n            }\n            _jobs.Enqueue(job);\n        }\n    }\n\n    public async Task<string?> TakeAsync(TimeSpan patience)\n    {\n        Waiter me;\n        lock (_gate)\n        {\n            if (_jobs.TryDequeue(out var job)) { return job; }\n            if (patience == TimeSpan.Zero) { return null; }\n            _waiting.Enqueue(me = new Waiter());\n        }\n        if (patience == Timeout.InfiniteTimeSpan) { return await me.Got.Task; }\n        await Task.WhenAny(me.Got.Task, Task.Delay(patience));\n        return me.TryGiveUp() ? null : await me.Got.Task;                      // too late to give up: a job is on its way\n    }\n}",
+    "traps": [
+      "**Asking in a loop.** Every 100 ms a job waits 52 ms on average, and most of the questions are in vain.",
+      "**Sharing one connection for `BLPOP`.** Everything sent after it on this connection waits as well. StackExchange.Redis shares its connection and therefore doesn’t offer blocking commands.",
+      "**Thinking `BLPOP` is a safe queue.** Whatever the worker had in its hands when it crashed is gone: 10 of 100 here.",
+      "**Never looking at the pending list.** Without `XACK` it grows for ever. Without `XAUTOCLAIM` nobody picks up what was left behind.",
+      "**Expecting “exactly once”.** A job that’s claimed can have been done already. Make the work idempotent.",
+      "**First checking the state, then setting it.** Between the two there’s room for the other thread. It has to be one `CompareExchange`."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "How can a server with one thread for commands have 5,000 clients in `BLPOP`?",
+      "options": [
+        "The thread goes round and asks each of them",
+        "The command writes the client into a list and returns",
+        "Each `BLPOP` gets a thread from the pool"
+      ],
+      "answer": 1,
+      "explanation": "Waiting is a note in a list. The client is only looked at again when its key changes."
+    },
+    {
+      "prompt": "Why are waiting clients served only after `EXEC`?",
+      "options": [
+        "It’s faster",
+        "Nobody may see what’s in the list in the middle of a transaction",
+        "Transactions are written to the log first"
+      ],
+      "answer": 1,
+      "explanation": "Otherwise a worker could get something that the transaction takes out again itself."
+    },
+    {
+      "prompt": "The time is up while the executor is just serving this client. What does the connection do?",
+      "options": [
+        "It answers “nothing there”",
+        "It waits for the job, which is on its way",
+        "It puts the job back into the list"
+      ],
+      "answer": 1,
+      "explanation": "`CompareExchange` has told it that it was too late. So there’s exactly one answer."
+    },
+    {
+      "prompt": "What can a consumer group do that `BLMOVE` into a second list can’t?",
+      "options": [
+        "Wait",
+        "Tell who has had an entry, since when and how often",
+        "Take care that each job runs exactly once"
+      ],
+      "answer": 1,
+      "explanation": "That’s what the pending list is for, and `XAUTOCLAIM` uses it. “Exactly once” is something neither of them can promise."
+    }
+  ]
+}

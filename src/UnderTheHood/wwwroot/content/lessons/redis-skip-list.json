@@ -1,0 +1,2996 @@
+{
+  "id": "redis-skip-list",
+  "title": "A skip list for sorted sets",
+  "intro": "Which place am I on? For a leaderboard with 100,000 players, that’s the hard question. Finding somebody is easy, sorting is easy, but counting how many are in front takes time. This lesson builds the structure that Redis uses for it and that I wrote again in C#: a list with fast lanes, whose links know how far they jump.",
+  "caseStudy": {
+    "title": "The leaderboard that got slower",
+    "question": "A game shows every player their place after each round. The table is a `SortedSet<(double Score, string Name)>`, and the place comes from `GetViewBetween(min, me).Count`. With 1,000 players nobody noticed it. With 100,000 the server spends most of its time there, although a tree should be logarithmic.",
+    "answer": "Finding the player in the tree is logarithmic. Counting isn’t: the view walks through every player in front. That took 298 µs among 100,000 and 1,886 µs among a million. A structure whose links know how many members they skip adds up a handful of numbers instead: 0.9 and 2.8 µs."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "teal",
+        "label": "Lane 1, sorted"
+      },
+      {
+        "tone": "blue",
+        "label": "Lane 2, dictionary"
+      },
+      {
+        "tone": "violet",
+        "label": "Lane 3, heights"
+      },
+      {
+        "tone": "green",
+        "label": "Fast, or new"
+      },
+      {
+        "tone": "amber",
+        "label": "Costs more"
+      },
+      {
+        "tone": "red",
+        "label": "Slow"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Four questions",
+      "kind": "setup",
+      "text": "A sorted set keeps members with a score. The commands look harmless.",
+      "keyIdea": "Order and lookup need different structures. And “which place?” needs one that can count.",
+      "scene": {
+        "code": "ZADD board 370 Eve   ·   a leaderboard with 100,000 players",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four questions to one sorted set",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Question",
+              "Command",
+              "Who can answer?"
+            ],
+            "widths": [
+              1.5,
+              1.1,
+              1.3
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "How many points has Eve?",
+                  "ZSCORE",
+                  "a dictionary, at once"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "Who has between 300 and 500?",
+                  "ZRANGE … BYSCORE",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "Who are the top ten?",
+                  "ZRANGE … REV",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "Which place is Eve on?",
+                  "ZRANK",
+                  "sorted, and able to count"
+                ],
+                "tone": "amber"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No single collection of .NET answers all four quickly",
+            "kind": "box",
+            "items": [],
+            "sub": "A Dictionary has no order. A SortedSet has one, but it doesn’t know anybody’s place.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Fast lanes",
+      "text": "Let’s start with a sorted linked list and make it quick.",
+      "keyIdea": "Drive along the top lane until the next one would be too far, then go one lane down.",
+      "sim": {
+        "title": "Fast lanes over a sorted list",
+        "source": "local",
+        "note": "The skip list from redis-clone-dotnet, .NET 10, 4 cores. Job “picture”: eight players, with the heights the list has thrown for them.",
+        "zones": [
+          {
+            "id": "l3",
+            "label": "Lane 3",
+            "sub": "",
+            "tone": "violet",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 104,
+            "cellH": 62,
+            "tCellW": 62,
+            "tCellH": 62,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 102
+          },
+          {
+            "id": "l2",
+            "label": "Lane 2",
+            "sub": "",
+            "tone": "blue",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 104,
+            "cellH": 62,
+            "tCellW": 62,
+            "tCellH": 62,
+            "x": 20,
+            "y": 138,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 128,
+            "tw": 580,
+            "th": 102
+          },
+          {
+            "id": "l1",
+            "label": "Lane 1: everybody",
+            "sub": "",
+            "tone": "teal",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 104,
+            "cellH": 62,
+            "tCellW": 62,
+            "tCellH": 62,
+            "x": 20,
+            "y": 256,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 246,
+            "tw": 580,
+            "th": 102
+          }
+        ],
+        "actors": [
+          {
+            "id": "h1",
+            "kind": "object",
+            "label": "start",
+            "tone": "slate",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "h2",
+            "kind": "object",
+            "label": "start",
+            "tone": "slate",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "h3",
+            "kind": "object",
+            "label": "start",
+            "tone": "slate",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Ada1",
+            "kind": "object",
+            "label": "Ada",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "120"
+          },
+          {
+            "id": "Ben1",
+            "kind": "object",
+            "label": "Ben",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "180"
+          },
+          {
+            "id": "Ben2",
+            "kind": "object",
+            "label": "Ben",
+            "tone": "blue",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "180"
+          },
+          {
+            "id": "Cleo1",
+            "kind": "object",
+            "label": "Cleo",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "240"
+          },
+          {
+            "id": "Dan1",
+            "kind": "object",
+            "label": "Dan",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "310"
+          },
+          {
+            "id": "Dan2",
+            "kind": "object",
+            "label": "Dan",
+            "tone": "blue",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "310"
+          },
+          {
+            "id": "Dan3",
+            "kind": "object",
+            "label": "Dan",
+            "tone": "violet",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "310"
+          },
+          {
+            "id": "Eve1",
+            "kind": "object",
+            "label": "Eve",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "370"
+          },
+          {
+            "id": "Finn1",
+            "kind": "object",
+            "label": "Finn",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "450"
+          },
+          {
+            "id": "Finn2",
+            "kind": "object",
+            "label": "Finn",
+            "tone": "blue",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "450"
+          },
+          {
+            "id": "Gus1",
+            "kind": "object",
+            "label": "Gus",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "520"
+          },
+          {
+            "id": "Hana1",
+            "kind": "object",
+            "label": "Hana",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52,
+            "sub": "610"
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "n",
+            "label": "Players visited",
+            "value": "0"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Eight players, sorted by points. In a plain linked list the way to Gus goes past everybody.",
+            "ms": 2847,
+            "set": {
+              "h1": {
+                "in": "l1",
+                "slot": 0
+              },
+              "h2": {
+                "in": "l2",
+                "slot": 0
+              },
+              "h3": {
+                "in": "l3",
+                "slot": 0
+              },
+              "Ada1": {
+                "in": "l1",
+                "slot": 1
+              },
+              "Ben1": {
+                "in": "l1",
+                "slot": 2
+              },
+              "Ben2": {
+                "in": "l2",
+                "slot": 2
+              },
+              "Cleo1": {
+                "in": "l1",
+                "slot": 3
+              },
+              "Dan1": {
+                "in": "l1",
+                "slot": 4
+              },
+              "Dan2": {
+                "in": "l2",
+                "slot": 4
+              },
+              "Dan3": {
+                "in": "l3",
+                "slot": 4
+              },
+              "Eve1": {
+                "in": "l1",
+                "slot": 5
+              },
+              "Finn1": {
+                "in": "l1",
+                "slot": 6
+              },
+              "Finn2": {
+                "in": "l2",
+                "slot": 6
+              },
+              "Gus1": {
+                "in": "l1",
+                "slot": 7
+              },
+              "Hana1": {
+                "in": "l1",
+                "slot": 8
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "So some players also stand on a second lane, and a few of those on a third. The upper lanes skip people.",
+            "ms": 3068,
+            "set": {
+              "Dan3": {
+                "state": "hot"
+              },
+              "Ben2": {
+                "state": "hot"
+              },
+              "Dan2": {
+                "state": "hot"
+              },
+              "Finn2": {
+                "state": "hot"
+              }
+            },
+            "lines": [],
+            "focus": [
+              "l3",
+              "l2"
+            ]
+          },
+          {
+            "caption": "We’re looking for Gus with 520 points. Start at the top: Dan has 310, that’s before Gus. Drive on to him.",
+            "ms": 3085,
+            "set": {
+              "Dan3": {
+                "state": "hot"
+              },
+              "Ben2": {
+                "state": "live"
+              },
+              "Dan2": {
+                "state": "live"
+              },
+              "Finn2": {
+                "state": "live"
+              },
+              "h3": {
+                "state": "done"
+              }
+            },
+            "counters": {
+              "n": "1"
+            },
+            "lines": [
+              1,
+              2,
+              4
+            ]
+          },
+          {
+            "caption": "Nobody comes after Dan up there. A lane down, and on to Finn with 450.",
+            "ms": 2490,
+            "set": {
+              "Dan3": {
+                "state": "done"
+              },
+              "Dan2": {
+                "state": "done"
+              },
+              "Finn2": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "n": "2"
+            },
+            "lines": [
+              2,
+              4,
+              5
+            ]
+          },
+          {
+            "caption": "Lane 2 ends here. Another one down, and the next is Gus. **Three** visits instead of seven.",
+            "ms": 2847,
+            "set": {
+              "Finn2": {
+                "state": "done"
+              },
+              "Finn1": {
+                "state": "done"
+              },
+              "Gus1": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "n": "3"
+            },
+            "tones": {
+              "n": "ok"
+            },
+            "lines": [
+              2,
+              4,
+              5
+            ]
+          },
+          {
+            "caption": "That’s the entire trick: big steps first, then smaller ones. As in a binary search, but in a list where you can insert.",
+            "ms": 3323,
+            "set": {
+              "Gus1": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "var x = _header;\nfor (int i = _level - 1; i >= 0; i--)                                   // from the top lane down\n{\n    while (x.Levels[i].Forward is { } f && Less(f.Score, f.Member, score, member)) x = f;   // drive on\n}                                                                       // the next one is too far: a lane down",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "Gus is number 7 in the list. How many players does the search visit until it’s there, Gus included?",
+          "options": [
+            "7",
+            "3",
+            "1"
+          ],
+          "answer": 1,
+          "explanation": "Dan on lane 3, Finn on lane 2, Gus on lane 1. The others were passed on the fast lane.",
+          "revealAt": 4
+        }
+      },
+      "scene": {
+        "code": "ZADD board 370 Eve   ·   a leaderboard with 100,000 players",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four questions to one sorted set",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Question",
+              "Command",
+              "Who can answer?"
+            ],
+            "widths": [
+              1.5,
+              1.1,
+              1.3
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "How many points has Eve?",
+                  "ZSCORE",
+                  "a dictionary, at once"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "Who has between 300 and 500?",
+                  "ZRANGE … BYSCORE",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "Who are the top ten?",
+                  "ZRANGE … REV",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "Which place is Eve on?",
+                  "ZRANK",
+                  "sorted, and able to count"
+                ],
+                "tone": "amber"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No single collection of .NET answers all four quickly",
+            "kind": "box",
+            "items": [],
+            "sub": "A Dictionary has no order. A SortedSet has one, but it doesn’t know anybody’s place.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Chance does the balancing",
+      "text": "Dan is on three lanes, Eve on one. Who decided that?",
+      "keyIdea": "One in four gets a lane more. That’s enough for a search to stay logarithmic.",
+      "metrics": [
+        {
+          "label": "100,000 members",
+          "value": "31 comparisons",
+          "tone": "ok"
+        },
+        {
+          "label": "Links per member",
+          "value": "1.33"
+        }
+      ],
+      "sim": {
+        "title": "Who gets onto the upper lanes?",
+        "source": "local",
+        "note": "The skip list from redis-clone-dotnet, .NET 10, 4 cores. Job “heights”: 100,000 players; the comparisons are the average of 10,000 searches.",
+        "zones": [
+          {
+            "id": "h",
+            "label": "How high 100,000 players stand",
+            "sub": "",
+            "tone": "violet",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 188,
+            "cellH": 76,
+            "tCellW": 186,
+            "tCellH": 76,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 116,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 192
+          },
+          {
+            "id": "c",
+            "label": "Comparisons to find somebody",
+            "sub": "",
+            "tone": "green",
+            "icon": "search",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 72,
+            "tCellW": 186,
+            "tCellH": 72,
+            "x": 20,
+            "y": 152,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 218,
+            "tw": 580,
+            "th": 112
+          }
+        ],
+        "actors": [
+          {
+            "id": "x0",
+            "kind": "object",
+            "label": "74,928",
+            "tone": "violet",
+            "w": 172,
+            "h": 62,
+            "tw": 176,
+            "th": 66,
+            "sub": "lane 1 only"
+          },
+          {
+            "id": "x1",
+            "kind": "object",
+            "label": "18,738",
+            "tone": "violet",
+            "w": 172,
+            "h": 62,
+            "tw": 176,
+            "th": 66,
+            "sub": "2 lanes"
+          },
+          {
+            "id": "x2",
+            "kind": "object",
+            "label": "4,740",
+            "tone": "violet",
+            "w": 172,
+            "h": 62,
+            "tw": 176,
+            "th": 66,
+            "sub": "3 lanes"
+          },
+          {
+            "id": "x3",
+            "kind": "object",
+            "label": "1,196",
+            "tone": "violet",
+            "w": 172,
+            "h": 62,
+            "tw": 176,
+            "th": 66,
+            "sub": "4 lanes"
+          },
+          {
+            "id": "x4",
+            "kind": "object",
+            "label": "398",
+            "tone": "violet",
+            "w": 172,
+            "h": 62,
+            "tw": 176,
+            "th": 66,
+            "sub": "5 to 9 lanes"
+          },
+          {
+            "id": "c0",
+            "kind": "object",
+            "label": "15",
+            "tone": "green",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "1,000 members"
+          },
+          {
+            "id": "c1",
+            "kind": "object",
+            "label": "31",
+            "tone": "green",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "100,000 members"
+          },
+          {
+            "id": "c2",
+            "kind": "object",
+            "label": "40",
+            "tone": "green",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "1,000,000 members"
+          }
+        ],
+        "links": [],
+        "counters": [],
+        "keys": [
+          {
+            "caption": "Who decides that Dan stands on three lanes? Chance. Every new player throws dice.",
+            "ms": 2677,
+            "set": {
+              "x0": {
+                "in": "h",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "With a chance of one in four it’s a lane higher, and then it’s thrown again. Three quarters stay at the bottom.",
+            "ms": 3187,
+            "set": {
+              "x0": {
+                "state": "live"
+              },
+              "x1": {
+                "in": "h",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "So each lane has about a quarter of the one below. Nobody has to plan or tidy up for that.",
+            "ms": 2830,
+            "set": {
+              "x1": {
+                "state": "live"
+              },
+              "x2": {
+                "in": "h",
+                "slot": 2,
+                "state": "hot"
+              },
+              "x3": {
+                "in": "h",
+                "slot": 3,
+                "state": "hot"
+              },
+              "x4": {
+                "in": "h",
+                "slot": 4,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "A tree has to be turned round now and then to stay in balance. Here luck does it, and an insert only touches its neighbours.",
+            "ms": 3408,
+            "set": {
+              "x2": {
+                "state": "live"
+              },
+              "x3": {
+                "state": "live"
+              },
+              "x4": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "A search in a million members takes 40 comparisons. In a thousand it’s 15.",
+            "ms": 2558,
+            "set": {
+              "c0": {
+                "in": "c",
+                "slot": 0
+              },
+              "c1": {
+                "in": "c",
+                "slot": 1
+              },
+              "c2": {
+                "in": "c",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "And the lanes are cheap: 1.33 links per member on average.",
+            "ms": 2400,
+            "set": {
+              "c2": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "int level = 1;\nwhile (level < MaxLevel && (_random.Next() & 0xFFFF) < Probability) level++;    // Probability = a quarter",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "A sorted set grows from a thousand to a million members. How many comparisons does a search need then, instead of 15?",
+          "options": [
+            "About 40",
+            "About 1,000",
+            "About 15,000"
+          ],
+          "answer": 0,
+          "explanation": "A thousand times as many members are only a few more lanes.",
+          "revealAt": 4
+        }
+      },
+      "scene": {
+        "code": "ZADD board 370 Eve   ·   a leaderboard with 100,000 players",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four questions to one sorted set",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Question",
+              "Command",
+              "Who can answer?"
+            ],
+            "widths": [
+              1.5,
+              1.1,
+              1.3
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "How many points has Eve?",
+                  "ZSCORE",
+                  "a dictionary, at once"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "Who has between 300 and 500?",
+                  "ZRANGE … BYSCORE",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "Who are the top ten?",
+                  "ZRANGE … REV",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "Which place is Eve on?",
+                  "ZRANK",
+                  "sorted, and able to count"
+                ],
+                "tone": "amber"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No single collection of .NET answers all four quickly",
+            "kind": "box",
+            "items": [],
+            "sub": "A Dictionary has no order. A SortedSet has one, but it doesn’t know anybody’s place.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Links that can count",
+      "text": "Now the question from the beginning: which place?",
+      "keyIdea": "A span says how many members a link jumps over. Adding them up gives the place.",
+      "sim": {
+        "title": "A link that knows how far it jumps",
+        "source": "local",
+        "note": "The skip list from redis-clone-dotnet, .NET 10, 4 cores. Job “picture”: the ranks come from GetRank and GetByRank.",
+        "zones": [
+          {
+            "id": "l3",
+            "label": "Lane 3",
+            "sub": "",
+            "tone": "violet",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 104,
+            "cellH": 62,
+            "tCellW": 62,
+            "tCellH": 62,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 102
+          },
+          {
+            "id": "l2",
+            "label": "Lane 2",
+            "sub": "",
+            "tone": "blue",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 104,
+            "cellH": 62,
+            "tCellW": 62,
+            "tCellH": 62,
+            "x": 20,
+            "y": 138,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 128,
+            "tw": 580,
+            "th": 102
+          },
+          {
+            "id": "l1",
+            "label": "Lane 1: everybody",
+            "sub": "",
+            "tone": "teal",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 104,
+            "cellH": 62,
+            "tCellW": 62,
+            "tCellH": 62,
+            "x": 20,
+            "y": 256,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 246,
+            "tw": 580,
+            "th": 102
+          }
+        ],
+        "actors": [
+          {
+            "id": "h1",
+            "kind": "object",
+            "label": "start",
+            "tone": "slate",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "h2",
+            "kind": "object",
+            "label": "start",
+            "tone": "slate",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "h3",
+            "kind": "object",
+            "label": "start",
+            "tone": "slate",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Ada1",
+            "kind": "object",
+            "label": "Ada",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Ben1",
+            "kind": "object",
+            "label": "Ben",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Ben2",
+            "kind": "object",
+            "label": "Ben",
+            "tone": "blue",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Cleo1",
+            "kind": "object",
+            "label": "Cleo",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Dan1",
+            "kind": "object",
+            "label": "Dan",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Dan2",
+            "kind": "object",
+            "label": "Dan",
+            "tone": "blue",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Dan3",
+            "kind": "object",
+            "label": "Dan",
+            "tone": "violet",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Eve1",
+            "kind": "object",
+            "label": "Eve",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Finn1",
+            "kind": "object",
+            "label": "Finn",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Finn2",
+            "kind": "object",
+            "label": "Finn",
+            "tone": "blue",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Gus1",
+            "kind": "object",
+            "label": "Gus",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          },
+          {
+            "id": "Hana1",
+            "kind": "object",
+            "label": "Hana",
+            "tone": "teal",
+            "w": 96,
+            "h": 48,
+            "tw": 54,
+            "th": 52
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "r",
+            "label": "Place",
+            "value": "0"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Now “Which place is Gus on?”. Finding him is quick. Counting the ones before him isn’t, because we’ve just skipped them.",
+            "ms": 3340,
+            "set": {
+              "h1": {
+                "in": "l1",
+                "slot": 0
+              },
+              "h2": {
+                "in": "l2",
+                "slot": 0
+              },
+              "h3": {
+                "in": "l3",
+                "slot": 0
+              },
+              "Ada1": {
+                "in": "l1",
+                "slot": 1,
+                "sub": "+1"
+              },
+              "Ben1": {
+                "in": "l1",
+                "slot": 2,
+                "sub": "+1"
+              },
+              "Ben2": {
+                "in": "l2",
+                "slot": 2,
+                "sub": "+2"
+              },
+              "Cleo1": {
+                "in": "l1",
+                "slot": 3,
+                "sub": "+1"
+              },
+              "Dan1": {
+                "in": "l1",
+                "slot": 4,
+                "sub": "+1"
+              },
+              "Dan2": {
+                "in": "l2",
+                "slot": 4,
+                "sub": "+2"
+              },
+              "Dan3": {
+                "in": "l3",
+                "slot": 4,
+                "sub": "+4"
+              },
+              "Eve1": {
+                "in": "l1",
+                "slot": 5,
+                "sub": "+1"
+              },
+              "Finn1": {
+                "in": "l1",
+                "slot": 6,
+                "sub": "+1"
+              },
+              "Finn2": {
+                "in": "l2",
+                "slot": 6,
+                "sub": "+2"
+              },
+              "Gus1": {
+                "in": "l1",
+                "slot": 7,
+                "sub": "+1"
+              },
+              "Hana1": {
+                "in": "l1",
+                "slot": 8,
+                "sub": "+1"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "So each link gets a number, the **span**: how many players further it leads. The link to Dan on lane 3 says +4.",
+            "ms": 3187,
+            "set": {
+              "Dan3": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The same way to Gus, only adding up: +4 to Dan …",
+            "ms": 2400,
+            "set": {
+              "Dan3": {
+                "state": "done"
+              },
+              "h3": {
+                "state": "done"
+              },
+              "Dan2": {
+                "state": "done"
+              }
+            },
+            "counters": {
+              "r": "4"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "… +2 to Finn, +1 to Gus. **Place 7**, counted from the lowest score, after three jumps.",
+            "ms": 2779,
+            "set": {
+              "Finn2": {
+                "state": "done"
+              },
+              "Finn1": {
+                "state": "done"
+              },
+              "Gus1": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "r": "4 + 2 + 1 = 7"
+            },
+            "tones": {
+              "r": "ok"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "It works backwards too. “Who’s on place 6?” +4 is fine, +2 makes 6: Finn.",
+            "ms": 2541,
+            "set": {
+              "Gus1": {
+                "state": "live"
+              },
+              "Finn1": {
+                "state": "hot"
+              },
+              "Finn2": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "r": "4 + 2 = 6: Finn"
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "That’s what `ZRANGE board 50000 50009` lives on: jump to place 50,000, then walk ten steps along lane 1.",
+            "ms": 3068,
+            "set": {
+              "Finn1": {
+                "state": "live"
+              },
+              "Finn2": {
+                "state": "live"
+              },
+              "Dan3": {
+                "state": "live"
+              },
+              "Dan2": {
+                "state": "live"
+              },
+              "h3": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "rank += x.Levels[i].Span;         // GetRank: add up what you jump over\nx = f;\n\nif (traversed + x.Levels[i].Span <= rank) { … }      // GetByRank: jump as long as it isn’t too far",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The upper lanes skip players. How can the search still know which place Gus is on?",
+          "options": [
+            "It has to walk along lane 1 after all",
+            "Every link has noted how many players it jumps over",
+            "Each player has its place written down"
+          ],
+          "answer": 1,
+          "explanation": "A place written down at the player would be wrong for everybody behind after each insert. A number at the link only changes for the few links above.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "ZADD board 370 Eve   ·   a leaderboard with 100,000 players",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four questions to one sorted set",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Question",
+              "Command",
+              "Who can answer?"
+            ],
+            "widths": [
+              1.5,
+              1.1,
+              1.3
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "How many points has Eve?",
+                  "ZSCORE",
+                  "a dictionary, at once"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "Who has between 300 and 500?",
+                  "ZRANGE … BYSCORE",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "Who are the top ten?",
+                  "ZRANGE … REV",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "Which place is Eve on?",
+                  "ZRANK",
+                  "sorted, and able to count"
+                ],
+                "tone": "amber"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No single collection of .NET answers all four quickly",
+            "kind": "box",
+            "items": [],
+            "sub": "A Dictionary has no order. A SortedSet has one, but it doesn’t know anybody’s place.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "A new player",
+      "text": "The spans have to stay right when somebody comes in.",
+      "keyIdea": "An insert changes one link per lane. Lanes above the new node only grow by one.",
+      "sim": {
+        "title": "A new player comes in",
+        "source": "local",
+        "note": "The skip list from redis-clone-dotnet, .NET 10, 4 cores. Job “picture”: before and after ZADD board 280 Zoe.",
+        "zones": [
+          {
+            "id": "l3",
+            "label": "Lane 3",
+            "sub": "",
+            "tone": "violet",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 94,
+            "cellH": 62,
+            "tCellW": 56,
+            "tCellH": 62,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 102
+          },
+          {
+            "id": "l2",
+            "label": "Lane 2",
+            "sub": "",
+            "tone": "blue",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 94,
+            "cellH": 62,
+            "tCellW": 56,
+            "tCellH": 62,
+            "x": 20,
+            "y": 138,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 128,
+            "tw": 580,
+            "th": 102
+          },
+          {
+            "id": "l1",
+            "label": "Lane 1: everybody",
+            "sub": "",
+            "tone": "teal",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 94,
+            "cellH": 62,
+            "tCellW": 56,
+            "tCellH": 62,
+            "x": 20,
+            "y": 256,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 246,
+            "tw": 580,
+            "th": 102
+          }
+        ],
+        "actors": [
+          {
+            "id": "h1",
+            "kind": "object",
+            "label": "start",
+            "tone": "slate",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "h2",
+            "kind": "object",
+            "label": "start",
+            "tone": "slate",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "h3",
+            "kind": "object",
+            "label": "start",
+            "tone": "slate",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Ada1",
+            "kind": "object",
+            "label": "Ada",
+            "tone": "teal",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Ben1",
+            "kind": "object",
+            "label": "Ben",
+            "tone": "teal",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Ben2",
+            "kind": "object",
+            "label": "Ben",
+            "tone": "blue",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Cleo1",
+            "kind": "object",
+            "label": "Cleo",
+            "tone": "teal",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Dan1",
+            "kind": "object",
+            "label": "Dan",
+            "tone": "teal",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Dan2",
+            "kind": "object",
+            "label": "Dan",
+            "tone": "blue",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Dan3",
+            "kind": "object",
+            "label": "Dan",
+            "tone": "violet",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Eve1",
+            "kind": "object",
+            "label": "Eve",
+            "tone": "teal",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Finn1",
+            "kind": "object",
+            "label": "Finn",
+            "tone": "teal",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Finn2",
+            "kind": "object",
+            "label": "Finn",
+            "tone": "blue",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Gus1",
+            "kind": "object",
+            "label": "Gus",
+            "tone": "teal",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Hana1",
+            "kind": "object",
+            "label": "Hana",
+            "tone": "teal",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52
+          },
+          {
+            "id": "Zoe1",
+            "kind": "object",
+            "label": "Zoe",
+            "tone": "green",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52,
+            "sub": "+1"
+          },
+          {
+            "id": "Zoe2",
+            "kind": "object",
+            "label": "Zoe",
+            "tone": "green",
+            "w": 86,
+            "h": 48,
+            "tw": 48,
+            "th": 52,
+            "sub": "+2"
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "l",
+            "label": "Links changed",
+            "value": "0"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Zoe has 280 points. She belongs between Cleo and Dan.",
+            "ms": 2400,
+            "set": {
+              "h1": {
+                "in": "l1",
+                "slot": 0
+              },
+              "h2": {
+                "in": "l2",
+                "slot": 0
+              },
+              "h3": {
+                "in": "l3",
+                "slot": 0
+              },
+              "Ada1": {
+                "in": "l1",
+                "slot": 1,
+                "sub": "+1"
+              },
+              "Ben1": {
+                "in": "l1",
+                "slot": 2,
+                "sub": "+1"
+              },
+              "Ben2": {
+                "in": "l2",
+                "slot": 2,
+                "sub": "+2"
+              },
+              "Cleo1": {
+                "in": "l1",
+                "slot": 3,
+                "sub": "+1"
+              },
+              "Dan1": {
+                "in": "l1",
+                "slot": 5,
+                "sub": "+1"
+              },
+              "Dan2": {
+                "in": "l2",
+                "slot": 5,
+                "sub": "+2"
+              },
+              "Dan3": {
+                "in": "l3",
+                "slot": 5,
+                "sub": "+4"
+              },
+              "Eve1": {
+                "in": "l1",
+                "slot": 6,
+                "sub": "+1"
+              },
+              "Finn1": {
+                "in": "l1",
+                "slot": 7,
+                "sub": "+1"
+              },
+              "Finn2": {
+                "in": "l2",
+                "slot": 7,
+                "sub": "+2"
+              },
+              "Gus1": {
+                "in": "l1",
+                "slot": 8,
+                "sub": "+1"
+              },
+              "Hana1": {
+                "in": "l1",
+                "slot": 9,
+                "sub": "+1"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "The search is the one you know. On the way down it notes for each lane **who was the last one before the gap**: the start, Ben, Cleo.",
+            "ms": 3561,
+            "set": {
+              "h3": {
+                "state": "hot"
+              },
+              "Ben2": {
+                "state": "hot"
+              },
+              "Cleo1": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Zoe has thrown two lanes. On lane 1 she’s hung in between Cleo and Dan.",
+            "ms": 2507,
+            "set": {
+              "Zoe1": {
+                "in": "l1",
+                "slot": 4,
+                "state": "hot"
+              },
+              "Cleo1": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "l": "1 lane"
+            },
+            "lines": [
+              2,
+              3
+            ]
+          },
+          {
+            "caption": "On lane 2 the link from Ben to Dan was +2. Now it’s two links: +2 to Zoe, +1 to Dan.",
+            "ms": 2728,
+            "set": {
+              "Zoe2": {
+                "in": "l2",
+                "slot": 4,
+                "state": "hot"
+              },
+              "Dan2": {
+                "state": "hot",
+                "sub": "+1"
+              },
+              "Ben2": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "l": "2 lanes"
+            },
+            "lines": [
+              2,
+              3
+            ]
+          },
+          {
+            "caption": "Zoe isn’t on lane 3. But the link to Dan jumps over one more now: +4 becomes **+5**. Forget this line, and every place behind her is wrong.",
+            "ms": 3663,
+            "set": {
+              "Dan3": {
+                "state": "hot",
+                "sub": "+5"
+              },
+              "Dan2": {
+                "state": "live"
+              },
+              "h3": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "l": "3 lanes"
+            },
+            "tones": {
+              "l": "ok"
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "Nobody else was touched. In a sorted array, all 5 behind her would have had to move, and with 100,000 players 50,000 on average.",
+            "ms": 3476,
+            "set": {
+              "Zoe1": {
+                "state": "live"
+              },
+              "Zoe2": {
+                "state": "live"
+              },
+              "Dan3": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "update[i] = x;                                                  // the last one before the gap, on each lane\nnode.Levels[i].Span = update[i].Levels[i].Span - (rank[0] - rank[i]);\nupdate[i].Levels[i].Span = rank[0] - rank[i] + 1;\nfor (int i = level; i < _level; i++) update[i].Levels[i].Span++; // lanes above: one more to jump over",
+        "lang": "csharp"
+      },
+      "scene": {
+        "code": "ZADD board 370 Eve   ·   a leaderboard with 100,000 players",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four questions to one sorted set",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Question",
+              "Command",
+              "Who can answer?"
+            ],
+            "widths": [
+              1.5,
+              1.1,
+              1.3
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "How many points has Eve?",
+                  "ZSCORE",
+                  "a dictionary, at once"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "Who has between 300 and 500?",
+                  "ZRANGE … BYSCORE",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "Who are the top ten?",
+                  "ZRANGE … REV",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "Which place is Eve on?",
+                  "ZRANK",
+                  "sorted, and able to count"
+                ],
+                "tone": "amber"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No single collection of .NET answers all four quickly",
+            "kind": "box",
+            "items": [],
+            "sub": "A Dictionary has no order. A SortedSet has one, but it doesn’t know anybody’s place.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Why not SortedSet<T>?",
+      "text": ".NET brings a sorted tree along. An honest comparison.",
+      "keyIdea": "300 times faster for the place, twice as slow for an insert. It depends on your question.",
+      "metrics": [
+        {
+          "label": "Place",
+          "value": "0.93 against 298 µs",
+          "tone": "ok"
+        },
+        {
+          "label": "Insert 100,000",
+          "value": "64 against 30 ms",
+          "tone": "warn"
+        }
+      ],
+      "sim": {
+        "title": "Why not simply SortedSet<T>?",
+        "source": "local",
+        "note": "The skip list from redis-clone-dotnet, .NET 10, 4 cores. Jobs “rank” and “insert”, best of several rounds.",
+        "zones": [
+          {
+            "id": "p",
+            "label": "“Which place?” with 100,000 members",
+            "sub": "",
+            "tone": "teal",
+            "icon": "search",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 74,
+            "tCellW": 280,
+            "tCellH": 74,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 114,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 114
+          },
+          {
+            "id": "i",
+            "label": "Inserting 100,000 members",
+            "sub": "",
+            "tone": "blue",
+            "icon": "box",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 74,
+            "tCellW": 280,
+            "tCellH": 74,
+            "x": 20,
+            "y": 150,
+            "w": 960,
+            "h": 114,
+            "tx": 10,
+            "ty": 140,
+            "tw": 580,
+            "th": 114
+          }
+        ],
+        "actors": [
+          {
+            "id": "a",
+            "kind": "object",
+            "label": "SortedSet: 298 µs",
+            "tone": "red",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "counts all before it"
+          },
+          {
+            "id": "b",
+            "kind": "object",
+            "label": "Skip list: 0.93 µs",
+            "tone": "green",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "adds up spans"
+          },
+          {
+            "id": "c",
+            "kind": "object",
+            "label": "SortedSet: 30 ms",
+            "tone": "green",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "5.6 MB"
+          },
+          {
+            "id": "d",
+            "kind": "object",
+            "label": "Skip list: 64 ms",
+            "tone": "amber",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "9.3 MB"
+          }
+        ],
+        "links": [],
+        "counters": [],
+        "keys": [
+          {
+            "caption": ".NET has a sorted collection. Why did I write one myself?",
+            "ms": 2400,
+            "set": {},
+            "lines": []
+          },
+          {
+            "caption": "It has no question for the place. You can ask for a range and its `Count`, and that walks through all of them.",
+            "ms": 3170,
+            "set": {
+              "a": {
+                "in": "p",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The spans make that **300 times** faster. With a million members it’s 2.8 µs against 1,900.",
+            "ms": 2847,
+            "set": {
+              "a": {
+                "state": "live"
+              },
+              "b": {
+                "in": "p",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "It isn’t for free. An insert takes twice as long as in the tree, and every member needs an object and an array.",
+            "ms": 3187,
+            "set": {
+              "b": {
+                "state": "live"
+              },
+              "c": {
+                "in": "i",
+                "slot": 0
+              },
+              "d": {
+                "in": "i",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "One change did help: links and spans were two arrays at first. As one array of structs it was a quarter less garbage.",
+            "ms": 3289,
+            "set": {
+              "d": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "So if you never ask for a place or for “from number 50,000 on”, take `SortedSet<T>`. It’s the better choice then.",
+            "ms": 3221,
+            "set": {
+              "c": {
+                "state": "hot"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "long place = tree.GetViewBetween(tree.Min, (score, member)).Count;    // SortedSet<T>: counts them\nlong place = skipList.GetRank(score, member);                         // adds up the spans",
+        "lang": "csharp",
+        "predict": {
+          "prompt": ".NET’s `SortedSet<T>` is a red-black tree. How long does it need for “which place?” among 100,000, when the skip list takes 0.9 µs?",
+          "options": [
+            "About the same",
+            "About 10 µs",
+            "About 300 µs"
+          ],
+          "answer": 2,
+          "explanation": "It finds the member just as fast. But it doesn’t know how many are before it, so it counts them.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "ZADD board 370 Eve   ·   a leaderboard with 100,000 players",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four questions to one sorted set",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Question",
+              "Command",
+              "Who can answer?"
+            ],
+            "widths": [
+              1.5,
+              1.1,
+              1.3
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "How many points has Eve?",
+                  "ZSCORE",
+                  "a dictionary, at once"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "Who has between 300 and 500?",
+                  "ZRANGE … BYSCORE",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "Who are the top ten?",
+                  "ZRANGE … REV",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "Which place is Eve on?",
+                  "ZRANK",
+                  "sorted, and able to count"
+                ],
+                "tone": "amber"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No single collection of .NET answers all four quickly",
+            "kind": "box",
+            "items": [],
+            "sub": "A Dictionary has no order. A SortedSet has one, but it doesn’t know anybody’s place.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Two indexes, one name",
+      "text": "The first question on the list still has no answer: how many points has Eve?",
+      "keyIdea": "A dictionary for the name, a skip list for the order, and one copy of the name for both.",
+      "sim": {
+        "title": "Two indexes, one name",
+        "source": "local",
+        "note": "The skip list from redis-clone-dotnet, .NET 10, 4 cores. Job “nudge”: 100,000 members with scores up to a million, 20,000 changes each.",
+        "zones": [
+          {
+            "id": "d",
+            "label": "Dictionary: name to points",
+            "sub": "",
+            "tone": "blue",
+            "icon": "key",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 74,
+            "tCellW": 280,
+            "tCellH": 74,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 114,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 114
+          },
+          {
+            "id": "b",
+            "label": "The names in memory",
+            "sub": "",
+            "tone": "slate",
+            "icon": "memory",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 60,
+            "tCellW": 280,
+            "tCellH": 60,
+            "x": 20,
+            "y": 150,
+            "w": 960,
+            "h": 100,
+            "tx": 10,
+            "ty": 140,
+            "tw": 580,
+            "th": 100
+          },
+          {
+            "id": "l",
+            "label": "Skip list: sorted by points",
+            "sub": "",
+            "tone": "teal",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 74,
+            "tCellW": 186,
+            "tCellH": 74,
+            "x": 20,
+            "y": 266,
+            "w": 960,
+            "h": 114,
+            "tx": 10,
+            "ty": 256,
+            "tw": 580,
+            "th": 114
+          }
+        ],
+        "actors": [
+          {
+            "id": "d1",
+            "kind": "object",
+            "label": "Eve → 370",
+            "tone": "blue",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64
+          },
+          {
+            "id": "d2",
+            "kind": "object",
+            "label": "Finn → 450",
+            "tone": "blue",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64
+          },
+          {
+            "id": "n1",
+            "kind": "object",
+            "label": "“Eve”",
+            "tone": "slate",
+            "w": 454,
+            "h": 46,
+            "tw": 270,
+            "th": 50
+          },
+          {
+            "id": "n2",
+            "kind": "object",
+            "label": "“Finn”",
+            "tone": "slate",
+            "w": 454,
+            "h": 46,
+            "tw": 270,
+            "th": 50
+          },
+          {
+            "id": "k1",
+            "kind": "object",
+            "label": "Dan 310",
+            "tone": "teal",
+            "w": 297,
+            "h": 60,
+            "tw": 176,
+            "th": 64
+          },
+          {
+            "id": "k2",
+            "kind": "object",
+            "label": "Eve 370",
+            "tone": "teal",
+            "w": 297,
+            "h": 60,
+            "tw": 176,
+            "th": 64
+          },
+          {
+            "id": "k3",
+            "kind": "object",
+            "label": "Finn 450",
+            "tone": "teal",
+            "w": 297,
+            "h": 60,
+            "tw": 176,
+            "th": 64
+          }
+        ],
+        "links": [
+          {
+            "id": "a1",
+            "from": "d1",
+            "to": "n1",
+            "label": "",
+            "tone": "blue"
+          },
+          {
+            "id": "a2",
+            "from": "k2",
+            "to": "n1",
+            "label": "",
+            "tone": "teal"
+          }
+        ],
+        "counters": [
+          {
+            "id": "s",
+            "label": "Nodes that could stay",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "One question is still open: “How many points has Eve?”. The skip list is sorted by points, not by name.",
+            "ms": 3051,
+            "set": {
+              "k1": {
+                "in": "l",
+                "slot": 0
+              },
+              "k2": {
+                "in": "l",
+                "slot": 1
+              },
+              "k3": {
+                "in": "l",
+                "slot": 2
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "So there’s a dictionary beside it. `ZSCORE` asks only that. Both point to the **same** `byte[]` with the name, it’s in memory once.",
+            "ms": 3527,
+            "set": {
+              "d1": {
+                "in": "d",
+                "slot": 0,
+                "state": "hot"
+              },
+              "d2": {
+                "in": "d",
+                "slot": 1
+              },
+              "n1": {
+                "in": "b",
+                "slot": 0,
+                "state": "hot"
+              },
+              "n2": {
+                "in": "b",
+                "slot": 1
+              }
+            },
+            "lines": [],
+            "flow": [
+              "a1",
+              "a2"
+            ]
+          },
+          {
+            "caption": "`ZINCRBY board 1 Eve`: 371 points. Does she still fit between Dan and Finn? Yes. Then only the number changes.",
+            "ms": 3170,
+            "set": {
+              "k2": {
+                "state": "hot",
+                "label": "Eve 371"
+              },
+              "d1": {
+                "state": "hot",
+                "label": "Eve → 371"
+              },
+              "n1": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "With steps of one point that was so in 17,186 of 20,000 cases, with ten points in 6,872, with a thousand in none.",
+            "ms": 3221,
+            "set": {
+              "k2": {
+                "state": "live"
+              },
+              "d1": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "s": "86 % at +1"
+            },
+            "tones": {
+              "s": "ok"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Otherwise she’s taken out and put in again. That’s two searches of about 31 comparisons, still nothing to worry about.",
+            "ms": 3306,
+            "set": {
+              "k2": {
+                "in": "l",
+                "slot": 2,
+                "state": "hot",
+                "label": "Eve 999"
+              },
+              "k3": {
+                "in": "l",
+                "slot": 1
+              },
+              "d1": {
+                "label": "Eve → 999"
+              }
+            },
+            "lines": [
+              2,
+              3
+            ]
+          },
+          {
+            "caption": "What does need care: both have to change together. In my server only one thread writes, so nobody sees it half done.",
+            "ms": 3272,
+            "set": {
+              "k2": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "if (previous.Score < newScore && next.Score > newScore) { node.Score = newScore; return node; }   // stays\nDeleteNode(node, update);\nreturn Insert(newScore, node.Member);",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "Every `ZINCRBY board 1 …` changes a score. How often does the player have to move to another place in the list?",
+          "options": [
+            "Always",
+            "In about one of seven cases",
+            "Never"
+          ],
+          "answer": 1,
+          "explanation": "Between neighbours there’s usually more room than one point. Then only the number is written.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "ZADD board 370 Eve   ·   a leaderboard with 100,000 players",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four questions to one sorted set",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Question",
+              "Command",
+              "Who can answer?"
+            ],
+            "widths": [
+              1.5,
+              1.1,
+              1.3
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "How many points has Eve?",
+                  "ZSCORE",
+                  "a dictionary, at once"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "Who has between 300 and 500?",
+                  "ZRANGE … BYSCORE",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "Who are the top ten?",
+                  "ZRANGE … REV",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "Which place is Eve on?",
+                  "ZRANK",
+                  "sorted, and able to count"
+                ],
+                "tone": "amber"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No single collection of .NET answers all four quickly",
+            "kind": "box",
+            "items": [],
+            "sub": "A Dictionary has no order. A SortedSet has one, but it doesn’t know anybody’s place.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Your turn",
+      "text": "Not every list needs fast lanes.",
+      "question": {
+        "prompt": "A shop shows the 100 newest orders and lets you page on with “older than this one”. Nobody ever asks “which number is this order?”. What do you use in memory?",
+        "options": [
+          "A skip list with spans",
+          "A SortedSet<T>",
+          "A List<T> that’s sorted again after every order"
+        ],
+        "answer": 1,
+        "explanation": "New ones go in, ranges by value come out. That’s what the tree is good at. Spans only pay for places and for “from number n on”."
+      },
+      "scene": {
+        "code": "ZADD board 370 Eve   ·   a leaderboard with 100,000 players",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four questions to one sorted set",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Question",
+              "Command",
+              "Who can answer?"
+            ],
+            "widths": [
+              1.5,
+              1.1,
+              1.3
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "How many points has Eve?",
+                  "ZSCORE",
+                  "a dictionary, at once"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "Who has between 300 and 500?",
+                  "ZRANGE … BYSCORE",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "Who are the top ten?",
+                  "ZRANGE … REV",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "Which place is Eve on?",
+                  "ZRANK",
+                  "sorted, and able to count"
+                ],
+                "tone": "amber"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No single collection of .NET answers all four quickly",
+            "kind": "box",
+            "items": [],
+            "sub": "A Dictionary has no order. A SortedSet has one, but it doesn’t know anybody’s place.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Sorted list, fast lanes by chance, and a number at every link.\n\nIn an interview: “A sorted set is a dictionary plus a skip list over the same members. The skip list is logarithmic because each lane has a quarter of the one below. Every link has a span, so the rank is a sum along the search path. That’s what SortedSet can’t do.”",
+      "scene": {
+        "code": "ZADD board 370 Eve   ·   a leaderboard with 100,000 players",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "Four questions to one sorted set",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Question",
+              "Command",
+              "Who can answer?"
+            ],
+            "widths": [
+              1.5,
+              1.1,
+              1.3
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "How many points has Eve?",
+                  "ZSCORE",
+                  "a dictionary, at once"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "Who has between 300 and 500?",
+                  "ZRANGE … BYSCORE",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "Who are the top ten?",
+                  "ZRANGE … REV",
+                  "anything sorted"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "Which place is Eve on?",
+                  "ZRANK",
+                  "sorted, and able to count"
+                ],
+                "tone": "amber"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No single collection of .NET answers all four quickly",
+            "kind": "box",
+            "items": [],
+            "sub": "A Dictionary has no order. A SortedSet has one, but it doesn’t know anybody’s place.",
+            "tone": "amber",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 400,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "A sorted set has to answer two kinds of questions: what’s the score of this member, and who is on which place. So there are two indexes over the same members: a dictionary for the score, and a skip list for the order. A skip list is a sorted linked list with express lanes: every node gets a random height, a quarter of them reach the next lane, and a search drives along the top and goes down when the next one would be too far. That’s logarithmic, 31 comparisons among 100,000. The important detail is the span: each link knows how many members it jumps over, so adding up spans gives the rank. SortedSet in .NET can’t do that, it has to count: 298 microseconds instead of 0.9. The price is that inserts are about twice as slow and need more memory. If I didn’t need ranks, I’d take the SortedSet.",
+    "codeCaption": "A skip list with spans: insert, rank and “who’s on place n”. Runs without anything else.",
+    "code": "var board = new SkipList();\nforeach (var (name, score) in new[] { (\"Gus\", 520.0), (\"Ada\", 120), (\"Dan\", 310), (\"Hana\", 610), (\"Ben\", 180), (\"Finn\", 450), (\"Cleo\", 240), (\"Eve\", 370) }) { board.Insert(score, name); }\nConsole.WriteLine($\"Gus is on place {board.Rank(520, \"Gus\")}, place 6 is {board.At(6)}\");\nboard.Insert(280, \"Zoe\");\nConsole.WriteLine($\"with Zoe: Gus on place {board.Rank(520, \"Gus\")}, place 6 is {board.At(6)}\");\n\n// 100,000 more, checked against a sorted array\nvar random = new Random(1);\nvar all = Enumerable.Range(0, 100_000).Select(i => ((double)random.Next(1_000_000), $\"p{i}\")).ToArray();\nvar big = new SkipList();\nforeach (var (score, name) in all) { big.Insert(score, name); }\nArray.Sort(all, (a, b) => a.Item1 != b.Item1 ? a.Item1.CompareTo(b.Item1) : string.CompareOrdinal(a.Item2, b.Item2));\nConsole.WriteLine($\"all places right: {all.Select((p, i) => big.Rank(p.Item1, p.Item2) == i + 1).All(ok => ok)}\");\n\nsealed class SkipList\n{\n    const int MaxLevel = 32;\n    struct Link { public Node? Next; public int Span; }                      // the link knows how far it jumps\n    sealed class Node(string name, double score, int level)\n    {\n        public readonly string Name = name;\n        public readonly double Score = score;\n        public readonly Link[] Links = new Link[level];\n    }\n\n    readonly Node _start = new(\"\", double.NegativeInfinity, MaxLevel);\n    int _level = 1, _count;\n\n    static bool Before(Node n, double score, string name) => n.Score < score || (n.Score == score && string.CompareOrdinal(n.Name, name) < 0);\n\n    public void Insert(double score, string name)\n    {\n        var last = new Node[MaxLevel];                                       // per lane: the last one before the gap\n        var place = new int[MaxLevel];                                       // and its place\n        var x = _start;\n        for (int i = _level - 1, at = 0; i >= 0; i--)\n        {\n            while (x.Links[i].Next is { } next && Before(next, score, name)) { at += x.Links[i].Span; x = next; }\n            (last[i], place[i]) = (x, at);\n        }\n        var level = 1;\n        while (level < MaxLevel && Random.Shared.Next(4) == 0) { level++; }\n        for (; _level < level; _level++) { last[_level] = _start; _start.Links[_level].Span = _count; }\n\n        var node = new Node(name, score, level);\n        for (var i = 0; i < level; i++)\n        {\n            ref var link = ref last[i].Links[i];\n            var before = place[0] - place[i];                                // how many lie between this one and the gap\n            node.Links[i] = new Link { Next = link.Next, Span = link.Span - before };\n            link = new Link { Next = node, Span = before + 1 };\n        }\n        for (var i = level; i < _level; i++) { last[i].Links[i].Span++; }    // lanes above jump over one more\n        _count++;\n    }\n\n    public int Rank(double score, string name)\n    {\n        var (x, at) = (_start, 0);\n        for (var i = _level - 1; i >= 0; i--)\n        {\n            while (x.Links[i].Next is { } next && Before(next, score, name)) { at += x.Links[i].Span; x = next; }\n        }\n        return x.Links[0].Next is { } found && found.Score == score && found.Name == name ? at + 1 : 0;\n    }\n\n    public string? At(int place)\n    {\n        var (x, at) = (_start, 0);\n        for (var i = _level - 1; i >= 0; i--)\n        {\n            while (x.Links[i].Next is { } next && at + x.Links[i].Span <= place) { at += x.Links[i].Span; x = next; }\n        }\n        return at == place && place > 0 ? x.Name : null;\n    }\n}",
+    "traps": [
+      "**“Redis uses a skip list, so it’s faster than a tree.”** It isn’t: inserts took twice as long. It’s simple, and it can count.",
+      "**Forgetting the lanes above.** Their spans grow by one with every insert below them. The search still works, only the places are wrong.",
+      "**Comparing only the score.** Two players with 370 points need a fixed order too, or one of them can’t be found again. Redis takes the name.",
+      "**Writing the place into the node.** Then an insert at the front changes everybody.",
+      "**Asking `SortedSet<T>` for the place in a loop.** Each `GetViewBetween(…).Count` walks through the range."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "What does the span of a link say?",
+      "options": [
+        "The difference between the two scores",
+        "How many members further the link leads",
+        "How many lanes the node has"
+      ],
+      "answer": 1,
+      "explanation": "Adding up the spans on the way gives the place, without looking at the ones in between."
+    },
+    {
+      "prompt": "Who decides how many lanes a new member gets?",
+      "options": [
+        "Its score",
+        "A random number",
+        "The number of members so far"
+      ],
+      "answer": 1,
+      "explanation": "One in four goes a lane higher, and so on. That keeps the lanes in proportion without any tidying up."
+    },
+    {
+      "prompt": "Why is there a dictionary next to the skip list?",
+      "options": [
+        "For finding a member by its name",
+        "For the case that two scores are the same",
+        "As a copy, if the list gets damaged"
+      ],
+      "answer": 0,
+      "explanation": "The list is sorted by score. Without knowing the score you’d have to look at everybody."
+    },
+    {
+      "prompt": "You need a sorted collection and only ever ask for the smallest and for ranges of values. What do you take?",
+      "options": [
+        "A skip list of your own",
+        "SortedSet<T>",
+        "A Dictionary and OrderBy"
+      ],
+      "answer": 1,
+      "explanation": "It inserts faster and needs less memory. The skip list is worth it when you ask for places."
+    }
+  ]
+}

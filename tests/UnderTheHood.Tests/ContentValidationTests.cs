@@ -13,7 +13,7 @@ public class ContentValidationTests
     private static readonly ContentService Content = TestContent.CreateService();
 
     /// <summary>How many modules the course has. Other tests use it too, so adding one changes a single number.</summary>
-    internal const int Modules = 33;
+    internal const int Modules = 34;
 
     public static TheoryData<string> AvailableLessonIds()
     {

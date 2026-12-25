@@ -1,0 +1,2914 @@
+{
+  "id": "redis-resp-parser",
+  "title": "Parsing RESP with Pipelines and Span",
+  "intro": "Before a server can do anything, it has to understand what’s being asked. In my Redis clone that’s the job of a parser that runs for every single command. This lesson follows 38 bytes through it: how to read them without garbage, what happens when TCP cuts them in two, and why the fastest way is also the easiest one to get wrong.",
+  "caseStudy": {
+    "title": "The value that changed by itself",
+    "question": "A first version of the server stores each value just as the parser hands it over: as a slice of the receive buffer. All tests are green. With real traffic, some values change although nobody has written them. `SET greeting hello` was answered with OK, and later `GET greeting` says something from another command.",
+    "answer": "The slice points into memory that belongs to the pipe. After `AdvanceTo` the pipe uses it again for the next read, and the stored “value” shows whatever lies there now. In the test each `GET` came right after its `SET`, so it was still fine. Whatever outlives the command has to be copied."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "The pipe’s memory"
+      },
+      {
+        "tone": "green",
+        "label": "Window, or right"
+      },
+      {
+        "tone": "amber",
+        "label": "Copied, or not complete"
+      },
+      {
+        "tone": "red",
+        "label": "Garbage, or wrong"
+      },
+      {
+        "tone": "teal",
+        "label": "Lengths, executor"
+      },
+      {
+        "tone": "blue",
+        "label": "Client, counts"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "38 bytes",
+      "kind": "setup",
+      "text": "`SET greeting hello` doesn’t travel as a line of text. It travels as RESP, the protocol of Redis.\n\nI wrote a Redis server in .NET to understand all of this. The code in this module is from there, and so are the numbers.",
+      "keyIdea": "RESP says how long everything is before it comes. Reading it means counting.",
+      "scene": {
+        "code": "SET greeting hello   ·   38 bytes on the line",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What the client really sends",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Bytes",
+              "In words"
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "*3",
+                  "three arguments are coming"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "$3  SET",
+                  "3 bytes, then the command"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "$8  greeting",
+                  "8 bytes, then the key"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "$5  hello",
+                  "5 bytes, then the value"
+                ],
+                "tone": "teal"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Every line ends with \\r\\n",
+            "kind": "box",
+            "items": [],
+            "sub": "The length comes first. So the parser counts and never has to search for the end of a text.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Count, don’t search",
+      "text": "Here’s the whole command, and a parser that walks through it once.",
+      "keyIdea": "A span and a position are enough. Each argument is noted as “from here, this long”.",
+      "sim": {
+        "title": "Counting through 38 bytes",
+        "source": "local",
+        "note": "Local run of the parser from redis-clone-dotnet, .NET 10, 4 cores. Shortened: the checks for wrong input are left out.",
+        "zones": [
+          {
+            "id": "b",
+            "label": "The bytes in the buffer",
+            "sub": "",
+            "tone": "slate",
+            "icon": "memory",
+            "layout": "row",
+            "cellW": 134,
+            "cellH": 70,
+            "tCellW": 140,
+            "tCellH": 70,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 110,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 180
+          },
+          {
+            "id": "r",
+            "label": "RequestBatch: the arguments",
+            "sub": "",
+            "tone": "green",
+            "icon": "doc",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 70,
+            "tCellW": 186,
+            "tCellH": 70,
+            "x": 20,
+            "y": 146,
+            "w": 960,
+            "h": 110,
+            "tx": 10,
+            "ty": 206,
+            "tw": 580,
+            "th": 110
+          }
+        ],
+        "actors": [
+          {
+            "id": "b0",
+            "kind": "object",
+            "label": "*3",
+            "tone": "blue",
+            "w": 118,
+            "h": 56,
+            "tw": 130,
+            "th": 60,
+            "sub": "\\r\\n"
+          },
+          {
+            "id": "b1",
+            "kind": "object",
+            "label": "$3",
+            "tone": "teal",
+            "w": 118,
+            "h": 56,
+            "tw": 130,
+            "th": 60,
+            "sub": "\\r\\n"
+          },
+          {
+            "id": "b2",
+            "kind": "object",
+            "label": "SET",
+            "tone": "slate",
+            "w": 118,
+            "h": 56,
+            "tw": 130,
+            "th": 60,
+            "sub": "\\r\\n"
+          },
+          {
+            "id": "b3",
+            "kind": "object",
+            "label": "$8",
+            "tone": "teal",
+            "w": 118,
+            "h": 56,
+            "tw": 130,
+            "th": 60,
+            "sub": "\\r\\n"
+          },
+          {
+            "id": "b4",
+            "kind": "object",
+            "label": "greeting",
+            "tone": "slate",
+            "w": 118,
+            "h": 56,
+            "tw": 130,
+            "th": 60,
+            "sub": "\\r\\n"
+          },
+          {
+            "id": "b5",
+            "kind": "object",
+            "label": "$5",
+            "tone": "teal",
+            "w": 118,
+            "h": 56,
+            "tw": 130,
+            "th": 60,
+            "sub": "\\r\\n"
+          },
+          {
+            "id": "b6",
+            "kind": "object",
+            "label": "hello",
+            "tone": "slate",
+            "w": 118,
+            "h": 56,
+            "tw": 130,
+            "th": 60,
+            "sub": "\\r\\n"
+          },
+          {
+            "id": "a0",
+            "kind": "object",
+            "label": "SET",
+            "tone": "green",
+            "w": 297,
+            "h": 56,
+            "tw": 176,
+            "th": 60,
+            "sub": "bytes 8 to 10"
+          },
+          {
+            "id": "a1",
+            "kind": "object",
+            "label": "greeting",
+            "tone": "green",
+            "w": 297,
+            "h": 56,
+            "tw": 176,
+            "th": 60,
+            "sub": "bytes 17 to 24"
+          },
+          {
+            "id": "a2",
+            "kind": "object",
+            "label": "hello",
+            "tone": "green",
+            "w": 297,
+            "h": 56,
+            "tw": 176,
+            "th": 60,
+            "sub": "bytes 31 to 35"
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "p",
+            "label": "pos",
+            "value": "0"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "One command, as it lies in the buffer. The parser holds a `ReadOnlySpan<byte>` and a position, nothing else.",
+            "ms": 3136,
+            "set": {
+              "b0": {
+                "in": "b",
+                "slot": 0
+              },
+              "b1": {
+                "in": "b",
+                "slot": 1
+              },
+              "b2": {
+                "in": "b",
+                "slot": 2
+              },
+              "b3": {
+                "in": "b",
+                "slot": 3
+              },
+              "b4": {
+                "in": "b",
+                "slot": 4
+              },
+              "b5": {
+                "in": "b",
+                "slot": 5
+              },
+              "b6": {
+                "in": "b",
+                "slot": 6
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "`*3`: three arguments will follow. The number is read by hand, digit by digit. `long.Parse` would also accept a space or a plus sign, and RESP doesn’t.",
+            "ms": 3867,
+            "set": {
+              "b0": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "p": "4"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "`$3`: the next one is three bytes long.",
+            "ms": 2400,
+            "set": {
+              "b0": {
+                "state": "done"
+              },
+              "b1": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "p": "8"
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "Are they all there? Yes. So `SET` is noted down as “from byte 8, three long”. Nothing is copied.",
+            "ms": 2932,
+            "set": {
+              "b1": {
+                "state": "done"
+              },
+              "b2": {
+                "state": "hot"
+              },
+              "a0": {
+                "in": "r",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "p": "13"
+            },
+            "lines": [
+              5,
+              6,
+              7
+            ]
+          },
+          {
+            "caption": "Then the same again: eight bytes for `greeting`.",
+            "ms": 2400,
+            "set": {
+              "b2": {
+                "state": "done"
+              },
+              "a0": {
+                "state": "live"
+              },
+              "b3": {
+                "state": "done"
+              },
+              "b4": {
+                "state": "hot"
+              },
+              "a1": {
+                "in": "r",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "p": "27"
+            },
+            "lines": [
+              4,
+              5,
+              6,
+              7
+            ]
+          },
+          {
+            "caption": "And five for `hello`. The value could contain `\\r\\n` or a whole picture: the parser doesn’t look at it.",
+            "ms": 3051,
+            "set": {
+              "b4": {
+                "state": "done"
+              },
+              "a1": {
+                "state": "live"
+              },
+              "b5": {
+                "state": "done"
+              },
+              "b6": {
+                "state": "hot"
+              },
+              "a2": {
+                "in": "r",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "p": "38"
+            },
+            "lines": [
+              4,
+              5,
+              6,
+              7
+            ]
+          },
+          {
+            "caption": "Three arguments, one pass, no string. This takes about 50 nanoseconds.",
+            "ms": 2490,
+            "set": {
+              "b6": {
+                "state": "done"
+              },
+              "a2": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "p": "38"
+            },
+            "lines": []
+          }
+        ],
+        "code": "status = ReadHeader(span, ref pos, out long count);          // *3\nfor (long i = 0; i < count; i++)\n{\n    status = ReadHeader(span, ref pos, out long length);     // $5\n    if (span.Length - pos < length + 2) return ParseStatus.Incomplete;\n    batch.AddArg(memory.Slice(pos, (int)length));            // a window, no copy\n    pos += (int)length + 2;                                  // and past \\r\\n\n}",
+        "lang": "csharp"
+      },
+      "scene": {
+        "code": "SET greeting hello   ·   38 bytes on the line",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What the client really sends",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Bytes",
+              "In words"
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "*3",
+                  "three arguments are coming"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "$3  SET",
+                  "3 bytes, then the command"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "$8  greeting",
+                  "8 bytes, then the key"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "$5  hello",
+                  "5 bytes, then the value"
+                ],
+                "tone": "teal"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Every line ends with \\r\\n",
+            "kind": "box",
+            "items": [],
+            "sub": "The length comes first. So the parser counts and never has to search for the end of a text.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "TCP cuts where it likes",
+      "text": "So far the command was there in one piece. The network doesn’t promise that.",
+      "keyIdea": "Incomplete means: consume nothing, examine everything, start at the front next time.",
+      "metrics": [
+        {
+          "label": "Cut at",
+          "value": "37 places"
+        },
+        {
+          "label": "Right",
+          "value": "37 of 37",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "TCP cuts where it likes",
+        "source": "local",
+        "note": "Local run of the parser from redis-clone-dotnet, .NET 10, 4 cores. Job “cuts”: the 38 bytes cut at each of the 37 places.",
+        "zones": [
+          {
+            "id": "s",
+            "label": "What the socket delivers",
+            "sub": "",
+            "tone": "slate",
+            "icon": "plug",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 74,
+            "tCellW": 280,
+            "tCellH": 74,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 114,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 114
+          },
+          {
+            "id": "p",
+            "label": "The pipe keeps it",
+            "sub": "",
+            "tone": "violet",
+            "icon": "memory",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 74,
+            "tCellW": 280,
+            "tCellH": 74,
+            "x": 20,
+            "y": 150,
+            "w": 960,
+            "h": 114,
+            "tx": 10,
+            "ty": 140,
+            "tw": 580,
+            "th": 114
+          },
+          {
+            "id": "r",
+            "label": "The parser says",
+            "sub": "",
+            "tone": "green",
+            "icon": "gear",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 74,
+            "tCellW": 280,
+            "tCellH": 74,
+            "x": 20,
+            "y": 280,
+            "w": 960,
+            "h": 114,
+            "tx": 10,
+            "ty": 270,
+            "tw": 580,
+            "th": 114
+          }
+        ],
+        "actors": [
+          {
+            "id": "t1",
+            "kind": "object",
+            "label": "read 1: … $8 gree",
+            "tone": "slate",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "21 bytes"
+          },
+          {
+            "id": "t2",
+            "kind": "object",
+            "label": "read 2: ting $5 hello",
+            "tone": "slate",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "17 bytes"
+          },
+          {
+            "id": "i1",
+            "kind": "object",
+            "label": "Incomplete",
+            "tone": "amber",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "0 bytes consumed"
+          },
+          {
+            "id": "i2",
+            "kind": "object",
+            "label": "Complete",
+            "tone": "green",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "SET, greeting, hello"
+          }
+        ],
+        "links": [
+          {
+            "id": "l1",
+            "from": "s",
+            "to": "p",
+            "label": "",
+            "tone": "slate"
+          },
+          {
+            "id": "l2",
+            "from": "p",
+            "to": "r",
+            "label": "",
+            "tone": "slate"
+          }
+        ],
+        "counters": [
+          {
+            "id": "h",
+            "label": "Bytes in the pipe",
+            "value": "0"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A read brings what has arrived, not what belongs together. This one ends in the middle of the key.",
+            "ms": 2966,
+            "set": {
+              "t1": {
+                "in": "s",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The parser reads `$8`, sees only four bytes and says **Incomplete**. It throws away what it had begun.",
+            "ms": 3034,
+            "set": {
+              "t1": {
+                "in": "p",
+                "slot": 0
+              },
+              "i1": {
+                "in": "r",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "h": "21"
+            },
+            "tones": {
+              "h": "warn"
+            },
+            "lines": [
+              3
+            ],
+            "flow": [
+              "l1",
+              "l2"
+            ]
+          },
+          {
+            "caption": "`AdvanceTo` gets two answers: **consumed** nothing, **examined** everything.",
+            "ms": 2592,
+            "set": {
+              "t1": {
+                "state": "waiting"
+              }
+            },
+            "lines": [
+              5
+            ]
+          },
+          {
+            "caption": "“Examined to the end” means: don’t wake me before there’s something new. If I said “examined nothing”, `ReadAsync` would come back at once, again and again, with a busy processor.",
+            "ms": 4343,
+            "set": {
+              "i1": {
+                "state": "waiting"
+              }
+            },
+            "lines": [
+              1
+            ],
+            "focus": [
+              "p"
+            ]
+          },
+          {
+            "caption": "The rest arrives. The pipe hands out **both** parts, and the parser starts at the first byte again.",
+            "ms": 2983,
+            "set": {
+              "t2": {
+                "in": "p",
+                "slot": 1,
+                "state": "hot"
+              },
+              "t1": {
+                "state": "hot"
+              },
+              "i1": {
+                "state": "done"
+              }
+            },
+            "counters": {
+              "h": "38"
+            },
+            "tones": {
+              "h": "ok"
+            },
+            "lines": [
+              1,
+              2
+            ],
+            "flow": [
+              "l1"
+            ]
+          },
+          {
+            "caption": "Now it’s complete. Only now does the pipe get its memory back.",
+            "ms": 2400,
+            "set": {
+              "i2": {
+                "in": "r",
+                "slot": 1,
+                "state": "hot"
+              },
+              "t1": {
+                "state": "done"
+              },
+              "t2": {
+                "state": "done"
+              }
+            },
+            "counters": {
+              "h": "0"
+            },
+            "lines": [
+              3,
+              4,
+              5
+            ],
+            "flow": [
+              "l2"
+            ]
+          },
+          {
+            "caption": "I cut this command at every one of its 37 places. 37 times nothing was consumed too early, 37 times the result was right.",
+            "ms": 3357,
+            "set": {
+              "i2": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "var result = await input.ReadAsync();\nvar buffer = result.Buffer;                                  // everything not consumed yet\nwhile (CommandParser.TryParse(ref buffer, batch, out _) == ParseStatus.Complete) { }\nif (batch.Count > 0) await executor.ExecuteAsync(session, batch);\ninput.AdvanceTo(consumed: buffer.Start, examined: buffer.End);",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The first read ends in the middle of `greeting`. What should the parser do with the half command?",
+          "options": [
+            "Remember how far it got and go on from there",
+            "Consume nothing and start again later",
+            "Report a protocol error"
+          ],
+          "answer": 1,
+          "explanation": "It’s the simplest thing that’s always right. The bytes stay in the pipe, and the next try starts at the front.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "SET greeting hello   ·   38 bytes on the line",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What the client really sends",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Bytes",
+              "In words"
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "*3",
+                  "three arguments are coming"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "$3  SET",
+                  "3 bytes, then the command"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "$8  greeting",
+                  "8 bytes, then the key"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "$5  hello",
+                  "5 bytes, then the value"
+                ],
+                "tone": "teal"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Every line ends with \\r\\n",
+            "kind": "box",
+            "items": [],
+            "sub": "The length comes first. So the parser counts and never has to search for the end of a text.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "A window instead of a copy",
+      "text": "Why all this work with bytes? You could make strings out of them.",
+      "keyIdea": "`ReadOnlyMemory<byte>` is a window into the buffer. No copy, no garbage.",
+      "metrics": [
+        {
+          "label": "Strings",
+          "value": "329 bytes",
+          "tone": "risk"
+        },
+        {
+          "label": "Slices",
+          "value": "0 bytes",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "A window instead of a copy",
+        "source": "local",
+        "note": "Local run of the parser from redis-clone-dotnet, .NET 10, 4 cores. Job “garbage”: 100,000 times GET user:1234, a hundred in each read, best of nine rounds.",
+        "zones": [
+          {
+            "id": "b",
+            "label": "The pipe’s buffer",
+            "sub": "",
+            "tone": "violet",
+            "icon": "memory",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 64,
+            "tCellW": 140,
+            "tCellH": 66,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 106
+          },
+          {
+            "id": "s",
+            "label": "With strings: on the heap",
+            "sub": "",
+            "tone": "red",
+            "icon": "heap",
+            "layout": "row",
+            "cellW": 136,
+            "cellH": 68,
+            "tCellW": 280,
+            "tCellH": 66,
+            "x": 20,
+            "y": 140,
+            "w": 566,
+            "h": 108,
+            "tx": 10,
+            "ty": 132,
+            "tw": 580,
+            "th": 172
+          },
+          {
+            "id": "w",
+            "label": "With slices",
+            "sub": "",
+            "tone": "green",
+            "icon": "eye",
+            "layout": "row",
+            "cellW": 178,
+            "cellH": 68,
+            "tCellW": 280,
+            "tCellH": 66,
+            "x": 602,
+            "y": 140,
+            "w": 378,
+            "h": 108,
+            "tx": 10,
+            "ty": 320,
+            "tw": 580,
+            "th": 106
+          }
+        ],
+        "actors": [
+          {
+            "id": "b0",
+            "kind": "object",
+            "label": "*2",
+            "tone": "violet",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "b1",
+            "kind": "object",
+            "label": "$3 GET",
+            "tone": "violet",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "b2",
+            "kind": "object",
+            "label": "$9",
+            "tone": "violet",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "b3",
+            "kind": "object",
+            "label": "user:1234",
+            "tone": "violet",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "s0",
+            "kind": "object",
+            "label": "the whole text",
+            "tone": "red",
+            "w": 120,
+            "h": 54,
+            "tw": 270,
+            "th": 56,
+            "sub": "string"
+          },
+          {
+            "id": "s1",
+            "kind": "object",
+            "label": "parts",
+            "tone": "red",
+            "w": 120,
+            "h": 54,
+            "tw": 270,
+            "th": 56,
+            "sub": "string[]"
+          },
+          {
+            "id": "s2",
+            "kind": "object",
+            "label": "“GET”",
+            "tone": "red",
+            "w": 120,
+            "h": 54,
+            "tw": 270,
+            "th": 56,
+            "sub": "string"
+          },
+          {
+            "id": "s3",
+            "kind": "object",
+            "label": "“user:1234”",
+            "tone": "red",
+            "w": 120,
+            "h": 54,
+            "tw": 270,
+            "th": 56,
+            "sub": "string"
+          },
+          {
+            "id": "w0",
+            "kind": "object",
+            "label": "GET",
+            "tone": "green",
+            "w": 162,
+            "h": 54,
+            "tw": 270,
+            "th": 56,
+            "sub": "from 8, 3 long"
+          },
+          {
+            "id": "w1",
+            "kind": "object",
+            "label": "user:1234",
+            "tone": "green",
+            "w": 162,
+            "h": 54,
+            "tw": 270,
+            "th": 56,
+            "sub": "from 17, 9 long"
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "g",
+            "label": "Garbage per command",
+            "value": "…"
+          },
+          {
+            "id": "t",
+            "label": "Time per command",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "`GET user:1234` has arrived. The usual way to read it is the one you’d write in five minutes.",
+            "ms": 2881,
+            "set": {
+              "b0": {
+                "in": "b",
+                "slot": 0
+              },
+              "b1": {
+                "in": "b",
+                "slot": 1
+              },
+              "b2": {
+                "in": "b",
+                "slot": 2
+              },
+              "b3": {
+                "in": "b",
+                "slot": 3
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Turn the bytes into a string and split it. Every part becomes an object of its own.",
+            "ms": 2711,
+            "set": {
+              "s0": {
+                "in": "s",
+                "slot": 0,
+                "state": "hot"
+              },
+              "s1": {
+                "in": "s",
+                "slot": 1,
+                "state": "hot"
+              },
+              "s2": {
+                "in": "s",
+                "slot": 2,
+                "state": "hot"
+              },
+              "s3": {
+                "in": "s",
+                "slot": 3,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "A microsecond later nobody needs them. **329 bytes** of garbage for a command of 30 bytes, 33 MB for 100,000 of them.",
+            "ms": 3289,
+            "set": {
+              "s0": {
+                "state": "dead"
+              },
+              "s1": {
+                "state": "dead"
+              },
+              "s2": {
+                "state": "dead"
+              },
+              "s3": {
+                "state": "dead"
+              }
+            },
+            "counters": {
+              "g": "329 bytes",
+              "t": "190 ns"
+            },
+            "tones": {
+              "g": "risk",
+              "t": "warn"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "A `ReadOnlyMemory<byte>` is a window: which buffer, from where, how long. The bytes stay where the network put them.",
+            "ms": 3272,
+            "set": {
+              "w0": {
+                "in": "w",
+                "slot": 0,
+                "state": "hot"
+              },
+              "w1": {
+                "in": "w",
+                "slot": 1,
+                "state": "hot"
+              },
+              "b1": {
+                "state": "hot"
+              },
+              "b3": {
+                "state": "hot"
+              },
+              "s0": {
+                "state": "gone"
+              },
+              "s1": {
+                "state": "gone"
+              },
+              "s2": {
+                "state": "gone"
+              },
+              "s3": {
+                "state": "gone"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "**0 bytes** of garbage, and more than three times as fast. The list of windows is reused for the next read as well.",
+            "ms": 3255,
+            "set": {
+              "w0": {
+                "state": "live"
+              },
+              "w1": {
+                "state": "live"
+              },
+              "b1": {
+                "state": "live"
+              },
+              "b3": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "g": "0 bytes",
+              "t": "54 ns"
+            },
+            "tones": {
+              "g": "ok",
+              "t": "ok"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "`GET` can even look up the key with the window itself. My key table takes a `ReadOnlySpan<byte>`, and a `Dictionary` can do that too, with `GetAlternateLookup`.",
+            "ms": 4020,
+            "set": {
+              "w1": {
+                "state": "hot"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "string[] parts = Encoding.UTF8.GetString(bytes).Split(\"\\r\\n\");  // 329 bytes of garbage per GET\nReadOnlyMemory<byte> arg = memory.Slice(pos, length);           // 0 bytes: buffer, start, length",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "100,000 small GETs, parsed with strings. How much garbage is that?",
+          "options": [
+            "About 1 MB, as much as came over the line",
+            "About 3 MB",
+            "About 33 MB"
+          ],
+          "answer": 2,
+          "explanation": "The text itself, an array of parts, a string for each part and an array for the arguments: 329 bytes for a command of 30.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "SET greeting hello   ·   38 bytes on the line",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What the client really sends",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Bytes",
+              "In words"
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "*3",
+                  "three arguments are coming"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "$3  SET",
+                  "3 bytes, then the command"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "$8  greeting",
+                  "8 bytes, then the key"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "$5  hello",
+                  "5 bytes, then the value"
+                ],
+                "tone": "teal"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Every line ends with \\r\\n",
+            "kind": "box",
+            "items": [],
+            "sub": "The length comes first. So the parser counts and never has to search for the end of a text.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The window looks at something else",
+      "text": "A window is only as good as what’s behind it.",
+      "keyIdea": "A slice is valid until `AdvanceTo`. Whatever lives longer has to be copied.",
+      "sim": {
+        "title": "The window looks at something else",
+        "source": "local",
+        "note": "Local run of the parser from redis-clone-dotnet, .NET 10, 4 cores. Job “stale”: a real Pipe, two commands one after the other.",
+        "zones": [
+          {
+            "id": "m",
+            "label": "The pipe’s memory",
+            "sub": "",
+            "tone": "violet",
+            "icon": "memory",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 74,
+            "tCellW": 280,
+            "tCellH": 74,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 114,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 114
+          },
+          {
+            "id": "k",
+            "label": "What the server has kept as “greeting”",
+            "sub": "",
+            "tone": "slate",
+            "icon": "key",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 74,
+            "tCellW": 280,
+            "tCellH": 74,
+            "x": 20,
+            "y": 150,
+            "w": 960,
+            "h": 114,
+            "tx": 10,
+            "ty": 140,
+            "tw": 580,
+            "th": 114
+          }
+        ],
+        "actors": [
+          {
+            "id": "v",
+            "kind": "object",
+            "label": "hello",
+            "tone": "violet",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "bytes 31 to 35"
+          },
+          {
+            "id": "w",
+            "kind": "object",
+            "label": "window: hello",
+            "tone": "amber",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "points into the pipe"
+          },
+          {
+            "id": "c",
+            "kind": "object",
+            "label": "copy: hello",
+            "tone": "green",
+            "w": 454,
+            "h": 60,
+            "tw": 270,
+            "th": 64,
+            "sub": "a byte[] of its own"
+          }
+        ],
+        "links": [
+          {
+            "id": "l",
+            "from": "w",
+            "to": "v",
+            "label": "",
+            "tone": "amber"
+          }
+        ],
+        "counters": [],
+        "keys": [
+          {
+            "caption": "`SET greeting hello`. The value lies in the pipe’s memory, and the parser has handed out a window to it.",
+            "ms": 3068,
+            "set": {
+              "v": {
+                "in": "m",
+                "slot": 0
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Let’s keep it twice: once as the window, once as a copy.",
+            "ms": 2400,
+            "set": {
+              "w": {
+                "in": "k",
+                "slot": 0,
+                "state": "hot"
+              },
+              "c": {
+                "in": "k",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "The command is done, and `AdvanceTo` gives the memory back. That’s its job.",
+            "ms": 2575,
+            "set": {
+              "v": {
+                "state": "waiting"
+              },
+              "w": {
+                "state": "live"
+              },
+              "c": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "The next command comes in and is written to the same place. The window now says **HACKS**. No exception, no warning.",
+            "ms": 3272,
+            "set": {
+              "v": {
+                "state": "hot",
+                "label": "HACKS"
+              },
+              "w": {
+                "state": "failed",
+                "label": "window: HACKS",
+                "tone": "red"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "The copy still says **hello**. So the rule is: read through the window, but whatever outlives the command is copied.",
+            "ms": 3272,
+            "set": {
+              "c": {
+                "state": "hot"
+              },
+              "v": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "In my server that’s three cases: a value that’s stored, a command that’s queued in `MULTI`, and a client that waits in `BLPOP`. Everything else is over before `AdvanceTo`.",
+            "ms": 4207,
+            "set": {
+              "c": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "store[key] = args[2];                  // the window itself: wrong\nstore[key] = args[2].ToArray();        // bytes of its own: right\ninput.AdvanceTo(buffer.Start, buffer.End);     // from here on the pipe may write over it",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The server stores the window. Then the same client sends `SET greeting HACKS`. What does the old window show?",
+          "options": [
+            "hello",
+            "HACKS",
+            "It throws an exception"
+          ],
+          "answer": 1,
+          "explanation": "The pipe had its memory back and used it again. The window still points to the same place, and there’s something else there now.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "SET greeting hello   ·   38 bytes on the line",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What the client really sends",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Bytes",
+              "In words"
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "*3",
+                  "three arguments are coming"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "$3  SET",
+                  "3 bytes, then the command"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "$8  greeting",
+                  "8 bytes, then the key"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "$5  hello",
+                  "5 bytes, then the value"
+                ],
+                "tone": "teal"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Every line ends with \\r\\n",
+            "kind": "box",
+            "items": [],
+            "sub": "The length comes first. So the parser counts and never has to search for the end of a text.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "An argument across two blocks",
+      "text": "And if a value lies half in one block and half in the next?",
+      "keyIdea": "Fast path for the normal case, a correct path for the seam. The copy comes from a pool.",
+      "metrics": [
+        {
+          "label": "One block",
+          "value": "51 ns",
+          "tone": "ok"
+        },
+        {
+          "label": "On the seam",
+          "value": "146 ns",
+          "tone": "warn"
+        }
+      ],
+      "sim": {
+        "title": "An argument across two blocks",
+        "source": "local",
+        "note": "Local run of the parser from redis-clone-dotnet, .NET 10, 4 cores. Jobs “split” and “cuts”.",
+        "zones": [
+          {
+            "id": "a",
+            "label": "Block 1 of the pipe",
+            "sub": "",
+            "tone": "violet",
+            "icon": "memory",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 70,
+            "tCellW": 131,
+            "tCellH": 70,
+            "x": 20,
+            "y": 20,
+            "w": 472,
+            "h": 110,
+            "tx": 10,
+            "ty": 10,
+            "tw": 282,
+            "th": 110
+          },
+          {
+            "id": "b",
+            "label": "Block 2",
+            "sub": "",
+            "tone": "violet",
+            "icon": "memory",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 70,
+            "tCellW": 131,
+            "tCellH": 70,
+            "x": 508,
+            "y": 20,
+            "w": 472,
+            "h": 110,
+            "tx": 308,
+            "ty": 10,
+            "tw": 282,
+            "th": 110
+          },
+          {
+            "id": "n",
+            "label": "ByteArena: borrowed from the pool",
+            "sub": "",
+            "tone": "amber",
+            "icon": "box",
+            "layout": "row",
+            "cellW": 452,
+            "cellH": 70,
+            "tCellW": 262,
+            "tCellH": 70,
+            "x": 20,
+            "y": 146,
+            "w": 472,
+            "h": 110,
+            "tx": 10,
+            "ty": 136,
+            "tw": 282,
+            "th": 110
+          },
+          {
+            "id": "r",
+            "label": "Argument 3",
+            "sub": "",
+            "tone": "green",
+            "icon": "doc",
+            "layout": "row",
+            "cellW": 452,
+            "cellH": 70,
+            "tCellW": 262,
+            "tCellH": 70,
+            "x": 508,
+            "y": 146,
+            "w": 472,
+            "h": 110,
+            "tx": 308,
+            "ty": 136,
+            "tw": 282,
+            "th": 110
+          }
+        ],
+        "actors": [
+          {
+            "id": "a1",
+            "kind": "object",
+            "label": "… $5",
+            "tone": "violet",
+            "w": 210,
+            "h": 56,
+            "tw": 121,
+            "th": 60
+          },
+          {
+            "id": "a2",
+            "kind": "object",
+            "label": "he",
+            "tone": "violet",
+            "w": 210,
+            "h": 56,
+            "tw": 121,
+            "th": 60
+          },
+          {
+            "id": "b1",
+            "kind": "object",
+            "label": "llo",
+            "tone": "violet",
+            "w": 210,
+            "h": 56,
+            "tw": 121,
+            "th": 60
+          },
+          {
+            "id": "b2",
+            "kind": "object",
+            "label": "next …",
+            "tone": "slate",
+            "w": 210,
+            "h": 56,
+            "tw": 121,
+            "th": 60
+          },
+          {
+            "id": "c",
+            "kind": "object",
+            "label": "hello",
+            "tone": "amber",
+            "w": 436,
+            "h": 56,
+            "tw": 252,
+            "th": 60,
+            "sub": "5 bytes copied"
+          },
+          {
+            "id": "w",
+            "kind": "object",
+            "label": "window: hello",
+            "tone": "green",
+            "w": 436,
+            "h": 56,
+            "tw": 252,
+            "th": 60,
+            "sub": "into the arena"
+          }
+        ],
+        "links": [
+          {
+            "id": "l1",
+            "from": "a2",
+            "to": "c",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "l2",
+            "from": "b1",
+            "to": "c",
+            "label": "",
+            "tone": "amber"
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "One SET",
+            "value": "51 ns"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The pipe’s memory comes in blocks of 16 KB. Sooner or later a value lies right on the seam.",
+            "ms": 2847,
+            "set": {
+              "a1": {
+                "in": "a",
+                "slot": 0
+              },
+              "a2": {
+                "in": "a",
+                "slot": 1,
+                "state": "hot"
+              },
+              "b1": {
+                "in": "b",
+                "slot": 0,
+                "state": "hot"
+              },
+              "b2": {
+                "in": "b",
+                "slot": 1
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "A `ReadOnlyMemory` can only show one piece. So here, and only here, the parser has to copy.",
+            "ms": 2847,
+            "set": {
+              "a2": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ],
+            "focus": [
+              "a",
+              "b"
+            ]
+          },
+          {
+            "caption": "It doesn’t say `new`. The arena rents 16 KB from the `ArrayPool` and hands out slices of it, one after the other.",
+            "ms": 3221,
+            "set": {
+              "c": {
+                "in": "n",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2,
+              3
+            ],
+            "flow": [
+              "l1",
+              "l2"
+            ]
+          },
+          {
+            "caption": "The argument is a window again, only into the arena. The rest of the server doesn’t notice.",
+            "ms": 2847,
+            "set": {
+              "c": {
+                "state": "live"
+              },
+              "w": {
+                "in": "r",
+                "slot": 0,
+                "state": "hot"
+              },
+              "a2": {
+                "state": "done"
+              },
+              "b1": {
+                "state": "done"
+              }
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "That costs **146 instead of 51 ns**, and still 0 bytes of garbage. After the read the arena is emptied in one go.",
+            "ms": 3221,
+            "set": {
+              "w": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "t": "146 ns"
+            },
+            "tones": {
+              "t": "warn"
+            },
+            "lines": []
+          },
+          {
+            "caption": "That’s why there are two parsers: a quick one over a `Span` when everything lies in one block, and a slower one with `SequenceReader` for the seams.",
+            "ms": 3816,
+            "set": {},
+            "lines": []
+          }
+        ],
+        "code": "if (payload.IsSingleSegment) return payload.First;           // the normal case: a window\nvar copy = batch.Arena.Allocate((int)payload.Length);        // rented, not new\npayload.CopyTo(copy.Span);\nreturn copy;",
+        "lang": "csharp"
+      },
+      "scene": {
+        "code": "SET greeting hello   ·   38 bytes on the line",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What the client really sends",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Bytes",
+              "In words"
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "*3",
+                  "three arguments are coming"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "$3  SET",
+                  "3 bytes, then the command"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "$8  greeting",
+                  "8 bytes, then the key"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "$5  hello",
+                  "5 bytes, then the value"
+                ],
+                "tone": "teal"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Every line ends with \\r\\n",
+            "kind": "box",
+            "items": [],
+            "sub": "The length comes first. So the parser counts and never has to search for the end of a text.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Where starting over gets expensive",
+      "text": "“Start at the front again” was the simple solution from step 3. What does it cost?",
+      "keyIdea": "Starting over is cheap for one big value and quadratic for many small ones.",
+      "metrics": [
+        {
+          "label": "1 MB value",
+          "value": "0.08 ms",
+          "tone": "ok"
+        },
+        {
+          "label": "100,000 arguments",
+          "value": "675 ms",
+          "tone": "risk"
+        }
+      ],
+      "sim": {
+        "title": "Where starting over gets expensive",
+        "source": "local",
+        "note": "Local run of the parser from redis-clone-dotnet, .NET 10, 4 cores. Job “trickle”: commands that arrive in reads of 1 KB.",
+        "zones": [
+          {
+            "id": "g",
+            "label": "One value of 1 MB, 977 reads",
+            "sub": "",
+            "tone": "green",
+            "icon": "doc",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 72,
+            "tCellW": 186,
+            "tCellH": 72,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 112
+          },
+          {
+            "id": "m",
+            "label": "100,000 small arguments, 1,270 reads",
+            "sub": "",
+            "tone": "red",
+            "icon": "layers",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 72,
+            "tCellW": 186,
+            "tCellH": 72,
+            "x": 20,
+            "y": 148,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 138,
+            "tw": 580,
+            "th": 112
+          }
+        ],
+        "actors": [
+          {
+            "id": "g1",
+            "kind": "object",
+            "label": "read 1",
+            "tone": "slate",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "3 headers"
+          },
+          {
+            "id": "g2",
+            "kind": "object",
+            "label": "read 500",
+            "tone": "slate",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "3 headers"
+          },
+          {
+            "id": "g3",
+            "kind": "object",
+            "label": "0.08 ms in all",
+            "tone": "green",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "the value isn’t touched"
+          },
+          {
+            "id": "m1",
+            "kind": "object",
+            "label": "read 1",
+            "tone": "slate",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "79 arguments"
+          },
+          {
+            "id": "m2",
+            "kind": "object",
+            "label": "read 600",
+            "tone": "amber",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "47,000 again"
+          },
+          {
+            "id": "m3",
+            "kind": "object",
+            "label": "675 ms in all",
+            "tone": "red",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "instead of 1.2"
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "t",
+            "label": "Parsing",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "“Start at the front again” sounds wasteful. For a big value it isn’t.",
+            "ms": 2473,
+            "set": {
+              "g1": {
+                "in": "g",
+                "slot": 0
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The parser reads three short headers, sees that the value isn’t complete and stops. It never touches the megabyte. **0.08 ms** for all 977 reads.",
+            "ms": 3765,
+            "set": {
+              "g2": {
+                "in": "g",
+                "slot": 1,
+                "state": "hot"
+              },
+              "g3": {
+                "in": "g",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "0.08 ms"
+            },
+            "tones": {
+              "t": "ok"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Many small arguments are another matter. Each of them has a header, and each header is read again every time.",
+            "ms": 3153,
+            "set": {
+              "g2": {
+                "state": "live"
+              },
+              "g3": {
+                "state": "live"
+              },
+              "m1": {
+                "in": "m",
+                "slot": 0
+              },
+              "m2": {
+                "in": "m",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "…"
+            },
+            "tones": {
+              "t": ""
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "10,000 arguments: 6.5 ms. 100,000 arguments: **675 ms**. Ten times as many, a hundred times the work.",
+            "ms": 3017,
+            "set": {
+              "m2": {
+                "state": "live"
+              },
+              "m3": {
+                "in": "m",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "675 ms"
+            },
+            "tones": {
+              "t": "risk"
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "Redis remembers between two reads how many arguments are still missing. My parser doesn’t, because it’s so much simpler that way. It’s in my notes as a known weakness.",
+            "ms": 4139,
+            "set": {
+              "m3": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "// every read starts at the front again:\nif (reader.Remaining < length + 2) return Incomplete;    // 1 value: three headers, then a look at the length\nfor (long i = 0; i < count; i++) { … }                   // 100,000 arguments: 100,000 headers, over and over",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "A command with 100,000 small arguments takes 1.2 ms in one piece. How long does the parser need if it comes in 1,270 reads?",
+          "options": [
+            "About 2 ms",
+            "About 20 ms",
+            "About 670 ms"
+          ],
+          "answer": 2,
+          "explanation": "Read 1,000 goes through the first 999 KB again. Ten times the arguments make about a hundred times the work.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "SET greeting hello   ·   38 bytes on the line",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What the client really sends",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Bytes",
+              "In words"
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "*3",
+                  "three arguments are coming"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "$3  SET",
+                  "3 bytes, then the command"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "$8  greeting",
+                  "8 bytes, then the key"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "$5  hello",
+                  "5 bytes, then the value"
+                ],
+                "tone": "teal"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Every line ends with \\r\\n",
+            "kind": "box",
+            "items": [],
+            "sub": "The length comes first. So the parser counts and never has to search for the end of a text.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Many commands in one read",
+      "text": "The same loop that waits for the rest of a command has a second gift.",
+      "keyIdea": "One read, one batch, one handover. That’s what makes pipelining so fast.",
+      "question": {
+        "prompt": "A colleague wants to call `AdvanceTo` right after parsing, “so that the pipe gets its memory back sooner”. What do you say?",
+        "options": [
+          "Good idea, the arguments have been parsed",
+          "Then every argument would have to be copied first",
+          "It makes no difference"
+        ],
+        "answer": 1,
+        "explanation": "The arguments are windows into exactly this memory. The connection keeps it until the batch has run."
+      },
+      "sim": {
+        "title": "Many commands in one read",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, one client on the same computer, .NET 10, 4 cores. Job “pipeline”.",
+        "zones": [
+          {
+            "id": "c",
+            "label": "Client",
+            "sub": "",
+            "tone": "blue",
+            "icon": "user",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 64,
+            "tCellW": 140,
+            "tCellH": 66,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 106
+          },
+          {
+            "id": "i",
+            "label": "The connection reads and parses",
+            "sub": "",
+            "tone": "violet",
+            "icon": "gear",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 64,
+            "tCellW": 140,
+            "tCellH": 66,
+            "x": 20,
+            "y": 140,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 132,
+            "tw": 580,
+            "th": 106
+          },
+          {
+            "id": "e",
+            "label": "One thread runs the commands",
+            "sub": "",
+            "tone": "teal",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 64,
+            "tCellW": 140,
+            "tCellH": 66,
+            "x": 20,
+            "y": 260,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 254,
+            "tw": 580,
+            "th": 106
+          }
+        ],
+        "actors": [
+          {
+            "id": "g0",
+            "kind": "object",
+            "label": "GET k",
+            "tone": "blue",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "g1",
+            "kind": "object",
+            "label": "GET k",
+            "tone": "blue",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "g2",
+            "kind": "object",
+            "label": "GET k",
+            "tone": "blue",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          },
+          {
+            "id": "g3",
+            "kind": "object",
+            "label": "GET k",
+            "tone": "blue",
+            "w": 219,
+            "h": 50,
+            "tw": 130,
+            "th": 56
+          }
+        ],
+        "links": [
+          {
+            "id": "l1",
+            "from": "c",
+            "to": "i",
+            "label": "",
+            "tone": "slate"
+          },
+          {
+            "id": "l2",
+            "from": "i",
+            "to": "e",
+            "label": "",
+            "tone": "slate"
+          }
+        ],
+        "counters": [
+          {
+            "id": "u",
+            "label": "Time per GET",
+            "value": "…"
+          },
+          {
+            "id": "s",
+            "label": "GETs a second",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "One `GET`, and the client waits for the answer.",
+            "ms": 2400,
+            "set": {
+              "g0": {
+                "in": "c",
+                "slot": 0,
+                "state": "hot"
+              }
+            }
+          },
+          {
+            "caption": "Out through the socket, parsed, over to the executor’s thread and back again. Parsing is 50 of these 47,000 nanoseconds.",
+            "ms": 3340,
+            "set": {
+              "g0": {
+                "in": "e",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "u": "47 µs",
+              "s": "21,183"
+            },
+            "tones": {
+              "u": "warn"
+            },
+            "flow": [
+              "l1",
+              "l2"
+            ]
+          },
+          {
+            "caption": "With pipelining the client doesn’t wait. One read brings many commands, and the `while` loop from step 3 collects them all in **one batch**.",
+            "ms": 3680,
+            "set": {
+              "g0": {
+                "in": "i",
+                "slot": 0,
+                "state": "hot"
+              },
+              "g1": {
+                "in": "i",
+                "slot": 1,
+                "state": "hot"
+              },
+              "g2": {
+                "in": "i",
+                "slot": 2,
+                "state": "hot"
+              },
+              "g3": {
+                "in": "i",
+                "slot": 3,
+                "state": "hot"
+              }
+            },
+            "flow": [
+              "l1"
+            ]
+          },
+          {
+            "caption": "The batch goes over to the other thread as a whole: one handover, one answer for a hundred commands. **1.4 µs** each.",
+            "ms": 3289,
+            "set": {
+              "g0": {
+                "in": "e",
+                "slot": 0,
+                "state": "hot"
+              },
+              "g1": {
+                "in": "e",
+                "slot": 1,
+                "state": "hot"
+              },
+              "g2": {
+                "in": "e",
+                "slot": 2,
+                "state": "hot"
+              },
+              "g3": {
+                "in": "e",
+                "slot": 3,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "u": "1.4 µs",
+              "s": "709,950"
+            },
+            "tones": {
+              "u": "ok",
+              "s": "ok"
+            },
+            "flow": [
+              "l2"
+            ]
+          },
+          {
+            "caption": "And only when the whole batch has run does the connection call `AdvanceTo`. Until then every window stays valid.",
+            "ms": 3204,
+            "set": {
+              "g0": {
+                "state": "done"
+              },
+              "g1": {
+                "state": "done"
+              },
+              "g2": {
+                "state": "done"
+              },
+              "g3": {
+                "state": "done"
+              }
+            }
+          }
+        ],
+        "code": "",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "One client sends 100 GETs in one go instead of one after the other. How much less time does each of them take?",
+          "options": [
+            "About the same",
+            "A tenth",
+            "About a thirtieth"
+          ],
+          "answer": 2,
+          "explanation": "Most of the time goes into the way there and back, and into waking the other thread. A hundred commands share that.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "SET greeting hello   ·   38 bytes on the line",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What the client really sends",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Bytes",
+              "In words"
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "*3",
+                  "three arguments are coming"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "$3  SET",
+                  "3 bytes, then the command"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "$8  greeting",
+                  "8 bytes, then the key"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "$5  hello",
+                  "5 bytes, then the value"
+                ],
+                "tone": "teal"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Every line ends with \\r\\n",
+            "kind": "box",
+            "items": [],
+            "sub": "The length comes first. So the parser counts and never has to search for the end of a text.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Bytes stay where the network put them, and the parser hands out windows. The pipe takes care of pieces, the arena of seams.\n\nIn an interview: “The parser works on the PipeReader’s memory and returns slices, so a command makes no garbage. If it’s incomplete, nothing is consumed and everything is examined. The slices are valid until AdvanceTo, so stored values are copied.”",
+      "scene": {
+        "code": "SET greeting hello   ·   38 bytes on the line",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What the client really sends",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Bytes",
+              "In words"
+            ],
+            "widths": [
+              1,
+              1.6
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "*3",
+                  "three arguments are coming"
+                ],
+                "tone": "blue"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "$3  SET",
+                  "3 bytes, then the command"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "$8  greeting",
+                  "8 bytes, then the key"
+                ],
+                "tone": "teal"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "$5  hello",
+                  "5 bytes, then the value"
+                ],
+                "tone": "teal"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Every line ends with \\r\\n",
+            "kind": "box",
+            "items": [],
+            "sub": "The length comes first. So the parser counts and never has to search for the end of a text.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "I built a Redis server in .NET, and the parser was the first piece. It reads from a PipeReader, so the memory comes from a pool and an incomplete command stays in the pipe: the parser says Incomplete, I call AdvanceTo with nothing consumed and everything examined, and the next read starts at the front again. Arguments are ReadOnlyMemory slices of the pipe’s buffer, not strings. That made it 54 instead of 190 nanoseconds and no garbage at all. The price is a rule about lifetime: a slice is only valid until AdvanceTo, so whatever is stored gets copied. An argument that lies across two segments is copied into a pooled arena. The weak spot is a command with very many arguments in many small reads, because starting over is quadratic there. Redis keeps its place between reads.",
+    "codeCaption": "A small RESP parser on a real Pipe. It gets the command in two pieces, cut at every place.",
+    "code": "using System.Buffers;\nusing System.IO.Pipelines;\nusing System.Text;\n\nbyte[] command = \"*3\\r\\n$3\\r\\nSET\\r\\n$8\\r\\ngreeting\\r\\n$5\\r\\nhello\\r\\n\"u8.ToArray();\nvar right = 0;\nfor (var cut = 1; cut < command.Length; cut++)\n{\n    var pipe = new Pipe();\n    await pipe.Writer.WriteAsync(command.AsMemory(0, cut));\n    var result = await pipe.Reader.ReadAsync();\n    if (TryParse(result.Buffer, out _, out _)) { throw new InvalidOperationException(\"too early\"); }\n    pipe.Reader.AdvanceTo(result.Buffer.Start, result.Buffer.End);        // nothing consumed, everything examined\n\n    await pipe.Writer.WriteAsync(command.AsMemory(cut));\n    result = await pipe.Reader.ReadAsync();                               // both parts, from the first byte on\n    if (TryParse(result.Buffer, out var words, out var end) && Encoding.UTF8.GetString(words[2].ToArray()) == \"hello\") { right++; }\n    pipe.Reader.AdvanceTo(end);                                           // from here on, words are no longer valid\n}\nConsole.WriteLine($\"{right} of {command.Length - 1} cuts are right\");\n\nstatic bool TryParse(ReadOnlySequence<byte> buffer, out ReadOnlySequence<byte>[] args, out SequencePosition end)\n{\n    (args, end) = ([], buffer.Start);\n    var reader = new SequenceReader<byte>(buffer);\n    if (!TryHeader(ref reader, (byte)'*', out var count)) { return false; }\n    var found = new ReadOnlySequence<byte>[count];\n    for (var i = 0; i < count; i++)\n    {\n        if (!TryHeader(ref reader, (byte)'$', out var length)) { return false; }\n        if (reader.Remaining < length + 2) { return false; }              // look at the length, not at the value\n        found[i] = reader.UnreadSequence.Slice(0, length);                // a window, no copy\n        reader.Advance(length + 2);\n    }\n    (args, end) = (found, reader.Position);\n    return true;\n}\n\nstatic bool TryHeader(ref SequenceReader<byte> reader, byte prefix, out int value)\n{\n    value = 0;\n    if (!reader.TryReadTo(out ReadOnlySpan<byte> line, \"\\r\\n\"u8)) { return false; }\n    if (line.Length is < 2 or > 11 || line[0] != prefix) { throw new FormatException(\"protocol error\"); }\n    foreach (var b in line[1..])\n    {\n        if (b is < (byte)'0' or > (byte)'9') { throw new FormatException(\"protocol error\"); }\n        value = checked(value * 10 + (b - '0'));\n    }\n    return value <= 1_000_000 ? true : throw new FormatException(\"too big\");    // a limit for strangers\n}",
+    "traps": [
+      "**Keeping a slice after `AdvanceTo`.** It then shows the next command. No exception, just a value that has changed.",
+      "**Treating a read as a message.** TCP cuts where it likes. Test every place, it’s one loop.",
+      "**Saying “examined” wrongly.** With `AdvanceTo(buffer.Start)` alone an incomplete command makes `ReadAsync` return at once, for ever, at 100 % CPU.",
+      "**Forgetting the limits.** `$2000000000` from a stranger mustn’t reserve 2 GB. My server allows 512 MB for a value and a million arguments.",
+      "**Making the fast path the only one.** `FirstSpan` holds the whole command nearly always. The rest of the time it’s a bug that nobody can reproduce."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "The parser finds half a command. What does the connection pass to `AdvanceTo`?",
+      "options": [
+        "consumed: start, examined: start",
+        "consumed: start, examined: end",
+        "consumed: end, examined: end"
+      ],
+      "answer": 1,
+      "explanation": "Nothing is used up, but everything has been looked at. So the pipe keeps the bytes and wakes the reader only when more arrive."
+    },
+    {
+      "prompt": "Why may `GET` use the slice of the key directly, while `SET` has to copy the value?",
+      "options": [
+        "The value is usually longer",
+        "`GET` is done before `AdvanceTo`, the stored value lives on",
+        "Keys are stored as strings"
+      ],
+      "answer": 1,
+      "explanation": "The question is only how long somebody needs it. The pipe writes over its memory after `AdvanceTo`."
+    },
+    {
+      "prompt": "Which command is the worst case for a parser that always starts at the front?",
+      "options": [
+        "One value of 100 MB",
+        "A million small arguments in small reads",
+        "A thousand small commands in one read"
+      ],
+      "answer": 1,
+      "explanation": "A big value costs one look at its length per read. A million headers are read again every time. Finished commands are consumed and never seen again."
+    },
+    {
+      "prompt": "What brings the most with pipelining?",
+      "options": [
+        "The commands share the way there and back and the change of threads",
+        "The parser is faster with long buffers",
+        "The server answers without waiting for the result"
+      ],
+      "answer": 0,
+      "explanation": "Parsing is about 50 ns of 47 µs. The rest is travelling and waking up."
+    }
+  ]
+}

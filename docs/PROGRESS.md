@@ -651,6 +651,19 @@ Slips found along the way:
 - The Cosmos DB emulator reports a price of 1 for everything and has a single partition. No lesson takes a price from it.
 - Boxes in the drawings showed `**` and backticks literally in five places, and two boxes covered the edge of their neighbour. Two new checks look for both in all lessons.
 
+## Module 32: How I built Redis in .NET (done)
+
+Four lessons on the code of `redis-clone-dotnet`, with every number from a run of that code (`tools/runs/redisclone`). In the course the module comes before the drills, which are 33 and 34 now.
+
+- **Parsing RESP with Pipelines and Span:** `SET` in 38 bytes, cut at all 37 places, is read correctly every time; strings cost 190 ns and 329 bytes per command, slices 54 ns and none; a kept slice shows somebody else's bytes; starting again with every read makes 100,000 arguments take 675 instead of 1.2 ms; 100 commands per write bring 709,950 a second instead of 21,183.
+- **A skip list for sorted sets:** three visits instead of seven to find Gus; 31 comparisons among 100,000 members and 40 among a million; spans give the place in 0.93 µs, a `SortedSet<T>` needs 298 because it counts, but it inserts twice as fast.
+- **Surviving a crash: log and snapshot:** after `kill -9` the log misses nothing, whatever the fsync setting, and a snapshot every second misses 13,571 of 57,362 writes; `always` gives 4,178 writes a second to one client and 59,848 to 50, because one fsync serves 16; copying the references of a million keys stops everybody for 232 ms; a rewrite makes 61 bytes out of 2.5 MB.
+- **Waiting without a thread: BLPOP and streams:** 5,000 clients in `BLPOP` need 24 threads; in 2,000 races between job and timeout nothing is lost; workers that crash lose 10 of 100 jobs with `BLPOP` and none with `BLMOVE` or a consumer group.
+
+Notes:
+- A power cut wasn't tried out. The lesson says so, and says what follows from the page cache.
+- The first runs of `lost`, `race` and `kill` used the same ports side by side and mixed up their numbers. Every server takes a free port of its own now.
+
 ## Next
 
 - The rest of phase 3: scenarios 28 to 33, and the new lessons in older modules. See the plan.

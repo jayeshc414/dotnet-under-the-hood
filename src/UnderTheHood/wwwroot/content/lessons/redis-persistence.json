@@ -1,0 +1,2752 @@
+{
+  "id": "redis-persistence",
+  "title": "Surviving a crash: log and snapshot",
+  "intro": "Everything a Redis server knows is in memory. Pull the plug, and it’s gone, unless somebody has written it down in time. This lesson follows a single write on its way to the disk, shows why one `fsync` can serve sixteen clients, and how my server takes a photo of a million keys although .NET has no `fork()`.",
+  "caseStudy": {
+    "title": "Every minute, one bad second",
+    "question": "A server with five million keys has `save 60 1000`: a snapshot every minute if there were at least a thousand changes. The dashboards look fine. But once a minute all requests take more than a second, no matter which.",
+    "answer": "Each snapshot starts with a moment in which nobody is served, because the references have to be copied while nothing changes. In my server that’s 232 ms for a million keys, so with five million more than a second. Take snapshots less often or on a replica, use the log, or divide the keys over several shards."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "teal",
+        "label": "The server"
+      },
+      {
+        "tone": "amber",
+        "label": "Not safe yet"
+      },
+      {
+        "tone": "green",
+        "label": "Safe, or new"
+      },
+      {
+        "tone": "blue",
+        "label": "Clients"
+      },
+      {
+        "tone": "violet",
+        "label": "Background, manifest"
+      },
+      {
+        "tone": "slate",
+        "label": "Disk, old files"
+      },
+      {
+        "tone": "red",
+        "label": "Lost or broken"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "What’s left after a crash?",
+      "kind": "setup",
+      "text": "I let a client count up, killed the server in the middle and started it again.",
+      "keyIdea": "A snapshot loses everything since the last one. A log loses what hasn’t been handed over.",
+      "scene": {
+        "code": "kill -9   ·   after 3.7 seconds of INCR, one after the other",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What’s still there after the restart?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Kept with",
+              "Answered",
+              "Found again",
+              "Missing"
+            ],
+            "widths": [
+              1.7,
+              0.8,
+              0.9,
+              0.7
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "a snapshot every second",
+                  "57,362",
+                  "43,791",
+                  "13,571"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "a log, fsync when Linux likes",
+                  "50,226",
+                  "50,226",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "a log, fsync every second",
+                  "54,687",
+                  "54,687",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "a log, fsync before each answer",
+                  "13,428",
+                  "13,429",
+                  "0"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Two ways to remember",
+            "kind": "box",
+            "items": [],
+            "sub": "A snapshot is a photo of everything. A log writes down each change. Redis has both, and so does my clone.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The way of a write",
+      "text": "Between “changed” and “safe” there are three places.",
+      "keyIdea": "Write first, then answer. A killed process loses the buffer, a power cut also the page cache.",
+      "metrics": [
+        {
+          "label": "Answered",
+          "value": "54,687"
+        },
+        {
+          "label": "Missing",
+          "value": "0",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "The way of a write",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores, a virtual machine with an SSD. Job “kill”. A power cut wasn’t tried out; what it takes follows from where the bytes are.",
+        "zones": [
+          {
+            "id": "p",
+            "label": "The server process",
+            "sub": "",
+            "tone": "teal",
+            "icon": "server",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 70,
+            "tCellW": 186,
+            "tCellH": 70,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 110,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 110
+          },
+          {
+            "id": "o",
+            "label": "Linux: page cache",
+            "sub": "",
+            "tone": "amber",
+            "icon": "memory",
+            "layout": "row",
+            "cellW": 150,
+            "cellH": 70,
+            "tCellW": 87,
+            "tCellH": 70,
+            "x": 20,
+            "y": 146,
+            "w": 472,
+            "h": 110,
+            "tx": 10,
+            "ty": 136,
+            "tw": 282,
+            "th": 110
+          },
+          {
+            "id": "d",
+            "label": "The disk",
+            "sub": "",
+            "tone": "slate",
+            "icon": "disk",
+            "layout": "row",
+            "cellW": 150,
+            "cellH": 70,
+            "tCellW": 87,
+            "tCellH": 70,
+            "x": 508,
+            "y": 146,
+            "w": 472,
+            "h": 110,
+            "tx": 308,
+            "ty": 136,
+            "tw": 282,
+            "th": 110
+          },
+          {
+            "id": "c",
+            "label": "The client",
+            "sub": "",
+            "tone": "blue",
+            "icon": "user",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 64,
+            "tCellW": 186,
+            "tCellH": 64,
+            "x": 20,
+            "y": 272,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 262,
+            "tw": 580,
+            "th": 104
+          }
+        ],
+        "actors": [
+          {
+            "id": "w",
+            "kind": "object",
+            "label": "INCR n",
+            "tone": "teal",
+            "w": 297,
+            "h": 56,
+            "tw": 176,
+            "th": 60,
+            "sub": "in the buffer"
+          },
+          {
+            "id": "m",
+            "kind": "object",
+            "label": "n = 54,687",
+            "tone": "green",
+            "w": 297,
+            "h": 56,
+            "tw": 176,
+            "th": 60,
+            "sub": "in memory"
+          },
+          {
+            "id": "ok",
+            "kind": "object",
+            "label": "+OK",
+            "tone": "blue",
+            "w": 297,
+            "h": 50,
+            "tw": 176,
+            "th": 54
+          },
+          {
+            "id": "w2",
+            "kind": "object",
+            "label": "INCR n",
+            "tone": "amber",
+            "w": 134,
+            "h": 56,
+            "tw": 77,
+            "th": 60,
+            "sub": "written"
+          },
+          {
+            "id": "w3",
+            "kind": "object",
+            "label": "INCR n",
+            "tone": "slate",
+            "w": 134,
+            "h": 56,
+            "tw": 77,
+            "th": 60,
+            "sub": "safe"
+          }
+        ],
+        "links": [
+          {
+            "id": "l1",
+            "from": "p",
+            "to": "o",
+            "label": "",
+            "tone": "slate"
+          },
+          {
+            "id": "l2",
+            "from": "o",
+            "to": "d",
+            "label": "",
+            "tone": "slate"
+          }
+        ],
+        "counters": [],
+        "keys": [
+          {
+            "caption": "A write changes the value in memory and puts the command into a buffer. If the process dies now, both are gone. But nobody has been told “OK” yet.",
+            "ms": 3782,
+            "set": {
+              "m": {
+                "in": "p",
+                "slot": 0
+              },
+              "w": {
+                "in": "p",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "At the end of the turn the buffer goes to Linux. The file has the line, although the disk hasn’t seen it.",
+            "ms": 3085,
+            "set": {
+              "w": {
+                "state": "done"
+              },
+              "w2": {
+                "in": "o",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ],
+            "flow": [
+              "l1"
+            ]
+          },
+          {
+            "caption": "Then the client gets its answer. **First write, then answer**: that’s the promise that counts.",
+            "ms": 2898,
+            "set": {
+              "ok": {
+                "in": "c",
+                "slot": 0,
+                "state": "hot"
+              },
+              "w2": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "Once a second another thread calls `fsync`. Now it’s really on the disk.",
+            "ms": 2524,
+            "set": {
+              "w3": {
+                "in": "d",
+                "slot": 0,
+                "state": "hot"
+              },
+              "ok": {
+                "state": "live"
+              }
+            },
+            "lines": [],
+            "flow": [
+              "l2"
+            ]
+          },
+          {
+            "caption": "`kill -9` takes everything in the process with it. The page cache belongs to Linux and stays. **0 of 54,687** missing.",
+            "ms": 3306,
+            "set": {
+              "m": {
+                "state": "dead"
+              },
+              "w": {
+                "state": "dead"
+              },
+              "w2": {
+                "state": "hot"
+              },
+              "w3": {
+                "state": "live"
+              }
+            },
+            "lines": [],
+            "focus": [
+              "o",
+              "d"
+            ]
+          },
+          {
+            "caption": "A power cut would take the page cache too. Then up to about a second is lost, or nothing with `always`: there the `fsync` comes before the answer.",
+            "ms": 3782,
+            "set": {
+              "w2": {
+                "state": "dead"
+              },
+              "w3": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              3
+            ],
+            "focus": [
+              "d"
+            ]
+          }
+        ],
+        "code": "propagator.Propagate(db, args);                              // into a buffer in memory\nRandomAccess.Write(_handle, _buffer.WrittenSpan, _offset);   // to Linux, at the end of the turn\nif (_policy() == AppendFsync.Always) RandomAccess.FlushToDisk(_handle);     // down to the disk\nforeach (var c in _completed) c.Completion.Complete();       // only now: +OK",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The log is synced once a second. After 54,687 answered writes the process is killed with `kill -9`. How many are missing afterwards?",
+          "options": [
+            "Up to a second’s worth, about 14,000",
+            "A handful",
+            "None"
+          ],
+          "answer": 2,
+          "explanation": "`kill -9` ends the process, not Linux. What has been handed over with `write` is in the page cache, and Linux writes it down in its own time.",
+          "revealAt": 4
+        }
+      },
+      "scene": {
+        "code": "kill -9   ·   after 3.7 seconds of INCR, one after the other",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What’s still there after the restart?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Kept with",
+              "Answered",
+              "Found again",
+              "Missing"
+            ],
+            "widths": [
+              1.7,
+              0.8,
+              0.9,
+              0.7
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "a snapshot every second",
+                  "57,362",
+                  "43,791",
+                  "13,571"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "a log, fsync when Linux likes",
+                  "50,226",
+                  "50,226",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "a log, fsync every second",
+                  "54,687",
+                  "54,687",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "a log, fsync before each answer",
+                  "13,428",
+                  "13,429",
+                  "0"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Two ways to remember",
+            "kind": "box",
+            "items": [],
+            "sub": "A snapshot is a photo of everything. A log writes down each change. Redis has both, and so does my clone.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "One fsync for many",
+      "text": "If you want to be sure, you have to wait for the disk. But not alone.",
+      "keyIdea": "Group commit: whoever is waiting comes along with the next fsync.",
+      "metrics": [
+        {
+          "label": "1 client",
+          "value": "4,178 a second",
+          "tone": "warn"
+        },
+        {
+          "label": "50 clients",
+          "value": "59,848 a second",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "One fsync for many",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores, a virtual machine with an SSD. Job “fsync”: SET with 16 bytes, the middle one of three rounds of two seconds.",
+        "zones": [
+          {
+            "id": "q",
+            "label": "Waiting for the executor",
+            "sub": "",
+            "tone": "blue",
+            "icon": "queue",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 62,
+            "tCellW": 140,
+            "tCellH": 64,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 104
+          },
+          {
+            "id": "t",
+            "label": "One turn: all of them run",
+            "sub": "",
+            "tone": "teal",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 62,
+            "tCellW": 140,
+            "tCellH": 64,
+            "x": 20,
+            "y": 138,
+            "w": 960,
+            "h": 102,
+            "tx": 10,
+            "ty": 130,
+            "tw": 580,
+            "th": 104
+          },
+          {
+            "id": "d",
+            "label": "fsync",
+            "sub": "",
+            "tone": "slate",
+            "icon": "disk",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 66,
+            "tCellW": 280,
+            "tCellH": 66,
+            "x": 20,
+            "y": 256,
+            "w": 960,
+            "h": 106,
+            "tx": 10,
+            "ty": 250,
+            "tw": 580,
+            "th": 106
+          }
+        ],
+        "actors": [
+          {
+            "id": "c0",
+            "kind": "object",
+            "label": "SET a",
+            "tone": "blue",
+            "w": 219,
+            "h": 48,
+            "tw": 130,
+            "th": 54
+          },
+          {
+            "id": "c1",
+            "kind": "object",
+            "label": "SET b",
+            "tone": "blue",
+            "w": 219,
+            "h": 48,
+            "tw": 130,
+            "th": 54
+          },
+          {
+            "id": "c2",
+            "kind": "object",
+            "label": "SET c",
+            "tone": "blue",
+            "w": 219,
+            "h": 48,
+            "tw": 130,
+            "th": 54
+          },
+          {
+            "id": "c3",
+            "kind": "object",
+            "label": "SET d",
+            "tone": "blue",
+            "w": 219,
+            "h": 48,
+            "tw": 130,
+            "th": 54
+          },
+          {
+            "id": "f1",
+            "kind": "object",
+            "label": "one for one",
+            "tone": "amber",
+            "w": 454,
+            "h": 52,
+            "tw": 270,
+            "th": 56,
+            "sub": "4,178 a second"
+          },
+          {
+            "id": "f2",
+            "kind": "object",
+            "label": "one for sixteen",
+            "tone": "green",
+            "w": 454,
+            "h": 52,
+            "tw": 270,
+            "th": 56,
+            "sub": "59,848 a second"
+          }
+        ],
+        "links": [
+          {
+            "id": "l",
+            "from": "t",
+            "to": "d",
+            "label": "",
+            "tone": "slate"
+          }
+        ],
+        "counters": [
+          {
+            "id": "w",
+            "label": "Writes a second",
+            "value": "…"
+          },
+          {
+            "id": "f",
+            "label": "Writes per fsync",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "`fsync` before every answer is the safest setting. And it’s slow: this disk needs about a fifth of a millisecond for one.",
+            "ms": 3357,
+            "set": {
+              "c0": {
+                "in": "q",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "One client: a write, an fsync, an answer. The next write.",
+            "ms": 2400,
+            "set": {
+              "c0": {
+                "in": "t",
+                "slot": 0,
+                "state": "hot"
+              },
+              "f1": {
+                "in": "d",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "w": "4,178",
+              "f": "1"
+            },
+            "tones": {
+              "w": "warn"
+            },
+            "lines": [
+              1,
+              2
+            ],
+            "flow": [
+              "l"
+            ]
+          },
+          {
+            "caption": "With many clients the others arrive meanwhile. They’re waiting in line anyway.",
+            "ms": 2626,
+            "set": {
+              "c0": {
+                "state": "gone"
+              },
+              "f1": {
+                "state": "live"
+              },
+              "c1": {
+                "in": "q",
+                "slot": 0,
+                "state": "hot"
+              },
+              "c2": {
+                "in": "q",
+                "slot": 1,
+                "state": "hot"
+              },
+              "c3": {
+                "in": "q",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "So the executor takes **everything** that’s there, up to 256 batches, and calls fsync once. Then all of them get their answer.",
+            "ms": 3442,
+            "set": {
+              "c1": {
+                "in": "t",
+                "slot": 0,
+                "state": "hot"
+              },
+              "c2": {
+                "in": "t",
+                "slot": 1,
+                "state": "hot"
+              },
+              "c3": {
+                "in": "t",
+                "slot": 2,
+                "state": "hot"
+              },
+              "f2": {
+                "in": "d",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "w": "59,848",
+              "f": "15.8"
+            },
+            "tones": {
+              "w": "ok",
+              "f": "ok"
+            },
+            "lines": [
+              1,
+              2
+            ],
+            "flow": [
+              "l"
+            ]
+          },
+          {
+            "caption": "Databases do the same and call it **group commit**. The promise stays: whoever has an OK is on the disk.",
+            "ms": 3068,
+            "set": {
+              "c1": {
+                "state": "done"
+              },
+              "c2": {
+                "state": "done"
+              },
+              "c3": {
+                "state": "done"
+              },
+              "f2": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "For comparison: with one fsync a second it’s 105,891. I only group when there’s an fsync to share, otherwise the answers would wait for nothing.",
+            "ms": 3748,
+            "set": {},
+            "lines": []
+          }
+        ],
+        "code": "while (executed < MaxGroup && _queue.TryDequeue(out var item)) { Process(item); executed++; }\nEndTurn();       // write once, fsync once, then all the answers",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "With `always`, one client gets 4,178 writes a second through. How many do 50 clients get together?",
+          "options": [
+            "The same, the disk is the limit",
+            "About 60,000",
+            "50 times as many, 209,000"
+          ],
+          "answer": 1,
+          "explanation": "While one fsync is running, the others line up. The next one takes them all along, about 16 at a time.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "kill -9   ·   after 3.7 seconds of INCR, one after the other",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What’s still there after the restart?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Kept with",
+              "Answered",
+              "Found again",
+              "Missing"
+            ],
+            "widths": [
+              1.7,
+              0.8,
+              0.9,
+              0.7
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "a snapshot every second",
+                  "57,362",
+                  "43,791",
+                  "13,571"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "a log, fsync when Linux likes",
+                  "50,226",
+                  "50,226",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "a log, fsync every second",
+                  "54,687",
+                  "54,687",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "a log, fsync before each answer",
+                  "13,428",
+                  "13,429",
+                  "0"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Two ways to remember",
+            "kind": "box",
+            "items": [],
+            "sub": "A snapshot is a photo of everything. A log writes down each change. Redis has both, and so does my clone.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Write down what came of it",
+      "text": "A log is a list of commands that are carried out again. That’s harder than it sounds.",
+      "keyIdea": "Log the result, not the wish. Then chance and clock can’t change anything.",
+      "sim": {
+        "title": "Write down what came of it",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores, a virtual machine with an SSD. Job “log”: what the client sent, and what’s in the file afterwards.",
+        "zones": [
+          {
+            "id": "c",
+            "label": "The client says",
+            "sub": "",
+            "tone": "blue",
+            "icon": "user",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 60,
+            "tCellW": 262,
+            "tCellH": 58,
+            "x": 20,
+            "y": 20,
+            "w": 472,
+            "h": 160,
+            "tx": 10,
+            "ty": 10,
+            "tw": 282,
+            "th": 272
+          },
+          {
+            "id": "f",
+            "label": "The log says",
+            "sub": "",
+            "tone": "green",
+            "icon": "doc",
+            "layout": "row",
+            "cellW": 226,
+            "cellH": 60,
+            "tCellW": 262,
+            "tCellH": 58,
+            "x": 508,
+            "y": 20,
+            "w": 472,
+            "h": 160,
+            "tx": 308,
+            "ty": 10,
+            "tw": 282,
+            "th": 272
+          }
+        ],
+        "actors": [
+          {
+            "id": "c0",
+            "kind": "object",
+            "label": "EX 60",
+            "tone": "blue",
+            "w": 210,
+            "h": 46,
+            "tw": 252,
+            "th": 48
+          },
+          {
+            "id": "f0",
+            "kind": "object",
+            "label": "PXAT 17981…",
+            "tone": "green",
+            "w": 210,
+            "h": 46,
+            "tw": 252,
+            "th": 48
+          },
+          {
+            "id": "c1",
+            "kind": "object",
+            "label": "SPOP",
+            "tone": "blue",
+            "w": 210,
+            "h": 46,
+            "tw": 252,
+            "th": 48
+          },
+          {
+            "id": "f1",
+            "kind": "object",
+            "label": "SREM blue",
+            "tone": "green",
+            "w": 210,
+            "h": 46,
+            "tw": 252,
+            "th": 48
+          },
+          {
+            "id": "c2",
+            "kind": "object",
+            "label": "BLPOP 0",
+            "tone": "blue",
+            "w": 210,
+            "h": 46,
+            "tw": 252,
+            "th": 48
+          },
+          {
+            "id": "f2",
+            "kind": "object",
+            "label": "LPOP",
+            "tone": "green",
+            "w": 210,
+            "h": 46,
+            "tw": 252,
+            "th": 48
+          },
+          {
+            "id": "c3",
+            "kind": "object",
+            "label": "XADD *",
+            "tone": "blue",
+            "w": 210,
+            "h": 46,
+            "tw": 252,
+            "th": 48
+          },
+          {
+            "id": "f3",
+            "kind": "object",
+            "label": "XADD 17981…-0",
+            "tone": "green",
+            "w": 210,
+            "h": 46,
+            "tw": 252,
+            "th": 48
+          }
+        ],
+        "links": [],
+        "counters": [],
+        "keys": [
+          {
+            "caption": "At a restart the server reads the log and carries out every line. The same must come out, whenever that is.",
+            "ms": 3119,
+            "set": {
+              "c0": {
+                "in": "c",
+                "slot": 0
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "“For 60 seconds” would start again from the beginning. So the log says **until when**.",
+            "ms": 2762,
+            "set": {
+              "c0": {
+                "state": "hot"
+              },
+              "f0": {
+                "in": "f",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "“Take any one” becomes “take out blue”. Chance happens once, then it’s a fact.",
+            "ms": 2626,
+            "set": {
+              "c0": {
+                "state": "live"
+              },
+              "f0": {
+                "state": "live"
+              },
+              "c1": {
+                "in": "c",
+                "slot": 1,
+                "state": "hot"
+              },
+              "f1": {
+                "in": "f",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "“Wait for a job” would stop the restart. In the log there’s only that one was taken.",
+            "ms": 2728,
+            "set": {
+              "c1": {
+                "state": "live"
+              },
+              "f1": {
+                "state": "live"
+              },
+              "c2": {
+                "in": "c",
+                "slot": 2,
+                "state": "hot"
+              },
+              "f2": {
+                "in": "f",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "And an id made from the clock is written down with its digits.",
+            "ms": 2400,
+            "set": {
+              "c2": {
+                "state": "live"
+              },
+              "f2": {
+                "state": "live"
+              },
+              "c3": {
+                "in": "c",
+                "slot": 3,
+                "state": "hot"
+              },
+              "f3": {
+                "in": "f",
+                "slot": 3,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "The rule: log the **result**, not the wish. A replica gets the same lines, so it ends up the same as well.",
+            "ms": 3102,
+            "set": {
+              "c3": {
+                "state": "live"
+              },
+              "f3": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "SET session:1 ada EX 60        ->  SET session:1 ada PXAT 1798183363251\nSPOP colours                   ->  SREM colours blue\nBLPOP jobs 0                   ->  LPOP jobs\nXADD log * by ada              ->  XADD log 1798183303275-0 by ada",
+        "lang": "text",
+        "predict": {
+          "prompt": "`SPOP` takes a random member out of a set. If the log said `SPOP colours`, what would happen at the restart?",
+          "options": [
+            "The same member is taken out",
+            "Perhaps another one is taken out",
+            "The server refuses to start"
+          ],
+          "answer": 1,
+          "explanation": "Chance falls differently every time. After the restart the set would be another one than before the crash.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "kill -9   ·   after 3.7 seconds of INCR, one after the other",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What’s still there after the restart?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Kept with",
+              "Answered",
+              "Found again",
+              "Missing"
+            ],
+            "widths": [
+              1.7,
+              0.8,
+              0.9,
+              0.7
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "a snapshot every second",
+                  "57,362",
+                  "43,791",
+                  "13,571"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "a log, fsync when Linux likes",
+                  "50,226",
+                  "50,226",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "a log, fsync every second",
+                  "54,687",
+                  "54,687",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "a log, fsync before each answer",
+                  "13,428",
+                  "13,429",
+                  "0"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Two ways to remember",
+            "kind": "box",
+            "items": [],
+            "sub": "A snapshot is a photo of everything. A log writes down each change. Redis has both, and so does my clone.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "A photo without fork",
+      "text": "A log alone would grow for ever. Now and then you need the whole picture.",
+      "keyIdea": "Hold still, copy the references, go on. The slow part happens in the background.",
+      "metrics": [
+        {
+          "label": "1,000,000 keys",
+          "value": "232 ms",
+          "tone": "warn"
+        },
+        {
+          "label": "File safe after",
+          "value": "371 ms"
+        }
+      ],
+      "sim": {
+        "title": "A photo without fork",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores, a virtual machine with an SSD. Job “pause”: keys with 16 bytes each, the middle one of five.",
+        "zones": [
+          {
+            "id": "e",
+            "label": "The executor’s thread",
+            "sub": "",
+            "tone": "teal",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 72,
+            "tCellW": 186,
+            "tCellH": 72,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 112
+          },
+          {
+            "id": "b",
+            "label": "A thread in the background",
+            "sub": "",
+            "tone": "violet",
+            "icon": "gear",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 72,
+            "tCellW": 186,
+            "tCellH": 72,
+            "x": 20,
+            "y": 148,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 138,
+            "tw": 580,
+            "th": 112
+          },
+          {
+            "id": "m",
+            "label": "Values in memory",
+            "sub": "",
+            "tone": "slate",
+            "icon": "heap",
+            "layout": "row",
+            "cellW": 235,
+            "cellH": 60,
+            "tCellW": 140,
+            "tCellH": 60,
+            "x": 20,
+            "y": 276,
+            "w": 960,
+            "h": 100,
+            "tx": 10,
+            "ty": 266,
+            "tw": 580,
+            "th": 100
+          }
+        ],
+        "actors": [
+          {
+            "id": "g1",
+            "kind": "object",
+            "label": "GET, SET …",
+            "tone": "teal",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62
+          },
+          {
+            "id": "c",
+            "kind": "object",
+            "label": "copy references",
+            "tone": "amber",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "232 ms for a million"
+          },
+          {
+            "id": "g2",
+            "kind": "object",
+            "label": "GET, SET …",
+            "tone": "teal",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62
+          },
+          {
+            "id": "w",
+            "kind": "object",
+            "label": "write the file",
+            "tone": "violet",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "beside the others"
+          },
+          {
+            "id": "r",
+            "kind": "object",
+            "label": "swap the files",
+            "tone": "green",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "fsync, rename, fsync"
+          },
+          {
+            "id": "v0",
+            "kind": "object",
+            "label": "value",
+            "tone": "slate",
+            "w": 219,
+            "h": 46,
+            "tw": 130,
+            "th": 50
+          },
+          {
+            "id": "v1",
+            "kind": "object",
+            "label": "value",
+            "tone": "slate",
+            "w": 219,
+            "h": 46,
+            "tw": 130,
+            "th": 50
+          },
+          {
+            "id": "v2",
+            "kind": "object",
+            "label": "value",
+            "tone": "slate",
+            "w": 219,
+            "h": 46,
+            "tw": 130,
+            "th": 50
+          },
+          {
+            "id": "v3",
+            "kind": "object",
+            "label": "value",
+            "tone": "slate",
+            "w": 219,
+            "h": 46,
+            "tw": 130,
+            "th": 50
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "p",
+            "label": "Everybody waits",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Redis calls `fork()`: the operating system makes a frozen copy of the process, almost for free. A .NET process can’t do that safely. Only one thread would survive in the copy, and the GC needs its others.",
+            "ms": 4768,
+            "set": {
+              "g1": {
+                "in": "e",
+                "slot": 0,
+                "state": "hot"
+              },
+              "v0": {
+                "in": "m",
+                "slot": 0
+              },
+              "v1": {
+                "in": "m",
+                "slot": 1
+              },
+              "v2": {
+                "in": "m",
+                "slot": 2
+              },
+              "v3": {
+                "in": "m",
+                "slot": 3
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "So the executor stops for a moment and copies the **references**, not the values. That works because my server never changes a stored `byte[]`: a new value is a new array.",
+            "ms": 4207,
+            "set": {
+              "g1": {
+                "state": "done"
+              },
+              "c": {
+                "in": "e",
+                "slot": 1,
+                "state": "hot"
+              },
+              "v0": {
+                "state": "marked"
+              },
+              "v1": {
+                "state": "marked"
+              },
+              "v2": {
+                "state": "marked"
+              },
+              "v3": {
+                "state": "marked"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "For a million keys everybody waits **232 ms**. With 100,000 it’s 20 ms, with 10,000 it’s 2.",
+            "ms": 2847,
+            "set": {
+              "c": {
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "p": "232 ms"
+            },
+            "tones": {
+              "p": "warn"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Then the work goes on, and another thread writes the 29 MB. If a value changes now, the photo still has the old array.",
+            "ms": 3306,
+            "set": {
+              "c": {
+                "state": "done"
+              },
+              "g2": {
+                "in": "e",
+                "slot": 2,
+                "state": "hot"
+              },
+              "w": {
+                "in": "b",
+                "slot": 0,
+                "state": "hot"
+              },
+              "v1": {
+                "state": "hot",
+                "label": "new value",
+                "tone": "green"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "It writes to a temporary file, calls `fsync`, renames it over the old one, and calls `fsync` for the folder. At every moment there’s one whole file.",
+            "ms": 3816,
+            "set": {
+              "w": {
+                "state": "done"
+              },
+              "r": {
+                "in": "b",
+                "slot": 1,
+                "state": "hot"
+              },
+              "v1": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "My first version needed up to 400 ms for the copying: too big a struct for each key, and an iterator over all of them. It’s still the weakest point of the server.",
+            "ms": 4054,
+            "set": {
+              "r": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "var cap = SnapshotCapture.Take(shards, databases, now);     // every client waits: copy references\n_bgsave = Task.Run(() => WriteSnapshot(cap));               // nobody waits: 29 MB to the disk",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "A million keys are saved while the server goes on working. How long does nobody get an answer?",
+          "options": [
+            "Not at all, it happens in the background",
+            "About 230 ms",
+            "The whole time, about 370 ms"
+          ],
+          "answer": 1,
+          "explanation": "Writing happens in the background. But first the server has to hold still while the references are copied.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "kill -9   ·   after 3.7 seconds of INCR, one after the other",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What’s still there after the restart?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Kept with",
+              "Answered",
+              "Found again",
+              "Missing"
+            ],
+            "widths": [
+              1.7,
+              0.8,
+              0.9,
+              0.7
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "a snapshot every second",
+                  "57,362",
+                  "43,791",
+                  "13,571"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "a log, fsync when Linux likes",
+                  "50,226",
+                  "50,226",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "a log, fsync every second",
+                  "54,687",
+                  "54,687",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "a log, fsync before each answer",
+                  "13,428",
+                  "13,429",
+                  "0"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Two ways to remember",
+            "kind": "box",
+            "items": [],
+            "sub": "A snapshot is a photo of everything. A log writes down each change. Redis has both, and so does my clone.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "When the log gets too long",
+      "text": "Now both come together.",
+      "keyIdea": "New writes to a new log, the photo becomes the new base, and a manifest says which files count.",
+      "metrics": [
+        {
+          "label": "Before",
+          "value": "2.5 MB",
+          "tone": "warn"
+        },
+        {
+          "label": "After",
+          "value": "61 bytes",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "When the log gets too long",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores, a virtual machine with an SSD. Job “rewrite”.",
+        "zones": [
+          {
+            "id": "o",
+            "label": "Old: base 1 and log 1",
+            "sub": "",
+            "tone": "slate",
+            "icon": "doc",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 72,
+            "tCellW": 280,
+            "tCellH": 72,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 112
+          },
+          {
+            "id": "n",
+            "label": "New: base 2 and log 2",
+            "sub": "",
+            "tone": "green",
+            "icon": "doc",
+            "layout": "row",
+            "cellW": 470,
+            "cellH": 72,
+            "tCellW": 280,
+            "tCellH": 72,
+            "x": 20,
+            "y": 148,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 138,
+            "tw": 580,
+            "th": 112
+          },
+          {
+            "id": "m",
+            "label": "The manifest lists",
+            "sub": "",
+            "tone": "violet",
+            "icon": "flag",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 64,
+            "tCellW": 186,
+            "tCellH": 64,
+            "x": 20,
+            "y": 276,
+            "w": 960,
+            "h": 104,
+            "tx": 10,
+            "ty": 266,
+            "tw": 580,
+            "th": 104
+          }
+        ],
+        "actors": [
+          {
+            "id": "b1",
+            "kind": "object",
+            "label": "base 1",
+            "tone": "slate",
+            "w": 454,
+            "h": 58,
+            "tw": 270,
+            "th": 62,
+            "sub": "a snapshot"
+          },
+          {
+            "id": "i1",
+            "kind": "object",
+            "label": "log 1: 100,000 INCR",
+            "tone": "amber",
+            "w": 454,
+            "h": 58,
+            "tw": 270,
+            "th": 62,
+            "sub": "2.5 MB"
+          },
+          {
+            "id": "b2",
+            "kind": "object",
+            "label": "base 2: views = 100,000",
+            "tone": "green",
+            "w": 454,
+            "h": 58,
+            "tw": 270,
+            "th": 62,
+            "sub": "61 bytes"
+          },
+          {
+            "id": "i2",
+            "kind": "object",
+            "label": "log 2",
+            "tone": "green",
+            "w": 454,
+            "h": 58,
+            "tw": 270,
+            "th": 62,
+            "sub": "everything from now on"
+          },
+          {
+            "id": "m1",
+            "kind": "object",
+            "label": "base 1",
+            "tone": "slate",
+            "w": 297,
+            "h": 50,
+            "tw": 176,
+            "th": 54
+          },
+          {
+            "id": "m2",
+            "kind": "object",
+            "label": "log 1",
+            "tone": "slate",
+            "w": 297,
+            "h": 50,
+            "tw": 176,
+            "th": 54
+          },
+          {
+            "id": "m3",
+            "kind": "object",
+            "label": "log 2",
+            "tone": "green",
+            "w": 297,
+            "h": 50,
+            "tw": 176,
+            "th": 54
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "s",
+            "label": "On the disk",
+            "value": "2,500,072 bytes"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "One counter, raised 100,000 times. The log has 100,000 lines, and a restart has to carry out all of them.",
+            "ms": 3085,
+            "set": {
+              "b1": {
+                "in": "o",
+                "slot": 0
+              },
+              "i1": {
+                "in": "o",
+                "slot": 1,
+                "state": "hot"
+              },
+              "m1": {
+                "in": "m",
+                "slot": 0
+              },
+              "m2": {
+                "in": "m",
+                "slot": 1
+              }
+            },
+            "tones": {
+              "s": "warn"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "A rewrite begins with a switch: from now on new writes go to log 2. In the same moment the references are copied, as for a snapshot.",
+            "ms": 3544,
+            "set": {
+              "i1": {
+                "state": "live"
+              },
+              "i2": {
+                "in": "n",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "The **manifest** is a small file that says what counts. Now it lists base 1, log 1 and log 2. If the server dies here, these three have everything.",
+            "ms": 3799,
+            "set": {
+              "i2": {
+                "state": "live"
+              },
+              "m3": {
+                "in": "m",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1,
+              2,
+              3
+            ]
+          },
+          {
+            "caption": "In the background the copy is written as base 2.",
+            "ms": 2400,
+            "set": {
+              "b2": {
+                "in": "n",
+                "slot": 0,
+                "state": "hot"
+              },
+              "m3": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Then the manifest is swapped, with the same rename as before: base 2 and log 2. One moment the old list counts, the next moment the new one.",
+            "ms": 3680,
+            "set": {
+              "b2": {
+                "state": "live"
+              },
+              "m1": {
+                "state": "hot",
+                "label": "base 2",
+                "tone": "green"
+              },
+              "m2": {
+                "state": "gone"
+              },
+              "m3": {
+                "in": "m",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Only then are the old files deleted. **61 bytes** instead of 2.5 MB. And no write had to be kept in two places meanwhile.",
+            "ms": 3357,
+            "set": {
+              "b1": {
+                "state": "gone"
+              },
+              "i1": {
+                "state": "gone"
+              },
+              "m1": {
+                "state": "live"
+              },
+              "m3": {
+                "state": "live"
+              }
+            },
+            "counters": {
+              "s": "61 bytes"
+            },
+            "tones": {
+              "s": "ok"
+            },
+            "lines": []
+          }
+        ],
+        "code": "file appendonly.aof.1.base.rcdb seq 1 type b\nfile appendonly.aof.1.incr.aof seq 1 type i\nfile appendonly.aof.2.incr.aof seq 2 type i       <- in between: old ones AND the new log",
+        "lang": "text",
+        "predict": {
+          "prompt": "A counter was raised 100,000 times. The log has 2.5 MB. How much is left after a rewrite?",
+          "options": [
+            "About 1 MB",
+            "About 25 KB",
+            "61 bytes"
+          ],
+          "answer": 2,
+          "explanation": "Only the result is needed: views = 100,000. The way there isn’t.",
+          "revealAt": 5
+        }
+      },
+      "scene": {
+        "code": "kill -9   ·   after 3.7 seconds of INCR, one after the other",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What’s still there after the restart?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Kept with",
+              "Answered",
+              "Found again",
+              "Missing"
+            ],
+            "widths": [
+              1.7,
+              0.8,
+              0.9,
+              0.7
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "a snapshot every second",
+                  "57,362",
+                  "43,791",
+                  "13,571"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "a log, fsync when Linux likes",
+                  "50,226",
+                  "50,226",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "a log, fsync every second",
+                  "54,687",
+                  "54,687",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "a log, fsync before each answer",
+                  "13,428",
+                  "13,429",
+                  "0"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Two ways to remember",
+            "kind": "box",
+            "items": [],
+            "sub": "A snapshot is a photo of everything. A log writes down each change. Redis has both, and so does my clone.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Half a line at the end",
+      "text": "A crash doesn’t wait until a line is finished.",
+      "keyIdea": "Torn at the end: cut off and start. Broken in the middle: stop and call somebody.",
+      "sim": {
+        "title": "Half a line at the end",
+        "source": "local",
+        "note": "Local run: redis-clone-dotnet as a server of its own, .NET 10, 4 cores, a virtual machine with an SSD. Job “torn”.",
+        "zones": [
+          {
+            "id": "f",
+            "label": "The end of the log",
+            "sub": "",
+            "tone": "slate",
+            "icon": "doc",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 72,
+            "tCellW": 186,
+            "tCellH": 72,
+            "x": 20,
+            "y": 20,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 10,
+            "tw": 580,
+            "th": 112
+          },
+          {
+            "id": "s",
+            "label": "What the server does at the start",
+            "sub": "",
+            "tone": "teal",
+            "icon": "server",
+            "layout": "row",
+            "cellW": 313,
+            "cellH": 72,
+            "tCellW": 186,
+            "tCellH": 72,
+            "x": 20,
+            "y": 148,
+            "w": 960,
+            "h": 112,
+            "tx": 10,
+            "ty": 138,
+            "tw": 580,
+            "th": 112
+          }
+        ],
+        "actors": [
+          {
+            "id": "a",
+            "kind": "object",
+            "label": "SET a 1",
+            "tone": "green",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62
+          },
+          {
+            "id": "b",
+            "kind": "object",
+            "label": "SET b 2",
+            "tone": "green",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62
+          },
+          {
+            "id": "c",
+            "kind": "object",
+            "label": "SET c hal",
+            "tone": "red",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "27 bytes, then nothing"
+          },
+          {
+            "id": "r1",
+            "kind": "object",
+            "label": "a = 1, b = 2",
+            "tone": "green",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "carried out"
+          },
+          {
+            "id": "r2",
+            "kind": "object",
+            "label": "cut at 77 bytes",
+            "tone": "amber",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "and a line in the output"
+          },
+          {
+            "id": "r3",
+            "kind": "object",
+            "label": "stop",
+            "tone": "red",
+            "w": 297,
+            "h": 58,
+            "tw": 176,
+            "th": 62,
+            "sub": "broken in the middle"
+          }
+        ],
+        "links": [],
+        "counters": [
+          {
+            "id": "b",
+            "label": "Log",
+            "value": "104 bytes"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The machine died in the middle of writing. The last command is only half there.",
+            "ms": 2643,
+            "set": {
+              "a": {
+                "in": "f",
+                "slot": 0
+              },
+              "b": {
+                "in": "f",
+                "slot": 1
+              },
+              "c": {
+                "in": "f",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "The log is written in RESP, so the parser from the first lesson reads it again. Two commands are fine, then it says **Incomplete**.",
+            "ms": 3527,
+            "set": {
+              "r1": {
+                "in": "s",
+                "slot": 0,
+                "state": "hot"
+              },
+              "a": {
+                "state": "done"
+              },
+              "b": {
+                "state": "done"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The file is cut back to the last whole command: 77 bytes.",
+            "ms": 2400,
+            "set": {
+              "c": {
+                "state": "gone"
+              },
+              "r1": {
+                "state": "live"
+              },
+              "r2": {
+                "in": "s",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "b": "77 bytes"
+            },
+            "tones": {
+              "b": "ok"
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "A `MULTI` without its `EXEC` goes as well, as a whole. Half a transaction would be worse than none.",
+            "ms": 2983,
+            "set": {
+              "r2": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "But if something’s wrong in the **middle**, the server doesn’t start. After that place there may be writes that were answered, and only a person can decide about those.",
+            "ms": 4156,
+            "set": {
+              "b": {
+                "state": "failed"
+              },
+              "r3": {
+                "in": "s",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "“Broken at the end” is what a crash looks like. “Broken in the middle” is something else, and I’d rather have it loud.",
+            "ms": 3306,
+            "set": {
+              "r3": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          }
+        ],
+        "code": "if (status == ParseStatus.Incomplete) break;                  // the end of the file, in the middle of a command\nif (status == ParseStatus.Error) throw new AofFormatException(…);     // broken in the middle\nRandomAccess.SetLength(h, r.ValidBytes);                      // cut off, back to 77 bytes",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The log ends in the middle of a command. What should the server do at the start?",
+          "options": [
+            "Refuse to start",
+            "Cut off the half command and start",
+            "Skip it and leave the file as it is"
+          ],
+          "answer": 1,
+          "explanation": "That write never got an answer, so nobody was promised anything. If it stayed there, the next write would be glued to it.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "kill -9   ·   after 3.7 seconds of INCR, one after the other",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What’s still there after the restart?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Kept with",
+              "Answered",
+              "Found again",
+              "Missing"
+            ],
+            "widths": [
+              1.7,
+              0.8,
+              0.9,
+              0.7
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "a snapshot every second",
+                  "57,362",
+                  "43,791",
+                  "13,571"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "a log, fsync when Linux likes",
+                  "50,226",
+                  "50,226",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "a log, fsync every second",
+                  "54,687",
+                  "54,687",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "a log, fsync before each answer",
+                  "13,428",
+                  "13,429",
+                  "0"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Two ways to remember",
+            "kind": "box",
+            "items": [],
+            "sub": "A snapshot is a photo of everything. A log writes down each change. Redis has both, and so does my clone.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Your turn",
+      "text": "Which setting would you take?",
+      "question": {
+        "prompt": "A server keeps shopping baskets. After a crash of the whole machine, losing the last second would be annoying but bearable. There are 80,000 writes a second. What do you choose?",
+        "options": [
+          "A snapshot every minute",
+          "The log with an fsync every second",
+          "The log with an fsync before each answer"
+        ],
+        "answer": 1,
+        "explanation": "It got 105,891 writes a second and loses about a second when the power goes. A snapshot could lose a minute, and `always` managed about 60,000 here."
+      },
+      "scene": {
+        "code": "kill -9   ·   after 3.7 seconds of INCR, one after the other",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What’s still there after the restart?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Kept with",
+              "Answered",
+              "Found again",
+              "Missing"
+            ],
+            "widths": [
+              1.7,
+              0.8,
+              0.9,
+              0.7
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "a snapshot every second",
+                  "57,362",
+                  "43,791",
+                  "13,571"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "a log, fsync when Linux likes",
+                  "50,226",
+                  "50,226",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "a log, fsync every second",
+                  "54,687",
+                  "54,687",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "a log, fsync before each answer",
+                  "13,428",
+                  "13,429",
+                  "0"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Two ways to remember",
+            "kind": "box",
+            "items": [],
+            "sub": "A snapshot is a photo of everything. A log writes down each change. Redis has both, and so does my clone.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "A log for every change, a photo now and then, and a small file that says which ones count.\n\nIn an interview: “Writes go to an append-only file before the reply. fsync decides what survives a power cut, and group commit makes it affordable. The log has deterministic commands, a rewrite turns it into a snapshot plus a new log, and the manifest is swapped atomically. Without fork I copy references under a short pause.”",
+      "scene": {
+        "code": "kill -9   ·   after 3.7 seconds of INCR, one after the other",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What’s still there after the restart?",
+            "kind": "grid",
+            "tone": "slate",
+            "columns": [
+              "Kept with",
+              "Answered",
+              "Found again",
+              "Missing"
+            ],
+            "widths": [
+              1.7,
+              0.8,
+              0.9,
+              0.7
+            ],
+            "items": [
+              {
+                "id": "0",
+                "cells": [
+                  "a snapshot every second",
+                  "57,362",
+                  "43,791",
+                  "13,571"
+                ],
+                "tone": "red"
+              },
+              {
+                "id": "1",
+                "cells": [
+                  "a log, fsync when Linux likes",
+                  "50,226",
+                  "50,226",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "2",
+                "cells": [
+                  "a log, fsync every second",
+                  "54,687",
+                  "54,687",
+                  "0"
+                ],
+                "tone": "green"
+              },
+              {
+                "id": "3",
+                "cells": [
+                  "a log, fsync before each answer",
+                  "13,428",
+                  "13,429",
+                  "0"
+                ],
+                "tone": "green"
+              }
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Two ways to remember",
+            "kind": "box",
+            "items": [],
+            "sub": "A snapshot is a photo of everything. A log writes down each change. Redis has both, and so does my clone.",
+            "tone": "teal",
+            "at": {
+              "x": 24,
+              "y": 324,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 360,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "There are two ways to survive a crash: a snapshot, which is a picture of everything, and an append-only log of every change. The log is written before the client gets its answer. How safe that is depends on fsync: a write is only in the page cache, which survives a killed process but not a power cut. With fsync before every answer I got 4,178 writes a second with one client, and about 60,000 with 50, because one fsync takes along everybody who’s waiting. That’s group commit. The log has results, not wishes: SPOP is written as SREM, EX 60 as a point in time. When it gets too long, new writes go to a new file, a snapshot replaces the old ones, and a manifest is swapped with an atomic rename. Redis takes the snapshot with fork. .NET can’t, so I copy references while the server holds still, 232 ms for a million keys, and write the file in the background.",
+    "codeCaption": "A tiny store with a log: write first, then answer, and cut off a torn end. Runs without anything else.",
+    "code": "using System.Text;\n\nvar file = Path.Combine(Path.GetTempPath(), $\"store-{Guid.NewGuid():N}.log\");\nusing (var store = new Store(file))\n{\n    store.Set(\"a\", \"1\");\n    store.Set(\"b\", \"2\");\n    store.TakeAny(new Random());                                  // chance: the log has to know what came of it\n    Console.WriteLine($\"before: {store}\");\n}\nFile.AppendAllText(file, \"7 S c=ha\");                             // the power goes in the middle of a write\nConsole.WriteLine($\"torn:   {new FileInfo(file).Length} bytes\");\nusing (var store = new Store(file)) { Console.WriteLine($\"after:  {store}, {new FileInfo(file).Length} bytes\"); }\nFile.Delete(file);\n\nsealed class Store : IDisposable\n{\n    readonly Dictionary<string, string> _data = [];\n    readonly FileStream _log;\n\n    public Store(string path)\n    {\n        _log = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite);\n        var text = new byte[_log.Length];\n        _log.ReadExactly(text);\n        var good = 0;\n        while (TryRead(text, good, out var line, out var next)) { Apply(line); good = next; }\n        _log.SetLength(good);                                     // half a command at the end: cut it off\n        _log.Position = good;\n    }\n\n    public void Set(string key, string value) => Commit($\"S {key}={value}\");\n\n    public string? TakeAny(Random random)\n    {\n        if (_data.Count == 0) { return null; }\n        var key = _data.Keys.ElementAt(random.Next(_data.Count));\n        Commit($\"D {key}\");                                       // not \"take any\": which one it was\n        return key;\n    }\n\n    void Commit(string line)\n    {\n        _log.Write(Encoding.UTF8.GetBytes($\"{Encoding.UTF8.GetByteCount(line)} {line}\\n\"));   // the length first\n        _log.Flush(flushToDisk: true);                            // fsync: only now may the caller be told \"OK\"\n        Apply(line);\n    }\n\n    void Apply(string line)\n    {\n        if (line[0] == 'D') { _data.Remove(line[2..]); return; }\n        var at = line.IndexOf('=');\n        _data[line[2..at]] = line[(at + 1)..];\n    }\n\n    static bool TryRead(byte[] text, int from, out string line, out int next)\n    {\n        (line, next) = (\"\", from);\n        var space = Array.IndexOf(text, (byte)' ', from);\n        if (space < 0) { return false; }\n        var length = int.Parse(Encoding.UTF8.GetString(text, from, space - from));\n        next = space + 1 + length + 1;\n        if (next > text.Length) { return false; }                 // the end of the file, in the middle of a line\n        line = Encoding.UTF8.GetString(text, space + 1, length);\n        return true;\n    }\n\n    public override string ToString() => string.Join(\", \", _data.Select(p => $\"{p.Key}={p.Value}\"));\n    public void Dispose() => _log.Dispose();\n}",
+    "traps": [
+      "**“It’s written, so it’s on the disk.”** It’s in the page cache. Only `fsync` (`Flush(flushToDisk: true)`, `RandomAccess.FlushToDisk`) sends it down.",
+      "**Answering before writing.** Then there are OKs for changes that a crash takes away.",
+      "**Logging the command as it came.** Chance, clock and relative times come out differently when they’re read again.",
+      "**Writing over the only good file.** Write a new one, `fsync`, rename, and `fsync` the folder. Otherwise there’s a moment without any whole file.",
+      "**Trusting a test with `kill -9`.** It says nothing about a power cut. Here 0 writes were missing even without any fsync.",
+      "**Snapshots on a tight schedule.** Each one makes everybody wait: 232 ms with a million keys in my server."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "A process is ended with `kill -9`. Which writes survive?",
+      "options": [
+        "Only those after an fsync",
+        "All that were handed to the operating system",
+        "None since the last snapshot"
+      ],
+      "answer": 1,
+      "explanation": "The page cache belongs to the operating system. Only when that one stops, or the power goes, does fsync make the difference."
+    },
+    {
+      "prompt": "Why is `always` so much faster with 50 clients than with one?",
+      "options": [
+        "The disk writes in parallel",
+        "One fsync takes along all who are waiting",
+        "With many clients the fsync is left out"
+      ],
+      "answer": 1,
+      "explanation": "That’s group commit: 15.8 writes per fsync. Every client still waits for its own to be safe."
+    },
+    {
+      "prompt": "Why does the log say `SREM colours blue` instead of `SPOP colours`?",
+      "options": [
+        "It’s shorter",
+        "When it’s read again, the same must come out",
+        "`SPOP` isn’t allowed in a log"
+      ],
+      "answer": 1,
+      "explanation": "`SPOP` takes a random one. Written down as a result, it’s the same after every restart and on every replica."
+    },
+    {
+      "prompt": "During a rewrite the server crashes. The new base is only half written. What’s read at the start?",
+      "options": [
+        "The half base and the new log",
+        "The old base, the old log and the new log",
+        "Only the new log"
+      ],
+      "answer": 1,
+      "explanation": "That’s what the manifest lists until the new base is complete. The half file isn’t in it."
+    }
+  ]
+}
