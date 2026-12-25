@@ -1,0 +1,304 @@
+{
+  "id": "slow-first-visit",
+  "title": "The new portal takes 37 seconds to open",
+  "setup": "The customer portal is new: Blazor WebAssembly on .NET 10, published and copied to a web server as plain files. In the office it opens at once, because everybody there has opened it before.\n\nThen the first customers tap the link in their welcome mail. Support forwards a message: \"I only get a white page. Is it broken?\" It isn't. On this phone it takes **37 seconds**.",
+  "stages": [
+    {
+      "title": "Two mistakes in one list",
+      "prompt": "You look at a first visit with the line and the processor of a cheap phone. There are two mistakes in what you see. Which one do you repair first?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "What the first visit downloads",
+          "caption": "4 megabits per second, 150 ms to the server and back.",
+          "columns": [
+            "File",
+            "Sent"
+          ],
+          "rows": [
+            [
+              "DocumentFormat.OpenXml.wasm",
+              "4,090 KB"
+            ],
+            [
+              "dotnet.native.wasm",
+              "2,888 KB"
+            ],
+            [
+              "System.Private.CoreLib.wasm",
+              "1,849 KB"
+            ],
+            [
+              "ClosedXML.wasm",
+              "1,653 KB"
+            ],
+            [
+              "SixLabors.Fonts.wasm",
+              "1,109 KB"
+            ],
+            [
+              "75 more files",
+              "5,033 KB"
+            ],
+            [
+              "**All of them**",
+              "**16,622 KB**"
+            ]
+          ]
+        },
+        {
+          "kind": "log",
+          "title": "One of the answers",
+          "caption": "",
+          "lines": [
+            {
+              "time": "",
+              "level": "info",
+              "text": "GET /_framework/DocumentFormat.OpenXml.0gr15g35pw.wasm   200"
+            },
+            {
+              "time": "",
+              "level": "info",
+              "text": "     content-type: application/wasm"
+            },
+            {
+              "time": "",
+              "level": "info",
+              "text": "     content-length: 4187417"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The Excel library on the start page. Load it only when somebody exports.",
+          "verdict": "ok",
+          "consequence": "That's the second mistake, and you'll get to it. It would save 7 of the 16.6 MB, and the other one saves 12. Take the big one first, above all when it's only a setting."
+        },
+        {
+          "text": "The files are sent uncompressed. Send the `.br` files that lie next to them.",
+          "verdict": "best",
+          "consequence": "`dotnet publish` puts a compressed copy next to every file, and this server doesn't know what to do with it. One rule in its configuration, and the same app needs 4.5 MB instead of 16.6: **12.7 seconds instead of 37.4**. Not one line of code has changed."
+        },
+        {
+          "text": "Blazor is too slow. Compile it ahead of time, with AOT.",
+          "verdict": "bad",
+          "consequence": "AOT makes calculations faster and the download **larger**. In a test with a smaller app it went from 2.2 to 4.1 MB, and the first visit took 12 seconds instead of 8.6."
+        },
+        {
+          "text": "Write the page again in React.",
+          "verdict": "bad",
+          "consequence": "That takes months, and both mistakes in this list would move with you: no compression, and a library on the start page that only one other page needs."
+        }
+      ]
+    },
+    {
+      "title": "Still 12.7 seconds",
+      "prompt": "Better, but the start page shows three orders and one link. What next?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "The same visit, compressed",
+          "caption": "",
+          "columns": [
+            "File",
+            "Sent"
+          ],
+          "rows": [
+            [
+              "dotnet.native.wasm",
+              "923 KB"
+            ],
+            [
+              "DocumentFormat.OpenXml.wasm",
+              "691 KB"
+            ],
+            [
+              "System.Private.CoreLib.wasm",
+              "570 KB"
+            ],
+            [
+              "ClosedXML.wasm",
+              "486 KB"
+            ],
+            [
+              "SixLabors.Fonts.wasm",
+              "206 KB"
+            ],
+            [
+              "75 more files",
+              "1,608 KB"
+            ],
+            [
+              "**All of them**",
+              "**4,484 KB**"
+            ]
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "The page behind the link",
+          "caption": "",
+          "code": "@page \"/export\"\n@using ClosedXML.Excel\n\n<button @onclick=\"Make\">Make the Excel file</button>",
+          "lang": "razor"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Trim harder: `<TrimMode>full</TrimMode>`.",
+          "verdict": "bad",
+          "consequence": "The app became half as big, and then its start page said **\"Not found\"**. Blazor finds pages through reflection. The trimmer looks for code that something calls, found no caller for the pages, and cut them out. The publish gave no warning. You can go this way, with a list of exceptions and with tests, but not as a quick repair."
+        },
+        {
+          "text": "Show a progress bar while it loads.",
+          "verdict": "ok",
+          "consequence": "Do that too. A white page looks broken, and a bar says that something is coming. But nothing gets faster, and not many people wait 12 seconds for a bar."
+        },
+        {
+          "text": "Load the export and its libraries when somebody opens that page.",
+          "verdict": "best",
+          "consequence": "Put the page into a project of its own and list its files under `BlazorWebAssemblyLazyLoad`. The start page now needs 2.9 MB and **9.5 seconds**. Whoever opens the export waits 4 seconds there, once. There's an even simpler way, if you have a server: make the Excel file there, and nobody downloads the library."
+        },
+        {
+          "text": "Tell the browser to keep the files in its cache.",
+          "verdict": "bad",
+          "consequence": "It already does: the second visit takes about 4 seconds. This is about the **first** visit, and then the cache is empty."
+        }
+      ]
+    },
+    {
+      "title": "Half a second",
+      "prompt": "Compression, lazy loading and trimming bring you to 9 seconds, not further. You could run the portal on an ASP.NET Core server, though. Customers open it twice a month, look at their orders and leave. What do you choose?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "One page of orders, rendered in five ways",
+          "caption": "A small app without the export, on the same phone and the same line.",
+          "columns": [
+            "Render mode",
+            "Orders visible after",
+            "A click works after",
+            "Sent"
+          ],
+          "rows": [
+            [
+              "WebAssembly",
+              "9.8 s",
+              "9.6 s",
+              "2,214 KB"
+            ],
+            [
+              "WebAssembly, prerendered",
+              "0.5 s",
+              "**8.8 s**",
+              "2,214 KB"
+            ],
+            [
+              "Server, prerendered",
+              "0.4 s",
+              "2.0 s",
+              "55 KB"
+            ],
+            [
+              "Auto, prerendered",
+              "0.4 s",
+              "5.4 s",
+              "1,757 KB"
+            ],
+            [
+              "Static",
+              "0.5 s",
+              "links only",
+              "52 KB"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Static pages, with an interactive piece only where somebody has to click.",
+          "verdict": "best",
+          "consequence": "The orders are there after half a second, with 52 KB, and there's no button that does nothing yet. The export is a link to a file that the server makes. Somebody who comes twice a month never gets anything back for a download of 2 MB."
+        },
+        {
+          "text": "WebAssembly, prerendered. The orders are there after half a second.",
+          "verdict": "bad",
+          "consequence": "They are, and then the page lies for 8 seconds: it looks ready, and no button works. People tap again and again. That's worse than a page that is honestly loading."
+        },
+        {
+          "text": "Auto: the server at first, WebAssembly from the next visit on.",
+          "verdict": "ok",
+          "consequence": "Fast to look at, and a click works after 5 seconds, since the download uses the same line. In return every component has to work in two places. For people who work in the app all day it pays. For two visits a month it doesn't."
+        },
+        {
+          "text": "Interactive on the server.",
+          "verdict": "ok",
+          "consequence": "0.4 seconds, clicks after 2, and only 55 KB: that's good. The price is a connection and some memory on your server for every open page, and when the phone loses its signal, the page stands still. For a list and a link you don't need that."
+        }
+      ]
+    },
+    {
+      "title": "So that it doesn't come back",
+      "prompt": "Nobody in the team had seen the 37 seconds. What do you add?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "How the team checked the release",
+          "caption": "",
+          "text": "Three people opened the portal on their computers in the office. It opened at once. They had all opened it before, so the files came from the browser's cache."
+        }
+      ],
+      "choices": [
+        {
+          "text": "An alert on the web server's processor.",
+          "verdict": "bad",
+          "consequence": "Sending files is hardly any work for it. The server was fine all the time."
+        },
+        {
+          "text": "A check in the pipeline: the start page may download 3 MB, and every script and `.wasm` file must arrive compressed.",
+          "verdict": "best",
+          "consequence": "Both mistakes would have failed the build. A number of bytes is the same on every computer, so this check doesn't depend on the weather. Add load times from real visitors, because they have the phones and the lines that you don't."
+        },
+        {
+          "text": "Open the page in a private window before each release.",
+          "verdict": "ok",
+          "consequence": "That empties the cache, and it's the right idea. But on the line of an office 16 MB arrive in a second or two, and nobody notices anything. Slow down the line in the browser's tools as well."
+        },
+        {
+          "text": "Ask the customers to be patient, only the first visit is slow.",
+          "verdict": "bad",
+          "consequence": "For most of them the first visit decides whether there's a second one."
+        }
+      ]
+    }
+  ],
+  "debrief": "Two mistakes made up most of the 37 seconds. The server sent every file **uncompressed**, and the start page brought along an **Excel library** that only one other page needs. Both together: from 16.6 MB to 2.9 MB, and from 37 seconds to 9.5.\n\nAfter that came the real decision. An app that has to download .NET first can't be there after a second. For a page that people open twice a month, the server should make the HTML: **half a second**.\n\nNobody had noticed, because on the developers' computers there's no first visit any more. The cache was full and the line was fast.\n\nIn an interview, go in this order: measure a **first** visit on a slow line, look at the biggest files, check that they're compressed, then ask what the start page doesn't need. Talk about render modes last, because they change the design.",
+  "followUps": [
+    {
+      "question": "When is Blazor WebAssembly still the right choice?",
+      "answer": "When people stay for a long time, when it has to work without a connection, when much is calculated in the browser, or when there's only a static host. An internal tool that somebody opens every morning downloads once a month, after a release. There the 2 MB don't matter."
+    },
+    {
+      "question": "How do you check compression from the command line?",
+      "answer": "`curl -sI -H \"Accept-Encoding: br\" https://…/_framework/dotnet.native.….wasm` and look for `content-encoding: br`. Without that header in the answer, the file travels at full size. Check a `.wasm` file and not only the page: many servers compress HTML and scripts, and forget types that they don't know."
+    },
+    {
+      "question": "The same app in React: which parts of this story stay the same?",
+      "answer": "Nearly all. There the start page brings 100 or 200 KB instead of 2 MB, but an uncompressed bundle and a library for one rare page are just as common. `lazy()` and `import()` do what `BlazorWebAssemblyLazyLoad` does here, and rendering on the server has the same gap between \"visible\" and \"works\"."
+    }
+  ],
+  "proof": {
+    "title": "A Blazor WebAssembly app on .NET 10 with ClosedXML, opened as a phone",
+    "note": "4 megabits per second, 150 ms to the server and back, a quarter of the processor. The render modes were measured with a second, smaller app.",
+    "code": "<ItemGroup>\n  <!-- Loaded when somebody opens the export page -->\n  <BlazorWebAssemblyLazyLoad Include=\"Portal.Export.wasm\" />\n  <BlazorWebAssemblyLazyLoad Include=\"ClosedXML.wasm\" />\n  <BlazorWebAssemblyLazyLoad Include=\"DocumentFormat.OpenXml.wasm\" />\n  <BlazorWebAssemblyLazyLoad Include=\"SixLabors.Fonts.wasm\" />\n  <!-- and four smaller ones -->\n</ItemGroup>",
+    "lang": "html",
+    "output": "as deployed: 80 files, last one after 36954 ms; DocumentFormat.OpenXml.wasm 4090, dotnet.native.wasm 2888, System.Private.CoreLib.wasm 1849, ClosedXML.wasm 1653\n  first visit 37.4 s, 16621.9 KB; the export page 0.2 s, 0.0 KB; second visit 3.6 s, 2.0 KB\nBrotli: 80 files, last one after 12297 ms; dotnet.native.wasm 923, DocumentFormat.OpenXml.wasm 691, System.Private.CoreLib.wasm 570, ClosedXML.wasm 486\n  first visit 12.7 s, 4483.6 KB; the export page 0.2 s, 0.0 KB; second visit 4.3 s, 0.9 KB\nand the export on demand: 72 files, last one after 9015 ms; dotnet.native.wasm 923, System.Private.CoreLib.wasm 570\n  first visit 9.5 s, 2926.1 KB; the export page 4.0 s, 1560.1 KB; second visit 3.9 s, 0.9 KB\n\nthe render modes, with the small app\n/wasm/plain     text  9424  orders  9808  a click counts  9553  2214 KB\n/wasm           text   459  orders   461  a click counts  8764  2214 KB\n/server         text   443  orders   443  a click counts  2048  55 KB\n/auto           text   437  orders   437  a click counts  5416  1757 KB\n/static         text   471  orders   471  a click counts never  52 KB",
+    "source": "tools/runs/delivery/run.js"
+  },
+  "lessons": [
+    "web-delivery",
+    "blazor-render-modes",
+    "web-vitals",
+    "native-aot"
+  ]
+}

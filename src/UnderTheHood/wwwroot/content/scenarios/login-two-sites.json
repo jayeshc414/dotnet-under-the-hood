@@ -1,0 +1,275 @@
+{
+  "id": "login-two-sites",
+  "title": "Signing in works, but only on your computer",
+  "setup": "A React page and an ASP.NET Core API with a sign-in cookie. On your computer the page runs on port 5173 and the API on port 5080. Everybody on the team can sign in.\n\nOn Friday both go live: the page at `portal.example`, the API at `api.orders-cloud.example`. Now **nobody** can sign in, and the server's log doesn't show a single error.",
+  "stages": [
+    {
+      "title": "First 200, then 401",
+      "prompt": "The login succeeds. Why doesn't the API know the user one call later?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "From the browser's network tab",
+          "caption": "",
+          "lines": [
+            {
+              "time": "",
+              "level": "info",
+              "text": "POST https://api.orders-cloud.example/api/login   200"
+            },
+            {
+              "time": "",
+              "level": "warn",
+              "text": "     set-cookie: session=CfDJ8…; path=/; secure; samesite=lax; httponly"
+            },
+            {
+              "time": "",
+              "level": "error",
+              "text": "GET  https://api.orders-cloud.example/api/me      401"
+            },
+            {
+              "time": "",
+              "level": "info",
+              "text": "     cookies sent: none"
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "title": "The same app, two places",
+          "caption": "",
+          "columns": [
+            "Page",
+            "API",
+            "Login",
+            "Next call"
+          ],
+          "rows": [
+            [
+              "localhost:5173",
+              "localhost:5080",
+              "200",
+              "200"
+            ],
+            [
+              "portal.example",
+              "api.orders-cloud.example",
+              "200",
+              "**401**"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The API was restarted and has lost the keys for its cookies.",
+          "verdict": "bad",
+          "consequence": "That does happen, when the keys aren't kept outside the container. But then a cookie would arrive and be refused. Here **none** arrived."
+        },
+        {
+          "text": "CORS isn't set up for the new address.",
+          "verdict": "ok",
+          "consequence": "It's worth a look, because both mistakes like to come together. But without CORS the page couldn't read the answer of the login, and the console would be full of red lines. CORS decides who may **read** an answer. Whether the browser keeps a cookie is a different rule."
+        },
+        {
+          "text": "The browser threw the cookie away: page and API are two sites, and the cookie says `SameSite=Lax`.",
+          "verdict": "best",
+          "consequence": "`Lax` is what ASP.NET Core sets if you say nothing. It means: only with calls from my own site. On localhost the two ports are **one** site, because ports don't count. `portal.example` and `orders-cloud.example` are two. The network tab marks such a cookie as blocked, and the server never hears of it."
+        },
+        {
+          "text": "The password check fails in production.",
+          "verdict": "bad",
+          "consequence": "The login said 200 and sent a cookie. That part worked."
+        }
+      ]
+    },
+    {
+      "title": "Red lines",
+      "prompt": "You also set up CORS for the new address. The first try ends with this message in the console. Which policy goes live?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "The browser's console, after `AllowAnyOrigin()`",
+          "caption": "",
+          "lines": [
+            {
+              "time": "",
+              "level": "error",
+              "text": "Access to fetch at 'https://api.orders-cloud.example/api/login' from origin 'https://portal.example' has been blocked by CORS policy: The value of the 'Access-Control-Allow-Origin' header in the response must not be the wildcard '*' when the request's credentials mode is 'include'."
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "Three proposals from the chat",
+          "caption": "",
+          "code": "// A\npolicy.AllowAnyOrigin().AllowCredentials();\n\n// B\npolicy.SetIsOriginAllowed(_ => true).AllowCredentials();\n\n// C\npolicy.WithOrigins(\"https://portal.example\").AllowCredentials();",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "A: any origin, with cookies.",
+          "verdict": "bad",
+          "consequence": "The API doesn't even start: \"The CORS protocol does not allow specifying a wildcard (any) origin and credentials at the same time.\" ASP.NET Core protects you from the most dangerous combination."
+        },
+        {
+          "text": "B: a function that says yes to everybody.",
+          "verdict": "bad",
+          "consequence": "It works, and that's the bad news. In a test, a page called `win-a-kettle.example` could read the orders of Ada, who was signed in: `order 1001 of Ada, 84.00`. This line gets around the protection that A ran into."
+        },
+        {
+          "text": "C: our own page, by name.",
+          "verdict": "best",
+          "consequence": "The browser lets this one page read the answers, together with cookies. Any other page only gets \"Failed to fetch\". Keep the address in the configuration, because your test system has another one."
+        },
+        {
+          "text": "None of them: leave CORS out and call the API from the server.",
+          "verdict": "ok",
+          "consequence": "That's more than a repair, it's another design: the page talks to its own server, and that one talks to the API. It's a good one, and you'll meet it again in a minute. But for today a line of configuration is enough."
+        }
+      ]
+    },
+    {
+      "title": "Some still get a 401",
+      "prompt": "The cookie now says `SameSite=None; Secure`, and most people can sign in. Customers with an iPhone still can't. What do you do?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "What you changed",
+          "caption": "",
+          "code": " .AddCookie(o =>\n {\n-    // SameSite is Lax by default\n+    o.Cookie.SameSite = SameSiteMode.None;\n+    o.Cookie.SecurePolicy = CookieSecurePolicy.Always;\n });",
+          "lang": "diff"
+        },
+        {
+          "kind": "table",
+          "title": "After the change",
+          "caption": "Safari blocks them for everybody. Chrome does it in private windows, and in all windows after one click in the settings.",
+          "columns": [
+            "The browser …",
+            "Login",
+            "Next call"
+          ],
+          "rows": [
+            [
+              "accepts cookies of other sites",
+              "200",
+              "200"
+            ],
+            [
+              "blocks cookies of other sites",
+              "200",
+              "**401**"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Ask those customers to allow cookies of other sites.",
+          "verdict": "bad",
+          "consequence": "Many can't, because their company decides. And you'd ask people to switch off a protection for the whole web, for the sake of your page."
+        },
+        {
+          "text": "Add the word `Partitioned` to the cookie.",
+          "verdict": "ok",
+          "consequence": "In a test that worked, even with cookies of other sites blocked. Such a cookie is only valid for this pair of page and API. It's made for things that are embedded in foreign pages, such as a chat window. For your own page and your own API there's something simpler."
+        },
+        {
+          "text": "Put a token into `localStorage` and send it in a header.",
+          "verdict": "bad",
+          "consequence": "That works in every browser, because it needs no cookie. But every script on the page can read the token and take it away, also one from a package that you installed. You'd swap a wrong setting for a security hole."
+        },
+        {
+          "text": "Put both under one domain: `api.portal.example`, or `portal.example/api` behind one proxy.",
+          "verdict": "best",
+          "consequence": "Now it's **one site**, and the problem is gone. In the test `SameSite=Lax` worked for both, in strict browsers too. It's an entry in the DNS and a certificate, or one rule in the proxy. With a single address you don't even need CORS."
+        }
+      ]
+    },
+    {
+      "title": "The question of the reviewer",
+      "prompt": "All is well. Then somebody from security looks at the two days with `SameSite=None` and shows you this table. The middle row worries them. Why could a foreign page change the address, although your list of origins was right?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "What a foreign page can do while Ada is signed in",
+          "caption": "The foreign page sends an ordinary form to the API.",
+          "columns": [
+            "Setting",
+            "Read Ada's orders",
+            "Change Ada's address"
+          ],
+          "rows": [
+            [
+              "any origin with cookies, `SameSite=None`",
+              "yes",
+              "yes"
+            ],
+            [
+              "only our page, `SameSite=None`",
+              "no",
+              "**yes**"
+            ],
+            [
+              "one domain, `SameSite=Lax`",
+              "no",
+              "no"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "CORS only decides who may read the answer. A form is sent anyway, and Ada's browser added the cookie.",
+          "verdict": "best",
+          "consequence": "That's **CSRF**. The request arrived and the address was changed, only the answer stayed hidden. With `Lax` the browser keeps the cookie at home when a foreign page posts a form. An antiforgery token is the second lock. And have a look at what was changed in those two days."
+        },
+        {
+          "text": "There's a mistake in the list of origins.",
+          "verdict": "bad",
+          "consequence": "The foreign page couldn't read anything, so the list did what a list of origins can do."
+        },
+        {
+          "text": "Changing the address should have been a `PUT`, not a `POST`.",
+          "verdict": "ok",
+          "consequence": "True, a form can't send a `PUT`, and for a script the browser would have asked first. But that's luck, not a plan. The next endpoint will be a `POST` again."
+        },
+        {
+          "text": "The other page must know Ada's password.",
+          "verdict": "bad",
+          "consequence": "It doesn't need it. Ada's own browser sent the request, with Ada's cookie."
+        }
+      ]
+    }
+  ],
+  "debrief": "Nothing was wrong with the code. What changed was the **addresses**: on your computer page and API were one site, in production they were two.\n\nTwo rules meet here, and they're easy to mix up. **SameSite** decides whether the browser keeps and sends the **cookie**. **CORS** decides whether a page may **read the answer**. Red lines in the console mean CORS. A silent 401 means the cookie.\n\nThe best repair wasn't a setting at all, but one domain for both. It works in strict browsers, it keeps `SameSite=Lax`, and it closes the door for foreign forms.\n\nIn an interview, say where you'd look: the network tab, the answer to the login, its cookie. Then the next request: is the cookie there?",
+  "followUps": [
+    {
+      "question": "Both apps run on `azurewebsites.net`. Why does it still fail there?",
+      "answer": "Because everybody can get a name under `azurewebsites.net`. Browsers have a list of such domains, the Public Suffix List, and every name in front of them counts as a site of its own. Otherwise your neighbour could use your cookies. In the test it failed exactly like two foreign domains. Your own domain cures it."
+    },
+    {
+      "question": "What does localhost hide from you?",
+      "answer": "Three things. All ports of localhost are one site. HTTP is allowed, although `SameSite=None` needs HTTPS elsewhere. And there's no proxy in front: behind one, the app may believe that it's called over HTTP, and then it builds wrong addresses for the sign-in, until you add `UseForwardedHeaders`."
+    },
+    {
+      "question": "How would a test have found it?",
+      "answer": "With a real browser, two different host names and HTTPS. The names don't have to exist: the test browser can be told that they're this computer. A test of the API alone won't find it, because an HTTP client isn't a browser and doesn't care about sites."
+    }
+  ],
+  "proof": {
+    "title": "An ASP.NET Core 10 API and a page under seven host names, all on one computer",
+    "note": "The names exist only inside the test browser, Chromium. Cookies of other sites were blocked through its developer tools, with the same effect as in Safari.",
+    "code": "builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)\n    .AddCookie(o =>\n    {\n        o.Cookie.HttpOnly = true;\n        o.Cookie.SameSite = SameSiteMode.Lax;      // enough, as soon as both share a domain\n        o.Cookie.SecurePolicy = CookieSecurePolicy.Always;\n    });\n\nbuilder.Services.AddCors(o => o.AddDefaultPolicy(p => p\n    .WithOrigins(\"https://portal.example\")\n    .AllowAnyHeader().AllowAnyMethod().AllowCredentials()));",
+    "lang": "csharp",
+    "output": "localhost, two ports: login 200, me 200\ntwo sites (portal.example > api.orders-cloud.example): login 200, me 401\n   set-cookie: session=CfDJ8…; path=/; secure; samesite=lax; httponly   blocked: SchemefulSameSiteLax\ntwo apps on azurewebsites.net: login 200, me 401   blocked: SchemefulSameSiteLax\napi. in front of the same domain: login 200, me 200\none address: login 200, me 200\n\nSameSite=None, other sites' cookies allowed: login 200, me 200\nSameSite=None, other sites' cookies blocked: login 200, me 401   blocked: UserPreferences\nSameSite=None; Partitioned, other sites' cookies blocked: login 200, me 200\nSameSite=Lax, api.portal.example, other sites' cookies blocked: login 200, me 200\nSameSite=Lax, one address, other sites' cookies blocked: login 200, me 200\n\nany origin with cookies: the other page reads \"[\"order 1001 of Ada, 84.00\"]\"; address changed for Ada\nlisted origins, SameSite=None: the other page reads \"Failed to fetch\"; address changed for Ada\nsame site, SameSite=Lax: the other page reads \"Failed to fetch\"; address unchanged",
+    "source": "tools/runs/crosssite/run.js"
+  },
+  "lessons": [
+    "spa-sign-in",
+    "cookie-auth",
+    "web-security",
+    "middleware-pipeline"
+  ]
+}

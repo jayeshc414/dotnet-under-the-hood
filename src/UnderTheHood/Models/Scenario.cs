@@ -103,14 +103,14 @@ public sealed class Evidence
 
     // code
     public string Code { get; set; } = "";
-    /// <summary>csharp, diff (lines start with "+", "-" or a space) or text.</summary>
+    /// <summary>One of <see cref="Services.CodeHighlighter.Languages"/>, or diff: its lines start with "+", "-" or a space.</summary>
     public string Lang { get; set; } = "csharp";
 
     // note
     public string Text { get; set; } = "";
 
     public static readonly HashSet<string> Kinds = ["chart", "log", "trace", "table", "code", "note"];
-    public static readonly HashSet<string> Langs = ["csharp", "diff", "text"];
+    public static readonly HashSet<string> Langs = [.. Services.CodeHighlighter.Languages, "diff"];
 }
 
 public sealed class ChartSeries

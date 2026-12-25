@@ -1,0 +1,277 @@
+{
+  "id": "long-table",
+  "title": "The order list freezes with 10,000 orders",
+  "setup": "Your back office has a page with all orders of a customer, built with Blazor WebAssembly. In development it shows 100 orders, and nobody ever complained.\n\nOn Monday the first big customer starts, with **10,000 orders**. Their people write: \"We open the list and go for coffee. And when we type a name into the search box, the whole browser hangs.\"",
+  "stages": [
+    {
+      "title": "Where does the time go?",
+      "prompt": "You open the page with the browser's tools, on a processor slowed down to a quarter, like a cheap laptop. What does the recording tell you?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "One visit, with more and more orders",
+          "caption": "",
+          "columns": [
+            "",
+            "100",
+            "1,000",
+            "10,000"
+          ],
+          "rows": [
+            [
+              "The API's answer",
+              "5 ms, 11 KB",
+              "7 ms, 109 KB",
+              "9 ms, 1,089 KB"
+            ],
+            [
+              "Script",
+              "0.6 s",
+              "1.9 s",
+              "9.1 s"
+            ],
+            [
+              "Styles and layout",
+              "0.04 s",
+              "0.4 s",
+              "7.1 s"
+            ],
+            [
+              "The list is there after",
+              "2.8 s",
+              "5.2 s",
+              "**19.2 s**"
+            ],
+            [
+              "Elements on the page",
+              "1,025",
+              "10,025",
+              "100,025"
+            ]
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "The page, shortened",
+          "caption": "",
+          "code": "<input value=\"@_text\" @oninput=\"Search\" />\n<table>\n    @foreach (var order in _shown)\n    {\n        <tr @key=\"order.Number\">\n            <td>@order.Number</td>\n            <td>@order.Customer</td>\n            ...\n            <td><StatusBadge Status=\"@order.Status\" /></td>\n            <td><button @onclick=\"() => Open(order)\">Open</button></td>\n        </tr>\n    }\n</table>",
+          "lang": "razor"
+        }
+      ],
+      "choices": [
+        {
+          "text": "The API is slow. Add an index and a cache.",
+          "verdict": "bad",
+          "consequence": "It answered after 9 ms. You'd spend a day on the one part that works."
+        },
+        {
+          "text": "One megabyte is too much. Compress the answer.",
+          "verdict": "ok",
+          "consequence": "Compression is worth it, and on a slow line you'd notice. But the answer was there after 9 ms, and the page took 19 seconds. The time isn't lost on the way."
+        },
+        {
+          "text": "The browser builds 10,000 rows, and that takes 16 of the 19 seconds.",
+          "verdict": "best",
+          "consequence": "Script, styles and layout add up to 16 seconds. In the end the page has **100,000 elements**, and only about 20 orders fit on the screen. For every row that somebody sees, the browser builds hundreds that nobody sees."
+        },
+        {
+          "text": "WebAssembly is too slow. Move the page to Blazor Server.",
+          "verdict": "bad",
+          "consequence": "The browser has to build the same 10,000 rows there. And in a test the server sent 1 MB for the page, 0.6 MB more for three typed letters, and kept **106 MB** in its memory for this one visitor."
+        }
+      ]
+    },
+    {
+      "title": "The search box",
+      "prompt": "Somebody types `gra` into the search box. The browser stands still after every letter. What do you change first?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Longest standstill while typing",
+          "caption": "No click, no scrolling, no typed letter is shown in that time.",
+          "x": [
+            "100 orders",
+            "1,000 orders",
+            "10,000 orders"
+          ],
+          "series": [
+            {
+              "label": "Cheap laptop",
+              "points": [
+                225,
+                995,
+                7361
+              ]
+            },
+            {
+              "label": "Fast computer",
+              "points": [
+                41,
+                171,
+                1798
+              ]
+            }
+          ],
+          "unit": "ms",
+          "marks": []
+        }
+      ],
+      "choices": [
+        {
+          "text": "Wait until nobody has typed for 300 ms, then search once.",
+          "verdict": "ok",
+          "consequence": "Now it stands still once instead of three times, for **3.4 seconds**. It's a good habit when a search goes to a server. But the reason is still there: afterwards the page draws 1,250 rows for one screen."
+        },
+        {
+          "text": "Draw a row again only when its order has changed, with `ShouldRender`.",
+          "verdict": "bad",
+          "consequence": "A row that stays the same is cheap already. The expensive part is another one: the first letter takes more than 6,000 rows out of the page, and when you delete it, they all have to come back."
+        },
+        {
+          "text": "Show \"Please wait\" while it searches.",
+          "verdict": "bad",
+          "consequence": "The browser can't even draw that message. The one thread that would draw it is busy with the rows."
+        },
+        {
+          "text": "Put only the rows into the page that are on the screen, with `<Virtualize>`.",
+          "verdict": "best",
+          "consequence": "**31 rows instead of 10,000.** A letter now stops the cheap laptop for 0.14 seconds instead of 7.4, and the list is there after 4.6 seconds instead of 19.2. The scroll bar still looks like 10,000 rows, because an empty row above and one below keep the space."
+        }
+      ]
+    },
+    {
+      "title": "A new complaint",
+      "prompt": "The new version is live, and everybody is happy for a day. Then somebody writes: \"I press Ctrl+F and type an order number, as I always do. Now it finds nothing.\" What do you do?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Three versions of the same list",
+          "caption": "",
+          "columns": [
+            "",
+            "All rows",
+            "Only what is visible",
+            "50 per page, the server searches"
+          ],
+          "rows": [
+            [
+              "Rows in the page",
+              "10,000",
+              "31",
+              "50"
+            ],
+            [
+              "Sent by the API",
+              "1,089 KB",
+              "1,089 KB",
+              "5 KB"
+            ],
+            [
+              "The list is there after",
+              "19.2 s",
+              "4.6 s",
+              "2.8 s"
+            ],
+            [
+              "Longest standstill while typing",
+              "7.4 s",
+              "0.14 s",
+              "0.15 s"
+            ],
+            [
+              "Ctrl+F finds order 109999",
+              "yes",
+              "no",
+              "no"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Go back to all rows, and tell them that it takes a while.",
+          "verdict": "bad",
+          "consequence": "One person gets Ctrl+F back, and everybody waits 19 seconds again."
+        },
+        {
+          "text": "Give the page a search that knows order numbers too, and let the server do the searching, 50 orders at a time.",
+          "verdict": "best",
+          "consequence": "Ctrl+F only sees rows that exist, and now there are 31. What this person needs is to find an order by its number, so the page has to offer that. When the server searches, it also sends **5 KB instead of 1 MB**, and the list is there after 2.8 seconds. It would still work with 200,000 orders."
+        },
+        {
+          "text": "Catch Ctrl+F and put the cursor into your own search box.",
+          "verdict": "ok",
+          "consequence": "Some well-known apps do that. But you take a key away that people know from every other page, and your search box has to know order numbers first. Then most people won't need it any more."
+        },
+        {
+          "text": "Raise `OverscanCount` until Ctrl+F works again.",
+          "verdict": "bad",
+          "consequence": "That setting puts more rows into the page than you can see. To make Ctrl+F work you need all of them, and then you're back at 19 seconds."
+        }
+      ]
+    },
+    {
+      "title": "Before the next release",
+      "prompt": "All tests were green, and four people had looked at the page before it went live. How do you catch this next time?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "What the team checks today",
+          "caption": "",
+          "text": "The test data has 100 orders. All developers have fast computers. Production alerts watch the response times of the API, and those were green all day."
+        }
+      ],
+      "choices": [
+        {
+          "text": "Ask new customers how many orders they have.",
+          "verdict": "ok",
+          "consequence": "Good to know, and it would have helped this once. But lists grow, and nobody asks again a year later."
+        },
+        {
+          "text": "An alert when the API takes longer than a second.",
+          "verdict": "bad",
+          "consequence": "It never did. The time was lost in the browser, and no server can see that."
+        },
+        {
+          "text": "Never show more than 100 rows, anywhere.",
+          "verdict": "bad",
+          "consequence": "Then somebody looks at 100 orders and believes that's all of them. A limit is fine when the page says so: \"50 of 1,250\"."
+        },
+        {
+          "text": "Test data as large as the biggest customer's, and a build that fails when a page has more than 2,000 elements. Plus numbers from real visitors.",
+          "verdict": "best",
+          "consequence": "The amount of data is part of the test. Counting elements gives the same result on every computer, so this check never fails by accident. And *Interaction to Next Paint* from real visitors shows what your own computers hide: 1.8 seconds on yours are 7.4 on a cheap one."
+        }
+      ]
+    }
+  ],
+  "debrief": "The data was never the problem. 10,000 orders are one megabyte, and the API had them ready in 9 ms. The page was slow because it built **100,000 elements** for a screen that shows about 20 orders.\n\nThe price of a list is the number of rows **in the page**, not in the database. So put in what people can see: `<Virtualize>` in Blazor, a library such as TanStack Virtual in React, or simply pages. And let the database do the searching.\n\nEvery version costs something. A virtual list breaks Ctrl+F and printing, and screen readers can have trouble with it. Pages need a click. Say that before you're asked.\n\nIn an interview, start with one question: \"How many rows are in the page, and how many of them can the user see?\"",
+  "followUps": [
+    {
+      "question": "When are pages better than a virtual list?",
+      "answer": "When people look for one thing, or talk about it: \"page 3\" can be linked, printed and read aloud. A virtual list is better for scrolling through something, such as a log or a chat. For very long lists you combine both, and the list asks the server for the piece that somebody scrolls to. In Blazor that's `ItemsProvider`."
+    },
+    {
+      "question": "With `Skip` and `Take`, page 2,000 is much slower than page 1. Why?",
+      "answer": "The database has to read everything before the page and throw it away: 100,000 rows to show 50. Remember the last number instead and ask for `WHERE Number < @last ORDER BY Number DESC`. With an index, every page then costs the same. The price: there's only \"next\" and \"previous\", no jump to page 37."
+    },
+    {
+      "question": "Only 50 rows, and typing still feels slow. Where do you look?",
+      "answer": "At a recording of one key press. Common finds: the text lives in the topmost component, so the whole page is rendered with every letter. Something expensive is calculated in the markup. Or a foreign script listens to every key. In Blazor Server there's one more: every reaction first travels to the server and back."
+    }
+  ],
+  "proof": {
+    "title": "One Blazor WebAssembly page on .NET 10 with 10,000 orders, in four versions",
+    "note": "Opened with Chromium and a quarter of the processor. The .NET runtime was already in the browser's cache, so the times are those of a second visit.",
+    "code": "<tbody>\n    <Virtualize Items=\"_shown\" Context=\"order\" ItemSize=\"37\" SpacerElement=\"tr\">\n        <tr @key=\"order.Number\">\n            <td>@order.Number</td>\n            <td>@order.Customer</td>\n            ...\n        </tr>\n    </Virtualize>\n</tbody>",
+    "lang": "razor",
+    "output": "all         100 orders: visible after 2,844 ms; the API 5 ms, 11 KB; script 629 ms, styles 9 ms, layout 28 ms; 1,025 elements\nall        1000 orders: visible after 5,231 ms; the API 7 ms, 109 KB; script 1,864 ms, styles 59 ms, layout 313 ms; 10,025 elements\nall       10000 orders: visible after 19,248 ms; the API 9 ms, 1089 KB; script 9,137 ms, styles 680 ms, layout 6,422 ms; 100,025 elements\nvisible   10000 orders: visible after 4,610 ms; the API 9 ms, 1089 KB; script 2,237 ms, styles 9 ms, layout 6 ms; 317 elements\npage      10000 orders: visible after 2,828 ms; the API 4 ms, 5 KB; script 672 ms, styles 6 ms, layout 11 ms; 525 elements\n\ntyping \"gra\" with a quarter of the processor\nall         100 orders: longest standstill 225 ms; 13 rows in the page\nall        1000 orders: longest standstill 995 ms; 125 rows in the page\nall       10000 orders: longest standstill 7,361 ms; 1250 rows in the page\nwaits     10000 orders: longest standstill 3,397 ms; 1250 rows in the page\nvisible   10000 orders: longest standstill 137 ms; 31 rows in the page\npage      10000 orders: longest standstill 145 ms; 50 rows in the page\n\nthe same page in Blazor Server\nserver all     : visible after 3,811 ms, 1,017 KB; typing \"gra\": 561 KB more; 105.6 MB more memory on the server\nserver visible : visible after 665 ms, 55 KB; typing \"gra\": 19 KB more; 0.6 MB more memory on the server\n\nall     : Ctrl+F for \"109999\" finds it\nvisible : Ctrl+F for \"109999\" finds nothing",
+    "source": "tools/runs/blazorweb/rows.js"
+  },
+  "lessons": [
+    "browser-rendering",
+    "blazor-components",
+    "web-vitals",
+    "react-rendering"
+  ]
+}
