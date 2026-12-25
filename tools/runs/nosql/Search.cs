@@ -85,6 +85,17 @@ static class Search
         var terms = MultiFields.GetTerms(s.IndexReader, "text"); Console.WriteLine($"  different words in the text: {terms.Count:N0}; places kept for them: {terms.SumTotalTermFreq:N0}");
     }
 
+    /// <summary>One slip allowed in each word. What does it find, and which words are that?</summary>
+    public static void Slips()
+    {
+        var s = Open();
+        foreach (var word in new[] { "lapm", "lamp", "clamp", "pan", "tent", "bed", "waterprof" })
+        {
+            var f = new FuzzyQuery(new Term("name", word), 1); TopDocs? top = null; var exact = s.Search(new TermQuery(new Term("name", word)), 1).TotalHits; var ms = Median(20, () => top = s.Search(f, 10));
+            var words = new HashSet<Term>(); s.Rewrite(f).ExtractTerms(words); Console.WriteLine($"  {word,-10} exact {exact,7:N0} hits, one slip {top!.TotalHits,7:N0} in {ms:0.00} ms: {string.Join(", ", words.Select(w => w.Text).Order())}");
+        }
+    }
+
     public static void Words()
     {
         const string text = "The waterproof LAMPS: running-shoes aren't for children's rooms";

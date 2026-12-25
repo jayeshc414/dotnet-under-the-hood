@@ -105,6 +105,22 @@ static class Documents
         Console.WriteLine($"brought up to date while reading and saved with the next change: {await Count("c.version = 2")} of 100 have version 2");
     }
 
+    record Gone(string Id, string Customer, string Status, bool? Deleted = null, int? Ttl = null);
+    /// <summary>Three orders in the search. One is deleted the hard way, one gets a mark and a time to live.</summary>
+    public static async Task GoneAsync()
+    {
+        Database db = await Client.CreateDatabaseIfNotExistsAsync("lab"); foreach (var n in new[] { "gone", "goneleases" }) { try { await db.GetContainer(n).DeleteContainerAsync(); } catch (CosmosException e) when (e.StatusCode == HttpStatusCode.NotFound) { } }
+        var orders = (await db.CreateContainerAsync(new ContainerProperties("gone", "/customer") { DefaultTimeToLive = -1 })).Container; var leases = (await db.CreateContainerAsync(new ContainerProperties("goneleases", "/id"))).Container; var ada = new PartitionKey("ada");
+        var search = new ConcurrentDictionary<string, string>(); var got = new ConcurrentQueue<string>();
+        var feed = orders.GetChangeFeedProcessorBuilder<Gone>("search", (ChangeFeedProcessorContext _, IReadOnlyCollection<Gone> docs, CancellationToken _) => { foreach (var d in docs) { got.Enqueue($"{d.Id} {(d.Deleted is true ? "deleted" : d.Status)}"); if (d.Deleted is true) { search.TryRemove(d.Id, out var _); } else { search[d.Id] = d.Status; } } return Task.CompletedTask; }).WithInstanceName("a").WithLeaseContainer(leases).WithPollInterval(TimeSpan.FromMilliseconds(300)).WithStartTime(DateTime.MinValue.ToUniversalTime()).Build();
+        for (var i = 1; i <= 3; i++) { await orders.CreateItemAsync(new Gone("o" + i, "ada", "open"), ada); }
+        await feed.StartAsync(); await Task.Delay(3_000); Console.WriteLine($"in the search: {string.Join(", ", search.Keys.Order())}"); got.Clear();
+        await orders.DeleteItemAsync<Gone>("o2", ada); await orders.ReplaceItemAsync(new Gone("o3", "ada", "open", Deleted: true, Ttl: 5), "o3", ada);
+        await Task.Delay(3_000); Console.WriteLine($"o2 deleted, o3 marked: the feed shows [{string.Join(", ", got)}], in the search: {string.Join(", ", search.Keys.Order())}");
+        async Task<bool> There(string id) => (await orders.ReadItemStreamAsync(id, ada)).IsSuccessStatusCode; Console.WriteLine($"after 3 s o3 is in the database: {await There("o3")}"); await Task.Delay(6_000); Console.WriteLine($"after 9 s: {await There("o3")}; the feed showed nothing more: {got.Count == 1}");
+        await feed.StopAsync();
+    }
+
     record Doc(string Id, string Customer, string Status, int No);
     /// <summary>Order o1 changes five times, o2 is deleted, and the program that listens dies in the middle of a batch.</summary>
     public static async Task FeedAsync()
