@@ -1,0 +1,235 @@
+{
+  "id": "pen-test-invoices",
+  "title": "One number further, and it is somebody else's invoice",
+  "setup": "Monday, 9:00. In the report of the pen test one entry is red: \"Signed in as customer A, we could open invoices of customer B. We only changed the number in the address, `/api/invoices/48211` to `48212`.\"\n\nBelow it: \"We stopped after five. We haven't checked other addresses.\" The portal has 3,100 companies as customers. In two weeks the testers are coming back.",
+  "stages": [
+    {
+      "title": "The first hour",
+      "prompt": "You find the place in two minutes. What do you do with it?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "InvoicesController.cs",
+          "caption": "",
+          "code": "[Authorize]\n[HttpGet(\"api/invoices/{id:int}\")]\npublic async Task<IActionResult> Get(int id)\n{\n    var invoice = await db.Invoices.FindAsync(id);\n    return invoice is null ? NotFound() : Ok(invoice);\n}",
+          "lang": "csharp"
+        },
+        {
+          "kind": "note",
+          "title": "From the report",
+          "caption": "",
+          "text": "\"No tool was needed. We typed a different number into the address bar.\""
+        }
+      ],
+      "choices": [
+        {
+          "text": "Replace the numbers by GUIDs, then nobody can guess them.",
+          "verdict": "bad",
+          "consequence": "Weeks of work on tables, links and mails, and still no lock. A GUID is hard to guess, but it's in every link that is passed on."
+        },
+        {
+          "text": "Add the customer to this query, write a test, and release it today.",
+          "verdict": "best",
+          "consequence": "`db.Invoices.SingleOrDefaultAsync(i => i.Id == id && i.CustomerId == me)`. One line, live by noon. It's the one hole that's written down in a report which many people have in their mailbox. The bigger question comes right after."
+        },
+        {
+          "text": "Switch the invoices off until everything has been checked.",
+          "verdict": "ok",
+          "consequence": "Honest, and right if the repair takes days. This one takes an hour, and 3,100 companies need their invoices."
+        },
+        {
+          "text": "Plan it for the next sprint. Only the testers know about it.",
+          "verdict": "bad",
+          "consequence": "Only the testers have **told** you about it. That's not the same."
+        }
+      ]
+    },
+    {
+      "title": "Where else?",
+      "prompt": "The hole is closed. The portal has 41 addresses with a number in them, written by nine people in four years. How do you find out about the rest?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "All addresses are in one list",
+          "caption": "",
+          "code": "var withId = app.Services\n    .GetRequiredService<EndpointDataSource>()\n    .Endpoints.OfType<RouteEndpoint>()\n    .Where(e => e.RoutePattern.Parameters.Any());\n\nConsole.WriteLine(withId.Count());   // 41",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Two people read the code of all 41.",
+          "verdict": "ok",
+          "consequence": "You'd find most of them. But it's a photograph: next week there are 43, and nobody reads them again."
+        },
+        {
+          "text": "Search the code for FindAsync.",
+          "verdict": "bad",
+          "consequence": "That finds one spelling of the mistake. `Where(i => i.Id == id)` and `Single(...)` and the SQL for the PDF are the same hole, and look different."
+        },
+        {
+          "text": "A test with two customers: A asks for everything that belongs to B, at every one of the 41 addresses.",
+          "verdict": "best",
+          "consequence": "It doesn't care how the code looks, only what comes back. Anything but a 404 is a finding. It runs with every build, and it fails when there's a **new** address that it has no example for."
+        },
+        {
+          "text": "Ask the testers to go on looking.",
+          "verdict": "bad",
+          "consequence": "They could, for a daily rate, and until the next release. What a test can do in four seconds shouldn't wait for a visit once a year."
+        }
+      ]
+    },
+    {
+      "title": "Four of 41",
+      "prompt": "The test has run. Now it is no longer about one line.",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "A asks for what belongs to B",
+          "caption": "The four were written by four different people.",
+          "columns": [
+            "Address",
+            "Answer"
+          ],
+          "rows": [
+            [
+              "GET /api/invoices/{id}",
+              "404, since this morning"
+            ],
+            [
+              "GET /api/invoices/{id}/pdf",
+              "200"
+            ],
+            [
+              "GET /api/attachments/{id}",
+              "200"
+            ],
+            [
+              "POST /api/orders/{id}/cancel",
+              "204, cancelled!"
+            ],
+            [
+              "37 others",
+              "404"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Repair the other three in the same way.",
+          "verdict": "ok",
+          "consequence": "That has to happen today, one of them even changes something. But then the rule still depends on everybody remembering it, 41 times. It went wrong four times."
+        },
+        {
+          "text": "Repair them, and move the rule to a place that everybody has to pass: a query filter in the DbContext for everything that belongs to a customer.",
+          "verdict": "best",
+          "consequence": "`HasQueryFilter(i => i.CustomerId == _customerId)`. Whoever forgets something now gets **too little** instead of too much, and that's noticed at once. What it doesn't cover: SQL by hand and files in storage, such as the PDF. For those the test stays."
+        },
+        {
+          "text": "A middleware that checks the number in the address.",
+          "verdict": "bad",
+          "consequence": "It sees `/48212` and doesn't know whether that's an invoice, an order or a page number. It would have to rebuild half of the app to know whose it is."
+        },
+        {
+          "text": "Row-level security in the database.",
+          "verdict": "ok",
+          "consequence": "Even stricter, because it also holds for SQL by hand. But then every connection has to say for whom it's asking, and that with a pool. Worth it if several programs use the same data."
+        }
+      ]
+    },
+    {
+      "title": "Has somebody else found it?",
+      "prompt": "The holes are closed. Then your boss asks: \"Are we the first to notice?\"",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Different invoices opened by one customer in a day",
+          "caption": "From the log of the web server. It is kept for 30 days.",
+          "columns": [
+            "",
+            "Invoices"
+          ],
+          "rows": [
+            [
+              "the usual customer",
+              "1 to 6"
+            ],
+            [
+              "the busiest one",
+              "31"
+            ],
+            [
+              "the testers, 8 to 12 December",
+              "5"
+            ],
+            [
+              "customer 2207, night of 3 December",
+              "2,304"
+            ]
+          ]
+        },
+        {
+          "kind": "note",
+          "title": "From the history of the code",
+          "caption": "",
+          "text": "The line has been there since 14 March. That is nine months."
+        }
+      ],
+      "choices": [
+        {
+          "text": "That was the pen test.",
+          "verdict": "bad",
+          "consequence": "The testers stopped after five, and they came on the 8th. Customer 2207 was there five days earlier, at two in the morning."
+        },
+        {
+          "text": "Tell the data protection officer today: 2,304 invoices of 611 companies, on 3 December. And that nobody can say anything about the time before.",
+          "verdict": "best",
+          "consequence": "The facts, with a time and a number, and also **what you don't know**: the log goes back 30 days, the hole nine months. In the EU the 72 hours are running since you've noticed it. And keep this log before it's deleted."
+        },
+        {
+          "text": "Ask customer 2207 what they were doing there.",
+          "verdict": "ok",
+          "consequence": "Perhaps it was a script for their bookkeeping that simply counts up. Find out, but together with the lawyers, and after the report. The invoices have been read either way."
+        },
+        {
+          "text": "Invoices aren't passwords. No need to make a fuss.",
+          "verdict": "bad",
+          "consequence": "Names, addresses, bank details, and what each of your customers pays. For a competitor there's hardly anything better."
+        }
+      ]
+    }
+  ],
+  "debrief": "**Signed in isn't the same as allowed.** `[Authorize]` asks who somebody is. Whether *this* invoice is theirs, only the query can answer.\n\nThe report had one finding, the portal had four. A pen test is a sample, not a proof. So the most valuable result of that Monday isn't the repaired line but the test with two customers, which from now on asks at every address.\n\nThen the question of where a rule lives. If it has to be remembered in 41 places, it will be missing somewhere. In a query filter it's there by itself, and leaving it out takes a decision.\n\nAnd one lesson about logs: thirty days were enough to find customer 2207, but not to say what had happened before. An alarm for \"one customer opens 200 different invoices in an hour\" would have rung on 3 December.",
+  "followUps": [
+    {
+      "question": "403 or 404 for something that belongs to somebody else?",
+      "answer": "404. A 403 says: it exists, but it isn't yours. With numbers that count up, anybody can then find out how many invoices you write in a month. In your own log you may be more precise."
+    },
+    {
+      "question": "Are GUIDs pointless, then?",
+      "answer": "No, they're a good second layer: nobody can count through them, and they don't give away how many there are. But they're a name, not a key. They end up in mails, in logs and in the browser's history."
+    },
+    {
+      "question": "How does the test know which numbers belong to B?",
+      "answer": "It creates them: for each kind of thing, one for A and one for B. And it keeps a list of which address needs which kind. If an address isn't on the list, the test fails and says so. That's how number 42 is noticed on the day it's written."
+    },
+    {
+      "question": "What does the support do, who are allowed to see everything?",
+      "answer": "They get an address of their own with its own policy, where the filter is switched off by name. EF Core 10 can do that for a single filter: `IgnoreQueryFilters([\"Customer\"])`. And every look leaves a line in the log."
+    }
+  ],
+  "proof": {
+    "title": "Two hundred numbers, one after the other",
+    "note": "Local run: a small ASP.NET Core 10 app with 200 invoices, 8 of them belong to Nora. She is signed in and asks for all of them.",
+    "code": "// before: is somebody signed in?\napp.MapGet(\"/signed-in/{id:int}\", (int id) =>\n    invoices.TryGetValue(id, out var i) ? Results.Ok(i) : Results.NotFound())\n   .RequireAuthorization();\n\n// after: and is it theirs?\napp.MapGet(\"/owner/{id:int}\", (int id, ClaimsPrincipal me) =>\n    invoices.TryGetValue(id, out var i) && i.Owner == me.Identity!.Name\n        ? Results.Ok(i) : Results.NotFound())\n   .RequireAuthorization();",
+    "lang": "csharp",
+    "output": "/signed-in/{id}: 200 x 200; other customers' names seen: 24; without signing in: 401\n/owner/{id}: 192 x 404, 8 x 200; other customers' names seen: 0; without signing in: 401",
+    "source": "tools/runs/owasp/Access.cs"
+  },
+  "lessons": [
+    "owasp-top-10",
+    "authorization-policies",
+    "authn-vs-authz"
+  ]
+}
