@@ -68,6 +68,33 @@ public class SimPlayerTests : BunitTestBase
         Assert.Contains("Five.", reveal.TextContent);
     }
 
+    [Theory]
+    [InlineData(".sim-guess:first-child", "Not quite. You said x and y; the answer is Only y. x never changed.")]
+    [InlineData(".sim-guess:last-child", "You called it: Only y. x never changed.")]
+    [InlineData(".sim-skip", "The answer: Only y. x never changed.")]
+    public void Options_answer_and_explanation_show_their_formatting_and_not_the_marks(string choice, string expected)
+    {
+        var spec = Spec();
+        spec.Predict = new SimPredict { Prompt = "Which one?", Options = ["`x` **and** `y`", "Only `y`"], Answer = 1, Explanation = "`x` *never* changed.", RevealAt = 1 };
+        var cut = Render<SimPlayer>(p => p.Add(x => x.Spec, spec).Add(x => x.AutoPlay, false));
+        Assert.Equal(["<code>x</code> <strong>and</strong> <code>y</code>", "Only <code>y</code>"], cut.FindAll(".sim-guess").Select(b => b.InnerHtml.Trim()));
+
+        cut.Find(choice).Click();
+        cut.Find(".sim-scrub").Input("1");
+        var reveal = cut.Find(".sim-reveal");
+        Assert.Equal(expected, string.Join(' ', reveal.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+        Assert.Equal("<code>x</code> <em>never</em> changed.", reveal.QuerySelector(".sim-reveal-why")!.InnerHtml.Trim());
+    }
+
+    [Fact]
+    public void The_note_shows_its_formatting_and_its_tooltip_plain_text()
+    {
+        var spec = Spec() with { Note = "Local run with `Explain`." };
+        var cut = Render<SimPlayer>(p => p.Add(x => x.Spec, spec).Add(x => x.AutoPlay, false));
+        Assert.Equal("Local run with <code>Explain</code>.", cut.Find(".sim-note").InnerHtml.Trim());
+        Assert.Equal("Local run with Explain.", cut.Find(".sim-source").GetAttribute("title"));
+    }
+
     [Fact]
     public void Plays_to_the_end_on_its_own()
     {
@@ -227,6 +254,25 @@ public class SimPlayerTests : BunitTestBase
                 }
             }
         }
+    }
+
+    /// <summary>A mark that is still there was printed as it is, or has no partner in the lesson.</summary>
+    [Theory]
+    [MemberData(nameof(SimulatedSteps))]
+    public async Task No_formatting_marks_are_left_around_the_picture(string lessonId, int step)
+    {
+        var lesson = (await Services.GetRequiredService<ContentService>().GetLessonAsync(lessonId))!;
+        var spec = lesson.Steps[step - 1].Sim!;
+        var cut = Render<SimPlayer>(p => p.Add(x => x.Spec, spec).Add(x => x.AutoPlay, false));
+        var shown = cut.FindAll(".sim-predict, .sim-note").Select(e => e.TextContent).ToList();
+        if (spec.Predict is { } predict)
+        {
+            cut.FindAll(".sim-guess")[predict.Answer == 0 ? 1 : 0].Click();
+            cut.Find(".sim-scrub").Input(cut.Find(".sim-scrub").GetAttribute("max"));
+            shown.Add(cut.Find(".sim-reveal").TextContent);
+        }
+
+        Assert.All(shown, text => Assert.DoesNotMatch(@"`|\*\*", text));
     }
 
     [Fact]
