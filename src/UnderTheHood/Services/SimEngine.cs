@@ -279,7 +279,7 @@ public static class SimEngine
     /// <summary>A text version of one keyframe for screen readers and reduced motion.</summary>
     public static string Describe(SimSpec spec, SimFrame frame)
     {
-        var parts = new List<string> { $"Step {frame.Index + 1} of {spec.Keys.Count}: {frame.Caption}" };
+        var parts = new List<string> { $"Step {frame.Index + 1} of {spec.Keys.Count}: {InlineText.Plain(frame.Caption)}" };
         if (frame.Counters.Count > 0)
         {
             parts.Add(string.Join(", ", frame.Counters.Select(c => $"{c.Counter.Label} {c.Value}")));

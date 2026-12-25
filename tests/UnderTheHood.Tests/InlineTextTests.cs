@@ -25,6 +25,21 @@ public class InlineTextTests
         Assert.Equal([new TextSpan(SpanKind.Code, "a * b ** c")], InlineText.Parse("`a * b ** c`"));
 
     [Theory]
+    [InlineData("**all of `x * y`, now** and more", "all of `x * y`, now")]
+    [InlineData("**`SELECT **`**", "`SELECT **`")]
+    [InlineData("**one *two* three**", "one *two* three")]
+    public void Bold_ends_at_its_own_mark(string text, string bold)
+    {
+        var span = InlineText.Parse(text)[0];
+        Assert.Equal(new TextSpan(SpanKind.Bold, bold), span);
+        Assert.True(span.HasMarks);
+    }
+
+    [Fact]
+    public void Italic_ends_at_its_own_mark() =>
+        Assert.Equal([new TextSpan(SpanKind.Italic, "a **b** c"), new TextSpan(SpanKind.Text, " d")], InlineText.Parse("*a **b** c* d"));
+
+    [Theory]
     [InlineData("2 * 3 = 6")]
     [InlineData("unclosed **bold")]
     [InlineData("a lone ` tick")]
@@ -46,6 +61,10 @@ public class InlineTextTests
     [Fact]
     public void Plain_strips_marks() =>
         Assert.Equal("Use List<int> now", InlineText.Plain("Use `List<int>` **now**"));
+
+    [Fact]
+    public void Plain_strips_marks_inside_marks() =>
+        Assert.Equal("Only IQueryable<T> and a * b count.", InlineText.Plain("Only **`IQueryable<T>` *and* `a * b`** count."));
 
     [Fact]
     public void Empty_input() 

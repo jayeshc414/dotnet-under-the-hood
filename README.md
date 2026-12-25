@@ -19,7 +19,7 @@ interview, a C# sample, common traps and a short quiz.
 Curriculum: 35 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, real-time and push notifications,
 observability, Docker and Kubernetes, Azure and AI, to the frontend (the browser, JavaScript, TypeScript, React and Blazor), networking,
 production debugging, NoSQL and search, APIs, and cloud infrastructure, ending with interview drills. On top of that, 35 scenarios from production.
-See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
+See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live, and [`docs/SOURCES.md`](docs/SOURCES.md) for the pages behind limits and prices.
 
 ## Screenshots
 

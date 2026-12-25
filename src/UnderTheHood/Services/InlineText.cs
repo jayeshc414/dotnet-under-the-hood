@@ -8,7 +8,11 @@ public enum SpanKind
     Code,
 }
 
-public readonly record struct TextSpan(SpanKind Kind, string Text);
+/// <summary>One piece of a text. Bold and italic pieces can carry marks of their own, such as code in bold.</summary>
+public readonly record struct TextSpan(SpanKind Kind, string Text)
+{
+    public bool HasMarks => Kind is SpanKind.Bold or SpanKind.Italic && Text.AsSpan().ContainsAny('`', '*');
+}
 
 /// <summary>
 /// A tiny formatter for lesson prose: paragraphs split on blank lines, a list when every line starts with "- ",
@@ -63,7 +67,7 @@ public static class InlineText
             }
             else if (text[i] == '*' && i + 1 < text.Length && text[i + 1] == '*')
             {
-                var end = text.IndexOf("**", i + 2, StringComparison.Ordinal);
+                var end = Closing(text, i + 2, "**");
                 if (end > i + 2)
                 {
                     Flush();
@@ -74,7 +78,7 @@ public static class InlineText
             }
             else if (text[i] == '*' && i + 1 < text.Length && !char.IsWhiteSpace(text[i + 1]))
             {
-                var end = text.IndexOf('*', i + 1);
+                var end = Closing(text, i + 1, "*");
                 if (end > i + 1 && !char.IsWhiteSpace(text[end - 1]))
                 {
                     Flush();
@@ -92,7 +96,31 @@ public static class InlineText
         return spans;
     }
 
-    /// <summary>The text without formatting marks, for search and previews.</summary>
+    /// <summary>The text without formatting marks, for search, previews and screen readers.</summary>
     public static string Plain(string? text) =>
-        string.Concat(Parse(text).Select(s => s.Text));
+        string.Concat(Parse(text).Select(s => s.HasMarks ? Plain(s.Text) : s.Text));
+
+    /// <summary>Where the mark closes. A star inside `code` doesn't count, and a single one isn't half of a double one.</summary>
+    private static int Closing(string text, int from, string mark)
+    {
+        for (var i = from; i < text.Length; i++)
+        {
+            if (text[i] == '`' && text.IndexOf('`', i + 1) is > 0 and var end)
+            {
+                i = end;
+            }
+            else if (text[i] == '*')
+            {
+                var twice = i + 1 < text.Length && text[i + 1] == '*';
+                if (twice == (mark.Length == 2))
+                {
+                    return i;
+                }
+
+                i += twice ? 1 : 0;
+            }
+        }
+
+        return -1;
+    }
 }

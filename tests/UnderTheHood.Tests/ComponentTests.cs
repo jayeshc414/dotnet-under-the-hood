@@ -97,6 +97,21 @@ public class ComponentTests : BunitTestBase
     }
 
     [Fact]
+    public void RichText_shows_code_inside_bold_and_italic_text()
+    {
+        var cut = Render<RichText>(p => p.Add(x => x.Text, "Return **`IQueryable<T>` and *never* a list**, *not `null`*."));
+        Assert.Equal("Return <strong><code>IQueryable&lt;T&gt;</code> and <em>never</em> a list</strong>, <em>not <code>null</code></em>.", cut.Find("p").InnerHtml.Trim());
+    }
+
+    [Fact]
+    public void ModulePage_shows_summaries_with_their_formatting()
+    {
+        var cut = Render<ModulePage>(p => p.Add(x => x.ModuleId, "generics-linq"));
+        cut.WaitForAssertion(() => Assert.Equal("Where", cut.Find("p code").TextContent));
+        Assert.DoesNotContain("`", cut.Markup);
+    }
+
+    [Fact]
     public void StepTimeline_reports_clicks_and_marks_questions()
     {
         var steps = new List<LessonStep>

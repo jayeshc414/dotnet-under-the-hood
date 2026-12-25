@@ -695,6 +695,8 @@ Slips found along the way:
 - The stand-in for the assistant was first given a limit, "only answer if enough of the question was found". It threw away 18 right answers to avoid 8 wrong ones. The scenario shows that instead of recommending it.
 - Customers' words on the help pages brought 22 of 22 right, as long as the same questions were asked. With other questions about the same things: 16 before, 16 after.
 - In the log view of the scenarios, the time wrapped on a phone when the message was long. And the bars of a trace had a different scale in each row; they share one now.
+- Code inside bold text had shown its backticks since the first lessons, and 19 new texts showed `\n\n` instead of a new paragraph. The checks had looked at sizes and overlaps, but never at the words. A walk over all 1,998 pages found 446 places; a test now looks at every text of the course.
+- Eleven pages were wider than a phone's screen, because a long name such as `ASPNETCORE_FORWARDEDHEADERS_ENABLED` couldn't wrap. Now it can.
 
 ## Next
 
