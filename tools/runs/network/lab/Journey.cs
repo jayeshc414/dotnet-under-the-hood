@@ -50,9 +50,14 @@ static class Journey
     {
         foreach (var size in new[] { 1_000, 10_000, 100_000, 1_000_000 })
         {
-            var times = new List<double>();
-            for (var i = 0; i < 3; i++) { using var client = new HttpClient(Handler()) { BaseAddress = new("https://api.lab:5001") }; await client.GetStringAsync("/"); await Task.Delay(100); var w = Stopwatch.StartNew(); await client.GetByteArrayAsync($"/bytes/{size}"); times.Add(w.Ms()); }
-            Tell.Line($"{size / 1000,5} KB: {times.Order().ElementAt(1),6:0} ms");
+            List<double> times = [], again = [];
+            for (var i = 0; i < 3; i++)
+            {
+                using var client = new HttpClient(Handler()) { BaseAddress = new("https://api.lab:5001") }; await client.GetStringAsync("/"); await Task.Delay(100);
+                var w = Stopwatch.StartNew(); await client.GetByteArrayAsync($"/bytes/{size}"); times.Add(w.Ms());
+                for (var n = 0; n < 3; n++) { w.Restart(); await client.GetByteArrayAsync($"/bytes/{size}"); } again.Add(w.Ms());
+            }
+            Tell.Line($"{size / 1000,5} KB: {times.Order().ElementAt(1),6:0} ms on a new connection, {again.Order().ElementAt(1),6:0} ms on one that has been busy");
         }
     }
 
