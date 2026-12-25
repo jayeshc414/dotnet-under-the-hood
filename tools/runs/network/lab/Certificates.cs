@@ -16,6 +16,8 @@ static class Certificates
 
     /// <summary>One that says where the certificate above it can be fetched, like those of the public authorities.</summary>
     public static X509Certificate2 WithAddress() => Load("address") ?? Save("address", Make("CN=api.lab", Between(), ca: false, days: 90, names: ["api.lab"], fetch: "http://api.lab:5000/issuer.crt"));
+    /// <summary>What a company's proxy shows when it looks into HTTPS: the right name, signed by the company itself.</summary>
+    public static X509Certificate2 Company(string name) => Load("company-" + name) ?? Save("company-" + name, Make($"CN={name}", Load("company") ?? Save("company", Make("CN=Company Inspection CA", null, ca: true, days: 3650)), ca: false, days: 90, names: [name]));
     /// <summary>A certificate that ends soon, for watching what happens then.</summary>
     public static X509Certificate2 Short(TimeSpan left) => left == TimeSpan.Zero ? Load("short")! : Save("short", Make("CN=api.lab", Between(), ca: false, days: 0, names: ["api.lab"], left: left));
     /// <summary>A new certificate as two text files, as Let's Encrypt and Kubernetes hand them out.</summary>

@@ -2,8 +2,10 @@
 using System.Diagnostics;
 using NetworkLab;
 
-if (args is ["prepare"]) { Certificates.For("api.lab"); Certificates.For("shop.lab"); Certificates.For("api.lab", -30, -1, "expired"); Certificates.For("api.lab", 1, 90, "early"); Certificates.For("billing", client: true); Certificates.Short(TimeSpan.FromSeconds(12)); Certificates.WriteLive(); Certificates.WithAddress(); return; }
+if (args is ["prepare"]) { Certificates.For("api.lab"); Certificates.For("shop.lab"); Certificates.For("evil.lab"); Certificates.For("api.lab", -30, -1, "expired"); Certificates.For("api.lab", 1, 90, "early"); Certificates.For("billing", client: true); Certificates.Short(TimeSpan.FromSeconds(12)); Certificates.WriteLive(); Certificates.WithAddress(); return; }
 if (args is ["server", ..]) { await Servers.RunAsync(args[1..]); return; }
+if (args is ["shop", ..]) { await Shop.RunAsync(args[1..]); return; }
+if (args is ["behind", ..]) { await Behind.RunAsync(args[1..]); return; }
 var jobs = new Dictionary<string, Func<string[], Task>>
 {
     ["steps"] = Journey.StepsAsync, ["calls"] = Journey.CallsAsync, ["sizes"] = Journey.SizesAsync, ["reuse"] = Journey.ReuseAsync,
@@ -11,6 +13,7 @@ var jobs = new Dictionary<string, Func<string[], Task>>
     ["certificates"] = Tls.ErrorsAsync, ["handshake"] = Tls.HandshakeAsync, ["listener"] = Tls.ListenerAsync, ["renew"] = Tls.RenewAsync, ["midnight"] = Tls.MidnightAsync, ["reader"] = Tls.ReaderAsync,
     ["many"] = Versions.ManyAsync, ["first"] = Versions.FirstAsync, ["line"] = Versions.LineAsync, ["choice"] = Versions.ChoiceAsync, ["loss"] = Versions.LossAsync, ["streams"] = Versions.StreamsAsync,
     ["ports"] = Clients.PortsAsync, ["cookies"] = Clients.CookiesAsync, ["limits"] = Clients.LimitsAsync, ["large"] = Clients.LargeAsync, ["forgotten"] = Clients.ForgottenAsync, ["crowd"] = Clients.CrowdAsync, ["defaults"] = Clients.DefaultsAsync, ["patience"] = Clients.PatienceAsync,
+    ["caller"] = Behind.CallerAsync, ["gateway"] = Behind.GatewayAsync, ["balance"] = Behind.BalanceAsync, ["idle"] = Behind.IdleAsync, ["company"] = Behind.CompanyAsync, ["ask"] = Behind.AskAsync,
 };
 if (args.Length == 0 || !jobs.TryGetValue(args[0], out var job)) { Console.WriteLine("jobs: " + string.Join(", ", jobs.Keys)); return; }
 await job(args[1..]);
