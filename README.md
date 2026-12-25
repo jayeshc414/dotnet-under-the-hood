@@ -66,7 +66,9 @@ See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
    cd publish/wwwroot && python3 -m http.server 8080   # then open http://localhost:8080
    ```
 
-`global.json` asks for a .NET 10 SDK and accepts a newer one (`rollForward: latestMajor`).
+`global.json` asks for a .NET 10 SDK and takes the newest one of version 10 (`rollForward: latestFeature`).
+It doesn't move on to .NET 11 by itself: the WebAssembly build tools have to belong to the version the app is
+built for. With the wrong ones, publishing succeeds too, but the runtime is 3.0 MB instead of 1.3 MB.
 
 ## Visual checks
 
@@ -189,10 +191,11 @@ tools/runs/                  the programs behind the simulations and scenarios, 
 
 ## Deployment
 
-`.github/workflows/ci.yml` runs on every push and pull request: install the WebAssembly build tools, restore,
-build, test, publish. On the default
-branch it also deploys to GitHub Pages. One-time setup: in the repository's **Settings → Pages**, set
-**Source** to **GitHub Actions**. The workflow rewrites `<base href>` to `/<repository-name>/` at publish time.
+`.github/workflows/ci.yml` runs on every push and pull request. Two jobs run side by side: `test` builds the
+app and runs the tests; `publish` installs the WebAssembly build tools, publishes, and fails if the runtime
+got too big. When both are green on the default branch, `deploy` puts the site on GitHub Pages. One-time
+setup: in the repository's **Settings → Pages**, set **Source** to **GitHub Actions**. The workflow rewrites
+`<base href>` to `/<repository-name>/` at publish time.
 
 ## Content accuracy
 

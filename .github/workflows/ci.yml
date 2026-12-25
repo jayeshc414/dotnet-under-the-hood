@@ -5,45 +5,75 @@ on:
   pull_request:
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+# Each job may read the code, and nothing else. Only "deploy" gets more, below.
+permissions:
+  contents: read
 
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
+# "test" and "publish" run side by side, so the slower one decides how long it takes.
+# A newer push cancels them, but never a deployment that's already running.
 jobs:
-  build:
-    name: Build, test, publish
+  test:
+    name: Build and test
     runs-on: ubuntu-latest
+    concurrency:
+      group: test-${{ github.ref }}
+      cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
         with:
-          dotnet-version: 10.0.x
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Test
+        run: dotnet test -c Release --logger "console;verbosity=normal"
+
+  publish:
+    name: Publish
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
 
       - name: Install the WebAssembly build tools
         # Lets publish relink dotnet.native.wasm and trim the app fully, which roughly halves the download.
+        # They have to belong to the SDK that publishes: global.json makes sure of that.
         run: dotnet workload install wasm-tools
-
-      - name: Restore
-        run: dotnet restore
-
-      - name: Build
-        run: dotnet build --no-restore -c Release
-
-      - name: Test
-        run: dotnet test --no-build -c Release --logger "console;verbosity=normal"
 
       - name: Publish
         run: dotnet publish src/UnderTheHood -c Release -o publish
 
+      - name: Check the size of the runtime
+        # With the wrong tools, publish succeeds as well and only mentions it in the log: 3.0 MB instead of 1.3 MB.
+        run: |
+          size=$(stat -c %s publish/wwwroot/_framework/dotnet.native.*.wasm)
+          echo "dotnet.native.wasm has $size bytes"
+          if [ "$size" -gt 2000000 ]; then
+            echo "::error::dotnet.native.wasm has $size bytes. Do the wasm-tools belong to the SDK in use?"
+            exit 1
+          fi
+
       - name: Prepare for GitHub Pages
+        env:
+          REPOSITORY: ${{ github.event.repository.name }}
         run: |
           # Served from https://<owner>.github.io/<repo>/, so the base href must be /<repo>/.
-          sed -i 's|<base href="/" />|<base href="/${{ github.event.repository.name }}/" />|' publish/wwwroot/index.html
+          sed -i "s|<base href=\"/\" />|<base href=\"/$REPOSITORY/\" />|" publish/wwwroot/index.html
+          grep -q "<base href=\"/$REPOSITORY/\" />" publish/wwwroot/index.html
           # Hash routing means every URL is index.html, but serve it for stray paths too.
           cp publish/wwwroot/index.html publish/wwwroot/404.html
           # Stop Jekyll from hiding the _framework folder.
@@ -51,15 +81,18 @@ jobs:
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: publish/wwwroot
 
   deploy:
     name: Deploy to GitHub Pages
-    needs: build
+    needs: [test, publish]
     if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
@@ -73,7 +106,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh api "repos/${{ github.repository }}/pages" --jq .build_type > /dev/null 2>&1; then
+          if gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type > /dev/null 2>&1; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -82,4 +115,4 @@ jobs:
 
       - id: deployment
         if: steps.pages.outputs.enabled == 'true'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
