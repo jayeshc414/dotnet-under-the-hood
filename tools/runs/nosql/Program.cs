@@ -1,0 +1,24 @@
+// The programs behind the module "NoSQL and search". See README.md in the folder above for the servers they need.
+using NoSqlLab;
+
+await (args switch
+{
+    ["stores"] => Stores.RunAsync(),                 // PostgreSQL (tables and documents) and Redis: the same shop, five questions
+    ["twice"] => Stores.TwiceAsync(),                // two stores, one truth: what's missing after a crash in between
+    ["array"] => Documents.ArrayAsync(),             // reviews inside of the product, until it doesn't fit any more      (Cosmos DB emulator)
+    ["page"] => Documents.PageAsync(),               // five documents that point at each other, or one with everything in it (emulator)
+    ["etag"] => Documents.EtagAsync(),               // fifty people change the same document                              (emulator)
+    ["batch"] => Documents.BatchAsync(),             // several documents at once, in one partition and in two              (emulator)
+    ["old"] => Documents.OldAsync(),                 // documents from two years ago and code from today                    (emulator)
+    ["feed"] => Documents.FeedAsync(),               // what the change feed shows, what it doesn't, and what it shows twice (emulator)
+    ["partitions"] => Task.Run(Partitions.Run),      // a model: hot partitions, 429, and questions to all partitions
+    ["stale"] => Task.Run(Partitions.Stale),         // a model: reading one's own write in another region
+    ["index"] => Search.IndexAsync(),                // a million products: LIKE, full-text search in PostgreSQL, Lucene
+    ["words"] => Task.Run(Search.Words),             // what an analyzer makes of a text, and what happens if two don't match
+    ["score"] => Task.Run(Search.Score),             // why this one comes first: BM25 taken apart
+    ["pages"] => Task.Run(Search.Pages),             // page 1 and page 50,000
+    ["facets"] => Task.Run(Search.Facets),           // counts next to the results
+    ["swap"] => Search.SwapAsync(),                  // a new index while the old one goes on answering
+    ["judge"] => Task.Run(Search.Judge),             // is the new ranking better? Five questions with known answers
+    _ => Task.Run(() => Console.WriteLine("stores | twice | array | page | etag | batch | old | feed | partitions | stale | index | words | score | pages | facets | swap | judge")),
+});
