@@ -6,7 +6,7 @@ using UnderTheHood.Services;
 namespace UnderTheHood.Tests;
 
 /// <summary>Scenes must be readable at any size: code on lines that fit, labels at (nearly) their own size, and a picture that ends where the drawing ends.</summary>
-public class SceneFitTests : BunitTestBase
+public partial class SceneFitTests : BunitTestBase
 {
     private static readonly ContentService Lessons = TestContent.CreateService();
 
@@ -220,6 +220,9 @@ public class SceneFitTests : BunitTestBase
         }
     }
 
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?<!\*)\*\*(?!\*)|`")]
+    private static partial System.Text.RegularExpressions.Regex Markup();
+
     /// <summary>The letters' advance in ems and the font size of every style whose texts may be made to fit.</summary>
     private static readonly Dictionary<string, double> MonoSizes = new()
     {
@@ -240,6 +243,8 @@ public class SceneFitTests : BunitTestBase
             foreach (var tall in new[] { false, true })
             {
                 var cut = Render<SceneCanvas>(p => p.Add(c => c.Type, scene.Type).Add(c => c.Frame, f).Add(c => c.Tall, tall));
+                // boxes show plain text: ** and ` would be visible
+                tight.AddRange(cut.FindAll("text[class^=st-], text[class^=sq-]").Where(t => Markup().IsMatch(t.TextContent)).Select(t => $"{where}: '{t.TextContent}' shows markup characters"));
                 foreach (var t in cut.FindAll("text[textLength]"))
                 {
                     var css = t.GetAttribute("class")!.Split(' ');
