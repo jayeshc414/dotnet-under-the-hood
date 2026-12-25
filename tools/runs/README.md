@@ -49,6 +49,8 @@ solution, so CI does not build them.
 | `costs` | `dotnet run -c Release -- logs` (also `out`, `night`, `weekend`; the last one wants RabbitMQ: `docker run -d -p 5672:5672 rabbitmq:4-alpine`). What one request writes into the log, what goes out to the customers, hours for nobody, and a message that goes round in circles | What does it cost? |
 | `coldstart` | `python3 run.py 3 1` (three starts each, one core). Wants Docker and the image of the Functions host, 1.3 GB. From nothing to the first answer, with a lot and with little to do at the start | The first customer of the day gets two invoices |
 | `roles` | `dotnet run -c Release`. The real Azure.Identity and Azure.Storage.Blobs against a stand-in that checks the rights like Azure does | Contributor for everything, and still a 403 |
+| `alerts` | `dotnet run -c Release` (also `-- night` for the night in question, `-- when` for the times, `-- budget` for what's left of the month's allowance). A month of a shop as a model, minute by minute, and the rules that decide when the phone rings | At the fifteenth alert, nobody got up; Metrics |
+| `answers` | `dotnet run -c Release` (also `-- show` for every question that goes wrong, `-- ask "…"` for one). 60 questions, 44 passages of a help page and a real search (Lucene.NET). There's no language model in it: a stand-in reads what the search hands it | The assistant was sure, and wrong |
 
 `leak` and `regex` also call `dotnet-gcdump` and `dotnet-stack`. Set `UTH_GCDUMP` and `UTH_STACK` to their paths.
 

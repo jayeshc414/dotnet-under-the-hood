@@ -519,14 +519,16 @@ public class ContentValidationTests
 
     /// <summary>The share card said "14 modules, .NET 9" long after both had changed. Nobody looks at it while working on the site.</summary>
     [Fact]
-    public async Task Texts_outside_the_app_name_the_current_version_and_number_of_modules()
+    public async Task Texts_outside_the_app_name_the_current_version_and_the_right_numbers()
     {
         var modules = (await Content.GetCourseAsync()).Modules.Count;
+        var scenarios = (await Content.GetScenarioListAsync()).Count;
         foreach (var file in (string[])["README.md", "src/UnderTheHood/wwwroot/index.html", "tools/visual/share-card.html"])
         {
             var text = await File.ReadAllTextAsync(Path.Combine(TestContent.RepoRoot, file));
             Assert.Contains($".NET {Environment.Version.Major}", text);
             Assert.All(Regex.Matches(text, @"(\d+) modules"), m => Assert.True(int.Parse(m.Groups[1].Value) == modules, $"{file} says \"{m.Value}\", the course has {modules}"));
+            Assert.All(Regex.Matches(text, @"(\d+) scenarios"), m => Assert.True(int.Parse(m.Groups[1].Value) == scenarios, $"{file} says \"{m.Value}\", there are {scenarios}"));
         }
     }
 

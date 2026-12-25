@@ -565,7 +565,7 @@ Slips found along the way:
 - Code and labels in scenes were squeezed on phones, in 181 steps to two thirds of their width or less, and 49 pairs of boxes overlapped. One note in the dictionary lesson ran under the buckets on wide screens.
 - The circuit breaker simulation kept the label "closed" while the breaker was open.
 
-## Overhaul, phase 3 (in progress)
+## Overhaul, phase 3 (done)
 
 **Frontend for .NET developers** (module 27): eight lessons with 35 simulations. The player learned new things to draw: a browser window with page elements in it, a timeline with bars and marks, and code in JavaScript, TypeScript, TSX, CSS and HTML. Everything was measured in Chromium with the programs in [`tools/runs`](../tools/runs).
 
@@ -633,7 +633,45 @@ Slips found along the way:
 
 **One data scenario** (29 in all): a database bill that tripled although nobody had changed the code. A throughput raised for Black Friday had divided the container into 20 partitions, and one question without its key pays for each of them.
 
-The glossary has 188 new terms in this phase (727 in all).
+**EF Core and SQL** (module 10, two new lessons with 12 simulations; `tools/runs/schema`, SQL Server 2025 in both editions):
+
+- **Zero-downtime migrations:** a renamed column costs 464 of 2,106 requests during a deploy; in steps that fit both versions, none. A required column with a default takes 8 ms in the Enterprise edition and 24 seconds in Standard, with five million rows. A million rows filled in by number: 5.6 seconds, and nobody waits more than 0.15.
+- **Temporal tables and auditing:** a sale that changes one number copies the whole row into the history, 563 MB for 60 MB of products. A version counts from the beginning of its transaction, so the history shows a price that no customer ever saw.
+
+**Security** (module 18, one new lesson with eight simulations; `tools/runs/owasp`, `tools/runs/secrets`): **the OWASP Top 10 of 2025 in one small shop**, each of the ten as something a customer named Nora really does. Forbidding words such as `localhost` doesn't stop three of the addresses that lead inside; a sign-in without an account answers in 0.5 instead of 69 ms and so gives away who has one.
+
+**APIs in practice** (module 32): four lessons with 29 simulations (`tools/runs/versions`, `background`, `uploads`, `graphql`).
+
+- **API versioning and contracts:** twelve changes against three old clients. Five of them come out wrong without a word in C#.
+- **Work in the background:** 100 mails and a deploy: 4 arrive with a forgotten task, all 100 with a queue that finishes, and after a power cut only what was written down. In .NET 10, `ExecuteAsync` no longer holds up the start (0.26 instead of 3.3 seconds).
+- **Files: uploading and streaming:** a film of 200 MB needs 1,045 MB of memory as base64 and 72 MB as a stream. After a break at 180 MB, blocks send 202 MB in all instead of 380.
+- **GraphQL with Hot Chocolate:** 20 products make 41 SQL commands, with a DataLoader 3. A question of 157 characters gets an answer of 73 MB.
+
+**Testing** (module 12, three new lessons with 20 simulations; `tools/runs/containers`, `contracts`, `playwright`):
+
+- **Real databases in your tests:** of ten real mistakes, the in-memory provider lets all through, SQLite four, PostgreSQL two, and two good lines of code turn red on a stand-in. 48 tests against a real SQL Server take 1.4 seconds.
+- **Contract tests between services:** a contract finds six of nine breaking changes without a false alarm, comparing the OpenAPI files five with two false alarms, a typed-in answer none.
+- **Playwright in depth:** the shop runs inside the test program, so a test can wait half an hour in 59 ms. Failing requests on purpose finds "Thank you! Order undefined".
+
+**Cloud infrastructure and delivery** (module 33): six lessons with 32 simulations. Terraform and Docker, Bicep and the Azure SDKs are real; what only exists in Azure comes from the documentation and is labelled.
+
+- **GitHub Actions in depth:** the pipeline of this very site. It had installed the build tools for the wrong .NET version since 15 December and still ended green: 1,187 instead of 499 kB for the runtime, mentioned in line 3,212 of a log. Repaired, and faster: 109 instead of 140 seconds.
+- **A pipeline that nobody can hijack:** a pull request whose title turns into three commands; eight findings in this repository's own pipeline, now none.
+- **Terraform:** a disk gets a new name, and 500 orders are gone. Fourteen mistakes: `validate` finds six, `test` four more.
+- **Bicep:** one line less in the file, and a setting somebody made in the portal disappears. Fourteen mistakes: four stop the build, five are only a warning with exit code 0.
+- **Azure networking for developers:** one name with two answers, rules that are read in order, and why a private endpoint doesn't close the front door.
+- **What does it cost?** 44 log lines for an answer of 45 bytes, 887 GB a month instead of 185. With a buffer per request, 116 lines instead of 1,400 tell more about the two that failed.
+
+**Logging and observability** (module 23, one new step in **Metrics**): how much may go wrong. A month's error budget, day by day: twelve minutes with everything down cost 39 % of it, one faulty server of many 34 %, and nobody had noticed that one.
+
+**Six more scenarios** (35 in all):
+
+- **Two on security:** a payment key that comes back after the history was cleaned, because a colleague still had an old copy; and an invoice number that's one digit further.
+- **Two on Azure:** a cold start that sends the first customer of the day two invoices (6.5 seconds, 3.3 with less to do), and a `Contributor` who may do everything except read a file.
+- **One on observability:** 138 alerts in a month, 120 of them at night, and the one that mattered was turned off. Rules on what customers feel ring four times, each time for a reason (`tools/runs/alerts`).
+- **One on AI:** an assistant that quotes a rule that's no longer valid. With the same questions, 19, 38 or 48 of 60 answers can be right, depending only on what the search hands over (`tools/runs/answers`). There's no language model in it, only a stand-in that reads perfectly.
+
+The glossary has 331 new terms in this phase (870 in all).
 
 Slips found along the way:
 - The share card still said "14 modules" and ".NET 9". It names no numbers of its own any more, and a test compares the ones in the README with the course.
@@ -651,6 +689,13 @@ Slips found along the way:
 - The Cosmos DB emulator reports a price of 1 for everything and has a single partition. No lesson takes a price from it.
 - Boxes in the drawings showed `**` and backticks literally in five places, and two boxes covered the edge of their neighbour. Two new checks look for both in all lessons.
 
+- The pipeline of this site ran green for ten days with the wrong build tools. It now fixes the SDK version, and checks the size of the result instead of trusting that no command has failed.
+- One commit took 668 files of build output into the repository. They're gone from the tree and the folder names are ignored, but the history still carries them. Before each commit, the list of files and its size are looked at now.
+- A folder for a new run had the name of an old one, and two files were overwritten. Git had them; the new run got another name.
+- The stand-in for the assistant was first given a limit, "only answer if enough of the question was found". It threw away 18 right answers to avoid 8 wrong ones. The scenario shows that instead of recommending it.
+- Customers' words on the help pages brought 22 of 22 right, as long as the same questions were asked. With other questions about the same things: 16 before, 16 after.
+- In the log view of the scenarios, the time wrapped on a phone when the message was long. And the bars of a trace had a different scale in each row; they share one now.
+
 ## Next
 
-- The rest of phase 3: scenarios 28 to 33, and the new lessons in older modules. See the plan.
+- Phase 4: the track for forward deployed engineers. See the plan.
