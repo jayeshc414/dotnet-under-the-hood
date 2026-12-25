@@ -77,6 +77,19 @@ public class SimDrawingTests : BunitTestBase
         Assert.Empty(SimEngine.Validate(Spec(Timeline(), ("a", "bar", Bar(0, 0, 50)), ("b", "bar", Bar(1, start, 40)))));
     }
 
+    [Theory]
+    [InlineData(-20, true)]
+    [InlineData(0, true)]           // the edges touch
+    [InlineData(14, false)]
+    public void Boxes_on_top_of_each_other_are_reported(double gap, bool reported)
+    {
+        var first = Timeline();
+        var below = new SimZone { Id = "z", Label = "And then", X = 20, Y = first.Y + first.H + gap, W = 960, H = 100, TX = 10, TY = first.TY + first.TH + gap, TW = 580, TH = 100 };
+        var spec = Spec(first, ("a", "bar", Bar(0, 0, 50)));
+        spec = new SimSpec { Title = spec.Title, Zones = [first, below], Actors = spec.Actors, Keys = spec.Keys };
+        Assert.Equal(reported, SimEngine.Validate(spec).Any(e => e.Contains("zones 't' and 'z' overlap or touch")));
+    }
+
     [Fact]
     public void Rows_that_do_not_fit_and_times_past_the_end_are_reported()
     {

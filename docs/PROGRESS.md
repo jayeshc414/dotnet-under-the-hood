@@ -611,7 +611,18 @@ Slips found along the way:
 - Payments that fail only in the evening: 300 new connections a second hold for hours, 700 for 24 seconds. The limit is 28,232 ports ÷ 60 s = 470 a second.
 - A certificate that had been renewed and still ran out: the partners drop out one by one, and every dashboard stays green.
 
-The glossary has 125 new terms in this phase (664 in all).
+**Performance and production debugging** (module 30): eight lessons with 50 simulations. A small shop in `tools/runs/perf` can be given an illness by path: a hot processor, garbage, a leak, blocked threads, a lock, a missing connection. The official .NET tools are attached to it, and every number comes from there.
+
+- **Slow: where do you look first?** five illnesses with the same complaint. The server says 4 ms, the customer waits 48: the time lies in the queue in front of it.
+- **Vital signs with dotnet-counters:** `int.Parse` with a `catch` makes 228,000 exceptions a second and halves the throughput; an `UpDownCounter` shows 0 although 40 requests are waiting, because it only reports what has changed since the tool was attached; an observable gauge shows 40.
+- **Traces and flame graphs:** one regular expression that's built anew for each request; 7,152 answers a second become 19,441.
+- **Memory leaks and dumps:** a leak and a cache look the same for the first minutes. Five ways to forget an object, each with 1,000 of 1,000 still there; native memory grows by 600 MB while the heap stays at 1 MB.
+- **Hangs, deadlocks and a starving thread pool:** four threads more a second, no answer for 43 seconds. 200 prepared threads hold for 200 callers and collapse with 400.
+- **Less garbage on the hot path:** an export with `+=` makes 201 MB of garbage for a file with 104 KB, written straight into the response 1.4 KB, and 240 times as many a second.
+- **Load tests and performance budgets:** a pause of two seconds; ten callers who wait for their answer report a p99 of 9 ms, 250 new ones a second 1,910 ms.
+- **Diagnosing in production:** who gets in through the diagnostic port, what each look costs (a trace nothing, a gcdump of ten million objects 1.6 s of standstill), tools for a container without tools, and a password in plain text in a crash dump.
+
+The glossary has 155 new terms in this phase (694 in all).
 
 Slips found along the way:
 - The share card still said "14 modules" and ".NET 9". It names no numbers of its own any more, and a test compares the ones in the README with the course.
@@ -622,7 +633,11 @@ Slips found along the way:
 - The helper that pretends to be a slow line hung up before its last bytes had arrived. Large downloads broke off; now it delivers them first.
 - A browser that is told to ignore certificate errors doesn't remember the answer to a preflight. The first run therefore showed six questions for six calls to one address; with the certificate accepted properly it was one.
 - The first comparison of HTTP/2 and HTTP/3 was unfair: TCP used BBR and QUIC used Reno. Both use Reno now.
+- `dotnet-counters` shows totals in its live view and changes per second in its file. A file is therefore no place to read the number of threads from.
+- A helper container that sees the app's processes but not its `/tmp` can't connect with `-p`. It works through `/proc/1/root/tmp` with `--diagnostic-port`.
+- A rule for `dotnet-monitor` that should react to slow requests never fired in two runs. The lesson only shows the one that did.
+- Boxes in the drawings showed `**` and backticks literally in five places, and two boxes covered the edge of their neighbour. Two new checks look for both in all lessons.
 
 ## Next
 
-- The rest of phase 3: production debugging, NoSQL and search, scenarios 27 to 33, and the new lessons in older modules. See the plan.
+- The rest of phase 3: NoSQL and search, scenarios 27 to 33, and the new lessons in older modules. See the plan.

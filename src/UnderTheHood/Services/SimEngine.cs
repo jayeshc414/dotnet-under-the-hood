@@ -31,6 +31,7 @@ public static class SimEngine
     public const double ZonePad = 10, ZoneHead = 30;
 
     private const double TallScale = TallW / WideW;
+    private const double ZoneGap = 4;         // at least this much air between two boxes
 
     /// <summary>The zone's rectangle on the wide or tall canvas.</summary>
     public static SimRect ZoneRect(SimZone z, bool tall) =>
@@ -332,6 +333,13 @@ public static class SimEngine
                 var (cw, ch) = tall ? (TallW, TallH) : (WideW, WideH);
                 Check(r.W > 0 && r.H > 0 && r.X >= 0 && r.Y >= 0 && r.X + r.W <= cw + 0.5 && r.Y + r.H <= ch + 0.5,
                     $"zone '{z.Id}' is outside the {(tall ? "tall" : "wide")} canvas");
+                // Two boxes on top of each other hide the edge, and often the last label, of the lower one.
+                foreach (var other in spec.Zones.TakeWhile(o => o != z))
+                {
+                    var o = ZoneRect(other, tall);
+                    Check(r.X >= o.X + o.W + ZoneGap || o.X >= r.X + r.W + ZoneGap || r.Y >= o.Y + o.H + ZoneGap || o.Y >= r.Y + r.H + ZoneGap,
+                        $"zones '{other.Id}' and '{z.Id}' overlap or touch on the {(tall ? "tall" : "wide")} canvas");
+                }
             }
         }
 

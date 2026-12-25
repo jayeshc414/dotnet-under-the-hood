@@ -58,6 +58,9 @@ static class Local
         double P(IEnumerable<double> v, double p) { var s = v.Order().ToArray(); return s[(int)(s.Length * p)]; }
         var a = Enumerable.Range(0, 60_000).Select(_ => Ms(20)).ToArray(); var b = Enumerable.Range(0, 38_000).Select(_ => Ms(22)).ToArray(); var c = Enumerable.Range(0, 2_000).Select(_ => Ms(900)).ToArray(); double[][] all = [a, b, c];
         foreach (var s in all) { Console.WriteLine($"  {s.Length} requests: average {s.Average():0} ms, p50 {P(s, .5):0} ms, p99 {P(s, .99):0} ms"); }
+        // the way a dashboard does it: every server counts in buckets, the buckets are added up, and only then is the percentile taken
+        double[] le = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000]; var sums = le.Select(l => all.Sum(s => s.Count(v => v <= l))).ToArray(); foreach (var s in all.Append([.. all.SelectMany(s => s)])) { Console.WriteLine("  per bucket: " + string.Join("  ", le.Select((l, i) => $"≤{l}: {s.Count(v => v <= l && v > (i == 0 ? 0 : le[i - 1]))}"))); }
+        var want = 0.99 * 100_000; var at = Array.FindIndex(sums, x => x >= want); var low = at == 0 ? 0 : le[at - 1]; Console.WriteLine($"  p99 from the added buckets: between {low} and {le[at]} ms, {low + (le[at] - low) * (want - sums[at - 1]) / (sums[at] - sums[at - 1]):0} ms by a straight line");
         Console.WriteLine($"  average of the three p99: {all.Average(s => P(s, .99)):0} ms; p99 of all requests: {P(all.SelectMany(s => s), .99):0} ms; p95 {P(all.SelectMany(s => s), .95):0} ms; p50 {P(all.SelectMany(s => s), .5):0} ms; average {all.SelectMany(s => s).Average():0} ms");
     }
     /// <summary>A page that asks n times. One answer in a hundred takes a second.</summary>

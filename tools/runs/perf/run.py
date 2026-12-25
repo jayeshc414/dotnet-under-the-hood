@@ -159,6 +159,7 @@ def port():
     pid = run('pgrep', '-P', box.pid).strip(); enter = ('nsenter', '-t', pid); say(f'in a box of its own: {pid} outside,', run('sh', '-c', f'grep NSpid /proc/{pid}/status').split()[-1], 'inside'); inner = T('/mnt', *counters)
     say('  from the host, as root:', ask(*T(home, *counters), '-p', pid))
     say('  from a sidecar that sees the processes, with its own /tmp:', ask(*enter, '-p', '--', 'unshare', '--mount', 'bash', '-c', f"mount --make-rprivate /; mount --bind {home} /mnt; mount -t tmpfs none /tmp; mount -t proc proc /proc; cd /; {' '.join(inner)} -p 1"))
+    say('  the same, but through /proc/1/root/tmp, with --diagnostic-port:', ask(*enter, '-p', '--', 'unshare', '--mount', 'bash', '-c', f"mount --make-rprivate /; mount --bind {home} /mnt; mount -t tmpfs none /tmp; mount -t proc proc /proc; cd /; {' '.join(inner)} --diagnostic-port $(ls /proc/1/root/tmp/dotnet-diagnostic-1-*),connect"))
     say('  with the same /tmp, its own processes, and --diagnostic-port:', ask(*enter, '-m', '--', 'unshare', '--pid', '--fork', '--mount-proc', 'bash', '-c', f"cd /; {' '.join(inner)} --diagnostic-port $(ls /tmp/dotnet-diagnostic-1-*),connect"))
     say('  with both:', ask(*enter, '-p', '-m', '--', 'bash', '-c', f"cd /; {' '.join(inner)} -p 1"))
     run(f'{home}/dotnet-dump', 'collect', '-p', pid, '--type', 'Mini', '-o', '/tmp/uth-inner.dmp'); say('  a dump taken from the host lies on the host:', os.path.exists('/tmp/uth-inner.dmp'), '| in the box:', run(*enter, '-m', 'ls', '/tmp/uth-inner.dmp').strip())
@@ -266,6 +267,13 @@ def cold():
                     firsts.append([times[0], times[1], times[2], times[9], times[99], sorted(times[-50:])[25]])
             say(f'{title}: request 1, 2, 3, 10, 100 and later: ' + ', '.join(f'{sorted(x)[2]:.1f}' for x in zip(*firsts)) + ' ms')
             with App('serve', env=env) as a: say('  ' + answer(a.load('open', '/order', 200, 4, 'seconds', 'warm=' + other.url('/order'))).replace('\n', '\n  ')); APP = usual
+def warm_first():
+    """Two new servers, 200 customers a second from the first moment on. One of them asked itself 50 times before it said that it's ready."""
+    with App('serve', port=5700) as other:
+        for title, before in (('straight away', 0), ('asked itself 50 times before', 50)):
+            for _ in range(3):
+                with App('serve') as a:
+                    w = time.time(); [a.get('/order') for _ in range(before)]; took = time.time() - w; say(f"{title} ({took * 1000:.0f} ms):", answer(a.load('open', '/order', 200, 4, 'warm=' + other.url('/order'))).split('\n')[0])
 def warm():
     """The first seconds after the start."""
     for title, env in (('as it is', {}), ('without tiered compilation', {'DOTNET_TieredCompilation': '0'})):
