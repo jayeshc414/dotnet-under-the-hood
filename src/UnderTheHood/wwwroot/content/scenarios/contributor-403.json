@@ -1,0 +1,284 @@
+{
+  "id": "contributor-403",
+  "title": "Contributor for everything, and still a 403",
+  "setup": "Monday, 8:05. The export of the orders is missing, for the third night. For years the app had a connection string with the key of the storage account. On Friday you took it out of the settings and gave the app a **managed identity** instead.\n\nOn your laptop it works. In Azure it's a 403 every night. A colleague has already helped: \"I've made the app Contributor for the whole resource group. That has to be enough.\" It isn't.",
+  "stages": [
+    {
+      "title": "What does the 403 say?",
+      "prompt": "Two lines from the app's log, and the role as Azure defines it. What's missing?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "The app, last night",
+          "caption": "With the text: \"This request is not authorized to perform this operation using this permission.\"",
+          "lines": [
+            {
+              "time": "02:00:07",
+              "level": "info",
+              "text": "writing exports/orders-2026-11-15.csv"
+            },
+            {
+              "time": "02:00:07",
+              "level": "error",
+              "text": "403 AuthorizationPermissionMismatch"
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "The role Contributor",
+          "caption": "",
+          "code": "{\n  \"roleName\": \"Contributor\",\n  \"actions\": [\"*\"],\n  \"notActions\": [\"Microsoft.Authorization/*/Write\", ...],\n  \"dataActions\": []\n}",
+          "lang": "json"
+        }
+      ],
+      "choices": [
+        {
+          "text": "The token is wrong, or it has expired.",
+          "verdict": "bad",
+          "consequence": "That would be a 401. A 403 says: I know who you are, and you may not do this."
+        },
+        {
+          "text": "Then make the app Owner. There's nothing above that.",
+          "verdict": "bad",
+          "consequence": "Owner has the same gap: `actions` is `*`, and `dataActions` is empty. We tried it, it's the same 403. And now the app could give rights to others as well."
+        },
+        {
+          "text": "A role for the data is missing, for example \"Storage Blob Data Contributor\". Contributor is for the storage account, not for what's in it.",
+          "verdict": "best",
+          "consequence": "There are two kinds of rights. `actions` are for the box: create it, change it, delete it. `dataActions` are for the contents. Contributor has nothing of the second kind."
+        },
+        {
+          "text": "Go back to the connection string until it's clear.",
+          "verdict": "ok",
+          "consequence": "Then there are files tonight, and that counts. But the key in it opens everything in the account, for everybody who has it, and the log can't say who it was. That's why you took it out on Friday."
+        }
+      ]
+    },
+    {
+      "title": "It has the role now. Still 403.",
+      "prompt": "At 8:20 your colleague gives the app the role for the data. At 9:00 nothing has changed. Where do you look?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Roles on the storage account",
+          "caption": "",
+          "columns": [
+            "Role",
+            "Given to",
+            "Object id"
+          ],
+          "rows": [
+            [
+              "Contributor",
+              "shop-export",
+              "7f3a…"
+            ],
+            [
+              "Storage Blob Data Contributor",
+              "id-shop",
+              "91d2…"
+            ]
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "The storage account's own log",
+          "caption": "",
+          "code": "StorageBlobLogs\n| where StatusText == \"AuthorizationPermissionMismatch\"\n| project TimeGenerated, OperationName, RequesterObjectId\n\n09:00:02   PutBlob   7f3a...",
+          "lang": "text"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Wait a little longer. A new role needs some time.",
+          "verdict": "ok",
+          "consequence": "Minutes, yes: up to ten for blobs. After forty, looking is faster than waiting."
+        },
+        {
+          "text": "Restart the app, so that it gets a new token.",
+          "verdict": "bad",
+          "consequence": "The token only says who the app is. What it may do isn't in it: the storage account looks that up with every call."
+        },
+        {
+          "text": "Compare who's asking with who has the role: 7f3a asks, 91d2 has it.",
+          "verdict": "best",
+          "consequence": "An app can have several identities: one of its own, and shared ones that are attached to it. If the code doesn't say which one, Azure takes its own. So either 7f3a gets the role, or the code names the shared one: `ManagedIdentityId.FromUserAssignedClientId(...)`."
+        },
+        {
+          "text": "Give the role to every identity in the project.",
+          "verdict": "bad",
+          "consequence": "Then it works, and nobody knows any more who needs it. In a year nobody dares to take one of them away."
+        }
+      ]
+    },
+    {
+      "title": "Where should it apply?",
+      "prompt": "The role goes to the app's own identity. The form wants to know for what. What do you choose?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "A role applies to the place where you give it, and to everything below",
+          "caption": "",
+          "columns": [
+            "Place",
+            "What's in it"
+          ],
+          "rows": [
+            [
+              "resource group rg-shop",
+              "3 storage accounts, one with the backups"
+            ],
+            [
+              "storage account shopfiles",
+              "6 containers, one with the invoices"
+            ],
+            [
+              "container exports",
+              "the files of the export"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The resource group. Then we never have to touch it again.",
+          "verdict": "bad",
+          "consequence": "Then the export may overwrite the backups as well. One mistake in a path, and nobody stops it."
+        },
+        {
+          "text": "The storage account.",
+          "verdict": "ok",
+          "consequence": "Many teams stop here, and it's much better than the group. But the invoices are in the same account, and the export has no business there."
+        },
+        {
+          "text": "The storage account, and \"Storage Blob Data Owner\", so that nothing is missing later.",
+          "verdict": "bad",
+          "consequence": "Owner can also change who may do what with the files. The export writes files, that's all."
+        },
+        {
+          "text": "The container `exports`.",
+          "verdict": "best",
+          "consequence": "As narrow as the job. If a second container is added one day, a second assignment costs nothing. Until then, a mistake ends with a 403."
+        }
+      ]
+    },
+    {
+      "title": "And the slot?",
+      "prompt": "At 11:00 the new version is in the slot \"staging\", for a test before the swap. And there it is again: a 403. The same code, the same settings.",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Who is who",
+          "caption": "",
+          "columns": [
+            "App",
+            "Object id",
+            "Role for the data"
+          ],
+          "rows": [
+            [
+              "shop-export",
+              "7f3a…",
+              "on exports"
+            ],
+            [
+              "shop-export, slot staging",
+              "c410…",
+              "none"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Swap anyway. In production it has the role.",
+          "verdict": "bad",
+          "consequence": "It would even work: the code moves, the identity stays with its slot. But then a version goes live that nobody has ever seen writing a file. That was the point of the slot."
+        },
+        {
+          "text": "Give the slot the same role on the same container.",
+          "verdict": "ok",
+          "consequence": "The test runs. And its files lie between the real ones, until somebody sends one of them to the accountant."
+        },
+        {
+          "text": "Both use one shared identity.",
+          "verdict": "ok",
+          "consequence": "Less to look after, and a good choice for ten copies of the same service. Here it means: whatever production may do, staging may do too."
+        },
+        {
+          "text": "The slot gets the role on a container of its own. Which container it writes to is a setting that stays with the slot.",
+          "verdict": "best",
+          "consequence": "Each slot has an identity of its own, and it never moves in a swap. So staging may do exactly what a test needs. If somebody mixes up the setting, there's a 403, and no test file among the real ones."
+        }
+      ]
+    },
+    {
+      "title": "Three more apps",
+      "prompt": "On Friday three more apps lose their connection strings. How do you spare them such a Monday?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "main.bicep",
+          "caption": "",
+          "code": "resource mayWrite '.../roleAssignments@2022-04-01' = {\n  name: guid(exports.id, app.id, writer)\n  scope: exports\n  properties: {\n    principalId: app.identity.principalId\n    principalType: 'ServicePrincipal'\n    roleDefinitionId: writer\n  }\n}",
+          "lang": "bicep"
+        }
+      ],
+      "choices": [
+        {
+          "text": "A page in the wiki: which app needs which role, and where.",
+          "verdict": "ok",
+          "consequence": "Better than nothing, and right until the first change."
+        },
+        {
+          "text": "The role is in the same file as the app. And after each release, the app writes a small test file and deletes it again.",
+          "verdict": "best",
+          "consequence": "Then the right identity, the role and the place come with the app, and with its slot. And a missing role shows up two minutes after the release, not at two in the morning."
+        },
+        {
+          "text": "Leave the connection string in the settings, for emergencies.",
+          "verdict": "bad",
+          "consequence": "Then nobody notices when the new way fails. And the key is still there to be stolen. It's the other way round: once all apps are converted, switch the keys of the account **off**."
+        },
+        {
+          "text": "One identity for all apps, with every role that any of them needs.",
+          "verdict": "bad",
+          "consequence": "One of them has a hole one day, and then it may do what all of them may do."
+        }
+      ]
+    }
+  ],
+  "debrief": "A role assignment has three parts: **who** may do **what**, and **where**. With a 403 you check them one after the other. Here each of the three was wrong once: the role was for the storage account and not for its contents, it had been given to another identity, and the slot had none at all.\n\nOn your laptop it worked because it wasn't the app that asked. `DefaultAzureCredential` takes your own sign-in there, and you've had the role for the data for years. So a test on your computer says nothing about what the app may do.\n\nAnd the first help wasn't harmless. Contributor can't read the files, but it may fetch the **key** of the storage account, and that opens everything. Take this role away from the app again.",
+  "followUps": [
+    {
+      "question": "The pipeline is Contributor as well. Can it give the app its role?",
+      "answer": "No. Contributor may do everything, except give rights to others: the deployment stops at the role assignment. Either the pipeline also gets \"Role Based Access Control Administrator\", with the condition that it may only give certain roles. Or somebody gives the roles once, and the releases don't touch them."
+    },
+    {
+      "question": "What if the 403 says `AuthorizationFailure` instead?",
+      "answer": "Then it's the network and not the role: the firewall of the storage account doesn't let the call in. No role in the world helps against that. The two names look alike, so read them to the end."
+    },
+    {
+      "question": "Why not give the role to a group that all export apps are in?",
+      "answer": "For people that's the right way. But which groups an app is in stands in its token, and Azure keeps that one for up to 24 hours. A role that the app has directly applies after minutes."
+    },
+    {
+      "question": "How do you switch off the keys without breaking something?",
+      "answer": "First see who's still using them: the log of the storage account says for each call how it has signed in. Then set `allowSharedKeyAccess` to `false`. From then on every call with the key gets a 403, and so do the links that were signed with it."
+    }
+  ],
+  "proof": {
+    "title": "Who, what and where",
+    "note": "Local run with the real packages Azure.Identity and Azure.Storage.Blobs. The token endpoint and the storage account are stand-ins on this computer. They check the rights with the definitions of Azure's roles.",
+    "code": "// the app: the same code each time. Only the identity can be named\nvar credential = new ManagedIdentityCredential(clientId is null\n    ? ManagedIdentityId.SystemAssigned                          // the app's own\n    : ManagedIdentityId.FromUserAssignedClientId(clientId));    // a shared one\nawait new BlobServiceClient(storage, credential)\n    .GetBlobContainerClient(container).GetBlobClient(name).UploadAsync(file, overwrite: true);\n\n// the storage account: one assignment has to fit in all three\nvar allowed = assignments.Any(a => a.Who == objectId\n    && a.Role.DataActions.Contains(\".../containers/blobs/write\")\n    && (place == a.Where || place.StartsWith(a.Where + \"/\")));",
+    "lang": "csharp",
+    "output": "                     role                           to    on            asks  writes to     answer\nthe first help       Contributor                    7f3a  rg-shop       7f3a  exports       403\neven more            Owner                          7f3a  rg-shop       7f3a  exports       403\nto somebody else     Storage Blob Data Contributor  91d2  shopfiles     7f3a  exports       403\n… who is named       Storage Blob Data Contributor  91d2  shopfiles     91d2  exports       201\nto the app itself    Storage Blob Data Contributor  7f3a  exports       7f3a  exports       201\nthe slot             Storage Blob Data Contributor  7f3a  exports       c410  exports       403\n… with its own role  Storage Blob Data Contributor  7f3a  exports       \n                     Storage Blob Data Contributor  c410  exports-test  c410  exports-test  201\n… somewhere else     Storage Blob Data Contributor  7f3a  exports       \n                     Storage Blob Data Contributor  c410  exports-test  c410  exports       403\nonly for reading     Storage Blob Data Reader       7f3a  exports       7f3a  exports       403\n\n403 is always: AuthorizationPermissionMismatch\nmay Contributor fetch the account's key, which opens everything? yes",
+    "source": "tools/runs/roles/Program.cs"
+  },
+  "lessons": [
+    "managed-identity",
+    "bicep",
+    "key-vault"
+  ]
+}

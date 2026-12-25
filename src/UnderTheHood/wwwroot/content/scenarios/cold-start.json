@@ -1,0 +1,357 @@
+{
+  "id": "cold-start",
+  "title": "The first customer of the day gets two invoices",
+  "setup": "Tuesday, 9:10. Support has collected eleven mails in two weeks, and they all say the same: \"I've paid once and got two invoices.\"\n\nBehind it is an **Azure Function** on the Flex Consumption plan. The payment provider calls it after each payment. It checks the signature, writes the invoice and sends the mail. It's been running for months, and nobody has changed anything.",
+  "stages": [
+    {
+      "title": "Who's calling twice?",
+      "prompt": "You put the provider's log next to your own. What has happened?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "The payment provider",
+          "caption": "",
+          "lines": [
+            {
+              "time": "06:12:04",
+              "level": "info",
+              "text": "payment 88213: calling you"
+            },
+            {
+              "time": "06:12:09",
+              "level": "warn",
+              "text": "no answer within 5 s, hanging up"
+            },
+            {
+              "time": "06:12:19",
+              "level": "info",
+              "text": "payment 88213: second try"
+            },
+            {
+              "time": "06:12:20",
+              "level": "info",
+              "text": "200 after 1.0 s"
+            },
+            {
+              "time": "06:31:40",
+              "level": "info",
+              "text": "payment 88214: calling you"
+            },
+            {
+              "time": "06:31:41",
+              "level": "info",
+              "text": "200 after 1.0 s"
+            }
+          ]
+        },
+        {
+          "kind": "log",
+          "title": "Your function",
+          "caption": "",
+          "lines": [
+            {
+              "time": "06:12:10",
+              "level": "info",
+              "text": "payment 88213: invoice 5011, mail sent"
+            },
+            {
+              "time": "06:12:20",
+              "level": "info",
+              "text": "payment 88213: invoice 5012, mail sent"
+            },
+            {
+              "time": "06:31:41",
+              "level": "info",
+              "text": "payment 88214: invoice 5013, mail sent"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The provider has a bug: it sends payments twice.",
+          "verdict": "bad",
+          "consequence": "It does what its manual says: no answer within five seconds means, try again. It can't know that your answer was already on its way."
+        },
+        {
+          "text": "The first answer came too late. The provider had hung up and called again, and both calls did all the work.",
+          "verdict": "best",
+          "consequence": "The first call took 6.5 seconds, the provider waits for five. Hanging up stops nothing: your function went on and finished an invoice for somebody who was no longer listening."
+        },
+        {
+          "text": "Two instances of the function have taken the same call.",
+          "verdict": "bad",
+          "consequence": "One call goes to one instance. And the provider's log shows two calls, 15 seconds apart."
+        },
+        {
+          "text": "The function is too slow.",
+          "verdict": "ok",
+          "consequence": "This once, yes. But the next payment took one second, and so does every other one for the rest of the day. What's different about the first one?"
+        }
+      ]
+    },
+    {
+      "title": "What goes live first?",
+      "prompt": "The mails keep coming, and you have an hour. What do you change first?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "PaymentReceived.cs",
+          "caption": "",
+          "code": "[Function(\"PaymentReceived\")]\npublic async Task<IActionResult> Received(\n    [HttpTrigger(\"post\", Route = \"payments\")] HttpRequest r)\n{\n    var payment = Check(r, keys[\"payment-signature\"]);\n    await invoices.CreateAsync(payment);    // 600 ms\n    await mails.SendAsync(payment);         // 400 ms\n    return new OkResult();\n}",
+          "lang": "csharp"
+        },
+        {
+          "kind": "note",
+          "title": "From the provider's manual",
+          "caption": "",
+          "text": "\"We call you until you answer with a 2xx, for up to three days. The same payment may reach you more than once.\""
+        }
+      ],
+      "choices": [
+        {
+          "text": "Keep one instance running all the time.",
+          "verdict": "ok",
+          "consequence": "Five minutes of work, and most of the mails stop. But the provider also calls twice after a broken connection, or when you restart. The next duplicate will come, only less often. Do it, but second."
+        },
+        {
+          "text": "Accept each payment only once: its number gets a unique index. When it's there already, the answer is a plain 200.",
+          "verdict": "best",
+          "consequence": "That's the actual mistake, and it's in the manual: a payment may come twice. Number and invoice go into the same transaction. From now on a slow start costs time, and no second invoice."
+        },
+        {
+          "text": "Answer with a 200 at once and do the work afterwards, with `Task.Run`.",
+          "verdict": "bad",
+          "consequence": "With the answer, your function is finished as far as Azure can see. The instance may disappear in the middle of the invoice. And since you've said 200, nobody calls again: then there's no invoice at all."
+        },
+        {
+          "text": "Ask the provider to wait for 30 seconds.",
+          "verdict": "bad",
+          "consequence": "It has thousands of customers and one manual."
+        }
+      ]
+    },
+    {
+      "title": "Where do 6.5 seconds go?",
+      "prompt": "Now the start. After a quiet hour nobody's there any more: the app has gone down to **zero**, and the first caller waits for all of this. What do you take on?",
+      "evidence": [
+        {
+          "kind": "trace",
+          "title": "The first call after a pause",
+          "caption": "Measured with one core, that is the standard size of an instance.",
+          "spans": [
+            {
+              "name": "until the answer",
+              "start": 0,
+              "ms": 6520,
+              "depth": 0
+            },
+            {
+              "name": "the host starts",
+              "start": 0,
+              "ms": 1530,
+              "depth": 1
+            },
+            {
+              "name": "sign in",
+              "start": 1560,
+              "ms": 500,
+              "depth": 1,
+              "tone": "slow"
+            },
+            {
+              "name": "five keys",
+              "start": 2060,
+              "ms": 760,
+              "depth": 1,
+              "tone": "slow"
+            },
+            {
+              "name": "price list",
+              "start": 2830,
+              "ms": 680,
+              "depth": 1,
+              "tone": "slow"
+            },
+            {
+              "name": "the host again",
+              "start": 3640,
+              "ms": 1700,
+              "depth": 1
+            },
+            {
+              "name": "invoice and mail",
+              "start": 5340,
+              "ms": 1010,
+              "depth": 1,
+              "tone": "slow"
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "Program.cs",
+          "caption": "",
+          "code": "foreach (var name in new[] { \"payment-signature\",\n    \"mail-password\", \"invoice-key\", \"stock-key\", \"report-key\" })\n    keys[name] = await vault.GetAsync(name);\n\nvar prices = await catalogue.GetAllAsync();   // 120,000",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Fetch the keys and the price list at the same time.",
+          "verdict": "ok",
+          "consequence": "Saves 1.4 seconds for a few lines: 5.2 instead of 6.5. Still too slow, and still for things that this payment doesn't need."
+        },
+        {
+          "text": "Take a bigger instance, with two cores instead of one.",
+          "verdict": "bad",
+          "consequence": "6.1 instead of 6.5 seconds, for twice the price per second. Most of the time isn't computing, it's waiting for others."
+        },
+        {
+          "text": "Only do what the answer needs: check the signature, and put the payment into a queue. The one key for it is fetched while the host is still starting.",
+          "verdict": "best",
+          "consequence": "3.3 instead of 6.5 seconds, and later 22 ms instead of a whole second. Another function takes its time for the invoice and the mail. If the mail server is down, the mail waits there, and not the provider."
+        },
+        {
+          "text": "Compile the code ahead, with ReadyToRun.",
+          "verdict": "ok",
+          "consequence": "One line in the project file, and a good habit. Here it changes nothing that we could measure, because there's hardly any code of our own. The more code and packages a function brings along, the more it helps."
+        }
+      ]
+    },
+    {
+      "title": "Is that enough?",
+      "prompt": "3.3 seconds on your computer, five are allowed. In Azure, finding a machine and fetching your package come on top. And it doesn't only happen in the morning. What do you add?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "Starts from nothing, last week",
+          "caption": "",
+          "columns": [
+            "When",
+            "What was going on"
+          ],
+          "rows": [
+            [
+              "every day, 6:12",
+              "nobody's been there for five hours"
+            ],
+            [
+              "Friday, 18:02",
+              "60 payments at once: a second instance starts"
+            ],
+            [
+              "Wednesday, 14:30",
+              "a new version is released"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "A timer function in the same app that runs every four minutes and keeps it awake.",
+          "verdict": "bad",
+          "consequence": "The old trick. In Flex Consumption it only keeps itself awake: the functions with HTTP get instances of their own, and so does every timer."
+        },
+        {
+          "text": "A ping from outside, every four minutes.",
+          "verdict": "ok",
+          "consequence": "It keeps **one** instance awake, most of the time. Nobody promises how long an instance stays when there's little to do. And on Friday at 18:02 the second one starts from nothing all the same."
+        },
+        {
+          "text": "One instance that's always there for the functions with HTTP. The others may start from nothing, that's quick now.",
+          "verdict": "best",
+          "consequence": "It takes the first calls, and whatever comes on top may start. You pay for it around the clock, whether somebody calls or not, so take one and not five. Because the start is short now, one is enough."
+        },
+        {
+          "text": "Move the function to a Kubernetes cluster, something is always running there.",
+          "verdict": "bad",
+          "consequence": "So are the bill and the maintenance. For 300 payments a day, that's a lorry for a letter."
+        }
+      ]
+    },
+    {
+      "title": "Three months later",
+      "prompt": "Somebody will need a sixth key one day and will fill a cache at the start. How do you notice it before the customers do?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "The dashboard yesterday, 300 payments",
+          "caption": "",
+          "columns": [
+            "Answer time",
+            ""
+          ],
+          "rows": [
+            [
+              "average",
+              "45 ms"
+            ],
+            [
+              "99 of 100 are faster than",
+              "31 ms"
+            ],
+            [
+              "the slowest",
+              "6.9 s"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "An alert on the average.",
+          "verdict": "bad",
+          "consequence": "45 ms looks fine. One customer who waits for seven seconds can't be seen among 300. The average hides exactly the one you're looking for."
+        },
+        {
+          "text": "An alert when the provider tries a second time.",
+          "verdict": "ok",
+          "consequence": "A good one, because it measures what hurts. But then it has already happened. Take it as the net below the test."
+        },
+        {
+          "text": "A test in the pipeline: start the package from nothing, send one payment, and fail after four seconds.",
+          "verdict": "best",
+          "consequence": "Microsoft offers the host as a Docker image. Start it, call it, stop the time: that's a few seconds per build. The sixth key then costs a red build, and not a customer."
+        },
+        {
+          "text": "A comment at the top of Program.cs: please keep this short.",
+          "verdict": "bad",
+          "consequence": "Whoever is in a hurry next writes below it."
+        }
+      ]
+    }
+  ],
+  "debrief": "Two mistakes had to meet: a function that needs 6.5 seconds when nobody's been there for a while, and a booking that does the work twice when it's asked twice. Repair the booking first. Sooner or later calls **always** come twice, for ten different reasons.\n\nA start from nothing has two halves. Finding a machine and starting the host is up to Azure. Everything else before the first answer is up to you. Here that was half of it: five keys when one was needed, a price list that nobody had asked for, an invoice and a mail that could have waited. The question for every line in `Program.cs` is: **does the first caller need this?**\n\nAn instance that's always there is a good thing, but it comes last. If you buy it first, the start stays slow, and you meet it again in the next rush.",
+  "followUps": [
+    {
+      "question": "Why does the app go down to zero at all?",
+      "answer": "Because then it costs nothing. 300 payments a day are a few minutes of work, and that's what you pay for instead of 24 hours. The price is the waiting time of the first caller. For a job at night nobody minds. When somebody is waiting for the answer, you have to do something about it."
+    },
+    {
+      "question": "What if Key Vault doesn't answer while the key is on its way?",
+      "answer": "Then `Lazy<Task>` becomes a trap: it keeps the failure too. We tried it: four calls, one attempt, four times the same error, until the next start. So throw a failed attempt away and fetch again with the next call."
+    },
+    {
+      "question": "Two calls for the same payment arrive at the same moment. Does your check still hold?",
+      "answer": "Only if the database decides. If you look first and insert then, both calls find nothing, and both insert. With the unique index the second insert fails, and this error means: already done, answer 200. A queue can deliver twice as well, so the second function needs the same check."
+    },
+    {
+      "question": "How do you switch on the instance that's always there?",
+      "answer": "In Bicep, below `scaleAndConcurrency`: `alwaysReady: [ { name: 'http', instanceCount: 1 } ]`. The default is zero. The Premium plan always has at least one. A normal App Service doesn't know the problem as long as \"Always On\" is switched on."
+    }
+  ],
+  "proof": {
+    "title": "From nothing to the first answer",
+    "note": "Local run: the official image of the Functions host with one core, and stand-ins that take as long as sign-in, Key Vault, catalogue, invoice and mail do. The middle one of three starts each. In Azure, finding a machine and fetching the package come on top.",
+    "code": "// Program.cs: the key is on its way while the host is still starting. Nobody waits for it here\nvar signature = new Lazy<Task<string>>(FetchSignatureKeyAsync);\n_ = signature.Value;\n\n// the function: check, put it into the queue, answer\n[Function(\"PaymentReceived\")]\npublic async Task<IActionResult> Received([HttpTrigger(\"post\", Route = \"payments\")] HttpRequest r)\n{\n    var payment = Check(r, await signature.Value);\n    await queue.SendMessageAsync(payment);        // invoice and mail: another function\n    return new OkResult();\n}",
+    "lang": "csharp",
+    "output": "                              first answer   slowest   your start-up   the request     warm\n  everything at the start           6.52 s    6.77 s          2.12 s        1.01 s  1015 ms\n  … at the same time                5.15 s    5.18 s          1.15 s        1.01 s  1014 ms\n  only what's needed                3.85 s    4.01 s          0.18 s        0.60 s    20 ms\n  … and already on its way          3.25 s    3.36 s          0.24 s        0.01 s    22 ms\n  … and compiled ahead              3.35 s    3.40 s          0.23 s        0.01 s    22 ms\n\n  with two cores: everything at the start 6.14 s, already on its way 2.92 s",
+    "source": "tools/runs/coldstart/run.py"
+  },
+  "lessons": [
+    "azure-functions",
+    "background-work",
+    "cloud-costs"
+  ]
+}

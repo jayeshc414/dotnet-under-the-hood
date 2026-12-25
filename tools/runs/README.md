@@ -46,6 +46,9 @@ solution, so CI does not build them.
 | `terraform` | `python3 run.py` (jobs `first`, `change`, `drift`, `rename`, `count`, `secrets`, `two`, `stale`, `adopt`, `guard`, `azure`). Wants Docker and Terraform 1.17 (`TERRAFORM=/path/to/terraform`); `azure` gets by without Docker and without an account | Terraform |
 | `bicep` | `python3 run.py` (jobs `build`, `mistakes`, `order`, `diff`, `names`). Wants Bicep 0.50 (`BICEP=/path/to/bicep`), but no account | Bicep |
 | `vnet` | `python3 run.py` (jobs `dns`, `plan`). Wants Docker: a private network, "the internet" and a DNS server that knows private zones | Azure networking for developers |
+| `costs` | `dotnet run -c Release -- logs` (also `out`, `night`, `weekend`; the last one wants RabbitMQ: `docker run -d -p 5672:5672 rabbitmq:4-alpine`). What one request writes into the log, what goes out to the customers, hours for nobody, and a message that goes round in circles | What does it cost? |
+| `coldstart` | `python3 run.py 3 1` (three starts each, one core). Wants Docker and the image of the Functions host, 1.3 GB. From nothing to the first answer, with a lot and with little to do at the start | The first customer of the day gets two invoices |
+| `roles` | `dotnet run -c Release`. The real Azure.Identity and Azure.Storage.Blobs against a stand-in that checks the rights like Azure does | Contributor for everything, and still a 403 |
 
 `leak` and `regex` also call `dotnet-gcdump` and `dotnet-stack`. Set `UTH_GCDUMP` and `UTH_STACK` to their paths.
 
