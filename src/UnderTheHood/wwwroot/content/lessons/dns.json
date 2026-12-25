@@ -1,0 +1,2610 @@
+{
+  "id": "dns",
+  "title": "DNS: names, addresses and old answers",
+  "intro": "Who answers when your app asks for a name, and how long is the answer true? You’ll watch a server move while four kinds of `HttpClient` are busy, and one of them doesn’t notice.",
+  "caseStudy": {
+    "title": "The move that didn’t work",
+    "question": "Last night the payment service moved to a new server. The DNS entry was changed, everybody tested it, all fine. This morning the old server still gets a third of all payments, although the entry has a lifetime of only 5 minutes. Who’s still going there?",
+    "answer": "Programs with **open connections**. DNS is only asked when a connection is opened. A service that sends payments all day long never has a reason to open a new one.\n\nLook at the old server: which clients are connected? Restarting them helps today. The cure is `PooledConnectionLifetime`, a few minutes, in every client."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "your app"
+      },
+      {
+        "tone": "blue",
+        "label": "the resolver"
+      },
+      {
+        "tone": "teal",
+        "label": "the owner of a name"
+      },
+      {
+        "tone": "green",
+        "label": "new, or right"
+      },
+      {
+        "tone": "amber",
+        "label": "old, or careful"
+      },
+      {
+        "tone": "red",
+        "label": "wrong, or dead"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Who knows the address?",
+      "kind": "setup",
+      "text": "“It’s always DNS.” The joke is old because it’s so often true. DNS is the phone book of the internet, but nobody has the whole book. Everybody knows only who to ask next.\n\nFollow a name that nobody has asked for yet.",
+      "keyIdea": "A resolver asks its way from the root to the owner, and then remembers the answer.",
+      "sim": {
+        "title": "Who knows the address?",
+        "source": "model",
+        "note": "How a name is looked up, by the rules of DNS. The names and the address are reserved for examples.",
+        "zones": [
+          {
+            "id": "me",
+            "label": "Your computer",
+            "sub": "",
+            "tone": "violet",
+            "icon": "server",
+            "layout": "column",
+            "cellW": 270,
+            "cellH": 94,
+            "tCellW": 265,
+            "tCellH": 66,
+            "x": 20,
+            "y": 70,
+            "w": 300,
+            "h": 250,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 112
+          },
+          {
+            "id": "re",
+            "label": "The resolver",
+            "sub": "",
+            "tone": "blue",
+            "icon": "search",
+            "layout": "column",
+            "cellW": 270,
+            "cellH": 94,
+            "tCellW": 265,
+            "tCellH": 66,
+            "x": 340,
+            "y": 70,
+            "w": 300,
+            "h": 250,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 112
+          },
+          {
+            "id": "au",
+            "label": "The owners",
+            "sub": "",
+            "tone": "teal",
+            "icon": "globe",
+            "layout": "column",
+            "cellW": 290,
+            "cellH": 70,
+            "tCellW": 540,
+            "tCellH": 68,
+            "x": 660,
+            "y": 70,
+            "w": 320,
+            "h": 250,
+            "tx": 10,
+            "ty": 202,
+            "tw": 580,
+            "th": 250
+          }
+        ],
+        "actors": [
+          {
+            "id": "app",
+            "kind": "object",
+            "label": "your app",
+            "tone": "violet",
+            "sub": "api.shop.example?",
+            "w": 230,
+            "h": 60,
+            "tw": 250,
+            "th": 56
+          },
+          {
+            "id": "mem",
+            "kind": "object",
+            "label": "its memory",
+            "tone": "blue",
+            "sub": "empty",
+            "w": 230,
+            "h": 60,
+            "tw": 250,
+            "th": 56
+          },
+          {
+            "id": "root",
+            "kind": "object",
+            "label": "the root",
+            "tone": "teal",
+            "sub": "knows who has .example",
+            "w": 260,
+            "h": 56,
+            "tw": 250,
+            "th": 56
+          },
+          {
+            "id": "tld",
+            "kind": "object",
+            "label": ".example",
+            "tone": "teal",
+            "sub": "knows who has shop",
+            "w": 260,
+            "h": 56,
+            "tw": 250,
+            "th": 56
+          },
+          {
+            "id": "own",
+            "kind": "object",
+            "label": "shop.example",
+            "tone": "green",
+            "sub": "knows api: 203.0.113.7",
+            "w": 260,
+            "h": 56,
+            "tw": 250,
+            "th": 56
+          }
+        ],
+        "counters": [
+          {
+            "id": "n",
+            "label": "Questions",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Your app wants to talk to `api.shop.example`. It asks the operating system, and that one asks a **resolver**.",
+            "ms": 2800,
+            "set": {
+              "app": {
+                "in": "me",
+                "slot": 0,
+                "state": "hot"
+              },
+              "mem": {
+                "in": "re",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "n": "1"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "If the resolver has never heard the name, it starts at the very top. The **root** doesn’t know the shop, but it knows who has `.example`.",
+            "ms": 3100,
+            "set": {
+              "app": {
+                "state": "live"
+              },
+              "root": {
+                "in": "au",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "n": "2"
+            },
+            "lines": []
+          },
+          {
+            "caption": "The servers for `.example` don’t know the address either. They say who owns `shop.example`.",
+            "ms": 2600,
+            "set": {
+              "root": {
+                "state": "live"
+              },
+              "tld": {
+                "in": "au",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "n": "3"
+            },
+            "lines": []
+          },
+          {
+            "caption": "And that one **knows** it. That’s the server where you, or your provider, have written down the address.",
+            "ms": 2700,
+            "set": {
+              "tld": {
+                "state": "live"
+              },
+              "own": {
+                "in": "au",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "n": "4"
+            },
+            "tones": {
+              "n": "warn"
+            },
+            "lines": []
+          },
+          {
+            "caption": "The resolver passes it on and **remembers** it, for as long as the owner allows: here 300 seconds.",
+            "ms": 2900,
+            "set": {
+              "own": {
+                "state": "live"
+              },
+              "mem": {
+                "sub": "203.0.113.7, for 300 s",
+                "state": "hot"
+              },
+              "app": {
+                "sub": "203.0.113.7",
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "For the next five minutes everybody who asks this resolver gets the answer from its memory. One question instead of four.",
+            "ms": 3000,
+            "set": {
+              "app": {
+                "state": "live"
+              },
+              "root": {
+                "state": "waiting"
+              },
+              "tld": {
+                "state": "waiting"
+              },
+              "own": {
+                "state": "waiting"
+              }
+            },
+            "counters": {
+              "n": "1"
+            },
+            "tones": {
+              "n": "ok"
+            },
+            "lines": [
+              1
+            ]
+          }
+        ],
+        "code": "IPAddress[] addresses = await Dns.GetHostAddressesAsync(\"api.shop.example\");\napi.shop.example.   300   IN   A   203.0.113.7",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The resolver doesn’t know `api.shop.example` yet. Whom does it ask first?",
+          "options": [
+            "The server of the shop",
+            "The root of all names",
+            "Your app"
+          ],
+          "answer": 1,
+          "explanation": "It doesn’t know where the shop’s server is. So it starts at the root, which only knows who’s responsible for the ending.",
+          "revealAt": 0
+        }
+      },
+      "scene": {
+        "code": "api.shop.example.   300   IN   A   203.0.113.7",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What you find in DNS",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "A, AAAA",
+                  "name → address",
+                  "203.0.113.7, 2001:db8::7",
+                  "every server"
+                ],
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "CNAME",
+                  "name → other name",
+                  "shop.azurewebsites.net",
+                  "services in the cloud"
+                ],
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "TXT",
+                  "any text",
+                  "a code from your provider",
+                  "proving that you own the name"
+                ],
+                "tone": "violet",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "MX",
+                  "name → mail server",
+                  "mail.shop.example",
+                  "receiving mail"
+                ],
+                "tone": "slate",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "SRV",
+                  "service → name and port",
+                  "db-0.shop.example:5432",
+                  "finding services"
+                ],
+                "tone": "slate",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Type",
+              "Says",
+              "Example",
+              "You need it for"
+            ],
+            "widths": [
+              0.8,
+              1.1,
+              1.5,
+              1.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "The number is the lifetime",
+            "kind": "box",
+            "items": [],
+            "sub": "300 seconds, and it’s called TTL: time to live. You choose it.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 358,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 467,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No CNAME at the top",
+            "kind": "box",
+            "items": [],
+            "sub": "shop.example itself can’t have one. Azure and AWS have “alias” entries for that.",
+            "tone": "amber",
+            "at": {
+              "x": 514,
+              "y": 358,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 587,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "What’s in the book",
+      "text": "You’ll meet five kinds of entries, and one number that belongs to each of them.",
+      "question": {
+        "prompt": "Your app moves to Azure, and you get the name `shop.azurewebsites.net`. How does `www.shop.example` get there?",
+        "options": [
+          "With a CNAME to that name",
+          "With an A record, because CNAMEs are slow",
+          "With a TXT record"
+        ],
+        "answer": 0,
+        "explanation": "The address behind it can change at any time, and Azure keeps its own name up to date. An A record would point to nowhere one day."
+      },
+      "scene": {
+        "code": "api.shop.example.   300   IN   A   203.0.113.7",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What you find in DNS",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "A, AAAA",
+                  "name → address",
+                  "203.0.113.7, 2001:db8::7",
+                  "every server"
+                ],
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "CNAME",
+                  "name → other name",
+                  "shop.azurewebsites.net",
+                  "services in the cloud"
+                ],
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "TXT",
+                  "any text",
+                  "a code from your provider",
+                  "proving that you own the name"
+                ],
+                "tone": "violet",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "MX",
+                  "name → mail server",
+                  "mail.shop.example",
+                  "receiving mail"
+                ],
+                "tone": "slate",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "SRV",
+                  "service → name and port",
+                  "db-0.shop.example:5432",
+                  "finding services"
+                ],
+                "tone": "slate",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Type",
+              "Says",
+              "Example",
+              "You need it for"
+            ],
+            "widths": [
+              0.8,
+              1.1,
+              1.5,
+              1.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "The number is the lifetime",
+            "kind": "box",
+            "items": [],
+            "sub": "300 seconds, and it’s called TTL: time to live. You choose it.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 358,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 467,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No CNAME at the top",
+            "kind": "box",
+            "items": [],
+            "sub": "shop.example itself can’t have one. Azure and AWS have “alias” entries for that.",
+            "tone": "amber",
+            "at": {
+              "x": 514,
+              "y": 358,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 587,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "An answer has a lifetime",
+      "text": "People say that a change in DNS has to “spread”. Nothing spreads. There are only old answers that nobody has thrown away yet.",
+      "keyIdea": "How long a change takes isn’t luck. It’s the lifetime that was in the entry **before** the change.",
+      "sim": {
+        "title": "An answer has a lifetime",
+        "source": "model",
+        "note": "A timeline by the rules of DNS, with a lifetime of 60 and of 5 minutes.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "Which address do people get?",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 120,
+              "step": 30,
+              "unit": "min",
+              "rows": [
+                "the entry itself",
+                "the resolver in Berlin",
+                "the resolver in Pune"
+              ],
+              "marks": 1
+            },
+            "cellH": 78,
+            "tCellH": 88,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 314,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 354
+          }
+        ],
+        "actors": [
+          {
+            "id": "m",
+            "kind": "mark",
+            "label": "you change the entry",
+            "tone": "red"
+          },
+          {
+            "id": "a1",
+            "kind": "bar",
+            "label": "old address",
+            "tone": "amber"
+          },
+          {
+            "id": "a2",
+            "kind": "bar",
+            "label": "new address",
+            "tone": "green"
+          },
+          {
+            "id": "b1",
+            "kind": "bar",
+            "label": "old, asked at 10",
+            "tone": "amber"
+          },
+          {
+            "id": "b2",
+            "kind": "bar",
+            "label": "new",
+            "tone": "green"
+          },
+          {
+            "id": "c1",
+            "kind": "bar",
+            "label": "old, asked at 35",
+            "tone": "amber"
+          },
+          {
+            "id": "c2",
+            "kind": "bar",
+            "label": "new",
+            "tone": "green"
+          }
+        ],
+        "counters": [
+          {
+            "id": "l",
+            "label": "Lifetime (TTL)",
+            "value": "…"
+          },
+          {
+            "id": "w",
+            "label": "Mixed for up to",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "An entry with a lifetime of **60 minutes**. In Berlin somebody asks after 10 minutes, in Pune after 35.",
+            "ms": 3000,
+            "set": {
+              "a1": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  120
+                ]
+              },
+              "b1": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  10,
+                  60
+                ]
+              },
+              "c1": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  35,
+                  60
+                ]
+              }
+            },
+            "counters": {
+              "l": "60 min"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "After 40 minutes your shop moves, and you change the entry. The owner’s server knows it at once.",
+            "ms": 2800,
+            "set": {
+              "a1": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  40
+                ]
+              },
+              "a2": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  40,
+                  80
+                ]
+              },
+              "m": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  40
+                ]
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Nobody tells the resolvers. Berlin still uses its answer until minute 70 …",
+            "ms": 2500,
+            "set": {
+              "b1": {
+                "state": "hot"
+              },
+              "b2": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  70,
+                  50
+                ]
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "… and Pune until minute 95. For **55 minutes** some customers go to the new server and others to the old one.",
+            "ms": 3200,
+            "set": {
+              "b1": {
+                "state": "live"
+              },
+              "c1": {
+                "state": "hot"
+              },
+              "c2": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  95,
+                  25
+                ]
+              }
+            },
+            "counters": {
+              "w": "55 min"
+            },
+            "tones": {
+              "w": "risk"
+            },
+            "lines": []
+          },
+          {
+            "caption": "Now with a lifetime of **5 minutes**. Everybody asks more often, and after 5 minutes at most all of them know.",
+            "ms": 3100,
+            "set": {
+              "c1": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  35,
+                  10
+                ],
+                "state": "live",
+                "label": "old"
+              },
+              "b1": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  10,
+                  32
+                ],
+                "label": "old, asked again"
+              },
+              "b2": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  42,
+                  78
+                ]
+              },
+              "c2": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  45,
+                  75
+                ]
+              }
+            },
+            "counters": {
+              "l": "5 min",
+              "w": "5 min"
+            },
+            "tones": {
+              "w": "ok"
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "But the shorter lifetime has to be there **before** the move. The old answers with 60 minutes are still out there.",
+            "ms": 3000,
+            "set": {
+              "b1": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "api.shop.example.   3600   IN   A   203.0.113.7\napi.shop.example.   3600   IN   A   198.51.100.9\napi.shop.example.    300   IN   A   203.0.113.7",
+        "lang": "text",
+        "predict": {
+          "prompt": "The entry has a lifetime of one hour. You change the address now. When does the last customer get the new one?",
+          "options": [
+            "At once",
+            "After up to an hour",
+            "After a day, always"
+          ],
+          "answer": 1,
+          "explanation": "Whoever asked just before the change may keep the old answer for a full hour.",
+          "revealAt": 0
+        }
+      },
+      "scene": {
+        "code": "api.shop.example.   300   IN   A   203.0.113.7",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What you find in DNS",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "A, AAAA",
+                  "name → address",
+                  "203.0.113.7, 2001:db8::7",
+                  "every server"
+                ],
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "CNAME",
+                  "name → other name",
+                  "shop.azurewebsites.net",
+                  "services in the cloud"
+                ],
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "TXT",
+                  "any text",
+                  "a code from your provider",
+                  "proving that you own the name"
+                ],
+                "tone": "violet",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "MX",
+                  "name → mail server",
+                  "mail.shop.example",
+                  "receiving mail"
+                ],
+                "tone": "slate",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "SRV",
+                  "service → name and port",
+                  "db-0.shop.example:5432",
+                  "finding services"
+                ],
+                "tone": "slate",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Type",
+              "Says",
+              "Example",
+              "You need it for"
+            ],
+            "widths": [
+              0.8,
+              1.1,
+              1.5,
+              1.5
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "The number is the lifetime",
+            "kind": "box",
+            "items": [],
+            "sub": "300 seconds, and it’s called TTL: time to live. You choose it.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 358,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 467,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "No CNAME at the top",
+            "kind": "box",
+            "items": [],
+            "sub": "shop.example itself can’t have one. Azure and AWS have “alias” entries for that.",
+            "tone": "amber",
+            "at": {
+              "x": 514,
+              "y": 358,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 587,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Moving without downtime",
+      "text": "With that you can plan a move so that nobody notices it. The trick is the order of the steps.",
+      "question": {
+        "prompt": "The lifetime is one hour. You set it to 60 seconds, and change the address a minute later. What happens?",
+        "options": [
+          "Everybody has the new address after 60 seconds",
+          "Some keep the old one for up to an hour",
+          "DNS refuses the second change"
+        ],
+        "answer": 1,
+        "explanation": "Whoever asked before you shortened it got an answer that’s good for an hour. So shorten it, wait for the **old** lifetime, then move."
+      },
+      "scene": {
+        "code": "Shorter lifetime first   ·   move   ·   wait   ·   switch off",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "A day before",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "lifetime",
+                "value": "from 3600 to 60",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "then wait",
+                "value": "an hour, the old lifetime",
+                "tone": "amber",
+                "id": "1"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The move",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "new server",
+                "value": "runs and is tested",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "the entry",
+                "value": "points to the new one",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "both",
+                "value": "answer, for now",
+                "tone": "green",
+                "id": "2"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 351,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 240,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "After it",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "watch",
+                "value": "who still asks the old one",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "nobody left?",
+                "value": "switch it off",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "lifetime",
+                "value": "back to 3600",
+                "tone": "blue",
+                "id": "2"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 678,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 424,
+              "w": 576
+            }
+          },
+          {
+            "id": "d",
+            "title": "Never the other way round",
+            "kind": "box",
+            "items": [],
+            "sub": "Switched off too early, it takes everybody along who has an old answer or an old connection.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 608,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "The client that never asks again",
+      "text": "Here’s the part that .NET developers get asked about. A single static `HttpClient` is quick, because it keeps its connection. In the run the shop moves, while four kinds of clients are busy.",
+      "keyIdea": ".NET asks DNS when it opens a connection. Limit the life of connections, and it asks again.",
+      "metrics": [
+        {
+          "label": "Static",
+          "value": "35 s late",
+          "tone": "risk"
+        },
+        {
+          "label": "Lifetime 10 s",
+          "value": "5 s late",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "The client that never asks again",
+        "source": "local",
+        "note": "Local run: .NET 10 on Linux, an own name server at the other end of a line with 20 ms for there and back. In the run connections and handlers lived 10 seconds, so that it fits into a minute.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "Who talks to which server?",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 40,
+              "step": 10,
+              "unit": "s",
+              "from": -15,
+              "rows": [
+                "one static client",
+                "connections: 10 s",
+                "factory: 10 s",
+                "a new one each time"
+              ],
+              "marks": 1
+            },
+            "cellH": 62,
+            "tCellH": 68,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 328,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 362
+          }
+        ],
+        "actors": [
+          {
+            "id": "m",
+            "kind": "mark",
+            "label": "the entry changes",
+            "tone": "slate"
+          },
+          {
+            "id": "o0",
+            "kind": "bar",
+            "label": "old",
+            "tone": "amber"
+          },
+          {
+            "id": "n0",
+            "kind": "bar",
+            "label": "new",
+            "tone": "green"
+          },
+          {
+            "id": "o1",
+            "kind": "bar",
+            "label": "old",
+            "tone": "amber"
+          },
+          {
+            "id": "n1",
+            "kind": "bar",
+            "label": "new",
+            "tone": "green"
+          },
+          {
+            "id": "o2",
+            "kind": "bar",
+            "label": "old",
+            "tone": "amber"
+          },
+          {
+            "id": "n2",
+            "kind": "bar",
+            "label": "new",
+            "tone": "green"
+          },
+          {
+            "id": "o3",
+            "kind": "bar",
+            "label": "old",
+            "tone": "amber"
+          },
+          {
+            "id": "n3",
+            "kind": "bar",
+            "label": "new",
+            "tone": "green"
+          },
+          {
+            "id": "e",
+            "kind": "mark",
+            "label": "the old one is off",
+            "tone": "red"
+          }
+        ],
+        "counters": [
+          {
+            "id": "s",
+            "label": "Static client, too long on the old one",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Four ways to use `HttpClient`, all in the same program. Every half second each of them asks the shop. The name may be remembered for 5 seconds.",
+            "ms": 3400,
+            "set": {
+              "o0": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  -15,
+                  15
+                ]
+              },
+              "o1": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  -15,
+                  15
+                ]
+              },
+              "o2": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  -15,
+                  15
+                ]
+              },
+              "o3": {
+                "in": "x",
+                "slot": 3,
+                "span": [
+                  -15,
+                  15
+                ]
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "Now the name points to a **new server**. The old one keeps running, as it should.",
+            "ms": 2700,
+            "set": {
+              "m": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0
+                ]
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "A new client each time asks for the name each time, so it’s there at once. But you know what that costs.",
+            "ms": 2800,
+            "set": {
+              "n3": {
+                "in": "x",
+                "slot": 3,
+                "span": [
+                  0.2,
+                  39.8
+                ]
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "With connections that live 10 seconds it takes until the next one is opened. The same with the factory.",
+            "ms": 2800,
+            "set": {
+              "o1": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  -15,
+                  20.2
+                ]
+              },
+              "n1": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  5.2,
+                  34.8
+                ]
+              },
+              "o2": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  -15,
+                  20.3
+                ]
+              },
+              "n2": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  5.3,
+                  34.7
+                ]
+              }
+            },
+            "lines": [
+              2,
+              3
+            ]
+          },
+          {
+            "caption": "And the static client? It has an open connection, and that one works. It has **no reason** to ask for the name again.",
+            "ms": 3100,
+            "set": {
+              "o0": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  -15,
+                  50
+                ],
+                "state": "hot",
+                "label": "old, old, old …",
+                "tone": "red"
+              }
+            },
+            "counters": {
+              "s": "35 s"
+            },
+            "tones": {
+              "s": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Only when the old server is switched off does it notice, by way of an **error**. Without that it would have gone on for days.",
+            "ms": 3200,
+            "set": {
+              "o0": {
+                "state": "live"
+              },
+              "e": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  35
+                ]
+              },
+              "n0": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  35.7,
+                  4.3
+                ]
+              }
+            },
+            "lines": [
+              1
+            ]
+          }
+        ],
+        "code": "static readonly HttpClient Client = new();\nnew SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) };\nservices.AddHttpClient(\"shop\").SetHandlerLifetime(TimeSpan.FromMinutes(5));",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "The name points to a new server, and its lifetime is 5 seconds. When does a program with one static `HttpClient` go to the new server?",
+          "options": [
+            "After 5 seconds",
+            "After a minute",
+            "Not as long as its old connection works"
+          ],
+          "answer": 2,
+          "explanation": "DNS is only asked when a connection is **opened**. A connection that is always busy never gets opened again.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "Shorter lifetime first   ·   move   ·   wait   ·   switch off",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "A day before",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "lifetime",
+                "value": "from 3600 to 60",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "then wait",
+                "value": "an hour, the old lifetime",
+                "tone": "amber",
+                "id": "1"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The move",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "new server",
+                "value": "runs and is tested",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "the entry",
+                "value": "points to the new one",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "both",
+                "value": "answer, for now",
+                "tone": "green",
+                "id": "2"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 351,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 240,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "After it",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "watch",
+                "value": "who still asks the old one",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "nobody left?",
+                "value": "switch it off",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "lifetime",
+                "value": "back to 3600",
+                "tone": "blue",
+                "id": "2"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 678,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 424,
+              "w": 576
+            }
+          },
+          {
+            "id": "d",
+            "title": "Never the other way round",
+            "kind": "box",
+            "items": [],
+            "sub": "Switched off too early, it takes everybody along who has an old answer or an old connection.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 608,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Four questions for one name",
+      "text": "In Kubernetes many teams see something strange: the name server is the busiest part of the whole cluster. The reason is a line in a file that hardly anybody has looked at.",
+      "keyIdea": "In a pod, write names on the internet with a dot at the end, or lower `ndots`.",
+      "metrics": [
+        {
+          "label": "api.example",
+          "value": "88 ms",
+          "tone": "warn"
+        },
+        {
+          "label": "api.example.",
+          "value": "22 ms",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "Four questions for one name",
+        "source": "local",
+        "note": "Local run: .NET 10 on Linux, an own name server at the other end of a line with 20 ms for there and back, with the search list and the option that Kubernetes writes into every pod. The names are shortened.",
+        "zones": [
+          {
+            "id": "r",
+            "label": "/etc/resolv.conf in a pod",
+            "sub": "",
+            "tone": "slate",
+            "icon": "doc",
+            "look": "console",
+            "layout": "column",
+            "cellW": 2000,
+            "cellH": 30,
+            "tCellH": 34,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 132,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 144
+          },
+          {
+            "id": "q",
+            "label": "What the name server gets to hear",
+            "sub": "",
+            "tone": "slate",
+            "icon": "search",
+            "look": "console",
+            "layout": "column",
+            "cellW": 2000,
+            "cellH": 30,
+            "tCellH": 34,
+            "x": 20,
+            "y": 220,
+            "w": 960,
+            "h": 192,
+            "tx": 10,
+            "ty": 240,
+            "tw": 580,
+            "th": 212
+          }
+        ],
+        "actors": [
+          {
+            "id": "r1",
+            "kind": "line",
+            "label": "nameserver 10.96.0.10",
+            "tone": "slate"
+          },
+          {
+            "id": "r2",
+            "kind": "line",
+            "label": "search shop.svc.cluster.local …",
+            "tone": "blue"
+          },
+          {
+            "id": "r3",
+            "kind": "line",
+            "label": "options ndots:5",
+            "tone": "amber"
+          },
+          {
+            "id": "q1",
+            "kind": "line",
+            "label": "api.example.shop.svc.cluster.local?",
+            "tone": "red"
+          },
+          {
+            "id": "q2",
+            "kind": "line",
+            "label": "api.example.svc.cluster.local?",
+            "tone": "red"
+          },
+          {
+            "id": "q3",
+            "kind": "line",
+            "label": "api.example.cluster.local?",
+            "tone": "red"
+          },
+          {
+            "id": "q4",
+            "kind": "line",
+            "label": "api.example?   yes: 10.77.0.2",
+            "tone": "green"
+          }
+        ],
+        "counters": [
+          {
+            "id": "n",
+            "label": "Questions",
+            "value": "…"
+          },
+          {
+            "id": "t",
+            "label": "Time",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "In a pod Kubernetes writes this file. `search` lists endings, so that `orders` alone is enough to find a service next door.",
+            "ms": 3100,
+            "set": {
+              "r1": {
+                "in": "r",
+                "slot": 0
+              },
+              "r2": {
+                "in": "r",
+                "slot": 1,
+                "state": "hot"
+              },
+              "r3": {
+                "in": "r",
+                "slot": 2
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "`ndots:5` says: a name with fewer than five dots is **short**. Try the endings first.",
+            "ms": 2700,
+            "set": {
+              "r2": {
+                "state": "live"
+              },
+              "r3": {
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "`api.example` has one dot. So it’s tried with the first ending. No such name …",
+            "ms": 2400,
+            "set": {
+              "r3": {
+                "state": "live"
+              },
+              "q1": {
+                "in": "q",
+                "slot": 0
+              }
+            },
+            "counters": {
+              "n": "1",
+              "t": "22 ms"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "… with the second, with the third …",
+            "ms": 1900,
+            "set": {
+              "q2": {
+                "in": "q",
+                "slot": 1
+              },
+              "q3": {
+                "in": "q",
+                "slot": 2
+              }
+            },
+            "counters": {
+              "n": "3",
+              "t": "66 ms"
+            },
+            "tones": {
+              "n": "warn",
+              "t": "warn"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "… and only then as it is. **Four questions** for one name, and twice as many if it also asks for IPv6.",
+            "ms": 2900,
+            "set": {
+              "q4": {
+                "in": "q",
+                "slot": 3,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "n": "4",
+              "t": "88 ms"
+            },
+            "tones": {
+              "n": "risk",
+              "t": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "With a **dot at the end** the name is complete, and there’s nothing to try. One question.",
+            "ms": 2800,
+            "set": {
+              "q1": {
+                "state": "gone"
+              },
+              "q2": {
+                "state": "gone"
+              },
+              "q3": {
+                "state": "gone"
+              },
+              "q4": {
+                "in": "q",
+                "slot": 0,
+                "label": "api.example.   yes: 10.77.0.2"
+              }
+            },
+            "counters": {
+              "n": "1",
+              "t": "22 ms"
+            },
+            "tones": {
+              "n": "ok",
+              "t": "ok"
+            },
+            "lines": [
+              2
+            ]
+          }
+        ],
+        "code": "await Dns.GetHostAddressesAsync(\"api.example\");\nawait Dns.GetHostAddressesAsync(\"api.example.\");",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "A pod looks up `api.example`, a name on the internet. How many questions does the name server get?",
+          "options": [
+            "One",
+            "Two",
+            "Four"
+          ],
+          "answer": 2,
+          "explanation": "With `ndots:5` almost every name on the internet counts as short, so all three endings are tried first.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "Shorter lifetime first   ·   move   ·   wait   ·   switch off",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "A day before",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "lifetime",
+                "value": "from 3600 to 60",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "then wait",
+                "value": "an hour, the old lifetime",
+                "tone": "amber",
+                "id": "1"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The move",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "new server",
+                "value": "runs and is tested",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "the entry",
+                "value": "points to the new one",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "both",
+                "value": "answer, for now",
+                "tone": "green",
+                "id": "2"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 351,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 240,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "After it",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "watch",
+                "value": "who still asks the old one",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "nobody left?",
+                "value": "switch it off",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "lifetime",
+                "value": "back to 3600",
+                "tone": "blue",
+                "id": "2"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 678,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 424,
+              "w": 576
+            }
+          },
+          {
+            "id": "d",
+            "title": "Never the other way round",
+            "kind": "box",
+            "items": [],
+            "sub": "Switched off too early, it takes everybody along who has an old answer or an old connection.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 608,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Five seconds, again and again",
+      "text": "“Sometimes a call takes exactly five seconds longer.” Round numbers like this one are a gift: they’re never the work itself, always somebody’s **time limit**.",
+      "keyIdea": "Exactly 5 seconds more? Look at the name servers.",
+      "metrics": [
+        {
+          "label": "Healthy",
+          "value": "0.02 s",
+          "tone": "ok"
+        },
+        {
+          "label": "First one dead",
+          "value": "5.03 s",
+          "tone": "risk"
+        }
+      ],
+      "sim": {
+        "title": "Five seconds, again and again",
+        "source": "local",
+        "note": "Local run: .NET 10 on Linux, an own name server at the other end of a line with 20 ms for there and back, with a second one in the list that doesn’t answer.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "One lookup, two name servers in the list",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 5200,
+              "step": 1000,
+              "unit": "ms",
+              "rows": [
+                "the first name server",
+                "the second one",
+                "timeout:1"
+              ]
+            },
+            "cellH": 70,
+            "tCellH": 80,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 270,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 306
+          }
+        ],
+        "actors": [
+          {
+            "id": "a",
+            "kind": "bar",
+            "label": "asked, no answer, waiting …",
+            "tone": "red"
+          },
+          {
+            "id": "b",
+            "kind": "bar",
+            "label": "20 ms",
+            "tone": "green"
+          },
+          {
+            "id": "c",
+            "kind": "bar",
+            "label": "1.0 s",
+            "tone": "amber"
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "One lookup",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Two name servers are in the list, to be on the safe side. The first one died last night.",
+            "ms": 2500,
+            "set": {},
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "Every lookup still asks the **first** one, and waits for an answer that never comes.",
+            "ms": 2600,
+            "set": {
+              "a": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  2500
+                ]
+              }
+            },
+            "counters": {
+              "t": "2.5 s"
+            },
+            "tones": {
+              "t": "warn"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Five seconds. That’s what Linux waits if you don’t say anything else.",
+            "ms": 2500,
+            "set": {
+              "a": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  5000
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "5.0 s"
+            },
+            "tones": {
+              "t": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Then the second one is asked, and it answers after 20 ms.",
+            "ms": 2300,
+            "set": {
+              "a": {
+                "state": "live"
+              },
+              "b": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  5000,
+                  29
+                ]
+              }
+            },
+            "counters": {
+              "t": "5.03 s"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "The next lookup starts with the dead one **again**. So every new connection takes five seconds longer, and everything else looks healthy.",
+            "ms": 3300,
+            "set": {
+              "b": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "With `timeout:1` it’s one second. Better, but the cure is another one: watch your name servers, and keep connections open.",
+            "ms": 3200,
+            "set": {
+              "c": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  1024
+                ]
+              }
+            },
+            "counters": {
+              "t": "1.02 s"
+            },
+            "tones": {
+              "t": "warn"
+            },
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "nameserver 10.77.0.9     # died last night\nnameserver 10.77.0.2\noptions timeout:1",
+        "lang": "text"
+      },
+      "scene": {
+        "code": "Shorter lifetime first   ·   move   ·   wait   ·   switch off",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "A day before",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "lifetime",
+                "value": "from 3600 to 60",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "then wait",
+                "value": "an hour, the old lifetime",
+                "tone": "amber",
+                "id": "1"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The move",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "new server",
+                "value": "runs and is tested",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "the entry",
+                "value": "points to the new one",
+                "tone": "teal",
+                "id": "1"
+              },
+              {
+                "text": "both",
+                "value": "answer, for now",
+                "tone": "green",
+                "id": "2"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 351,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 240,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "After it",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "watch",
+                "value": "who still asks the old one",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "nobody left?",
+                "value": "switch it off",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "lifetime",
+                "value": "back to 3600",
+                "tone": "blue",
+                "id": "2"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 678,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 424,
+              "w": 576
+            }
+          },
+          {
+            "id": "d",
+            "title": "Never the other way round",
+            "kind": "box",
+            "items": [],
+            "sub": "Switched off too early, it takes everybody along who has an old answer or an old connection.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 608,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Is it really DNS?",
+      "text": "Before you blame DNS, read the message. .NET tells you quite exactly how far a request got.",
+      "question": {
+        "prompt": "Your app says “Connection refused (api.shop.example:443)”. Is it DNS?",
+        "options": [
+          "Yes, the name wasn’t found",
+          "No, the name was found, but nobody answers on this port",
+          "You can’t tell"
+        ],
+        "answer": 1,
+        "explanation": "To be refused you need an address first. DNS did its job. Look at the port, and whether the server is running."
+      },
+      "scene": {
+        "code": "HttpRequestException.HttpRequestError tells them apart",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "What .NET says, and what it means",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Name or service not known",
+                  "185 ms",
+                  "this name doesn’t exist",
+                  "a typo, the zone"
+                ],
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Resource temporarily unavailable",
+                  "10 s",
+                  "no name server answers",
+                  "resolv.conf, port 53"
+                ],
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Connection refused",
+                  "68 ms",
+                  "the name is fine, nobody listens there",
+                  "the port, is it running?"
+                ],
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "canceled … Timeout … elapsing",
+                  "your limit",
+                  "no answer at all",
+                  "a firewall, a wrong address"
+                ],
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "The message says",
+              "After",
+              "It means",
+              "Look at"
+            ],
+            "widths": [
+              1.45,
+              0.65,
+              1.5,
+              1.2
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "The first two are DNS",
+            "kind": "box",
+            "items": [],
+            "sub": "HttpRequestError.NameResolutionError",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 341,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 412,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "The others aren’t",
+            "kind": "box",
+            "items": [],
+            "sub": "The address was found. Stop looking at DNS.",
+            "tone": "slate",
+            "at": {
+              "x": 514,
+              "y": 341,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 528,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "A name is looked up when a connection is **opened**. The answer lives as long as its owner says, a connection as long as you let it. Both can be old.\n\nIn an interview, `HttpClient` and DNS nearly always come together. Say it in one sentence: “One client, but its connections don’t live for ever.”",
+      "scene": {
+        "code": "Asked when connecting   ·   remembered for a while",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "Who remembers",
+            "kind": "rows",
+            "items": [
+              {
+                "text": ".NET",
+                "value": "nothing",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "the resolver",
+                "value": "as long as allowed",
+                "tone": "blue",
+                "id": "1"
+              },
+              {
+                "text": "a connection",
+                "value": "as long as it’s open",
+                "tone": "red",
+                "id": "2"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "So that it moves",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "lifetime",
+                "value": "short, before the move",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "connections",
+                "value": "PooledConnectionLifetime",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "old server",
+                "value": "stays on for a while",
+                "tone": "green",
+                "id": "2"
+              }
+            ],
+            "tone": "green",
+            "at": {
+              "x": 351,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 256,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "When it’s slow",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "4 questions",
+                "value": "ndots:5, add a dot",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "5 seconds",
+                "value": "a dead name server",
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "text": "each time",
+                "value": "keep connections",
+                "tone": "green",
+                "id": "2"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 678,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 422,
+              "w": 576
+            }
+          },
+          {
+            "id": "p",
+            "title": "Measured",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "35 s",
+                "value": "static client, too long",
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "text": "88 → 22 ms",
+                "value": "a dot at the end",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "5.0 s",
+                "value": "with a dead name server",
+                "tone": "red",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 588,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "DNS turns a name into an address. My computer asks a **resolver**, and if that one doesn’t know, it asks its way from the root down to the owner of the name. Then it remembers the answer for as long as the owner has written into the entry, the **TTL**.\n\nFor .NET one thing matters: `HttpClient` only looks up a name when it **opens** a connection. A static client that’s always busy keeps its connection, and so it can stay on an old server for days. That’s why I set `PooledConnectionLifetime` to a few minutes, or use `IHttpClientFactory`.\n\nFor a move I shorten the TTL the day before, let both servers run, change the entry, and switch the old one off when nobody asks it any more.",
+    "codeCaption": "With .NET 9 and later `UseSocketsHttpHandler` sets up the handler without a line of extra code.",
+    "code": "var builder = WebApplication.CreateBuilder(args);\n\nbuilder.Services.AddHttpClient<ShopClient>(client => client.BaseAddress = new Uri(\"https://api.shop.example\"))\n    .UseSocketsHttpHandler((handler, _) =>\n    {\n        // Open a new connection after five minutes at the latest, and look up the name again.\n        handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);\n        // Don't wait for ever if the address leads to nowhere.\n        handler.ConnectTimeout = TimeSpan.FromSeconds(3);\n    })\n    // The handler renews its connections itself, so the factory needn't replace it.\n    .SetHandlerLifetime(Timeout.InfiniteTimeSpan);\n\nvar app = builder.Build();\napp.MapGet(\"/orders/{id:int}\", async (int id, ShopClient shop) =>\n{\n    try { return Results.Ok(await shop.GetOrderAsync(id)); }\n    catch (HttpRequestException e) when (e.HttpRequestError == HttpRequestError.NameResolutionError)\n    {\n        // The name wasn't found, or no name server answered. The other side may be fine.\n        return Results.Problem(\"The shop can't be found at the moment.\", statusCode: 503);\n    }\n});\napp.Run();\n\npublic class ShopClient(HttpClient http)\n{\n    public Task<Order?> GetOrderAsync(int id) => http.GetFromJsonAsync<Order>($\"/orders/{id}\");\n}\n\npublic record Order(int Id, decimal Total);",
+    "codeStandalone": false,
+    "traps": [
+      "One static `HttpClient` without `PooledConnectionLifetime`. It never notices that a name has moved.",
+      "Switching off the old server right after the change. Old answers live on until their lifetime is over.",
+      "Shortening the lifetime at the moment of the move. It has to happen **before**, by at least the old lifetime.",
+      "Believing that .NET remembers names. Three lookups were three questions to the name server.",
+      "Blaming DNS for “Connection refused”. For that message the name had to be found first."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "When does `HttpClient` look up a name?",
+      "options": [
+        "For every request",
+        "When it opens a new connection",
+        "Once, when the program starts"
+      ],
+      "answer": 1,
+      "explanation": "That’s why a client whose connection is always busy doesn’t notice a move."
+    },
+    {
+      "prompt": "What does the TTL in a DNS entry say?",
+      "options": [
+        "How long the server may take to answer",
+        "How long others may remember the answer",
+        "When the name expires"
+      ],
+      "answer": 1,
+      "explanation": "It’s the owner’s promise: for this long the answer is good enough."
+    },
+    {
+      "prompt": "You want to move a server without anyone noticing. What comes first?",
+      "options": [
+        "Switch off the old server",
+        "Shorten the TTL and wait for as long as the old TTL",
+        "Change the address"
+      ],
+      "answer": 1,
+      "explanation": "Only when all long-lived answers are gone does a change take effect quickly."
+    },
+    {
+      "prompt": "In a pod, looking up `api.example.com` sends four questions. Why?",
+      "options": [
+        "Kubernetes checks every name twice",
+        "The name counts as short, so the search endings are tried first",
+        "The name server is overloaded"
+      ],
+      "answer": 1,
+      "explanation": "`ndots:5`: everything with fewer than five dots is first tried with each ending."
+    },
+    {
+      "prompt": "New connections take exactly 5 seconds longer, open ones are quick. What do you suspect?",
+      "options": [
+        "A slow query",
+        "The first name server in the list doesn’t answer",
+        "The garbage collector"
+      ],
+      "answer": 1,
+      "explanation": "Linux waits 5 seconds before it asks the next one. And it only concerns new connections, because only they need a name."
+    }
+  ]
+}

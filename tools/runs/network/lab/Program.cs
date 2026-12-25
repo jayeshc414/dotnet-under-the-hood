@@ -2,11 +2,13 @@
 using System.Diagnostics;
 using NetworkLab;
 
-if (args is ["certificates"]) { Certificates.For("api.lab"); return; }
+if (args is ["prepare"]) { Certificates.For("api.lab"); Certificates.For("shop.lab"); Certificates.For("api.lab", -30, -1, "expired"); Certificates.For("api.lab", 1, 90, "early"); Certificates.For("billing", client: true); Certificates.Short(TimeSpan.FromSeconds(12)); Certificates.WriteLive(); Certificates.WithAddress(); return; }
 if (args is ["server", ..]) { await Servers.RunAsync(args[1..]); return; }
 var jobs = new Dictionary<string, Func<string[], Task>>
 {
     ["steps"] = Journey.StepsAsync, ["calls"] = Journey.CallsAsync, ["sizes"] = Journey.SizesAsync, ["reuse"] = Journey.ReuseAsync,
+    ["move"] = Names.MoveAsync, ["lookups"] = Names.LookupsAsync, ["errors"] = Names.ErrorsAsync,
+    ["certificates"] = Tls.ErrorsAsync, ["handshake"] = Tls.HandshakeAsync, ["listener"] = Tls.ListenerAsync, ["renew"] = Tls.RenewAsync, ["midnight"] = Tls.MidnightAsync, ["reader"] = Tls.ReaderAsync,
 };
 if (args.Length == 0 || !jobs.TryGetValue(args[0], out var job)) { Console.WriteLine("jobs: " + string.Join(", ", jobs.Keys)); return; }
 await job(args[1..]);
