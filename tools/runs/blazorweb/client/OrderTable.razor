@@ -1,0 +1,60 @@
+@* The order list of a back office, in several ways: all rows, all rows but the search waits, only the visible rows, one page from the server *@
+@using Microsoft.AspNetCore.Components.Web.Virtualization
+@inject IRows Rows
+
+<style>table { border-collapse: collapse; width: 100% } td, th { padding: 6px 10px; border-bottom: 1px solid #ddd; text-align: left; white-space: nowrap; height: 24px } .badge { padding: 2px 8px; border-radius: 9px; background: #eee } .paid { background: #cfe8d5 }</style>
+<label>Search <input id="search" value="@_text" @oninput="e => SearchAsync(e.Value?.ToString() ?? string.Empty)" /></label>
+<p id="count">@_total orders</p>
+<table>
+    <thead><tr><th>Number</th><th>Customer</th><th>City</th><th>Date</th><th>Total</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+        @if (Way == "visible")
+        {
+            <Virtualize Items="_shown" ItemSize="37" SpacerElement="tr">
+                @Row(context)
+            </Virtualize>
+        }
+        else
+        {
+            @foreach (var order in _shown) { @Row(order) }
+        }
+    </tbody>
+</table>
+@if (_opened is not null) { <p id="opened">Order @_opened.Number</p> }
+
+@code {
+    [Parameter] public string Way { get; set; } = "all";
+    [Parameter] public int Count { get; set; } = 10_000;
+    private OrderRow[] _all = [];
+    private List<OrderRow> _shown = [];
+    private OrderRow? _opened;
+    private string _text = "";
+    private int _total, _search;
+
+    private RenderFragment<OrderRow> Row => order =>
+        @<tr @key="order.Number">
+            <td>@order.Number</td>
+            <td>@order.Customer</td>
+            <td>@order.City</td>
+            <td>@order.Date.ToString("d MMM yyyy")</td>
+            <td>@order.Total.ToString("0.00") €</td>
+            <td><StatusBadge Status="@order.Status" /></td>
+            <td><button @onclick="() => _opened = order">Open</button></td>
+        </tr>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Way == "page") { await LoadPageAsync(); return; }
+        _all = await Rows.AllAsync(Count); Filter();
+    }
+
+    private void Filter() { _shown = _all.Where(o => o.Customer.Contains(_text, StringComparison.OrdinalIgnoreCase)).ToList(); _total = _shown.Count; }
+    private async Task LoadPageAsync() { var page = await Rows.PageAsync(Count, _text, 0, 50); _shown = [.. page.Items]; _total = page.Total; }
+
+    private async Task SearchAsync(string text)
+    {
+        _text = text; var mine = ++_search;
+        if (Way is "waits" or "page") { await Task.Delay(300); if (mine != _search) { return; } }
+        if (Way == "page") { await LoadPageAsync(); } else { Filter(); }
+    }
+}
