@@ -25,6 +25,21 @@ static class Clients
         Tell.Line($"the next request works again after {from.Elapsed.TotalSeconds:0} s; sockets: {Sockets()}");
         using var one = new HttpClient(new SocketsHttpHandler { UseProxy = false }); w.Restart(); await Task.WhenAll(Enumerable.Range(0, 20).Select(async _ => { for (var i = 0; i < limit / 20; i++) { await one.GetStringAsync(Api); } })); Tell.Line($"one client: {limit} requests in {w.Elapsed.TotalSeconds:0.0} s; sockets: {Sockets()}");
     }
+    /// <summary>An evening: calm, then busy. Each request makes a client of its own. When do the ports run out?</summary>
+    public static async Task RushAsync(string[] args)
+    {
+        var plan = args.Length > 0 ? args.Select(a => a.Split('x')).Select(a => (Rate: int.Parse(a[0]), Seconds: int.Parse(a[1]))).ToArray() : [(300, 80), (700, 60)]; var w = Stopwatch.StartNew(); int good = 0, bad = 0; var first = ""; var all = new List<Task>(); var next = 0.0; using var one = new HttpClient(new SocketsHttpHandler { UseProxy = false }); var shared = Environment.GetEnvironmentVariable("LAB_ONE") == "yes";
+        foreach (var (rate, seconds) in plan)
+        {
+            var end = next + seconds; while (next < end)
+            {
+                if (next > 0 && (int)next % 10 == 0 && next - (int)next < 0.05) { var (g, b) = (Interlocked.Exchange(ref good, 0), Interlocked.Exchange(ref bad, 0)); Tell.Line($"{next,4:0} s  {rate} requests a second; {Sockets()}; answered {g}, failed {b}"); }
+                for (var i = 0; i < rate / 20; i++) { all.Add(Task.Run(async () => { try { if (shared) { await one.GetStringAsync(Api); } else { using var c = new HttpClient(new SocketsHttpHandler { UseProxy = false }); await c.GetStringAsync(Api); } Interlocked.Increment(ref good); } catch (Exception e) { Interlocked.Increment(ref bad); if (Interlocked.CompareExchange(ref first, $"{w.Elapsed.TotalSeconds:0} s: {e.GetType().Name}: {e.Message}{(e.InnerException is { } x ? " <- " + x.GetType().Name + ": " + x.Message : "")}", "") == "") { Tell.Line("first error at " + first); } } })); }
+                next += 0.05; var wait = next - w.Elapsed.TotalSeconds; if (wait > 0) { await Task.Delay(TimeSpan.FromSeconds(wait)); }
+            }
+        }
+        await Task.WhenAll(all); Tell.Line($"the end after {w.Elapsed.TotalSeconds:0} s; {Sockets()}");
+    }
     static string Sockets() { using var p = Process.Start(new ProcessStartInfo("ss", ["-tanH", "dst", "10.77.0.2"]) { RedirectStandardOutput = true })!; return string.Join(", ", p.StandardOutput.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries).GroupBy(l => l.Split(' ')[0]).Select(g => $"{g.Key} {g.Count()}").DefaultIfEmpty("none")); }
 
     /// <summary>Two people, one client. What does the server see?</summary>

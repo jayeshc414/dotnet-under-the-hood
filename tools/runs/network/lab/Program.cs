@@ -10,10 +10,10 @@ var jobs = new Dictionary<string, Func<string[], Task>>
 {
     ["steps"] = Journey.StepsAsync, ["calls"] = Journey.CallsAsync, ["sizes"] = Journey.SizesAsync, ["reuse"] = Journey.ReuseAsync,
     ["move"] = Names.MoveAsync, ["lookups"] = Names.LookupsAsync, ["errors"] = Names.ErrorsAsync,
-    ["certificates"] = Tls.ErrorsAsync, ["handshake"] = Tls.HandshakeAsync, ["listener"] = Tls.ListenerAsync, ["renew"] = Tls.RenewAsync, ["midnight"] = Tls.MidnightAsync, ["reader"] = Tls.ReaderAsync,
+    ["certificates"] = Tls.ErrorsAsync, ["handshake"] = Tls.HandshakeAsync, ["listener"] = Tls.ListenerAsync, ["renew"] = Tls.RenewAsync, ["fade"] = Tls.FadeAsync, ["midnight"] = Tls.MidnightAsync, ["reader"] = Tls.ReaderAsync,
     ["many"] = Versions.ManyAsync, ["first"] = Versions.FirstAsync, ["line"] = Versions.LineAsync, ["choice"] = Versions.ChoiceAsync, ["loss"] = Versions.LossAsync, ["streams"] = Versions.StreamsAsync,
-    ["ports"] = Clients.PortsAsync, ["cookies"] = Clients.CookiesAsync, ["limits"] = Clients.LimitsAsync, ["large"] = Clients.LargeAsync, ["forgotten"] = Clients.ForgottenAsync, ["crowd"] = Clients.CrowdAsync, ["defaults"] = Clients.DefaultsAsync, ["patience"] = Clients.PatienceAsync,
-    ["caller"] = Behind.CallerAsync, ["gateway"] = Behind.GatewayAsync, ["balance"] = Behind.BalanceAsync, ["idle"] = Behind.IdleAsync, ["company"] = Behind.CompanyAsync, ["ask"] = Behind.AskAsync,
+    ["ports"] = Clients.PortsAsync, ["cookies"] = Clients.CookiesAsync, ["limits"] = Clients.LimitsAsync, ["large"] = Clients.LargeAsync, ["forgotten"] = Clients.ForgottenAsync, ["crowd"] = Clients.CrowdAsync, ["defaults"] = Clients.DefaultsAsync, ["patience"] = Clients.PatienceAsync, ["rush"] = Clients.RushAsync,
+    ["caller"] = Behind.CallerAsync, ["gateway"] = Behind.GatewayAsync, ["balance"] = Behind.BalanceAsync, ["idle"] = Behind.IdleAsync, ["company"] = Behind.CompanyAsync, ["customer"] = Behind.CustomerAsync, ["ask"] = Behind.AskAsync,
     ["upgrade"] = Open.UpgradeAsync, ["quiet"] = Open.QuietAsync, ["events"] = Open.EventsAsync, ["cut"] = Open.CutAsync, ["return"] = Open.ReturnAsync, ["deploy"] = Open.DeployAsync,
 };
 if (args.Length == 0 || !jobs.TryGetValue(args[0], out var job)) { Console.WriteLine("jobs: " + string.Join(", ", jobs.Keys)); return; }

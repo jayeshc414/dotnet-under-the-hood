@@ -60,6 +60,22 @@ static class Tls
         Tell.Line($"{(DateTime.UtcNow - ends).TotalSeconds,6:0.0} s  end");
     }
 
+    /// <summary>A hundred partners, each of which renews its connections now and then. How many still get through after the end of the certificate?</summary>
+    public static async Task FadeAsync(string[] args)
+    {
+        var ends = (await ShownAsync(5108))!.NotAfter.ToUniversalTime(); var random = new Random(1); var good = new int[40]; var last = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+        await Task.WhenAll(Enumerable.Range(0, 100).Select(async i =>
+        {
+            using var c = new HttpClient(Journey.Handler(h => h.PooledConnectionLifetime = TimeSpan.FromSeconds(2 + random.NextDouble() * 22)));
+            while (DateTime.UtcNow < ends.AddSeconds(26))
+            {
+                var slot = (int)Math.Floor(((DateTime.UtcNow - ends).TotalSeconds + 6) / 2); try { await c.GetStringAsync("https://api.lab:5108/"); if (slot is >= 0 and < 40) { Interlocked.Increment(ref good[slot]); } } catch (HttpRequestException e) { last.AddOrUpdate(e.InnerException?.Message ?? e.Message, 1, (_, n) => n + 1); }
+                await Task.Delay(500);
+            }
+        }));
+        Tell.Line($"answers in 2 seconds, from 6 s before the end: {string.Join(", ", good.Take(16))}"); foreach (var (text, n) in last) { Tell.Line($"{n}x {text}"); }
+    }
+
     static X509Certificate2 SelfMade()
     {
         using var key = System.Security.Cryptography.RSA.Create(2048); var r = new CertificateRequest("CN=api.lab", key, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);

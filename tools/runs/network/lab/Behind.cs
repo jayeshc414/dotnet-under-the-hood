@@ -43,6 +43,7 @@ static class Behind
             var w = Stopwatch.StartNew(); try { await Task.Delay(ms, token ? c.RequestAborted : default); } catch (OperationCanceledException) { Log.Enqueue($"stopped after {w.Ms():0} ms, no order"); return Results.Empty; }
             Log.Enqueue($"finished after {w.Ms():0} ms, order {Interlocked.Increment(ref _orders)} is saved; the caller is {(c.RequestAborted.IsCancellationRequested ? "gone" : "still there")}"); return Results.Ok();
         });
+        app.MapPost("/firewall", (bool closed) => { NameServer.Records["api.lab"] = (closed ? "10.77.0.9" : "10.77.0.2", 60); });      // closed: nobody answers directly, only the company's proxy still finds the way
         app.MapGet("/log", () => { var all = string.Join(" | ", Log); Log.Clear(); return all; }); return app;
     }
 
@@ -77,7 +78,7 @@ static class Behind
     }
 
     // ---- the caller's side
-    static HttpClient Client(Action<SocketsHttpHandler>? more = null) => new(Journey.Handler(more)) { Timeout = TimeSpan.FromSeconds(30) };
+    static HttpClient Client(Action<SocketsHttpHandler>? more = null) => new(Journey.Handler(more)) { Timeout = TimeSpan.FromSeconds(int.Parse(Environment.GetEnvironmentVariable("LAB_PATIENCE") ?? "30")) };
     static Task<string> LogAsync() => Client().GetStringAsync("http://10.77.0.2:6001/log");
 
     /// <summary>What an app behind a proxy believes about its caller.</summary>
@@ -140,6 +141,20 @@ static class Behind
             var start = new ProcessStartInfo(Environment.ProcessPath!, ["ask", url]) { RedirectStandardOutput = true }; if (proxy != "") { start.Environment["HTTP_PROXY"] = start.Environment["HTTPS_PROXY"] = proxy; start.Environment["NO_PROXY"] = no; } if (trust != "") { start.Environment["SSL_CERT_FILE"] = trust; }
             using var p = Process.Start(start)!; var got = (await p.StandardOutput.ReadToEndAsync()).Trim(); await p.WaitForExitAsync(); Tell.Line($"{what,-40} {got}\n{"",41}the proxy saw: {await LogAsync() switch { "" => "nothing", var l => l }}");
         }
+    }
+    /// <summary>The first day at a customer's: nothing goes out directly. The same calls by .NET and by curl.</summary>
+    public static async Task CustomerAsync(string[] args)
+    {
+        await Client().PostAsync("http://10.77.0.2:6001/firewall?closed=true", null); await LogAsync(); const string Partner = "https://api.lab:8443/plain/", Stock = "http://stock.corp:6001/", ByNumber = "http://10.77.0.3:6001/"; var root = Path.Combine(Certificates.Folder, "company.crt");
+        foreach (var (what, proxy, no, trust, urls) in new[] { ("no variables", "", "", "", new[] { Partner, Stock }), ("HTTPS_PROXY and HTTP_PROXY", "3128", "", "", [Partner, Stock]), ("NO_PROXY=*.corp,10.77.0.0/16", "3128", "*.corp,10.77.0.0/16", "", [Stock, ByNumber]), ("NO_PROXY=.corp,10.77.0.3", "3128", ".corp,10.77.0.3", "", [Partner, Stock, ByNumber]), ("another customer, the proxy opens HTTPS", "3129", ".corp,10.77.0.3", "", [Partner]), ("… and its root is installed", "3129", ".corp,10.77.0.3", root, [Partner]) })
+        {
+            foreach (var url in urls)
+            {
+                async Task<string> RunAsync(string program, params string[] more) { var start = new ProcessStartInfo(program, more) { RedirectStandardOutput = true, RedirectStandardError = true }; if (proxy != "") { foreach (var v in new[] { "HTTP_PROXY", "HTTPS_PROXY", "http_proxy" }) { start.Environment[v] = "http://10.77.0.2:" + proxy; } start.Environment["NO_PROXY"] = no; } if (trust != "") { start.Environment["SSL_CERT_FILE"] = trust; } start.Environment["LAB_PATIENCE"] = "10"; using var p = Process.Start(start)!; var text = p.StandardOutput.ReadToEndAsync(); var error = p.StandardError.ReadToEndAsync(); await p.WaitForExitAsync(); return (await text + " " + await error).Trim().Split('\n')[0]; }
+                Tell.Line($"{what,-40} {url}\n   .NET: {await RunAsync(Environment.ProcessPath!, "ask", url)}\n   curl: {await RunAsync("curl", ["-sS", "-m", "10", "--cacert", trust != "" ? trust : Path.Combine(Certificates.Folder, "root.crt"), url])}\n   the proxy: {await LogAsync() switch { "" => "nothing", var l => l }}");
+            }
+        }
+        await Client().PostAsync("http://10.77.0.2:6001/firewall?closed=false", null);
     }
     public static async Task AskAsync(string[] args) { try { using var c = Client(h => { h.UseProxy = true; if (Environment.GetEnvironmentVariable("SSL_CERT_FILE") is not null) { h.SslOptions.CertificateChainPolicy = null; } }); c.DefaultRequestHeaders.Authorization = new("Bearer", "ada"); using var r = await c.GetAsync(args[0]); Tell.Line($"{(int)r.StatusCode} {await r.Content.ReadAsStringAsync()}"); } catch (Exception e) { Tell.Line($"{e.GetType().Name}: {e.Message}{(e.InnerException is { } i ? $" <- {i.Message}" : "")}"); } }
 }

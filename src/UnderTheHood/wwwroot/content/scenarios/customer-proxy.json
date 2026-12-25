@@ -1,0 +1,289 @@
+{
+  "id": "customer-proxy",
+  "title": "Monday at the customer's, and nothing gets out",
+  "setup": "You're installing your price service at a customer's, in their own data centre. In the office it ran for weeks. It fetches prices from a **supplier** on the internet, and asks the customer's own **stock** service what's available.\n\nNow it runs there in a container. After ten minutes the log is red, and three people are standing behind you.",
+  "stages": [
+    {
+      "title": "The first error",
+      "prompt": "The supplier hangs, the stock service answers. The admin says: \"The internet works here. Look, my browser opens their page at once.\" What do you do?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "The log of your service",
+          "caption": "",
+          "lines": [
+            {
+              "time": "10:02:11",
+              "level": "info",
+              "text": "GET https://api.supplier.example/prices"
+            },
+            {
+              "time": "10:02:21",
+              "level": "error",
+              "text": "TaskCanceledException: The request was canceled due to the configured HttpClient.Timeout of 10 seconds elapsing."
+            },
+            {
+              "time": "10:02:21",
+              "level": "info",
+              "text": "GET http://stock.corp.example/articles"
+            },
+            {
+              "time": "10:02:21",
+              "level": "info",
+              "text": "200 OK"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The supplier is slow today. Raise the time limit to 100 seconds.",
+          "verdict": "bad",
+          "consequence": "Now it waits ten times as long, and then fails all the same. A slow server would at least accept the connection. Here **nobody** answers."
+        },
+        {
+          "text": "Ask for a hole in the firewall, for this one server.",
+          "verdict": "ok",
+          "consequence": "For a system in production that can even be the better way. But here such a request takes two weeks, and there's a way out already, or the admin's browser wouldn't work either."
+        },
+        {
+          "text": "Ask how traffic leaves this house. The browser probably uses a proxy that your service knows nothing about.",
+          "verdict": "best",
+          "consequence": "That's it. The firewall throws packets away without a word, so you see a time limit and not an error. The browser got the address of the **proxy** from the company's settings. You set `HTTPS_PROXY` and `HTTP_PROXY`, restart, and the prices are there."
+        },
+        {
+          "text": "The name server is broken. Put the address into `/etc/hosts`.",
+          "verdict": "bad",
+          "consequence": "The name was found. If it hadn't been, the error would have come at once, and it would have said \"Name or service not known\"."
+        }
+      ]
+    },
+    {
+      "title": "Now the other one is red",
+      "prompt": "The prices arrive. But the stock service, which has worked all morning, now refuses you. What has happened?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "Two minutes later",
+          "caption": "",
+          "lines": [
+            {
+              "time": "10:31:40",
+              "level": "info",
+              "text": "GET https://api.supplier.example/prices"
+            },
+            {
+              "time": "10:31:40",
+              "level": "info",
+              "text": "200 OK"
+            },
+            {
+              "time": "10:31:40",
+              "level": "info",
+              "text": "GET http://stock.corp.example/articles"
+            },
+            {
+              "time": "10:31:40",
+              "level": "error",
+              "text": "403 Forbidden: The company proxy doesn't know this host."
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "What you had changed",
+          "caption": "",
+          "code": "HTTP_PROXY=http://proxy.corp.example:3128\nHTTPS_PROXY=http://proxy.corp.example:3128",
+          "lang": "text"
+        }
+      ],
+      "choices": [
+        {
+          "text": "The token for the stock service has expired. Ask for a new one.",
+          "verdict": "bad",
+          "consequence": "The stock service never saw this request. Read the text of the answer: it's the **proxy** that's speaking."
+        },
+        {
+          "text": "The call to the stock service now goes through the proxy too. Tell the program what it should reach directly, with `NO_PROXY`.",
+          "verdict": "best",
+          "consequence": "From the moment a proxy is set, **every** call goes there. The proxy is meant for the way out, and has never heard of the customer's own servers. `NO_PROXY` lists the exceptions."
+        },
+        {
+          "text": "Take the variables away, and set the proxy in the code, only for the client that calls the supplier.",
+          "verdict": "ok",
+          "consequence": "That works, and it's precise: one named client gets a `WebProxy`. If the address comes from the settings, it's even a good solution. But two libraries that you also use have clients of their own, and they'll need the way out as well."
+        },
+        {
+          "text": "Remove the variables again. The stock service is more important.",
+          "verdict": "bad",
+          "consequence": "Then you're back at 10:02."
+        }
+      ]
+    },
+    {
+      "title": "curl works, your program doesn’t",
+      "prompt": "The admin adds the line that they use on all their servers. `curl` gets through at once. Your program still gets the 403. \"So it's your software\", says the admin. Is it?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "The line from the admin",
+          "caption": "",
+          "code": "NO_PROXY=*.corp.example,10.77.0.0/16",
+          "lang": "text"
+        },
+        {
+          "kind": "table",
+          "title": "Tried on the same machine, one after the other",
+          "caption": "",
+          "columns": [
+            "Address",
+            "NO_PROXY",
+            "curl",
+            "Your program"
+          ],
+          "rows": [
+            [
+              "http://10.77.0.3",
+              "`10.77.0.0/16`",
+              "200",
+              "**403**"
+            ],
+            [
+              "http://stock.corp.example",
+              "`*.corp.example`",
+              "403",
+              "403"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Reinstall .NET. curl proves that the network is all right.",
+          "verdict": "bad",
+          "consequence": "The network is all right, and so is .NET. They just read the same line in different ways."
+        },
+        {
+          "text": "Set `UseProxy = false` in the program.",
+          "verdict": "bad",
+          "consequence": "Then the stock service works, and the supplier doesn't. You only change which half is broken."
+        },
+        {
+          "text": "Write it the way .NET reads it: `.corp.example` with a dot in front, and every address one by one.",
+          "verdict": "best",
+          "consequence": "With `NO_PROXY=.corp.example,10.77.0.3` both get through, curl and your program. There's **no standard** for this variable. curl understands address ranges, .NET doesn't, and a star in front of a name works in neither. And nobody complains about an entry that has no effect."
+        },
+        {
+          "text": "Set `HttpClient.DefaultProxy` at the start, with a list of exceptions of your own.",
+          "verdict": "ok",
+          "consequence": "`WebProxy` takes regular expressions, so ranges are possible too. That's worth it if the customer has fifty networks. For two entries it's code that somebody has to look after."
+        }
+      ]
+    },
+    {
+      "title": "The second customer",
+      "prompt": "In the next house you're prepared: all three variables are set before the first start. And still every call to the supplier fails. What now?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "Your program, and curl",
+          "caption": "",
+          "lines": [
+            {
+              "time": "",
+              "level": "error",
+              "text": "HttpRequestException: The SSL connection could not be established, see inner exception."
+            },
+            {
+              "time": "",
+              "level": "error",
+              "text": "The remote certificate is invalid because of errors in the certificate chain: PartialChain"
+            },
+            {
+              "time": "",
+              "level": "warn",
+              "text": "curl: (60) SSL certificate problem: unable to get local issuer certificate"
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "title": "The certificate that arrives",
+          "caption": "",
+          "columns": [
+            "",
+            "In your office",
+            "At this customer’s"
+          ],
+          "rows": [
+            [
+              "Name",
+              "api.supplier.example",
+              "api.supplier.example"
+            ],
+            [
+              "Signed by",
+              "Let's Encrypt",
+              "**Company Inspection CA**"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Accept every certificate, but only for this customer: `(_, _, _, _) => true`.",
+          "verdict": "bad",
+          "consequence": "From then on your service talks to **anybody** who gets onto the line and claims to be the supplier. And \"only for this customer\" will still be there in three years, because nobody dares to remove it."
+        },
+        {
+          "text": "Ask them to leave the supplier out of the inspection.",
+          "verdict": "ok",
+          "consequence": "The cleanest solution, and for banks and health portals companies usually do that anyway. Ask for it today. Until somebody has decided, you need the other way."
+        },
+        {
+          "text": "Write to the supplier that their certificate is broken.",
+          "verdict": "bad",
+          "consequence": "In your office it's fine. The signature tells you who made this one: the customer's own company."
+        },
+        {
+          "text": "Get the company's root certificate, install it in the container, and leave the check switched on.",
+          "verdict": "best",
+          "consequence": "Their proxy opens HTTPS, looks inside, and closes it again with a certificate of its own. Once your container knows who signed it, everything works, and the check still protects you against everybody else. But be clear about one thing: the proxy now **reads along**, even your `Authorization` header. So use a key for the supplier that's only valid at this customer's."
+        }
+      ]
+    }
+  ],
+  "debrief": "Nothing was broken, neither at the supplier's nor in your program. A company network just isn't the internet: what goes out goes through one door, and somebody stands there.\n\nAsk three questions **before** the first day. How does traffic get out? What must not go through the proxy? And does the proxy open HTTPS, and if so, where's its root certificate? The answers belong into the settings of the installation, not into the code.\n\nAnd when curl works and your program doesn't, or the other way round, compare **what each of them reads**: the variables, the list of root certificates, the version of TLS. In this story both were right.\n\nIn an interview, tell it in this order: a time-out means that nobody answers, a 403 means that somebody answers. So the first question is always: **who is speaking?**",
+  "followUps": [
+    {
+      "question": "Why was it a time-out at first, and not an error?",
+      "answer": "Because many firewalls throw packets away silently. If a computer refuses, you get \"Connection refused\" within milliseconds. If nobody answers, your program waits until its own limit. That's why `ConnectTimeout` should be a few seconds: the message then comes sooner, and it says that it was about the connection."
+    },
+    {
+      "question": "Your service runs in Kubernetes. What belongs into `NO_PROXY` there?",
+      "answer": "The names inside the cluster: `.svc` and `.cluster.local`, plus the address of the Kubernetes API. If you forget them, the first call from one pod to another goes to the company's proxy. And since .NET ignores ranges, call other services by name, not by address."
+    },
+    {
+      "question": "You set the variable while the program is running. When does it take effect?",
+      "answer": "After a restart. .NET reads the variables once, when the first request needs a proxy, and keeps the result in `HttpClient.DefaultProxy`. A container doesn't see new variables without a restart anyway."
+    },
+    {
+      "question": "How would you test this without a customer?",
+      "answer": "With a small proxy of your own and a network that has no other way out: two containers on an internal Docker network, for example with Squid as the door. Then \"does it work behind a proxy?\" is a test in your pipeline and not a Monday."
+    }
+  ],
+  "proof": {
+    "title": "The same calls by .NET 10 and by curl 8.5, in a network that lets nothing out directly",
+    "note": "A private network on one computer. `api.lab` plays the supplier, `stock.corp` and `10.77.0.3` are servers of the customer. Port 3128 is a proxy that only passes things on, port 3129 one that opens HTTPS.",
+    "code": "// What the program does. Everything else comes from the environment:\n// HTTP_PROXY, HTTPS_PROXY, NO_PROXY and SSL_CERT_FILE.\nusing var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };\nclient.DefaultRequestHeaders.Authorization = new(\"Bearer\", \"ada\");\nusing var response = await client.GetAsync(url);\nConsole.WriteLine($\"{(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}\");",
+    "lang": "csharp",
+    "output": "no variables                             https://api.lab:8443/plain/\n   .NET: TaskCanceledException: The request was canceled due to the configured HttpClient.Timeout of 10 seconds elapsing.\n   curl: (28) Connection timed out after 10002 milliseconds\nHTTPS_PROXY and HTTP_PROXY               https://api.lab:8443/plain/\n   .NET: 200      curl: 200      the proxy: CONNECT api.lab:8443\nHTTPS_PROXY and HTTP_PROXY               http://stock.corp:6001/\n   .NET: 403 The company proxy doesn't know this host.      curl: the same\nNO_PROXY=*.corp,10.77.0.0/16             http://stock.corp:6001/\n   .NET: 403      curl: 403\nNO_PROXY=*.corp,10.77.0.0/16             http://10.77.0.3:6001/\n   .NET: 403      curl: 200\nNO_PROXY=.corp,10.77.0.3                 all three addresses\n   .NET: 200      curl: 200\nanother customer, the proxy opens HTTPS  https://api.lab:8443/plain/\n   .NET: The remote certificate is invalid because of errors in the certificate chain: PartialChain\n   curl: (60) SSL certificate problem: unable to get local issuer certificate\n... and its root is installed            https://api.lab:8443/plain/\n   .NET: 200      the proxy reads inside: GET /plain/ HTTP/1.1, Host: api.lab:8443, Authorization: Bearer ada",
+    "source": "tools/runs/network/lab/Behind.cs"
+  },
+  "lessons": [
+    "proxies-load-balancers",
+    "tls-certificates",
+    "httpclient-in-depth",
+    "network-journey"
+  ]
+}

@@ -1,0 +1,286 @@
+{
+  "id": "certificate-midnight",
+  "title": "After midnight, one partner after the other goes quiet",
+  "setup": "Twelve partners send orders to your API, day and night, from their own programs.\n\nOn Sunday at 00:20 the phone rings: one partner can't get through. Ten minutes later there are three, at one o'clock seven. On your side everything is green. **No errors**, no slow answers. Just less to do, and at this hour nobody wonders about that.",
+  "stages": [
+    {
+      "title": "Nobody touches anything at midnight",
+      "prompt": "The last release was on Thursday. What do you look at first?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Orders that arrive, from shortly before midnight",
+          "caption": "Rebuilt in the lab with 100 partners, in seconds instead of minutes.",
+          "x": [
+            "-6",
+            "-4",
+            "-2",
+            "0",
+            "2",
+            "4",
+            "6",
+            "8",
+            "10",
+            "12",
+            "14",
+            "16",
+            "18"
+          ],
+          "series": [
+            {
+              "label": "Orders",
+              "points": [
+                382,
+                383,
+                377,
+                321,
+                242,
+                201,
+                155,
+                97,
+                81,
+                47,
+                14,
+                0,
+                0
+              ]
+            }
+          ],
+          "unit": "",
+          "marks": [
+            {
+              "at": 3,
+              "label": "midnight"
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "title": "Your dashboard at 00:40",
+          "caption": "",
+          "columns": [
+            "",
+            ""
+          ],
+          "rows": [
+            [
+              "Health checks",
+              "12 of 12 green"
+            ],
+            [
+              "Errors",
+              "0.0 %"
+            ],
+            [
+              "Answer time",
+              "11 ms, as always"
+            ],
+            [
+              "Requests",
+              "fewer than usual"
+            ]
+          ]
+        },
+        {
+          "kind": "log",
+          "title": "What a partner sends you",
+          "caption": "",
+          "lines": [
+            {
+              "time": "00:20:07",
+              "level": "error",
+              "text": "HttpRequestException: The SSL connection could not be established, see inner exception."
+            },
+            {
+              "time": "00:20:07",
+              "level": "error",
+              "text": "  <- The remote certificate is invalid because of errors in the certificate chain: NotTimeValid"
+            }
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The log of your API.",
+          "verdict": "ok",
+          "consequence": "There's nothing in it, and that's a clue in itself. These connections end **before** there's a request, so your code never hears of them."
+        },
+        {
+          "text": "The partners. They must have changed something.",
+          "verdict": "bad",
+          "consequence": "Seven companies, on a Sunday, between midnight and one? What they have in common is you."
+        },
+        {
+          "text": "The certificate that your server shows right now, looked at from outside.",
+          "verdict": "best",
+          "consequence": "`NotTimeValid`, and it began at midnight: the certificate has **run out**. It doesn't hit everybody at once, because an open connection isn't checked again. Each partner drops out when its program opens the next one."
+        },
+        {
+          "text": "Roll back Thursday's release.",
+          "verdict": "bad",
+          "consequence": "It ran for three days without trouble. What changed at midnight was the date."
+        }
+      ]
+    },
+    {
+      "title": "But we have renewed it!",
+      "prompt": "You compare. The file is fine, and still the server shows the old certificate. How can that be?",
+      "evidence": [
+        {
+          "kind": "code",
+          "title": "From outside, and from inside",
+          "caption": "",
+          "code": "# What the server shows\n$ openssl s_client -connect api.shop.example:443 \\\n    </dev/null | openssl x509 -noout -enddate\nnotAfter=Dec 20 00:00:00 2026 GMT\n\n# What lies on the disk, since 25 November\n$ openssl x509 -in /etc/certs/tls.crt -noout -enddate\nnotAfter=Jan 24 00:00:00 2027 GMT",
+          "lang": "text"
+        },
+        {
+          "kind": "code",
+          "title": "Program.cs, shortened",
+          "caption": "",
+          "code": "var certificate = X509CertificateLoader\n    .LoadPkcs12FromFile(\"/etc/certs/api.pfx\", password);\nbuilder.WebHost.ConfigureKestrel(kestrel =>\n    kestrel.ListenAnyIP(443, listen =>\n        listen.UseHttps(certificate)));",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "The partners have stored the old certificate.",
+          "verdict": "bad",
+          "consequence": "A client gets the certificate from the server with every new connection. There's nothing to store."
+        },
+        {
+          "text": "The program read the file once, at the start 40 days ago. Since then it has only looked into its memory.",
+          "verdict": "best",
+          "consequence": "The renewal did its job, and wrote new files on 25 November. But nobody told the running program. It has shown the old certificate for 25 more days, without a sign, until it ran out."
+        },
+        {
+          "text": "The tool has written the new file to the wrong place.",
+          "verdict": "ok",
+          "consequence": "A good thought, it happens. But this one is where the program looks for it, and the date is right. You've just read it yourself."
+        },
+        {
+          "text": "The certificate authority has withdrawn the new one.",
+          "verdict": "bad",
+          "consequence": "Then the partners would report `Revoked`, and they'd be talking about the new certificate. They get the old one."
+        }
+      ]
+    },
+    {
+      "title": "00:52",
+      "prompt": "You know the reason. What do you do now, and what on Monday?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "In the lab: when does the server show the new certificate?",
+          "caption": "",
+          "columns": [
+            "How it gets there",
+            "After the files were replaced"
+          ],
+          "rows": [
+            [
+              "Loaded in the code",
+              "never, only after a restart"
+            ],
+            [
+              "Path in the settings of Kestrel",
+              "3.9 s"
+            ],
+            [
+              "The same, as a secret in a Kubernetes pod",
+              "3.9 s"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Ask the partners to switch off the check until Monday.",
+          "verdict": "bad",
+          "consequence": "Some would do it, and forget to switch it on again. Then anybody could pretend to be you."
+        },
+        {
+          "text": "Now: restart the servers one after the other. On Monday: give Kestrel the path in the settings, so that it notices new files itself.",
+          "verdict": "best",
+          "consequence": "The restart brings everybody back within a few minutes, because clients keep trying. And with the path in `Kestrel:Endpoints:Https:Certificate`, the server watches the file. In the lab the new certificate was in use **3.9 seconds** after the files had been replaced, without a restart and without losing a connection."
+        },
+        {
+          "text": "Restart now, and from now on automatically every Sunday night.",
+          "verdict": "ok",
+          "consequence": "Many teams do exactly that, and it works as long as the renewal comes more than a week before the end. But you'd be throwing everybody out once a week because one file changes every two months."
+        },
+        {
+          "text": "Buy one that is valid for five years.",
+          "verdict": "bad",
+          "consequence": "They don't exist any more. Since March 2026 the maximum is 200 days, from March 2027 it's 100 and from March 2029 it's **47**. So this has to work without people."
+        }
+      ]
+    },
+    {
+      "title": "Why did nobody warn us?",
+      "prompt": "There was monitoring for this. It checks every morning, and it has been green the whole time. What do you change?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "The check that existed",
+          "caption": "",
+          "text": "Every morning a script reads `/etc/certs/tls.crt` and raises an alarm when it runs out in less than 14 days. Result on Saturday: \"valid for 36 days, all good\"."
+        }
+      ],
+      "choices": [
+        {
+          "text": "An alarm when the renewal fails.",
+          "verdict": "ok",
+          "consequence": "You need that too. But it hadn't failed. It was the step after it that was missing."
+        },
+        {
+          "text": "Read the file every hour instead of every morning.",
+          "verdict": "bad",
+          "consequence": "The file was right all the time. You'd be told 24 times a day that all is well."
+        },
+        {
+          "text": "An entry in the calendar, two weeks before the end.",
+          "verdict": "bad",
+          "consequence": "That worked with one certificate a year. With 47 days and twenty names it's more than one a week."
+        },
+        {
+          "text": "Open a real connection from outside, and look at the certificate that comes. Alarm when less than a quarter of its life is left.",
+          "verdict": "best",
+          "consequence": "**Measure what the customer sees**, not what you've prepared. This check would have gone off weeks ago. It also finds the instance that was forgotten, the wrong name and the missing intermediate certificate."
+        }
+      ]
+    }
+  ],
+  "debrief": "The certificate was the reason, but not the mistake. The mistake was that **\"renewed\" and \"in use\" are two different things**, and only the first one was checked.\n\nThree things to take with you. An expired certificate doesn't cause an outage but a **fade-out**: open connections go on, new ones fail. So the first reports sound like single cases. Your own dashboards stay green, because whoever doesn't get in can't cause an error. That's why you need a check from outside, and an alarm for *too few* requests, not just for too many errors.\n\nAnd certificates now live 200 days at most, soon 47. What happened once a year will then happen eight times. Whatever isn't automatic up to the last step, **including the running program**, will go wrong.\n\nIn an interview, don't stop at \"the certificate had expired\". Say why it came gradually, why nobody saw it, and why the renewal didn't help.",
+  "followUps": [
+    {
+      "question": "Does it work the same way behind nginx or a load balancer?",
+      "answer": "Yes, only the program that holds the certificate is another one. nginx also reads the files once, and needs `nginx -s reload` after each renewal; certbot can do that in a hook. A cloud load balancer or an ingress with cert-manager takes the last step off your hands. But check it from outside there too."
+    },
+    {
+      "question": "The partners write in .NET as well. Why did some fail at once and others an hour later?",
+      "answer": "It depends on how long their programs keep a connection. `IHttpClientFactory` renews it every two minutes. A static `HttpClient` without a `PooledConnectionLifetime` keeps it for as long as there's something to do. And some partners simply send nothing at night, and only notice in the morning."
+    },
+    {
+      "question": "What would you do if the new file had a mistake as well, say, the intermediate certificate missing?",
+      "answer": "Kestrel would show it, and then browsers often still work, because they fetch the missing one or know it already, while programs report `PartialChain`. So test new files before you put them in place: with a real connection to a test port, by a client that knows nothing."
+    },
+    {
+      "question": "Is a warning 14 days before the end still right with 47 days?",
+      "answer": "Tie it to the lifetime, not to a number: renew when two thirds are over, warn when less than a quarter is left. With 47 days that means renewing after about 31 and warning at about 12. Then a failed renewal still has more than a week to be repaired."
+    }
+  ],
+  "proof": {
+    "title": "The end of a certificate, and new files under a running server",
+    "note": "Kestrel on .NET 10. First run: a hundred clients that renew their connection every 2 to 24 seconds. Second run: the files are replaced while the server is running.",
+    "code": "// Kestrel watches files whose path is in the settings (appsettings.json or environment variables):\n// \"Kestrel\": { \"Endpoints\": { \"Https\": {\n//     \"Url\": \"https://*:443\",\n//     \"Certificate\": { \"Path\": \"/etc/certs/tls.crt\", \"KeyPath\": \"/etc/certs/tls.key\" } } } }\n\n// The check from outside: what does the server really show?\nusing var tcp = new TcpClient();\nawait tcp.ConnectAsync(host, 443, ct);\nawait using var tls = new SslStream(tcp.GetStream(), false, (_, _, _, _) => true);   // only to look at it\nawait tls.AuthenticateAsClientAsync(host);\nvar left = ((X509Certificate2)tls.RemoteCertificate!).NotAfter - DateTime.Now;",
+    "lang": "csharp",
+    "output": "answers in 2 seconds, from 6 s before the end: 382, 383, 377, 321, 242, 201, 155, 97, 81, 47, 14, 0, 0, 0, 0, 0\n1235x The remote certificate is invalid because of errors in the certificate chain: NotTimeValid\n\n  0.2 s  loaded in code: certificate 00CB31\n  0.3 s  path in the configuration: certificate 00CB31\n  0.3 s  path, as a secret in a pod: certificate 00CB31\n  5.4 s  the files are replaced\n  9.3 s  path in the configuration: certificate 01A9B5\n  9.3 s  path, as a secret in a pod: certificate 01A9B5\n 30.0 s  loaded in code: still certificate 00CB31",
+    "source": "tools/runs/network/lab/Tls.cs"
+  },
+  "lessons": [
+    "tls-certificates",
+    "httpclient-in-depth",
+    "health-checks",
+    "metrics"
+  ]
+}

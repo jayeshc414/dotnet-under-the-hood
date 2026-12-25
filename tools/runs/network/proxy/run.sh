@@ -4,7 +4,7 @@
 # Linux, as root, with nginx (apt install nginx-light). Build the lab first (see ../run.sh).
 set -u; here=$(cd "$(dirname "$0")" && pwd); line=$1; shift
 mkdir -p /etc/netns/uth-a /tmp/uth-nginx && echo "nameserver 10.77.0.2" > /etc/netns/uth-a/resolv.conf
-unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY; export LAB_CERTS=/tmp/uth-certs; "$here/../publish/lab" prepare > /dev/null 2>&1
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY SSL_CERT_FILE SSL_CERT_DIR; export LAB_CERTS=/tmp/uth-certs; "$here/../publish/lab" prepare > /dev/null 2>&1
 exec python3 "$here/../line.py" $line -- bash -c '
   here=$1; shift; ip -n uth-b addr add 10.77.0.3/32 dev lo
   ip netns exec uth-b "$here/../publish/lab" behind > /tmp/uth-behind.log 2>&1 & apps=$!

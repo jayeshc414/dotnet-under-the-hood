@@ -1,0 +1,292 @@
+{
+  "id": "out-of-ports",
+  "title": "When the tickets go on sale, nobody can pay",
+  "setup": "You sell concert tickets. For every order your service calls a **payment provider**.\n\nAll day it runs without a single error, with about 300 orders a second. At 8 p.m. a big concert goes on sale, and there are 700. Half a minute later the first payments fail, then more than half of them. At nine it's all over, and nobody has done anything.",
+  "stages": [
+    {
+      "title": "Who says no?",
+      "prompt": "You look at the evening together. The provider writes: \"We were bored. You sent us **fewer** requests than usual, and we answered all of them.\" Where do you look?",
+      "evidence": [
+        {
+          "kind": "log",
+          "title": "Your service, one line of thousands",
+          "caption": "",
+          "lines": [
+            {
+              "time": "20:00:24",
+              "level": "error",
+              "text": "HttpRequestException: Cannot assign requested address (pay.example:443)"
+            },
+            {
+              "time": "20:00:24",
+              "level": "error",
+              "text": " ---> SocketException (99): Cannot assign requested address"
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "title": "8:01 p.m.",
+          "caption": "",
+          "columns": [
+            "",
+            "Your service",
+            "The provider"
+          ],
+          "rows": [
+            [
+              "Processor",
+              "18 %",
+              "9 %"
+            ],
+            [
+              "Memory",
+              "normal",
+              "normal"
+            ],
+            [
+              "Requests a second",
+              "700 wanted",
+              "300 received"
+            ],
+            [
+              "Answer time",
+              "-",
+              "4 ms"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "The provider limits us. Ask them for a higher quota.",
+          "verdict": "bad",
+          "consequence": "Then it would answer, with a 429 for example. These requests never left your computer."
+        },
+        {
+          "text": "On our own computer. It can't open any more connections, because it has no free **port** for them.",
+          "verdict": "best",
+          "consequence": "\"Assign address\" is about your end of the line. Every connection needs a port there too. Linux keeps about **28,000** of them for outgoing connections to the same target, and they're all taken."
+        },
+        {
+          "text": "The name server is overloaded.",
+          "verdict": "bad",
+          "consequence": "Then the message would be \"Name or service not known\" or \"Resource temporarily unavailable\". Here the address is known. It's in the message."
+        },
+        {
+          "text": "Restart the service, and then look further.",
+          "verdict": "ok",
+          "consequence": "New pods have a network of their own, with all ports free. So it helps, for half a minute. You'd win time to think, but not much of it."
+        }
+      ]
+    },
+    {
+      "title": "Why 300 for hours, but not 700 for a minute?",
+      "prompt": "Your colleague has rebuilt the evening in the lab and counted the ports. The code looks clean, there's even a `using`. What's going on?",
+      "evidence": [
+        {
+          "kind": "chart",
+          "title": "Closed connections whose port is still locked",
+          "caption": "300 requests a second for 80 seconds, then 700.",
+          "x": [
+            "10 s",
+            "20",
+            "30",
+            "40",
+            "50",
+            "60",
+            "70",
+            "80",
+            "90",
+            "100",
+            "110",
+            "120",
+            "130"
+          ],
+          "series": [
+            {
+              "label": "Locked ports",
+              "points": [
+                3000,
+                6000,
+                9000,
+                12015,
+                15015,
+                18015,
+                18195,
+                18120,
+                22045,
+                26585,
+                28232,
+                28232,
+                28232
+              ]
+            }
+          ],
+          "unit": "",
+          "marks": [
+            {
+              "at": 7,
+              "label": "on sale"
+            },
+            {
+              "at": 10,
+              "label": "errors"
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "title": "The call",
+          "caption": "",
+          "code": "public async Task<Receipt?> ChargeAsync(Order order)\n{\n    using var client = new HttpClient();\n    var response = await client.PostAsJsonAsync(ChargesUrl, order);\n    return await response.Content.ReadFromJsonAsync<Receipt>();\n}",
+          "lang": "csharp"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Somewhere a `using` is missing, and the connections stay open.",
+          "verdict": "bad",
+          "consequence": "Then they'd be open. These are **closed**, all 28,232 of them. The state is called `TIME-WAIT`, and only properly closed connections get there."
+        },
+        {
+          "text": "The computer is too small for 700 requests a second. Add three more.",
+          "verdict": "ok",
+          "consequence": "Four computers have four times as many ports, so it would really help, for four times the money. But one alone could do it: it's at 18 percent."
+        },
+        {
+          "text": "A port stays locked for 60 seconds after closing. 300 × 60 fits into 28,000, and 700 × 60 doesn’t.",
+          "verdict": "best",
+          "consequence": "Exactly. At 300 a second there are always **18,000** ports waiting, for hours, without an error. The limit is 28,232 ÷ 60 = **470 new connections a second**. One more, and the pile grows until it's full. After that only as many get through as ports come free."
+        },
+        {
+          "text": "The garbage collector is too slow to close the clients.",
+          "verdict": "bad",
+          "consequence": "`using` closes them at once. That's why they're all waiting."
+        }
+      ]
+    },
+    {
+      "title": "The cure",
+      "prompt": "The next concert goes on sale in four hours. What do you change?",
+      "evidence": [
+        {
+          "kind": "table",
+          "title": "700 requests a second, in the lab",
+          "caption": "",
+          "columns": [
+            "",
+            "A new client each time",
+            "One client for all"
+          ],
+          "rows": [
+            [
+              "Connections",
+              "28,232 locked",
+              "210 open"
+            ],
+            [
+              "After 20 seconds",
+              "14,000 connections opened",
+              "210 connections opened"
+            ],
+            [
+              "Failed",
+              "over half, after 24 seconds",
+              "0"
+            ]
+          ]
+        }
+      ],
+      "choices": [
+        {
+          "text": "Raise the range of ports, and shorten the 60 seconds, in the settings of Linux.",
+          "verdict": "ok",
+          "consequence": "That gives you perhaps twice as much, and tonight it might be enough. But you still open 700 connections a second, and pay for each one with two or three trips to the provider."
+        },
+        {
+          "text": "Take out the `using`, so that the connections stay open.",
+          "verdict": "bad",
+          "consequence": "Then each client keeps its connection until the garbage collector finds it, and the next request still makes a new one. You'd run out of ports even sooner."
+        },
+        {
+          "text": "Get the client from `IHttpClientFactory`. Then all requests share a few connections.",
+          "verdict": "best",
+          "consequence": "**210 connections** instead of 14,000 in 20 seconds, and no error at all. It's quicker too, because the greeting with the provider falls away. The factory also renews the connections every two minutes, so that you notice when the provider moves."
+        },
+        {
+          "text": "Make the client `static`.",
+          "verdict": "ok",
+          "consequence": "That solves tonight's problem completely. But a static client keeps its connections for as long as they work, and never asks for the address again. When the provider moves to new servers, you'll stay with the old ones. So give it a `PooledConnectionLifetime` too."
+        }
+      ]
+    },
+    {
+      "title": "Before the next big concert",
+      "prompt": "In spring there had been a load test: 10,000 orders as fast as possible, not a single error. How do you catch it next time?",
+      "evidence": [
+        {
+          "kind": "note",
+          "title": "The load test from spring",
+          "caption": "",
+          "text": "10,000 orders in 9 seconds, 0 errors, answer time 31 ms. The report was green, and everybody was proud."
+        }
+      ],
+      "choices": [
+        {
+          "text": "An alert when payments fail.",
+          "verdict": "bad",
+          "consequence": "Keep it, you need it. But it goes off when the customers are already standing at the closed till."
+        },
+        {
+          "text": "The same test, with 20,000 orders.",
+          "verdict": "bad",
+          "consequence": "Still green: there are 28,232 ports. The test has to be **longer than a minute**, or the first ports are never missed."
+        },
+        {
+          "text": "A rule for code reviews: nobody writes `new HttpClient()` in a method.",
+          "verdict": "ok",
+          "consequence": "Good, and even better as an analyzer that breaks the build. It catches this mistake, but not the next one that looks different."
+        },
+        {
+          "text": "A test with more than the evening’s load that runs for ten minutes, and an alert on the number of connections.",
+          "verdict": "best",
+          "consequence": "A test has to run until **everything that piles up has piled up**: ports, memory, queues. And `http.client.open_connections` and the count of `TIME-WAIT` show the pile growing long before the first customer notices. At 60 percent somebody should get a message."
+        }
+      ]
+    }
+  ],
+  "debrief": "Nothing was slow, nothing was broken, and nobody was overloaded. What ran out was something that isn't on any dashboard: the **ports** at your own end.\n\nThe pattern behind it is worth remembering: something is **opened quickly and released slowly**. Then there's a rate that it can stand for ever, and one above it that kills it within a minute. Rate × time until it's released = how many are taken. That goes for ports, database connections, threads and file handles alike. It's called Little's law.\n\nTwo signs give it away. The errors start some time **after** the rush, not with it. And they go away by themselves.\n\nThe cure for `HttpClient` is old and short: don't make a new one for each request. `IHttpClientFactory`, or a static one with a `PooledConnectionLifetime`.",
+  "followUps": [
+    {
+      "question": "Is the limit per server or per target?",
+      "answer": "Per **target**: your address, your port, their address and their port together must be unique. With ten different providers you have 28,000 ports for each. But if everything goes through one gateway or one proxy, there's only one target again, and all services on the computer share it."
+    },
+    {
+      "question": "Why doesn’t the provider have this problem?",
+      "answer": "The side that closes first has to wait. Here that's you, because of `using`. If the server closes first, it collects the waiting ones. It doesn't hurt a server, because all its connections arrive on the same port, 443."
+    },
+    {
+      "question": "The same service runs in Azure App Service and fails much earlier. Why?",
+      "answer": "On the way out, many customers share public addresses, and each instance is only promised 128 ports for the same target (SNAT ports). There one client for all isn't just good manners, it's a must. A NAT gateway or a private connection gives you more."
+    },
+    {
+      "question": "What exactly does `IHttpClientFactory` do?",
+      "answer": "It hands out a new `HttpClient` each time, but the handler inside, which owns the connections, is shared and renewed every two minutes. So you may create and forget the clients. Only don't put such a client into a singleton: then you've got a static client again, without knowing it."
+    }
+  ],
+  "proof": {
+    "title": "300 requests a second for 80 seconds, then 700, each with a client of its own",
+    "note": "A .NET 10 program on Linux with the default range of 28,232 ports, over a line of 2 ms. Then the same with one client for all.",
+    "code": "// 700 times a second:\nusing var client = new HttpClient();\nawait client.GetStringAsync(url);\n\n// and the same with one for all\nprivate static readonly HttpClient One = new();\nawait One.GetStringAsync(url);",
+    "lang": "csharp",
+    "output": "  60 s  300 requests a second; TIME-WAIT 18015; answered 3000, failed 0\n  70 s  300 requests a second; TIME-WAIT 18195; answered 3000, failed 0\n  80 s  700 requests a second; TIME-WAIT 18120; answered 3000, failed 0\n  90 s  700 requests a second; TIME-WAIT 22045; answered 7000, failed 0\n 100 s  700 requests a second; TIME-WAIT 26585; answered 7000, failed 0\nfirst error at 104 s: HttpRequestException: Cannot assign requested address (10.77.0.2:5000) <- SocketException: Cannot assign requested address\n 110 s  700 requests a second; TIME-WAIT 28232; answered 4707, failed 2293\n 120 s  700 requests a second; TIME-WAIT 28232; answered 3075, failed 3925\n 130 s  700 requests a second; TIME-WAIT 28232; answered 3075, failed 3925\n\none client for all:\n  10 s  700 requests a second; ESTAB 210; answered 7000, failed 0",
+    "source": "tools/runs/network/lab/Clients.cs"
+  },
+  "lessons": [
+    "httpclient-in-depth",
+    "network-journey",
+    "resilience-polly",
+    "metrics"
+  ]
+}

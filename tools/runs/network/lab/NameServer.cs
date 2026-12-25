@@ -9,7 +9,7 @@ namespace NetworkLab;
 /// <summary>A name server for the zone "lab.", just large enough for the runs: A records with a lifetime, everything else doesn't exist.</summary>
 static class NameServer
 {
-    public static readonly ConcurrentDictionary<string, (string Address, int Seconds)> Records = new(StringComparer.OrdinalIgnoreCase) { ["api.lab"] = ("10.77.0.2", 60), ["shop.lab"] = ("10.77.0.2", 5) };
+    public static readonly ConcurrentDictionary<string, (string Address, int Seconds)> Records = new(StringComparer.OrdinalIgnoreCase) { ["api.lab"] = ("10.77.0.2", 60), ["shop.lab"] = ("10.77.0.2", 5), ["stock.corp"] = ("10.77.0.2", 60) };
     public static readonly ConcurrentQueue<string> Asked = new();
 
     public static async Task RunAsync(IPAddress on)

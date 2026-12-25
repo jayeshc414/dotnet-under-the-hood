@@ -594,7 +594,24 @@ Slips found along the way:
 - Signing in works on localhost and nowhere else: the same app under seven host names, the CORS rules with their messages, a browser that blocks cookies of other sites, and an attacking page.
 - A Blazor portal that takes 37.4 s to open: 12.7 s with compressed files, 9.5 s with the Excel export on demand, half a second as a static page. Full trimming made the app half as big and cut out its own pages.
 
-The glossary has 81 new terms in this phase (620 in all).
+**Networking for .NET developers** (module 29): eight lessons with 44 simulations. A small program builds a line between two private networks on one computer, with the delay, the bandwidth and the loss of a real one, and everything runs over it: Kestrel, `HttpClient`, nginx, YARP, Caddy and a browser.
+
+- **A request, from the name to the answer:** 437 ms for the first one on a line of 100 ms, 109 ms for the second. Twenty requests with a new client each take 8.5 s, with one client 2.4 s.
+- **DNS:** a static client stays with the old server until it's switched off; a name without a dot at the end costs four questions in a pod.
+- **TLS and certificates:** TLS 1.3 saves a trip; new files are in use after about 4 s if Kestrel knows their path, and never if the code loaded them.
+- **HTTP/1.1, HTTP/2 and HTTP/3:** a hundred files take 2.0, 0.8 and 0.6 s; with one lost packet in a hundred, 36 % of the files are held up over HTTP/2 and 1.7 % over HTTP/3.
+- **HttpClient in depth:** 2,000 ports are used up after 1.3 s; one shared client hands Ada's cookie to Ben; what the standard resilience handler does with a server that never answers.
+- **CORS:** a token doubles the way to another origin (211 instead of 105 ms), for every address again; a 500 looks like a CORS error; an order from a foreign page arrives although it was "blocked".
+- **Proxies, load balancers and time limits:** with round robin 48 of 60 callers stand at the one slow instance; an order is saved three seconds after the user has seen a 504; 51 of 600 orders fail if the app hangs up before the proxy does.
+- **Connections that stay open:** nginx cuts a silent WebSocket after 59.8 s and holds back events until the end; without a pong nobody notices a cut cable; 3,000 people who come back at once make a normal page wait 6.3 s, and 52 ms if they throw dice.
+
+**Three networking scenarios** (28 in all):
+
+- The first day at a customer's: a firewall, a proxy, `NO_PROXY` that curl and .NET read differently, and a proxy that opens HTTPS.
+- Payments that fail only in the evening: 300 new connections a second hold for hours, 700 for 24 seconds. The limit is 28,232 ports ÷ 60 s = 470 a second.
+- A certificate that had been renewed and still ran out: the partners drop out one by one, and every dashboard stays green.
+
+The glossary has 125 new terms in this phase (664 in all).
 
 Slips found along the way:
 - The share card still said "14 modules" and ".NET 9". It names no numbers of its own any more, and a test compares the ones in the README with the course.
@@ -603,7 +620,9 @@ Slips found along the way:
 - Without a caching rule a browser asked for all files in one run and for none in the next. It takes a tenth of the file's age as its lifetime, so both are right; the run now sets the date of the files.
 - `MapFallbackToFile` sends no caching rule, not even with `MapStaticAssets`. A page opened by a deep link can get stuck in a cache.
 - The helper that pretends to be a slow line hung up before its last bytes had arrived. Large downloads broke off; now it delivers them first.
+- A browser that is told to ignore certificate errors doesn't remember the answer to a preflight. The first run therefore showed six questions for six calls to one address; with the certificate accepted properly it was one.
+- The first comparison of HTTP/2 and HTTP/3 was unfair: TCP used BBR and QUIC used Reno. Both use Reno now.
 
 ## Next
 
-- The rest of phase 3: networking, production debugging, NoSQL and search, scenarios 24 to 33, and the new lessons in older modules. See the plan.
+- The rest of phase 3: production debugging, NoSQL and search, scenarios 27 to 33, and the new lessons in older modules. See the plan.
