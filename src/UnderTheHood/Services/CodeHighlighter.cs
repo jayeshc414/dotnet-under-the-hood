@@ -11,7 +11,7 @@ public static class CodeHighlighter
 {
     public static readonly IReadOnlySet<string> Languages = new HashSet<string>(StringComparer.Ordinal)
     {
-        "csharp", "razor", "ts", "tsx", "css", "html", "json", "text",
+        "csharp", "razor", "ts", "tsx", "css", "html", "json", "yaml", "hcl", "bicep", "text",
     };
 
     private static readonly HashSet<string> ScriptKeywords = new(StringComparer.Ordinal)
@@ -23,6 +23,18 @@ public static class CodeHighlighter
         "switch", "this", "throw", "true", "try", "type", "typeof", "undefined", "unknown", "using", "var", "void", "while", "with", "yield",
     };
 
+    /// <summary>Words that open a block or a declaration, so they only count at the start of a line.</summary>
+    private static readonly HashSet<string> Openers = new(StringComparer.Ordinal)
+    {
+        // Terraform
+        "check", "content", "data", "dynamic", "ephemeral", "import", "lifecycle", "locals", "mock_provider", "module", "moved", "output",
+        "provider", "provisioner", "removed", "required_providers", "resource", "run", "terraform", "variable",
+        // Bicep
+        "extension", "func", "metadata", "param", "targetScope", "type", "using", "var",
+    };
+
+    private static readonly HashSet<string> SettingsKeywords = new(StringComparer.Ordinal) { "existing", "false", "for", "if", "in", "null", "true" };
+
     public static IReadOnlyList<Token> Tokenize(string code, string lang) => lang switch
     {
         "csharp" => CSharpHighlighter.Tokenize(code),
@@ -30,6 +42,8 @@ public static class CodeHighlighter
         "css" => new Scanner(code).Css(),
         "html" => new Scanner(code).Markup(razor: false),
         "razor" => new Scanner(code).Markup(razor: true),
+        "yaml" => new Scanner(code).Yaml(),
+        "hcl" or "bicep" => new Scanner(code).Settings(hash: lang == "hcl"),
         _ => [new Token(TokenKind.Plain, code)],
     };
 
@@ -190,6 +204,71 @@ public static class CodeHighlighter
                 if (code[j] == ':') { return true; }
             }
             return false;
+        }
+
+        /// <summary>Names before a colon, texts, comments, and the expressions of a pipeline, also inside a text.</summary>
+        public IReadOnlyList<Token> Yaml()
+        {
+            while (_i < code.Length)
+            {
+                var c = At();
+                if (c == '#' && (_i == 0 || char.IsWhiteSpace(code[_i - 1]))) { Take(TokenKind.Comment, LineEnd()); }
+                else if (Starts("${{")) { Take(TokenKind.Type, After("}}", _i)); }
+                else if (c == '"' || (c == '\'' && !InsideWord()))
+                {
+                    var end = StringEnd(_i);
+                    while (_i < end)
+                    {
+                        var at = code.IndexOf("${{", _i, end - _i, StringComparison.Ordinal);
+                        if (at == _i) { Take(TokenKind.Type, Math.Min(end, After("}}", _i))); }
+                        else { Take(TokenKind.String, at < 0 ? end : at); }
+                    }
+                }
+                else if (char.IsDigit(c)) { Take(TokenKind.Number, WordEnd(_i, dashes: true)); }
+                else if (IsWord(c))
+                {
+                    var end = WordEnd(_i, dashes: true);
+                    var key = end < code.Length && code[end] == ':' && (end + 1 == code.Length || char.IsWhiteSpace(code[end + 1]));
+                    Take(key || code[_i..end] is "true" or "false" or "null" ? TokenKind.Keyword : TokenKind.Plain, end);
+                }
+                else { Take(TokenKind.Plain, _i + 1); }
+            }
+            Flush();
+            return _tokens;
+        }
+
+        /// <summary>Terraform and Bicep: blocks, texts, comments and decorators.</summary>
+        public IReadOnlyList<Token> Settings(bool hash)
+        {
+            while (_i < code.Length)
+            {
+                var c = At();
+                if (Starts("//") || (hash && c == '#')) { Take(TokenKind.Comment, LineEnd()); }
+                else if (Starts("/*")) { Take(TokenKind.Comment, After("*/", _i + 2)); }
+                else if (Starts("'''")) { Take(TokenKind.String, After("'''", _i + 3)); }
+                else if (c == '"' || (c == '\'' && !InsideWord())) { Take(TokenKind.String, StringEnd(_i)); }
+                else if (c == '@' && !hash) { Take(TokenKind.Preprocessor, WordEnd(_i + 1)); }
+                else if (char.IsDigit(c)) { Take(TokenKind.Number, NumberEnd()); }
+                else if (IsWord(c))
+                {
+                    var end = WordEnd(_i, dashes: hash);
+                    var word = code[_i..end];
+                    var named = end < code.Length && code[end] == ':';
+                    Take(!named && (SettingsKeywords.Contains(word) || (Openers.Contains(word) && FirstInLine())) ? TokenKind.Keyword : TokenKind.Plain, end);
+                }
+                else { Take(TokenKind.Plain, _i + 1); }
+            }
+            Flush();
+            return _tokens;
+        }
+
+        private bool FirstInLine()
+        {
+            for (var j = _i - 1; j >= 0 && code[j] != '\n'; j--)
+            {
+                if (!char.IsWhiteSpace(code[j])) { return false; }
+            }
+            return true;
         }
 
         public IReadOnlyList<Token> Markup(bool razor)

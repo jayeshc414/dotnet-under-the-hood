@@ -16,7 +16,7 @@ interview, a C# sample, common traps and a short quiz.
 - **Daily practice** (`#/practice/today`): five interview questions a day. "Again" brings a question back tomorrow,
   "Knew it" brings it back later each time, and a finished scenario comes back as a story to tell out loud.
 
-Curriculum: 34 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, real-time and push notifications,
+Curriculum: 35 modules from the .NET platform and C# basics through SQL, security, Redis, messaging, real-time and push notifications,
 observability, Docker and Kubernetes, Azure, AI and the frontend (the browser, JavaScript, TypeScript and React), ending with interview drills.
 See [`docs/PROGRESS.md`](docs/PROGRESS.md) for what is live.
 

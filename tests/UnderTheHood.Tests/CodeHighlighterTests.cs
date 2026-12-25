@@ -15,6 +15,10 @@ public class CodeHighlighterTests
         { "html", "<!doctype html>\n<button type=\"button\" disabled>Save</button> <!-- a\ncomment -->" },
         { "razor", "@page \"/orders\"\n<p class=\"x\" @onclick=\"Load\">@total</p> @* note *@\n@code {\n    private int total = 1; // one\n}" },
         { "json", "{ \"id\": 12.5, \"ok\": true, \"none\": null }" },
+        { "yaml", "on: [push]   # when\njobs:\n  test:\n    timeout-minutes: 15\n    steps:\n      - run: echo \"Hi ${{ github.actor }}\" it's\n        env: { KEY: '${{ secrets.KEY }}' }" },
+        { "hcl", "resource \"docker_volume\" \"orders\" {\n  name = \"${var.prefix}-orders\" # one\n  count = 2 // two\n}\n/* three */" },
+        { "bicep", "@allowed(['dev', 'prod'])\nparam env string\nvar prod = env == 'prod' // yes\nresource plan 'Microsoft.Web/serverfarms@2024-11-01' existing = { name: 'plan-${env}' }\nvar long = '''\nit's\n'''" },
+        { "yaml", "a: \"never closed ${{ x" },
         { "text", "anything 'goes\n  here" },
         { "csharp", "var x = $\"{a:N0}\"; // y" },
         { "ts", "" },
@@ -49,12 +53,29 @@ public class CodeHighlighterTests
     [InlineData("html", "<button type=\"button\">", "type", "Type")]
     [InlineData("razor", "<p>@total</p>", "@total", "Preprocessor")]
     [InlineData("razor", "@code { int x; }", "int", "Keyword")]
+    [InlineData("yaml", "timeout-minutes: 15", "timeout-minutes", "Keyword")]
+    [InlineData("yaml", "timeout-minutes: 15", "15", "Number")]
+    [InlineData("yaml", "- uses: a/b@v7   # pinned", "# pinned", "Comment")]
+    [InlineData("yaml", "run: echo \"Hi ${{ github.actor }}!\"", "${{ github.actor }}", "Type")]
+    [InlineData("yaml", "run: echo \"Hi ${{ github.actor }}!\"", "\"Hi ", "String")]
+    [InlineData("hcl", "resource \"docker_volume\" \"orders\" { }", "resource", "Keyword")]
+    [InlineData("hcl", "  name = \"orders\"  # why", "# why", "Comment")]
+    [InlineData("bicep", "param env string", "param", "Keyword")]
+    [InlineData("bicep", "@secure()\nparam password string", "@secure", "Preprocessor")]
+    [InlineData("bicep", "name: 'app-${name}'", "'app-${name}'", "String")]
     public void Knows_the_parts_of_each_language(string lang, string code, string text, string kind) => Assert.Equal(kind, Kind(code, lang, text));
 
     [Fact]
     public void A_keyword_used_as_a_name_is_not_a_keyword()
     {
         Assert.DoesNotContain(CodeHighlighter.Tokenize("z.string().from; { type: 1 }", "ts"), t => t.Kind.ToString() == "Keyword");
+    }
+
+    [Fact]
+    public void A_block_word_only_counts_at_the_start_of_a_line()
+    {
+        Assert.Contains(CodeHighlighter.Tokenize("  value = data.azurerm_client.id", "hcl"), t => t.Text.Contains("data") && t.Kind == TokenKind.Plain);
+        Assert.Contains(CodeHighlighter.Tokenize("  type: 'x'", "bicep"), t => t.Text.Contains("type") && t.Kind == TokenKind.Plain);
     }
 
     [Fact]

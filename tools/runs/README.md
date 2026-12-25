@@ -42,6 +42,10 @@ solution, so CI does not build them.
 | `containers` | `dotnet publish -c Release -o publish`, then `./publish/containers fakes start port reset parallel leftover reuse` (jobs also one by one). Twelve mistakes on four databases, when a container is really ready, six ways to clean up, tests in parallel, and what a killed run leaves behind. Docker; `fakes`, `reset` and `parallel` also want SQL Server on `localhost,14330` (`UTH_SQL` names another one) | Real databases in your tests |
 | `contracts` | `dotnet publish -c Release -o publish`, then `./publish/contracts changes exact states times factory messages broker` (jobs also one by one; the results are also in `work/result.txt`). Thirteen changes in one service and who notices them, and a Pact Broker that says who may be deployed first. Docker for `changes` and `broker` | Contract tests between services |
 | `playwright` | `dotnet publish -c Release -o publish`, then `CHROMIUM=/path/to/chromium ./publish/playwright one click network clock pictures alive trace start retry` (jobs also one by one). The shop runs in the same program as the tests | Playwright in depth |
+| `pipeline` | `zizmor --offline weak safe` and `actionlint` for the two workflows; `act pull_request` with `weak/title.yml` and `weak/event.json` for a title that turns into commands; in `oidc`: `dotnet run -c Release` | A pipeline that nobody can hijack |
+| `terraform` | `python3 run.py` (jobs `first`, `change`, `drift`, `rename`, `count`, `secrets`, `two`, `stale`, `adopt`, `guard`, `azure`). Wants Docker and Terraform 1.17 (`TERRAFORM=/path/to/terraform`); `azure` gets by without Docker and without an account | Terraform |
+| `bicep` | `python3 run.py` (jobs `build`, `mistakes`, `order`, `diff`, `names`). Wants Bicep 0.50 (`BICEP=/path/to/bicep`), but no account | Bicep |
+| `vnet` | `python3 run.py` (jobs `dns`, `plan`). Wants Docker: a private network, "the internet" and a DNS server that knows private zones | Azure networking for developers |
 
 `leak` and `regex` also call `dotnet-gcdump` and `dotnet-stack`. Set `UTH_GCDUMP` and `UTH_STACK` to their paths.
 
