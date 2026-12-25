@@ -1,0 +1,3200 @@
+{
+  "id": "httpclient-in-depth",
+  "title": "HttpClient in depth",
+  "intro": "Everybody uses it, and almost every production system has been hurt by it once. You’ll run out of ports, sign in as somebody else and wait for a connection that never comes back. All measured, all avoidable.",
+  "caseStudy": {
+    "title": "It works again, all by itself",
+    "question": "Every day at peak time a service reports “Cannot assign requested address” for about a minute. Then it works again, all by itself. The other side shows no errors and hardly any load. Restarting helps too. What’s going on?",
+    "answer": "The service makes a **new `HttpClient` for every call**. Each closed connection leaves a port behind that’s locked for 60 seconds. At peak time they’re all used up. A minute later the first ones come back, and everything seems fine.\n\n`ss -tan state time-wait | wc -l` on that machine shows thousands. The cure is a shared handler: a typed client from the factory, or one client with `PooledConnectionLifetime`."
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "violet",
+        "label": "your code"
+      },
+      {
+        "tone": "blue",
+        "label": "the handler, its pool"
+      },
+      {
+        "tone": "teal",
+        "label": "the other side"
+      },
+      {
+        "tone": "green",
+        "label": "good"
+      },
+      {
+        "tone": "amber",
+        "label": "careful"
+      },
+      {
+        "tone": "red",
+        "label": "no way out"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Out of ports",
+      "kind": "setup",
+      "text": "The most famous mistake with `HttpClient`, and it looks like good manners: `using`, as with everything that can be closed. In this run it takes 1.3 seconds until nothing works any more.",
+      "keyIdea": "Closing a connection isn’t free: its port stays locked for a minute.",
+      "sim": {
+        "title": "Out of ports",
+        "source": "local",
+        "note": "Local run: .NET 10 on Linux with 2,000 ports for outgoing connections (32768 to 34767), 20 requests at a time.",
+        "zones": [
+          {
+            "id": "me",
+            "label": "Your program",
+            "sub": "",
+            "tone": "violet",
+            "icon": "code",
+            "layout": "column",
+            "cellW": 200,
+            "cellH": 94,
+            "tCellW": 265,
+            "tCellH": 66,
+            "x": 20,
+            "y": 70,
+            "w": 230,
+            "h": 250,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 112
+          },
+          {
+            "id": "po",
+            "label": "The ports of your computer",
+            "sub": "",
+            "tone": "slate",
+            "icon": "plug",
+            "layout": "row",
+            "cellW": 144,
+            "cellH": 68,
+            "tCellW": 184,
+            "tCellH": 68,
+            "x": 270,
+            "y": 70,
+            "w": 460,
+            "h": 250,
+            "tx": 10,
+            "ty": 204,
+            "tw": 580,
+            "th": 250
+          },
+          {
+            "id": "sv",
+            "label": "The server",
+            "sub": "",
+            "tone": "teal",
+            "icon": "server",
+            "layout": "column",
+            "cellW": 200,
+            "cellH": 94,
+            "tCellW": 265,
+            "tCellH": 66,
+            "x": 750,
+            "y": 70,
+            "w": 230,
+            "h": 250,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 112
+          }
+        ],
+        "actors": [
+          {
+            "id": "cl",
+            "kind": "object",
+            "label": "new HttpClient()",
+            "tone": "violet",
+            "sub": "for each request",
+            "w": 196,
+            "h": 66,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "sv1",
+            "kind": "object",
+            "label": "the shop",
+            "tone": "teal",
+            "sub": "bored",
+            "w": 196,
+            "h": 66,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "p0",
+            "kind": "object",
+            "label": "port 32768",
+            "tone": "slate",
+            "sub": "free",
+            "w": 128,
+            "h": 54,
+            "tw": 168,
+            "th": 56
+          },
+          {
+            "id": "p1",
+            "kind": "object",
+            "label": "port 32769",
+            "tone": "slate",
+            "sub": "free",
+            "w": 128,
+            "h": 54,
+            "tw": 168,
+            "th": 56
+          },
+          {
+            "id": "p2",
+            "kind": "object",
+            "label": "port 32770",
+            "tone": "slate",
+            "sub": "free",
+            "w": 128,
+            "h": 54,
+            "tw": 168,
+            "th": 56
+          },
+          {
+            "id": "p3",
+            "kind": "object",
+            "label": "port 32771",
+            "tone": "slate",
+            "sub": "free",
+            "w": 128,
+            "h": 54,
+            "tw": 168,
+            "th": 56
+          },
+          {
+            "id": "p4",
+            "kind": "object",
+            "label": "port 32772",
+            "tone": "slate",
+            "sub": "free",
+            "w": 128,
+            "h": 54,
+            "tw": 168,
+            "th": 56
+          },
+          {
+            "id": "p5",
+            "kind": "object",
+            "label": "port 32773",
+            "tone": "slate",
+            "sub": "free",
+            "w": 128,
+            "h": 54,
+            "tw": 168,
+            "th": 56
+          },
+          {
+            "id": "p6",
+            "kind": "object",
+            "label": "port 32774",
+            "tone": "slate",
+            "sub": "free",
+            "w": 128,
+            "h": 54,
+            "tw": 168,
+            "th": 56
+          },
+          {
+            "id": "p7",
+            "kind": "object",
+            "label": "port 32775",
+            "tone": "slate",
+            "sub": "free",
+            "w": 128,
+            "h": 54,
+            "tw": 168,
+            "th": 56
+          },
+          {
+            "id": "p8",
+            "kind": "object",
+            "label": "…",
+            "tone": "slate",
+            "sub": "free",
+            "w": 128,
+            "h": 54,
+            "tw": 168,
+            "th": 56
+          }
+        ],
+        "counters": [
+          {
+            "id": "p",
+            "label": "Ports that wait",
+            "value": "…"
+          },
+          {
+            "id": "r",
+            "label": "Requests",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Every connection needs a **port** at your end too. Linux has about 28,000 for that. In this run it’s 2,000.",
+            "ms": 2900,
+            "set": {
+              "cl": {
+                "in": "me",
+                "slot": 0
+              },
+              "sv1": {
+                "in": "sv",
+                "slot": 0
+              },
+              "p0": {
+                "in": "po",
+                "slot": 0
+              },
+              "p1": {
+                "in": "po",
+                "slot": 1
+              },
+              "p2": {
+                "in": "po",
+                "slot": 2
+              },
+              "p3": {
+                "in": "po",
+                "slot": 3
+              },
+              "p4": {
+                "in": "po",
+                "slot": 4
+              },
+              "p5": {
+                "in": "po",
+                "slot": 5
+              },
+              "p6": {
+                "in": "po",
+                "slot": 6
+              },
+              "p7": {
+                "in": "po",
+                "slot": 7
+              },
+              "p8": {
+                "in": "po",
+                "slot": 8
+              }
+            },
+            "counters": {
+              "p": "0"
+            },
+            "lines": []
+          },
+          {
+            "caption": "A new client, a request, an answer. For that it takes the first port.",
+            "ms": 2200,
+            "set": {
+              "cl": {
+                "state": "hot"
+              },
+              "p0": {
+                "state": "hot",
+                "tone": "green",
+                "sub": "in use"
+              }
+            },
+            "counters": {
+              "p": "1"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "`using` closes the connection. But the port stays **locked** for 60 seconds, in case a late packet still turns up.",
+            "ms": 3000,
+            "set": {
+              "cl": {
+                "state": "dead"
+              },
+              "p0": {
+                "state": "waiting",
+                "tone": "amber",
+                "sub": "waits 60 s"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The next client, the next port. And the next, and the next …",
+            "ms": 2100,
+            "set": {
+              "cl": {
+                "state": "hot"
+              },
+              "p1": {
+                "state": "waiting",
+                "tone": "amber",
+                "sub": "waits 60 s"
+              },
+              "p2": {
+                "state": "waiting",
+                "tone": "amber",
+                "sub": "waits 60 s"
+              },
+              "p3": {
+                "state": "waiting",
+                "tone": "amber",
+                "sub": "waits 60 s"
+              },
+              "p4": {
+                "state": "waiting",
+                "tone": "amber",
+                "sub": "waits 60 s"
+              }
+            },
+            "counters": {
+              "p": "900"
+            },
+            "tones": {
+              "p": "warn"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "After 1.3 seconds and 2,000 requests they’re **all** waiting. The next one fails.",
+            "ms": 2700,
+            "set": {
+              "cl": {
+                "state": "failed"
+              },
+              "p0": {
+                "state": "waiting",
+                "tone": "red",
+                "sub": "waits 60 s"
+              },
+              "p1": {
+                "state": "waiting",
+                "tone": "red",
+                "sub": "waits 60 s"
+              },
+              "p2": {
+                "state": "waiting",
+                "tone": "red",
+                "sub": "waits 60 s"
+              },
+              "p3": {
+                "state": "waiting",
+                "tone": "red",
+                "sub": "waits 60 s"
+              },
+              "p4": {
+                "state": "waiting",
+                "tone": "red",
+                "sub": "waits 60 s"
+              },
+              "p5": {
+                "state": "waiting",
+                "tone": "red",
+                "sub": "waits 60 s"
+              },
+              "p6": {
+                "state": "waiting",
+                "tone": "red",
+                "sub": "waits 60 s"
+              },
+              "p7": {
+                "state": "waiting",
+                "tone": "red",
+                "sub": "waits 60 s"
+              },
+              "p8": {
+                "state": "waiting",
+                "tone": "red",
+                "sub": "waits 60 s"
+              }
+            },
+            "counters": {
+              "p": "2,000",
+              "r": "error"
+            },
+            "tones": {
+              "p": "risk",
+              "r": "risk"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "The server is fine, it’s even bored. It’s your own computer that says no. A minute later everything works again, and then it starts all over.",
+            "ms": 3600,
+            "set": {
+              "sv1": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "With **one** client: 6,000 requests in 1.1 seconds, over 20 connections.",
+            "ms": 2600,
+            "set": {
+              "sv1": {
+                "state": "live"
+              },
+              "cl": {
+                "label": "one HttpClient",
+                "sub": "for all requests",
+                "state": "live"
+              },
+              "p0": {
+                "state": "live",
+                "tone": "green",
+                "sub": "in use"
+              },
+              "p1": {
+                "state": "live",
+                "tone": "green",
+                "sub": "in use"
+              },
+              "p2": {
+                "state": "live",
+                "tone": "slate",
+                "sub": "free"
+              },
+              "p3": {
+                "state": "live",
+                "tone": "slate",
+                "sub": "free"
+              },
+              "p4": {
+                "state": "live",
+                "tone": "slate",
+                "sub": "free"
+              },
+              "p5": {
+                "state": "live",
+                "tone": "slate",
+                "sub": "free"
+              },
+              "p6": {
+                "state": "live",
+                "tone": "slate",
+                "sub": "free"
+              },
+              "p7": {
+                "state": "live",
+                "tone": "slate",
+                "sub": "free"
+              },
+              "p8": {
+                "state": "live",
+                "tone": "slate",
+                "sub": "free"
+              }
+            },
+            "counters": {
+              "p": "0",
+              "r": "6,000 fine"
+            },
+            "tones": {
+              "p": "ok",
+              "r": "ok"
+            },
+            "lines": [
+              4
+            ]
+          }
+        ],
+        "code": "using var client = new HttpClient();          // for each request\nawait client.GetStringAsync(url);\n// SocketException: Cannot assign requested address\nprivate static readonly HttpClient Client = new();",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "A program makes a new `HttpClient` for each request and closes it properly with `using`. What happens under load?",
+          "options": [
+            "Nothing, it’s all closed",
+            "It runs out of ports",
+            "The server runs out of memory"
+          ],
+          "answer": 1,
+          "explanation": "Closed isn’t free. The port of every closed connection stays locked for a while, on the side that closed it.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "HttpClient is thin   ·   the handler behind it is what counts",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "HttpClient",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "BaseAddress",
+                "tone": "violet",
+                "id": "0"
+              },
+              {
+                "text": "DefaultRequestHeaders",
+                "tone": "violet",
+                "id": "1"
+              },
+              {
+                "text": "Timeout",
+                "value": "100 s",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "SocketsHttpHandler",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "connections",
+                "value": "idle: 1 minute",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "their lifetime",
+                "value": "unlimited",
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "text": "per server",
+                "value": "unlimited",
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "text": "cookies",
+                "value": "kept, for all",
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 514,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 274,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "Cheap or expensive?",
+            "kind": "box",
+            "items": [],
+            "sub": "A new HttpClient on an old handler costs nothing. A new handler costs a name, a connection, a key.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 492,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "What’s inside",
+      "text": "`HttpClient` looks like the thing that does the work. It’s only a thin cover. Behind it sits a **handler**, and that one owns everything that’s expensive.",
+      "question": {
+        "prompt": "What’s expensive when you make a new `HttpClient()`?",
+        "options": [
+          "The object itself",
+          "The new handler: it starts without a single connection",
+          "Nothing"
+        ],
+        "answer": 1,
+        "explanation": "`new HttpClient()` secretly makes a new handler too. `IHttpClientFactory` makes new clients as well, but it lends them handlers that are already warm."
+      },
+      "scene": {
+        "code": "HttpClient is thin   ·   the handler behind it is what counts",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "HttpClient",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "BaseAddress",
+                "tone": "violet",
+                "id": "0"
+              },
+              {
+                "text": "DefaultRequestHeaders",
+                "tone": "violet",
+                "id": "1"
+              },
+              {
+                "text": "Timeout",
+                "value": "100 s",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "SocketsHttpHandler",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "connections",
+                "value": "idle: 1 minute",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "their lifetime",
+                "value": "unlimited",
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "text": "per server",
+                "value": "unlimited",
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "text": "cookies",
+                "value": "kept, for all",
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 514,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 274,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "Cheap or expensive?",
+            "kind": "box",
+            "items": [],
+            "sub": "A new HttpClient on an old handler costs nothing. A new handler costs a name, a connection, a key.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 492,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Two people, one client",
+      "text": "“Then I’ll make it static, and everything’s fine.” Almost. Whoever shares something should know **what** they’re sharing.",
+      "keyIdea": "A shared client shares everything the handler remembers. What belongs to a user belongs on the request.",
+      "sim": {
+        "title": "Two people, one client",
+        "source": "local",
+        "note": "Local run: one HttpClient, first a request for Ada, then one for Ben. The lines show what the server got to see. The factory shares handlers between clients too, with the same effect.",
+        "zones": [
+          {
+            "id": "u",
+            "label": "Your web app",
+            "sub": "",
+            "tone": "violet",
+            "icon": "user",
+            "layout": "column",
+            "cellW": 270,
+            "cellH": 94,
+            "tCellW": 265,
+            "tCellH": 72,
+            "x": 20,
+            "y": 70,
+            "w": 300,
+            "h": 260,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 190
+          },
+          {
+            "id": "h",
+            "label": "One client for all",
+            "sub": "",
+            "tone": "blue",
+            "icon": "link",
+            "layout": "column",
+            "cellW": 270,
+            "cellH": 94,
+            "tCellW": 265,
+            "tCellH": 72,
+            "x": 340,
+            "y": 70,
+            "w": 300,
+            "h": 260,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 190
+          },
+          {
+            "id": "s",
+            "label": "What the partner sees",
+            "sub": "",
+            "tone": "slate",
+            "icon": "server",
+            "look": "console",
+            "layout": "column",
+            "cellW": 2000,
+            "cellH": 38,
+            "tCellH": 38,
+            "x": 660,
+            "y": 70,
+            "w": 320,
+            "h": 232,
+            "tx": 10,
+            "ty": 284,
+            "tw": 580,
+            "th": 232
+          }
+        ],
+        "actors": [
+          {
+            "id": "ada",
+            "kind": "object",
+            "label": "Ada",
+            "tone": "violet",
+            "sub": "wants her orders",
+            "w": 250,
+            "h": 70,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "ben",
+            "kind": "object",
+            "label": "Ben",
+            "tone": "amber",
+            "sub": "wants his orders",
+            "w": 250,
+            "h": 70,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "pool",
+            "kind": "object",
+            "label": "its connections",
+            "tone": "blue",
+            "sub": "shared, good",
+            "w": 250,
+            "h": 70,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "jar",
+            "kind": "object",
+            "label": "its cookies",
+            "tone": "slate",
+            "sub": "empty",
+            "w": 250,
+            "h": 70,
+            "tw": 250,
+            "th": 60
+          },
+          {
+            "id": "l1",
+            "kind": "line",
+            "label": "Ada   no cookie",
+            "tone": "slate"
+          },
+          {
+            "id": "l2",
+            "kind": "line",
+            "label": "      here’s one: ada",
+            "tone": "teal"
+          },
+          {
+            "id": "l3",
+            "kind": "line",
+            "label": "Ben   session=ada",
+            "tone": "red"
+          },
+          {
+            "id": "l4",
+            "kind": "line",
+            "label": "Ada   her own token",
+            "tone": "green"
+          },
+          {
+            "id": "l5",
+            "kind": "line",
+            "label": "Ben   his own token",
+            "tone": "green"
+          }
+        ],
+        "counters": [
+          {
+            "id": "b",
+            "label": "For the partner Ben is",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Your web app fetches orders from a partner. One client for all users, just as you’ve learned. The connections are shared, and that’s good.",
+            "ms": 3300,
+            "set": {
+              "ada": {
+                "in": "u",
+                "slot": 0
+              },
+              "ben": {
+                "in": "u",
+                "slot": 1
+              },
+              "pool": {
+                "in": "h",
+                "slot": 0
+              },
+              "jar": {
+                "in": "h",
+                "slot": 1
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Ada comes first. The partner doesn’t know her yet and gives her a **cookie**.",
+            "ms": 2400,
+            "set": {
+              "ada": {
+                "state": "hot"
+              },
+              "l1": {
+                "in": "s",
+                "slot": 0
+              },
+              "l2": {
+                "in": "s",
+                "slot": 1
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "The handler behind the client is helpful and keeps it. Like a browser. You haven’t asked it to.",
+            "ms": 2700,
+            "set": {
+              "ada": {
+                "state": "live"
+              },
+              "jar": {
+                "state": "hot",
+                "tone": "amber",
+                "sub": "session=ada"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Now Ben. The same client, and it kindly adds the cookie.",
+            "ms": 2300,
+            "set": {
+              "ben": {
+                "state": "hot"
+              },
+              "l3": {
+                "in": "s",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "b": "Ada"
+            },
+            "tones": {
+              "b": "risk"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "For the partner Ben is now **Ada**. He sees her orders. No error, no log line, and in the test with one user everything was fine.",
+            "ms": 3500,
+            "set": {
+              "ben": {
+                "sub": "sees Ada’s orders",
+                "tone": "red"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "So switch the cookies off, and give each **request** what belongs to its user. Never the client.",
+            "ms": 3000,
+            "set": {
+              "ben": {
+                "sub": "sees his orders",
+                "tone": "green",
+                "state": "live"
+              },
+              "jar": {
+                "state": "dead",
+                "sub": "switched off"
+              },
+              "l1": {
+                "state": "gone"
+              },
+              "l2": {
+                "state": "gone"
+              },
+              "l3": {
+                "state": "gone"
+              },
+              "l4": {
+                "in": "s",
+                "slot": 0
+              },
+              "l5": {
+                "in": "s",
+                "slot": 1,
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "b": "Ben"
+            },
+            "tones": {
+              "b": "ok"
+            },
+            "lines": [
+              3,
+              4
+            ]
+          }
+        ],
+        "code": "static readonly HttpClient Client = new();                          // UseCookies is true\nawait Client.GetStringAsync(\"https://partner.example/orders\");\nnew SocketsHttpHandler { UseCookies = false }\nrequest.Headers.Authorization = new(\"Bearer\", tokenOfThisUser);",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "A static `HttpClient` serves all users. The partner’s server sets a cookie for Ada. What does it get with Ben’s request?",
+          "options": [
+            "No cookie",
+            "Ada’s cookie",
+            "An error"
+          ],
+          "answer": 1,
+          "explanation": "The handler keeps cookies by default and sends them with every request, no matter for whom.",
+          "revealAt": 2
+        }
+      },
+      "scene": {
+        "code": "HttpClient is thin   ·   the handler behind it is what counts",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "HttpClient",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "BaseAddress",
+                "tone": "violet",
+                "id": "0"
+              },
+              {
+                "text": "DefaultRequestHeaders",
+                "tone": "violet",
+                "id": "1"
+              },
+              {
+                "text": "Timeout",
+                "value": "100 s",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "SocketsHttpHandler",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "connections",
+                "value": "idle: 1 minute",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "their lifetime",
+                "value": "unlimited",
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "text": "per server",
+                "value": "unlimited",
+                "tone": "amber",
+                "id": "2"
+              },
+              {
+                "text": "cookies",
+                "value": "kept, for all",
+                "tone": "red",
+                "id": "3"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 514,
+              "y": 90,
+              "w": 462
+            },
+            "tall": {
+              "x": 12,
+              "y": 274,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "Cheap or expensive?",
+            "kind": "box",
+            "items": [],
+            "sub": "A new HttpClient on an old handler costs nothing. A new handler costs a name, a connection, a key.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 296,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 492,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "How many at once?",
+      "text": "By default .NET opens as many connections to a server as you have calls at the moment. That’s wonderful for you.",
+      "question": {
+        "prompt": "A partner’s server allows 50 connections, and you start 300 calls at once. What’s the friendliest solution?",
+        "options": [
+          "Catch the errors and repeat at once",
+          "`MaxConnectionsPerServer = 50`: the rest waits in your program",
+          "A larger time limit"
+        ],
+        "answer": 1,
+        "explanation": "The calls queue up at your end, in good order, and nobody is refused. For whole systems there’s also a rate limiter."
+      },
+      "scene": {
+        "code": "new SocketsHttpHandler { MaxConnectionsPerServer = 100 }",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "1,000 calls at the same moment, the server needs 50 ms for each",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "none, the default",
+                  "962",
+                  "220 ms",
+                  "you. And the server?"
+                ],
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "100",
+                  "100",
+                  "594 ms",
+                  "a server with limits"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "20",
+                  "20",
+                  "2,776 ms",
+                  "a slow partner"
+                ],
+                "tone": "slate",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Limit",
+              "Connections",
+              "All done after",
+              "Good for"
+            ],
+            "widths": [
+              1.1,
+              0.9,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "They wait in your program",
+            "kind": "box",
+            "items": [],
+            "sub": "Whoever finds no free connection stands in line. The metric http.client.request.time_in_queue shows it.",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 302,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Nobody closes the answers",
+      "text": "This one is mean, because it doesn’t show in a test. Everything works, ten times, and then nothing at all.",
+      "keyIdea": "An answer that isn’t closed keeps its connection. `using` belongs in front of every `HttpResponseMessage`.",
+      "sim": {
+        "title": "Nobody closes the answers",
+        "source": "local",
+        "note": "Local run: .NET 10, MaxConnectionsPerServer = 10, answers of 200 KB, a time limit of 4 seconds.",
+        "zones": [
+          {
+            "id": "p",
+            "label": "Its pool: 10 connections at most",
+            "sub": "",
+            "tone": "blue",
+            "icon": "link",
+            "layout": "row",
+            "cellW": 94,
+            "cellH": 98,
+            "tCellW": 112,
+            "tCellH": 104,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 150,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 250
+          },
+          {
+            "id": "x",
+            "label": "The eleventh request",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 4500,
+              "step": 1000,
+              "unit": "ms",
+              "rows": [
+                "with nothing closed",
+                "with using"
+              ]
+            },
+            "cellH": 60,
+            "tCellH": 64,
+            "x": 20,
+            "y": 240,
+            "w": 960,
+            "h": 180,
+            "tx": 10,
+            "ty": 350,
+            "tw": 580,
+            "th": 194
+          }
+        ],
+        "actors": [
+          {
+            "id": "c0",
+            "kind": "object",
+            "label": "1",
+            "tone": "slate",
+            "sub": "free",
+            "w": 82,
+            "h": 70,
+            "tw": 100,
+            "th": 80
+          },
+          {
+            "id": "c1",
+            "kind": "object",
+            "label": "2",
+            "tone": "slate",
+            "sub": "free",
+            "w": 82,
+            "h": 70,
+            "tw": 100,
+            "th": 80
+          },
+          {
+            "id": "c2",
+            "kind": "object",
+            "label": "3",
+            "tone": "slate",
+            "sub": "free",
+            "w": 82,
+            "h": 70,
+            "tw": 100,
+            "th": 80
+          },
+          {
+            "id": "c3",
+            "kind": "object",
+            "label": "4",
+            "tone": "slate",
+            "sub": "free",
+            "w": 82,
+            "h": 70,
+            "tw": 100,
+            "th": 80
+          },
+          {
+            "id": "c4",
+            "kind": "object",
+            "label": "5",
+            "tone": "slate",
+            "sub": "free",
+            "w": 82,
+            "h": 70,
+            "tw": 100,
+            "th": 80
+          },
+          {
+            "id": "c5",
+            "kind": "object",
+            "label": "6",
+            "tone": "slate",
+            "sub": "free",
+            "w": 82,
+            "h": 70,
+            "tw": 100,
+            "th": 80
+          },
+          {
+            "id": "c6",
+            "kind": "object",
+            "label": "7",
+            "tone": "slate",
+            "sub": "free",
+            "w": 82,
+            "h": 70,
+            "tw": 100,
+            "th": 80
+          },
+          {
+            "id": "c7",
+            "kind": "object",
+            "label": "8",
+            "tone": "slate",
+            "sub": "free",
+            "w": 82,
+            "h": 70,
+            "tw": 100,
+            "th": 80
+          },
+          {
+            "id": "c8",
+            "kind": "object",
+            "label": "9",
+            "tone": "slate",
+            "sub": "free",
+            "w": 82,
+            "h": 70,
+            "tw": 100,
+            "th": 80
+          },
+          {
+            "id": "c9",
+            "kind": "object",
+            "label": "10",
+            "tone": "slate",
+            "sub": "free",
+            "w": 82,
+            "h": 70,
+            "tw": 100,
+            "th": 80
+          },
+          {
+            "id": "w",
+            "kind": "bar",
+            "label": "waits for a free connection",
+            "tone": "red"
+          },
+          {
+            "id": "o",
+            "kind": "bar",
+            "label": "",
+            "tone": "green"
+          }
+        ],
+        "counters": [
+          {
+            "id": "c",
+            "label": "Connections taken",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "A pool that may open ten connections. You ask, and look only at the headers. If the status is right, you move on.",
+            "ms": 2900,
+            "set": {
+              "c0": {
+                "in": "p",
+                "slot": 0
+              },
+              "c1": {
+                "in": "p",
+                "slot": 1
+              },
+              "c2": {
+                "in": "p",
+                "slot": 2
+              },
+              "c3": {
+                "in": "p",
+                "slot": 3
+              },
+              "c4": {
+                "in": "p",
+                "slot": 4
+              },
+              "c5": {
+                "in": "p",
+                "slot": 5
+              },
+              "c6": {
+                "in": "p",
+                "slot": 6
+              },
+              "c7": {
+                "in": "p",
+                "slot": 7
+              },
+              "c8": {
+                "in": "p",
+                "slot": 8
+              },
+              "c9": {
+                "in": "p",
+                "slot": 9
+              }
+            },
+            "counters": {
+              "c": "0"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "But the **rest** of the answer is still in the line. So the connection can’t be used for anything else.",
+            "ms": 2700,
+            "set": {
+              "c0": {
+                "tone": "amber",
+                "sub": "not read",
+                "state": "hot"
+              },
+              "c1": {
+                "tone": "amber",
+                "sub": "not read",
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "c": "2"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "Third, fourth, fifth request …",
+            "ms": 1700,
+            "set": {
+              "c0": {
+                "tone": "amber",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c1": {
+                "tone": "amber",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c2": {
+                "tone": "amber",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c3": {
+                "tone": "amber",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c4": {
+                "tone": "amber",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c5": {
+                "tone": "amber",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c6": {
+                "tone": "amber",
+                "sub": "not read",
+                "state": "live"
+              }
+            },
+            "counters": {
+              "c": "7"
+            },
+            "tones": {
+              "c": "warn"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "… tenth. All of them are taken, and none comes back.",
+            "ms": 2100,
+            "set": {
+              "c0": {
+                "tone": "red",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c1": {
+                "tone": "red",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c2": {
+                "tone": "red",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c3": {
+                "tone": "red",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c4": {
+                "tone": "red",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c5": {
+                "tone": "red",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c6": {
+                "tone": "red",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c7": {
+                "tone": "red",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c8": {
+                "tone": "red",
+                "sub": "not read",
+                "state": "live"
+              },
+              "c9": {
+                "tone": "red",
+                "sub": "not read",
+                "state": "live"
+              }
+            },
+            "counters": {
+              "c": "10"
+            },
+            "tones": {
+              "c": "risk"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "The eleventh waits. Not for the server, but for its own **pool**. Until its time is up: 4 seconds here, 100 by default.",
+            "ms": 3400,
+            "set": {
+              "w": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  4100
+                ],
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "One word is enough. `using` gives the connection back, or closes it if there’s too much left to read. Fifty requests, four connections.",
+            "ms": 3400,
+            "set": {
+              "w": {
+                "state": "live"
+              },
+              "c0": {
+                "tone": "green",
+                "sub": "is back"
+              },
+              "c1": {
+                "tone": "green",
+                "sub": "is back"
+              },
+              "c2": {
+                "tone": "green",
+                "sub": "is back"
+              },
+              "c3": {
+                "tone": "green",
+                "sub": "is back"
+              },
+              "c4": {
+                "tone": "slate",
+                "sub": "free"
+              },
+              "c5": {
+                "tone": "slate",
+                "sub": "free"
+              },
+              "c6": {
+                "tone": "slate",
+                "sub": "free"
+              },
+              "c7": {
+                "tone": "slate",
+                "sub": "free"
+              },
+              "c8": {
+                "tone": "slate",
+                "sub": "free"
+              },
+              "c9": {
+                "tone": "slate",
+                "sub": "free"
+              },
+              "o": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  45
+                ]
+              }
+            },
+            "counters": {
+              "c": "4"
+            },
+            "tones": {
+              "c": "ok"
+            },
+            "lines": [
+              3
+            ]
+          }
+        ],
+        "code": "var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);\nif (response.IsSuccessStatusCode) count++;\nusing var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "Ten connections at most. You’ve asked ten times and looked only at the status. What does the eleventh request do?",
+          "options": [
+            "It opens an eleventh connection",
+            "It waits until its time limit",
+            "It takes the oldest one away"
+          ],
+          "answer": 1,
+          "explanation": "The ten answers haven’t been read or closed, so their connections are still taken.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "new SocketsHttpHandler { MaxConnectionsPerServer = 100 }",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "1,000 calls at the same moment, the server needs 50 ms for each",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "none, the default",
+                  "962",
+                  "220 ms",
+                  "you. And the server?"
+                ],
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "100",
+                  "100",
+                  "594 ms",
+                  "a server with limits"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "20",
+                  "20",
+                  "2,776 ms",
+                  "a slow partner"
+                ],
+                "tone": "slate",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Limit",
+              "Connections",
+              "All done after",
+              "Good for"
+            ],
+            "widths": [
+              1.1,
+              0.9,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "They wait in your program",
+            "kind": "box",
+            "items": [],
+            "sub": "Whoever finds no free connection stands in line. The metric http.client.request.time_in_queue shows it.",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 302,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Which limit counts?",
+      "text": ".NET has several time limits, and each watches something else. Most programs only know one of them.",
+      "keyIdea": "`Timeout` covers the whole answer only if you read it as a whole. With `ResponseHeadersRead` it ends at the headers.",
+      "metrics": [
+        {
+          "label": "Default",
+          "value": "100 s",
+          "tone": "risk"
+        },
+        {
+          "label": "To connect",
+          "value": "no limit",
+          "tone": "risk"
+        }
+      ],
+      "sim": {
+        "title": "Which limit counts?",
+        "source": "local",
+        "note": "Local run: .NET 10 on Linux. The slow server sends its headers at once and then one byte per second.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "When does it give up?",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 10,
+              "step": 2,
+              "unit": "s",
+              "rows": [
+                "nobody there",
+                "nobody there, ConnectTimeout",
+                "slow answer, read as a whole",
+                "slow answer, headers first"
+              ]
+            },
+            "cellH": 62,
+            "tCellH": 68,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 308,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 338
+          }
+        ],
+        "actors": [
+          {
+            "id": "a",
+            "kind": "bar",
+            "label": "waits",
+            "tone": "amber"
+          },
+          {
+            "id": "b",
+            "kind": "bar",
+            "label": "3.1 s",
+            "tone": "green"
+          },
+          {
+            "id": "c",
+            "kind": "bar",
+            "label": "Timeout",
+            "tone": "green"
+          },
+          {
+            "id": "d",
+            "kind": "bar",
+            "label": "goes on, without a limit",
+            "tone": "red"
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "Gives up after",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "An address where nobody is. Not even a “no” comes back. How long does .NET wait?",
+            "ms": 2400,
+            "set": {
+              "a": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  6
+                ]
+              }
+            },
+            "counters": {
+              "t": "100 s"
+            },
+            "tones": {
+              "t": "risk"
+            },
+            "lines": []
+          },
+          {
+            "caption": "Until `Timeout`: **100 seconds**, if you don’t set anything. In the run it was 8.",
+            "ms": 2500,
+            "set": {
+              "a": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  8
+                ],
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "To connect takes milliseconds or it doesn’t work at all. Give it a limit of its own, and you know after 3 seconds.",
+            "ms": 3000,
+            "set": {
+              "a": {
+                "state": "live"
+              },
+              "b": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  3.1
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "3.1 s"
+            },
+            "tones": {
+              "t": "ok"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Now a server that answers, but **slowly**: one byte per second, for 8 seconds. `Timeout` is 3 seconds and cuts it off.",
+            "ms": 3300,
+            "set": {
+              "b": {
+                "state": "live"
+              },
+              "c": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  3.0
+                ]
+              }
+            },
+            "counters": {
+              "t": "3.0 s"
+            },
+            "lines": [
+              1,
+              3
+            ]
+          },
+          {
+            "caption": "The same with `ResponseHeadersRead`. The headers came at once, so for `Timeout` the matter is closed. The rest may take **as long as it likes**.",
+            "ms": 3700,
+            "set": {
+              "c": {
+                "state": "live"
+              },
+              "d": {
+                "in": "x",
+                "slot": 3,
+                "span": [
+                  0,
+                  8.1
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "never"
+            },
+            "tones": {
+              "t": "risk"
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "Whoever reads piece by piece needs a limit of their own: a token for the reading as well.",
+            "ms": 2700,
+            "set": {
+              "d": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              5
+            ]
+          }
+        ],
+        "code": "client.Timeout = TimeSpan.FromSeconds(8);\nhandler.ConnectTimeout = TimeSpan.FromSeconds(3);\nawait client.GetStringAsync(url);\nusing var r = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);\nawait r.Content.ReadAsStringAsync(token);",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "`Timeout` is 3 seconds. The headers come at once, the content drips in over 8 seconds. You read it with `ResponseHeadersRead`. When is it cut off?",
+          "options": [
+            "After 3 seconds",
+            "After 8 seconds",
+            "Not at all"
+          ],
+          "answer": 2,
+          "explanation": "With this option `Timeout` ends when the headers are here. After that nobody watches the clock.",
+          "revealAt": 3
+        }
+      },
+      "scene": {
+        "code": "new SocketsHttpHandler { MaxConnectionsPerServer = 100 }",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "1,000 calls at the same moment, the server needs 50 ms for each",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "none, the default",
+                  "962",
+                  "220 ms",
+                  "you. And the server?"
+                ],
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "100",
+                  "100",
+                  "594 ms",
+                  "a server with limits"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "20",
+                  "20",
+                  "2,776 ms",
+                  "a slow partner"
+                ],
+                "tone": "slate",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Limit",
+              "Connections",
+              "All done after",
+              "Good for"
+            ],
+            "widths": [
+              1.1,
+              0.9,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "They wait in your program",
+            "kind": "box",
+            "items": [],
+            "sub": "Whoever finds no free connection stands in line. The metric http.client.request.time_in_queue shows it.",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 302,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Limits that fit together",
+      "text": "Repeating is good, a limit is good. Both together can be bad, if nobody has added them up.",
+      "keyIdea": "Work from the outside in: the person, the whole request, a single try.",
+      "sim": {
+        "title": "Limits that fit together",
+        "source": "local",
+        "note": "Local run: .NET 10 with Microsoft.Extensions.Http.Resilience against a server that never answers. The pauses vary a little on purpose. The last picture is calculated from the settings.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "A server that hangs, seen from the caller",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 32,
+              "step": 5,
+              "unit": "s",
+              "rows": [
+                "your repeats",
+                "the user"
+              ],
+              "marks": 1
+            },
+            "cellH": 92,
+            "tCellH": 100,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 264,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 290
+          }
+        ],
+        "actors": [
+          {
+            "id": "a1",
+            "kind": "bar",
+            "label": "first try",
+            "tone": "amber"
+          },
+          {
+            "id": "a2",
+            "kind": "bar",
+            "label": "second try",
+            "tone": "amber"
+          },
+          {
+            "id": "a3",
+            "kind": "bar",
+            "label": "third",
+            "tone": "amber"
+          },
+          {
+            "id": "u",
+            "kind": "bar",
+            "label": "waits …",
+            "tone": "violet"
+          },
+          {
+            "id": "g",
+            "kind": "bar",
+            "label": "gone, has pressed F5",
+            "tone": "red"
+          },
+          {
+            "id": "m",
+            "kind": "mark",
+            "label": "30 s: the whole request",
+            "tone": "red"
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "Answer after",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The other server hangs. `AddStandardResilienceHandler` has a limit for every try: **10 seconds**.",
+            "ms": 2700,
+            "set": {
+              "a1": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  10
+                ]
+              },
+              "u": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  10
+                ]
+              }
+            },
+            "counters": {
+              "t": "10 s"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "A short pause, then the second try. Another ten seconds.",
+            "ms": 2100,
+            "set": {
+              "a2": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  12.3,
+                  10
+                ]
+              },
+              "u": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  22.3
+                ]
+              }
+            },
+            "counters": {
+              "t": "22 s"
+            },
+            "tones": {
+              "t": "warn"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Pause, third try. And then the limit for the **whole** request strikes: 30 seconds, no matter how many tries are left.",
+            "ms": 3400,
+            "set": {
+              "a3": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  24.5,
+                  5.5
+                ]
+              },
+              "m": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  30
+                ]
+              },
+              "u": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  30
+                ]
+              }
+            },
+            "counters": {
+              "t": "30 s"
+            },
+            "tones": {
+              "t": "risk"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "That fits together nicely. Only: your **user** gave up after ten seconds and pressed F5. Now everything is running twice.",
+            "ms": 3300,
+            "set": {
+              "u": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  10
+                ]
+              },
+              "g": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  10,
+                  20
+                ],
+                "state": "hot"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "So start at the outside. How long does a person wait? Everything inside has to fit into that.",
+            "ms": 2700,
+            "set": {
+              "g": {
+                "state": "live"
+              }
+            },
+            "lines": []
+          },
+          {
+            "caption": "For example 8 seconds in all, 3 for a try, one repeat. Then there’s an answer **before** they leave, even if it’s a “please try again”.",
+            "ms": 3500,
+            "set": {
+              "a1": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  3
+                ],
+                "label": "1"
+              },
+              "a2": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  3.6,
+                  3
+                ],
+                "label": "2"
+              },
+              "a3": {
+                "state": "gone"
+              },
+              "m": {
+                "state": "gone"
+              },
+              "g": {
+                "state": "gone"
+              },
+              "u": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  6.6
+                ],
+                "label": "has an answer",
+                "tone": "green",
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "6.6 s"
+            },
+            "tones": {
+              "t": "ok"
+            },
+            "lines": [
+              3,
+              4,
+              5
+            ]
+          }
+        ],
+        "code": "services.AddHttpClient<ShopClient>().AddStandardResilienceHandler();   // 10 s for each try\n// TimeoutRejectedException: … within the allowed timeout of '00:00:30'.\n.AddStandardResilienceHandler(o => { o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(3);\n    o.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(8);\n    o.Retry.MaxRetryAttempts = 1; o.Retry.Delay = TimeSpan.FromMilliseconds(500); });",
+        "lang": "csharp"
+      },
+      "scene": {
+        "code": "new SocketsHttpHandler { MaxConnectionsPerServer = 100 }",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "1,000 calls at the same moment, the server needs 50 ms for each",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "none, the default",
+                  "962",
+                  "220 ms",
+                  "you. And the server?"
+                ],
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "100",
+                  "100",
+                  "594 ms",
+                  "a server with limits"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "20",
+                  "20",
+                  "2,776 ms",
+                  "a slow partner"
+                ],
+                "tone": "slate",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Limit",
+              "Connections",
+              "All done after",
+              "Good for"
+            ],
+            "widths": [
+              1.1,
+              0.9,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "They wait in your program",
+            "kind": "box",
+            "items": [],
+            "sub": "Whoever finds no free connection stands in line. The metric http.client.request.time_in_queue shows it.",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 302,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Half a million rows",
+      "text": "Small answers forgive everything. With large ones it matters **how** you read.",
+      "keyIdea": "Don’t collect what you can pass on.",
+      "metrics": [
+        {
+          "label": "As a text",
+          "value": "162 MB",
+          "tone": "risk"
+        },
+        {
+          "label": "As a list",
+          "value": "89 MB",
+          "tone": "warn"
+        },
+        {
+          "label": "Row by row",
+          "value": "13 MB",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "Half a million rows",
+        "source": "local",
+        "note": "Local run: .NET 10, 500,000 rows of JSON over a quick line (1,000 Mbit/s). Memory is the highest value of the managed heap during the request.",
+        "zones": [
+          {
+            "id": "t",
+            "label": "Until the first row can be shown",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 650,
+              "step": 100,
+              "unit": "ms",
+              "rows": [
+                "as a text, then parsed",
+                "as a list",
+                "row by row"
+              ]
+            },
+            "cellH": 50,
+            "tCellH": 58,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 210,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 240
+          },
+          {
+            "id": "m",
+            "label": "Memory at most",
+            "sub": "",
+            "tone": "blue",
+            "icon": "memory",
+            "axis": {
+              "to": 170,
+              "step": 40,
+              "unit": "MB",
+              "rows": [
+                "as a text, then parsed",
+                "as a list",
+                "row by row"
+              ]
+            },
+            "cellH": 50,
+            "tCellH": 58,
+            "x": 20,
+            "y": 290,
+            "w": 960,
+            "h": 210,
+            "tx": 10,
+            "ty": 350,
+            "tw": 580,
+            "th": 240
+          }
+        ],
+        "actors": [
+          {
+            "id": "t1",
+            "kind": "bar",
+            "label": "613 ms",
+            "tone": "red"
+          },
+          {
+            "id": "t2",
+            "kind": "bar",
+            "label": "449 ms",
+            "tone": "amber"
+          },
+          {
+            "id": "t3",
+            "kind": "bar",
+            "label": "4 ms",
+            "tone": "green"
+          },
+          {
+            "id": "m1",
+            "kind": "bar",
+            "label": "162 MB",
+            "tone": "red"
+          },
+          {
+            "id": "m2",
+            "kind": "bar",
+            "label": "89 MB",
+            "tone": "amber"
+          },
+          {
+            "id": "m3",
+            "kind": "bar",
+            "label": "13 MB",
+            "tone": "green"
+          }
+        ],
+        "counters": [
+          {
+            "id": "x",
+            "label": "Memory at most",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Half a million orders from another service. First you fetch the whole text, then you turn it into objects.",
+            "ms": 2700,
+            "set": {
+              "t1": {
+                "in": "t",
+                "slot": 0,
+                "span": [
+                  0,
+                  613
+                ]
+              }
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "For a moment everything is there **twice**: as text and as objects. 162 MB for one request. Ten users at once, and the container is dead.",
+            "ms": 3500,
+            "set": {
+              "m1": {
+                "in": "m",
+                "slot": 0,
+                "span": [
+                  0,
+                  161.6
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "x": "162 MB"
+            },
+            "tones": {
+              "x": "risk"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "`GetFromJsonAsync` reads straight from the line into objects. The text is never there as a whole.",
+            "ms": 2800,
+            "set": {
+              "m1": {
+                "state": "live"
+              },
+              "t2": {
+                "in": "t",
+                "slot": 1,
+                "span": [
+                  0,
+                  449
+                ]
+              },
+              "m2": {
+                "in": "m",
+                "slot": 1,
+                "span": [
+                  0,
+                  88.9
+                ]
+              }
+            },
+            "counters": {
+              "x": "89 MB"
+            },
+            "tones": {
+              "x": "warn"
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "But the list still has to be complete before you see the first row.",
+            "ms": 2300,
+            "set": {
+              "t2": {
+                "state": "hot"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "And **row by row**: after 4 ms you have the first one in your hands, while the server is still sending. 13 MB, no matter how many follow.",
+            "ms": 3600,
+            "set": {
+              "t2": {
+                "state": "live"
+              },
+              "t3": {
+                "in": "t",
+                "slot": 2,
+                "span": [
+                  0,
+                  4
+                ],
+                "state": "hot"
+              },
+              "m3": {
+                "in": "m",
+                "slot": 2,
+                "span": [
+                  0,
+                  13.2
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "x": "13 MB"
+            },
+            "tones": {
+              "x": "ok"
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "It isn’t faster in all, 398 ms instead of 459. But it’s the difference between a service that lives and one that dies on a large customer.",
+            "ms": 3500,
+            "set": {
+              "t3": {
+                "state": "live"
+              },
+              "m3": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              4
+            ]
+          }
+        ],
+        "code": "var json = await client.GetStringAsync(url);\nvar rows = JsonSerializer.Deserialize<Order[]>(json);\nvar rows = await client.GetFromJsonAsync<Order[]>(url);\nawait foreach (var row in client.GetFromJsonAsAsyncEnumerable<Order>(url)) Handle(row);",
+        "lang": "csharp"
+      },
+      "scene": {
+        "code": "new SocketsHttpHandler { MaxConnectionsPerServer = 100 }",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "1,000 calls at the same moment, the server needs 50 ms for each",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "none, the default",
+                  "962",
+                  "220 ms",
+                  "you. And the server?"
+                ],
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "100",
+                  "100",
+                  "594 ms",
+                  "a server with limits"
+                ],
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "20",
+                  "20",
+                  "2,776 ms",
+                  "a slow partner"
+                ],
+                "tone": "slate",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "Limit",
+              "Connections",
+              "All done after",
+              "Good for"
+            ],
+            "widths": [
+              1.1,
+              0.9,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "a",
+            "title": "They wait in your program",
+            "kind": "box",
+            "items": [],
+            "sub": "Whoever finds no free connection stands in line. The metric http.client.request.time_in_queue shows it.",
+            "tone": "blue",
+            "at": {
+              "x": 24,
+              "y": 290,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 302,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Typed clients",
+      "text": "In an ASP.NET Core app you rarely write `new HttpClient()` at all. You ask for a class of your own, and the factory takes care of the rest. There’s only one way to spoil it.",
+      "question": {
+        "prompt": "A singleton service gets a typed client in its constructor. What’s wrong with that?",
+        "options": [
+          "Nothing",
+          "It keeps the same handler for ever, so the change every 2 minutes doesn’t reach it",
+          "Singletons can’t have parameters"
+        ],
+        "answer": 1,
+        "explanation": "Either ask the factory for a client each time, or set `PooledConnectionLifetime`. Then the handler renews its connections by itself."
+      },
+      "scene": {
+        "code": "services.AddHttpClient<ShopClient>()",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "ShopClient",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "made",
+                "value": "each time you ask for it",
+                "tone": "violet",
+                "id": "0"
+              },
+              {
+                "text": "contains",
+                "value": "an HttpClient of its own",
+                "tone": "violet",
+                "id": "1"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "IHttpClientFactory",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "lends",
+                "value": "a handler to each",
+                "tone": "teal",
+                "id": "0"
+              },
+              {
+                "text": "keeps it",
+                "value": "2 minutes, then a new one",
+                "tone": "teal",
+                "id": "1"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 351,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 240,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "The handler",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "has",
+                "value": "the connections",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "is closed",
+                "value": "when nobody uses it",
+                "tone": "blue",
+                "id": "1"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 678,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 390,
+              "w": 576
+            }
+          },
+          {
+            "id": "d",
+            "title": "A singleton that holds a ShopClient",
+            "kind": "box",
+            "items": [],
+            "sub": "It keeps its handler for ever. No change after 2 minutes, no new address. The factory can’t help it any more.",
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 228,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 540,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "The rule isn’t “static” and it isn’t “using”. It’s: **share the handler, not the person**. Put a limit on every wait, and close every answer.\n\nWith that you can explain in an interview why both `using var client` and `static` are wrong answers when nothing else is said.",
+      "scene": {
+        "code": "One client   ·   a limit for everything   ·   close what you open",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "The client",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "how many?",
+                "value": "one, or the factory",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "lifetime",
+                "value": "of connections: minutes",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "cookies",
+                "value": "off, if shared",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "violet",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Time",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "to connect",
+                "value": "3 seconds",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "a try",
+                "value": "seconds",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "in all",
+                "value": "less than a user waits",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "teal",
+            "at": {
+              "x": 351,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 256,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "The answer",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "using",
+                "value": "always",
+                "tone": "green",
+                "id": "0"
+              },
+              {
+                "text": "large",
+                "value": "row by row",
+                "tone": "green",
+                "id": "1"
+              },
+              {
+                "text": "then",
+                "value": "a token for the reading",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 678,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 422,
+              "w": 576
+            }
+          },
+          {
+            "id": "p",
+            "title": "Measured",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "1.3 s",
+                "value": "until no port was left",
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "text": "100 s",
+                "value": "the default limit",
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "text": "162 → 13 MB",
+                "value": "row by row",
+                "tone": "green",
+                "id": "2"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 588,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "`HttpClient` is only a thin cover. The **handler** behind it owns the connections, and they’re what’s expensive.\n\nSo I don’t make a new client for each request: every closed connection leaves a port locked for about a minute, and under load the ports run out. I also don’t simply make it static: then the connections live for ever and miss changes in DNS, and cookies are shared between users. I use typed clients from `IHttpClientFactory`, or one handler with a `PooledConnectionLifetime` of a few minutes.\n\nThen the limits. The default is 100 seconds, far too much. I set a short one for connecting, one for each try, and one for everything together that’s shorter than the patience of whoever is asking. I close every response with `using`, because an open one keeps its connection. And large answers I read as a stream.",
+    "codeCaption": "With this you have all six topics of the lesson in one registration.",
+    "code": "using System.Net.Http.Headers;\n\nvar builder = WebApplication.CreateBuilder(args);\n\nbuilder.Services.AddHttpClient<ShopClient>(client => client.BaseAddress = new Uri(\"https://api.shop.example\"))\n    .UseSocketsHttpHandler((handler, _) =>\n    {\n        handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5);   // new addresses are noticed\n        handler.ConnectTimeout = TimeSpan.FromSeconds(3);             // nobody there? then say so\n        handler.MaxConnectionsPerServer = 100;                        // be kind to the other side\n        handler.UseCookies = false;                                   // shared by all users\n    })\n    .SetHandlerLifetime(Timeout.InfiniteTimeSpan)                     // the handler renews itself\n    .AddStandardResilienceHandler(o =>\n    {\n        o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(3);\n        o.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(8);\n        o.Retry.MaxRetryAttempts = 1;\n    });\n\nvar app = builder.Build();\napp.MapGet(\"/orders\", (ShopClient shop, HttpContext http, CancellationToken ct) =>\n    shop.GetOrdersAsync(http.Request.Headers.Authorization.ToString(), ct));\napp.Run();\n\npublic class ShopClient(HttpClient http)\n{\n    // Row by row, and with the token of the person who's asking: on the request, not on the client.\n    public async IAsyncEnumerable<Order> GetOrdersAsync(string token, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)\n    {\n        using var request = new HttpRequestMessage(HttpMethod.Get, \"/orders\");\n        if (AuthenticationHeaderValue.TryParse(token, out var header)) request.Headers.Authorization = header;\n\n        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);\n        response.EnsureSuccessStatusCode();\n        await foreach (var order in response.Content.ReadFromJsonAsAsyncEnumerable<Order>(ct))\n        {\n            if (order is not null) yield return order;\n        }\n    }\n}\n\npublic record Order(int Id, string Name, decimal Total);",
+    "codeStandalone": false,
+    "traps": [
+      "`using var client = new HttpClient()` for each request. It’s closed properly, and still the ports run out.",
+      "A static client with cookies switched on, in an app with many users. Ben is signed in as Ada.",
+      "Setting `DefaultRequestHeaders.Authorization` per user. The client is shared, so the token is shared too.",
+      "`ResponseHeadersRead` without `using`. After as many requests as there are connections, everything stands still.",
+      "Relying on `Timeout` while reading a stream. It stops watching once the headers are here.",
+      "Three tries of 30 seconds each, behind a gateway that gives up after 60.",
+      "A typed client in a singleton. The factory can’t change its handler any more."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "Why does a program run out of ports, although it closes every client?",
+      "options": [
+        "The garbage collector is too slow",
+        "A closed connection keeps its port locked for about a minute",
+        "`using` doesn’t work with HttpClient"
+      ],
+      "answer": 1,
+      "explanation": "It’s called TIME_WAIT, and it happens on the side that closes."
+    },
+    {
+      "prompt": "What’s the default for `HttpClient.Timeout`?",
+      "options": [
+        "10 seconds",
+        "30 seconds",
+        "100 seconds"
+      ],
+      "answer": 2,
+      "explanation": "Hardly anybody wants to wait that long. Set it, or use the limits of the resilience handler."
+    },
+    {
+      "prompt": "With `ResponseHeadersRead`, what does `Timeout` cover?",
+      "options": [
+        "Everything, including the content",
+        "Only the time until the headers have arrived",
+        "Only connecting"
+      ],
+      "answer": 1,
+      "explanation": "For the content you pass on a `CancellationToken` that runs out."
+    },
+    {
+      "prompt": "Where does the token of the user who’s asking belong?",
+      "options": [
+        "In `DefaultRequestHeaders`",
+        "On the `HttpRequestMessage`",
+        "In a cookie of the handler"
+      ],
+      "answer": 1,
+      "explanation": "Everything on the client is shared by all who use it."
+    },
+    {
+      "prompt": "Your service reads 500,000 rows from another one and passes them on. How do you keep memory small?",
+      "options": [
+        "`GetStringAsync`, that’s only one string",
+        "Read them as an `IAsyncEnumerable` and pass on each row",
+        "A larger container"
+      ],
+      "answer": 1,
+      "explanation": "In the run it was 13 MB instead of 162, and the first row was there after 4 ms."
+    }
+  ]
+}

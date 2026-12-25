@@ -9,6 +9,8 @@ var jobs = new Dictionary<string, Func<string[], Task>>
     ["steps"] = Journey.StepsAsync, ["calls"] = Journey.CallsAsync, ["sizes"] = Journey.SizesAsync, ["reuse"] = Journey.ReuseAsync,
     ["move"] = Names.MoveAsync, ["lookups"] = Names.LookupsAsync, ["errors"] = Names.ErrorsAsync,
     ["certificates"] = Tls.ErrorsAsync, ["handshake"] = Tls.HandshakeAsync, ["listener"] = Tls.ListenerAsync, ["renew"] = Tls.RenewAsync, ["midnight"] = Tls.MidnightAsync, ["reader"] = Tls.ReaderAsync,
+    ["many"] = Versions.ManyAsync, ["first"] = Versions.FirstAsync, ["line"] = Versions.LineAsync, ["choice"] = Versions.ChoiceAsync, ["loss"] = Versions.LossAsync, ["streams"] = Versions.StreamsAsync,
+    ["ports"] = Clients.PortsAsync, ["cookies"] = Clients.CookiesAsync, ["limits"] = Clients.LimitsAsync, ["large"] = Clients.LargeAsync, ["forgotten"] = Clients.ForgottenAsync, ["crowd"] = Clients.CrowdAsync, ["defaults"] = Clients.DefaultsAsync, ["patience"] = Clients.PatienceAsync,
 };
 if (args.Length == 0 || !jobs.TryGetValue(args[0], out var job)) { Console.WriteLine("jobs: " + string.Join(", ", jobs.Keys)); return; }
 await job(args[1..]);

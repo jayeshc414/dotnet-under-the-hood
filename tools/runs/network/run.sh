@@ -12,5 +12,6 @@ exec python3 "$here/line.py" $line -- bash -c '
   ip -n uth-b addr add 10.77.0.3/32 dev lo      # a second server, for the runs in which one moves
   ip netns exec uth-b "$here/publish/lab" server $options > /tmp/uth-server.log 2>&1 & server=$!
   for i in $(seq 100); do grep -q ready /tmp/uth-server.log && break; kill -0 $server 2>/dev/null || { cat /tmp/uth-server.log; exit 1; }; sleep 0.1; done
+  [ -z "${LAB_PORTS:-}" ] || sysctl -qw net.ipv4.ip_local_port_range="$LAB_PORTS"      # for the job "ports"
   for job in "$@"; do echo "== $job"; "$here/publish/lab" $job; done
   kill $server; wait $server 2>/dev/null; grep -v "^ready" /tmp/uth-server.log | head -20' _ "$here" "$*" "${jobs[@]}"
