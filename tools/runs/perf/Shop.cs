@@ -9,6 +9,7 @@ namespace PerfLab;
 /// <summary>One path for each illness. Run every one in a process of its own, so that they don't mix.</summary>
 static class Shop
 {
+    static int _sum;
     static readonly Dictionary<int, byte[]> Cache = [];
     sealed record Line(int Id, int Amount, string Sku); static readonly List<Line> Many = [];
     static readonly ConcurrentQueue<byte[]> Kept = new(); static readonly SemaphoreSlim Connections = new(10); static readonly object Gate = new(); static readonly HttpClient Http = new(new SocketsHttpHandler { UseProxy = false });
@@ -33,7 +34,9 @@ static class Shop
             return "ok";
         });
         app.MapGet("/checkout", (int? faster, int? together, int? later) => CheckoutAsync(backend, faster == 1, together == 1, later == 1));
-        app.MapGet("/lock", () => { lock (Gate) { Thread.SpinWait(20_000); } return "ok"; });
+        app.MapGet("/lock", () => { lock (Gate) { Thread.SpinWait(20_000); _sum++; } return "ok"; });                 // the work inside
+        app.MapGet("/lock/short", () => { Thread.SpinWait(20_000); lock (Gate) { _sum++; } return "ok"; });          // the work outside, only the sum inside
+        app.MapGet("/lock/none", () => { Thread.SpinWait(20_000); Interlocked.Increment(ref _sum); return "ok"; });
         app.MapGet("/quantities/{how}", (string how) => { var sum = 0; foreach (var q in Quantities) { if (how == "try") { if (int.TryParse(q, out var n)) { sum += n; } } else { try { sum += int.Parse(q); } catch (FormatException) { } } } return sum; });   // 40 fields, 8 of them without a number
         app.MapGet("/slow/{ms:int}", async (int ms) => { await Task.Delay(ms); return "ok"; });
 

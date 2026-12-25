@@ -12,6 +12,14 @@ static class Hang
     static void ShipOrder(Barrier both) { lock (Stock) { both.SignalAndWait(); lock (Account) { Console.WriteLine("shipped"); } } }
     static void RefundOrder(Barrier both) { lock (Account) { both.SignalAndWait(); lock (Stock) { Console.WriteLine("refunded"); } } }
 
+    static readonly Lock NewStock = new(), NewAccount = new();
+    /// <summary>The same with the Lock type of .NET 9.</summary>
+    public static async Task NewLocksAsync()
+    {
+        var both = new Barrier(2); var a = new Thread(() => { lock (NewStock) { both.SignalAndWait(); lock (NewAccount) { Console.WriteLine("shipped"); } } }); var b = new Thread(() => { lock (NewAccount) { both.SignalAndWait(); lock (NewStock) { Console.WriteLine("refunded"); } } });
+        a.Start(); b.Start(); Console.WriteLine($"ready {Environment.ProcessId}"); await Task.Run(() => { a.Join(); b.Join(); });
+    }
+
     static TaskCompletionSource<string>? _answer;
     /// <summary>Everybody waits for an answer that never comes, and no thread shows it.</summary>
     public static async Task ForgottenAsync()

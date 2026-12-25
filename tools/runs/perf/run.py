@@ -1,7 +1,7 @@
 """Starts the programs of this folder and attaches the .NET tools to them: python3 run.py patients flame dump …
 Build first: dotnet publish -c Release -o publish, and for `flame`, `clocks` (as root, Linux 6.4 or newer) and `dump` also the reader: see reader/reader.csproj. The tools (dotnet-counters, dotnet-trace, dotnet-gcdump, dotnet-dump, dotnet-stack)
 come from `dotnet tool install -g …`; UTH_TOOLS names another folder for them."""
-import csv, json, os, re, subprocess, sys, tempfile, time, urllib.request
+import csv, json, os, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.join(HERE, 'publish', 'perf'); TMP = tempfile.mkdtemp(prefix='uth-perf-')
 PLACES = [p for p in (os.environ.get('UTH_TOOLS', ''), os.path.expanduser('~/.dotnet/tools')) if p]; OPEN = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -48,6 +48,13 @@ def starve():
             with App('serve', *extra) as a:
                 text = answer(a.load('closed', path, 200, 25 if title == '.Result' else 8, 'seconds')); say(title + ': ' + text.split('\n')[0])
                 for s in a.seconds(): say(f"   {s['s']:2.0f} s  threads {s['threads']:.0f}, queue {s['queue']:.0f}, answered {s['answered']:.0f}, the server says {s['server-p50']:.0f} ms")
+
+def starve_more():
+    """200 threads from the start are enough for 200 callers. And for 260 or 400? Counts what's answered in 15 seconds."""
+    with App('serve', port=5700):
+        for callers in (200, 260, 400):
+            for title, path, extra in (('.Result, 200 threads', '/blocked', ['--threads', '200']), ('await', '/awaited', [])):
+                with App('serve', *extra) as a: load = a.load('closed', path, callers, 15, 'seconds'); time.sleep(17); load.kill(); v = a.seconds(); say(f"{callers} callers, {title}: {sum(s['answered'] for s in v):.0f} answers in 15 s, {max(s['threads'] for s in v):.0f} threads, by second:", ' '.join(f"{s['answered']:.0f}" for s in v))
 
 def samples(trace, top='PerfLab'):
     """Time per stack of our own methods, from a trace in the Speedscope format: {('Handle', 'Check'): ms}. A stack begins at the first method of ours."""
@@ -140,6 +147,43 @@ def growth():
                 if i % 400 == 0: row.append(f"{i} visits: {json.loads(a.get('/collect'))['heap'] / 1e6:.1f} MB")
                 a.get(path.format(i))
             say(f'{title}: ' + ', '.join(row))
+def port():
+    """Who gets in through the diagnostic port? Another user, a process that has it switched off, and "containers" made of namespaces (needs root)."""
+    def ask(*a): out = run(*a); return 'works' if 'File saved' in out else next((l.strip()[:190] for l in reversed(out.split('\n')) if 'Exception:' in l or 'No supported' in l), out[-200:])
+    counters = ('dotnet-counters', 'collect', '--duration', '00:00:02', '-o', '/tmp/uth-port.csv'); home = os.path.join(TMP, 'tools'); shutil.copytree(os.path.realpath(PLACES[0]), home, symlinks=True); os.chmod(TMP, 0o755); T = lambda place, *a: (f'{place}/{a[0]}', *a[1:])
+    with App('serve') as a:
+        say('the door:', run('sh', '-c', f'ls -la /tmp/dotnet-diagnostic-{a.pid}-*').strip()); say('the same user:', ask(*T(home, *counters), '-p', a.pid))
+        run('rm', '-f', '/tmp/uth-port.csv'); say('another user:', ask('setpriv', '--reuid=65534', '--regid=65534', '--clear-groups', 'env', f'HOME={TMP}', *T(home, *counters), '-p', a.pid))
+    with App('serve', env={'DOTNET_EnableDiagnostics': '0'}) as a: say('switched off:', run('sh', '-c', f'ls /tmp/dotnet-diagnostic-{a.pid}-*').strip()[:60], '|', ask(*T(home, *counters), '-p', a.pid))
+    box = subprocess.Popen(['unshare', '--mount', '--pid', '--fork', '--mount-proc', 'bash', '-c', f'mount --make-rprivate /; mount --bind {home} /mnt; mount -t tmpfs none /tmp; cd /; exec {APP} serve --port 5652'], stdout=subprocess.DEVNULL); time.sleep(2)
+    pid = run('pgrep', '-P', box.pid).strip(); enter = ('nsenter', '-t', pid); say(f'in a box of its own: {pid} outside,', run('sh', '-c', f'grep NSpid /proc/{pid}/status').split()[-1], 'inside'); inner = T('/mnt', *counters)
+    say('  from the host, as root:', ask(*T(home, *counters), '-p', pid))
+    say('  from a sidecar that sees the processes, with its own /tmp:', ask(*enter, '-p', '--', 'unshare', '--mount', 'bash', '-c', f"mount --make-rprivate /; mount --bind {home} /mnt; mount -t tmpfs none /tmp; mount -t proc proc /proc; cd /; {' '.join(inner)} -p 1"))
+    say('  with the same /tmp, its own processes, and --diagnostic-port:', ask(*enter, '-m', '--', 'unshare', '--pid', '--fork', '--mount-proc', 'bash', '-c', f"cd /; {' '.join(inner)} --diagnostic-port $(ls /tmp/dotnet-diagnostic-1-*),connect"))
+    say('  with both:', ask(*enter, '-p', '-m', '--', 'bash', '-c', f"cd /; {' '.join(inner)} -p 1"))
+    run(f'{home}/dotnet-dump', 'collect', '-p', pid, '--type', 'Mini', '-o', '/tmp/uth-inner.dmp'); say('  a dump taken from the host lies on the host:', os.path.exists('/tmp/uth-inner.dmp'), '| in the box:', run(*enter, '-m', 'ls', '/tmp/uth-inner.dmp').strip())
+    run('kill', pid); box.wait()
+def monitor():
+    """dotnet-monitor collects by itself: a picture of the heap when it gets too big. And what happens to an app that waits for it?"""
+    folder = os.path.join(TMP, 'found'); os.makedirs(folder); sock, settings = os.path.join(TMP, 'port.sock'), os.path.join(TMP, 'settings.json')
+    rule = lambda trigger, values, action: {'Filters': [{'Key': 'ProcessName', 'Value': 'perf'}], 'Trigger': {'Type': trigger, 'Settings': values}, 'Actions': [{'Type': action, 'Settings': {'Egress': 'folder'}}], 'Limits': {'ActionCount': 1}}
+    json.dump({'DiagnosticPort': {'ConnectionMode': 'Listen', 'EndpointName': sock}, 'Egress': {'FileSystem': {'folder': {'directoryPath': folder}}}, 'CollectionRules': {
+        'HeapTooBig': rule('EventCounter', {'ProviderName': 'System.Runtime', 'CounterName': 'gc-heap-size', 'GreaterThan': 60, 'SlidingWindowDuration': '00:00:05'}, 'CollectGCDump')}}, open(settings, 'w'))
+    for title, value in (('nobody there, suspend (the default)', sock), ('nobody there, nosuspend', sock + ',nosuspend')):
+        app = subprocess.Popen([APP, 'serve', '--port', '5653'], env=dict(os.environ, DOTNET_DiagnosticPorts=value), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); time.sleep(4)
+        try: OPEN.open('http://127.0.0.1:5653/healthy', timeout=2).read(); say(title + ': the app answers')
+        except Exception as e: say(title + ': no answer after 4 s:', type(e).__name__)
+        app.kill(); app.wait()
+    log = open(os.path.join(TMP, 'monitor.log'), 'w'); watcher = subprocess.Popen([tool('dotnet-monitor'), 'collect', '--no-auth', '--urls', 'http://127.0.0.1:5660', '--metrics', 'false', '--configuration-file-path', settings], stdout=log, stderr=log)
+    while not os.path.exists(sock): time.sleep(0.2)
+    with App('serve', env={'DOTNET_DiagnosticPorts': sock}) as a:
+        start = time.time(); seen = set(); tell = lambda what: say(f'  {time.time() - start:5.1f} s: {what}'); time.sleep(3); tell('2,000 visits begin')
+        for _ in range(2000): a.get('/page')
+        tell(f"done, the heap has {json.loads(a.get('/collect'))['heap'] / 1e6:.0f} MB")
+        while time.time() - start < 45 and not seen:
+            for f in sorted(set(os.listdir(folder)) - seen): seen.add(f); time.sleep(0.5); tell(f'a new file: {f}, {mb(os.path.join(folder, f))}')
+            for _ in range(30): a.get('/healthy'); time.sleep(0.01)      # some normal traffic
+    watcher.terminate(); watcher.wait(); say(open(log.name).read()[-600:] if not seen else '')
 def native():
     """Memory that the collector knows nothing about."""
     with App('serve') as a:
@@ -151,6 +195,12 @@ def locks():
     """Two threads that hold what the other one wants."""
     with App('locks') as a:
         time.sleep(1); say(run(tool('dotnet-stack'), 'report', '-p', a.pid)[-2600:]); full = os.path.join(TMP, 'locks.dmp'); run(tool('dotnet-dump'), 'collect', '-p', a.pid, '-o', full); say(analyze(full, 'syncblk', 'clrthreads')[-2600:])
+def new_lock():
+    """The same with System.Threading.Lock: what does the dump know about it?"""
+    with App('newlocks') as a:
+        time.sleep(1); s = run(tool('dotnet-stack'), 'report', '-p', a.pid); say('\n'.join(l for l in s.split('\n') if 'Lock' in l or 'Order' in l)); full = os.path.join(TMP, 'newlock.dmp'); run(tool('dotnet-dump'), 'collect', '-p', a.pid, '-o', full)
+        say(analyze(full, 'syncblk')[-700:]); found = analyze(full, 'dumpheap -type System.Threading.Lock -short'); at = [l.strip() for l in found.split('\n') if re.fullmatch('[0-9a-f]{10,16}', l.strip())]; say(len(at), 'locks'); say('\n'.join(l for o in at for l in analyze(full, f'dumpobj {o}').split('\n') if '_owningThreadId' in l or '_state' in l or 'Name:' in l))
+        say(analyze(full, 'clrthreads')[-1300:])
 def forgotten():
     """200 orders that wait for something no thread is doing."""
     with App('forgotten') as a:
@@ -165,8 +215,8 @@ def standing():
             for key, n in sorted(stacks.items(), key=lambda x: -x[1])[:4]: say(f'{n} threads:\n    ' + '\n    '.join(key.split('\n')[:22]))
 def convoy():
     """One lock for everybody: how much of the machine is used?"""
-    for callers in (1, 4, 50):
-        with App('serve') as a: load = a.load('closed', '/lock', callers, 6); time.sleep(1.5); c = counters(a.pid, 4); cpu = sum(sum(v) / len(v) for k, v in c.items() if k.startswith('dotnet.process.cpu.time')); w = c.get('dotnet.monitor.lock_contentions', [0]); say(f'{answer(load)}; cpu {cpu * 25:.0f} %, {sum(w) / len(w):.0f} lock waits a second')
+    for path, callers in (('/lock', 1), ('/lock', 4), ('/lock', 50), ('/lock/short', 1), ('/lock/short', 4), ('/lock/short', 50), ('/lock/none', 50)):
+        with App('serve') as a: load = a.load('closed', path, callers, 6); time.sleep(1.5); c = counters(a.pid, 4); cpu = sum(sum(v) / len(v) for k, v in c.items() if k.startswith('dotnet.process.cpu.time')); w = c.get('dotnet.monitor.lock_contentions', [0]); say(f'{path} {answer(load)}; cpu {cpu * 25:.0f} %, {sum(w) / len(w):.0f} lock waits a second')
 
 def modes():
     """The same service with the garbage collector in four ways."""

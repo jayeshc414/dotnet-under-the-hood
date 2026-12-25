@@ -1,0 +1,2794 @@
+{
+  "id": "hangs-starvation",
+  "title": "Hangs, deadlocks and a starving thread pool",
+  "intro": "The service is alive, the processor is asleep, and nobody gets an answer. A restart helps, until tomorrow. This lesson shows what to save before the restart, and how to read from the stacks who’s waiting for whom.",
+  "caseStudy": {
+    "title": "The restart that fixes everything",
+    "question": "At 14:10 nobody can order any more. Processor: 3 percent. Somebody restarts the service, and everything works again. Until the next day at 14:10. That’s been going on for two weeks.",
+    "answer": "What should have happened before the first restart?"
+  },
+  "diagram": {
+    "width": 1000,
+    "height": 620,
+    "elements": [],
+    "legend": [
+      {
+        "tone": "red",
+        "label": "Stuck, or it doesn’t help"
+      },
+      {
+        "tone": "amber",
+        "label": "In line, or holds a lock"
+      },
+      {
+        "tone": "teal",
+        "label": "Threads"
+      },
+      {
+        "tone": "blue",
+        "label": "Waits without a thread"
+      },
+      {
+        "tone": "green",
+        "label": "Moving again"
+      }
+    ]
+  },
+  "scene": {
+    "type": "structure"
+  },
+  "steps": [
+    {
+      "title": "Every stack at one moment",
+      "kind": "setup",
+      "text": "A service that crashes is easy. It leaves an error. The nasty ones are the services that just **stand there**: alive, silent, and nobody gets an answer.",
+      "keyIdea": "First two times the stacks and a dump, then the restart. In the stacks look for names from your own code.",
+      "sim": {
+        "title": "Every stack at one moment",
+        "source": "local",
+        "note": "Local run: a small .NET 10 program with two threads that hold what the other one wants, looked at with dotnet-stack. The names of the runtime’s threads are simplified.",
+        "zones": [
+          {
+            "id": "t",
+            "label": "Every thread, at the same moment",
+            "sub": "",
+            "tone": "slate",
+            "icon": "eye",
+            "layout": "row",
+            "cellW": 234,
+            "cellH": 92,
+            "tCellW": 279,
+            "tCellH": 92,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 230,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 420
+          }
+        ],
+        "actors": [
+          {
+            "id": "t0",
+            "kind": "object",
+            "label": "Main",
+            "tone": "slate",
+            "sub": "waits for the end",
+            "w": 214,
+            "h": 70,
+            "tw": 260,
+            "th": 72
+          },
+          {
+            "id": "t1",
+            "kind": "object",
+            "label": "Finalizer",
+            "tone": "slate",
+            "sub": "has a break",
+            "w": 214,
+            "h": 70,
+            "tw": 260,
+            "th": 72
+          },
+          {
+            "id": "t2",
+            "kind": "object",
+            "label": "GateThread",
+            "tone": "slate",
+            "sub": "counts the pool",
+            "w": 214,
+            "h": 70,
+            "tw": 260,
+            "th": 72
+          },
+          {
+            "id": "t3",
+            "kind": "object",
+            "label": "worker 1",
+            "tone": "slate",
+            "sub": "WaitForSignal",
+            "w": 214,
+            "h": 70,
+            "tw": 260,
+            "th": 72
+          },
+          {
+            "id": "t4",
+            "kind": "object",
+            "label": "worker 2",
+            "tone": "slate",
+            "sub": "WaitForSignal",
+            "w": 214,
+            "h": 70,
+            "tw": 260,
+            "th": 72
+          },
+          {
+            "id": "t5",
+            "kind": "object",
+            "label": "timer",
+            "tone": "slate",
+            "sub": "sleeps",
+            "w": 214,
+            "h": 70,
+            "tw": 260,
+            "th": 72
+          },
+          {
+            "id": "t6",
+            "kind": "object",
+            "label": "ShipOrder",
+            "tone": "slate",
+            "sub": "Monitor.Enter",
+            "w": 214,
+            "h": 70,
+            "tw": 260,
+            "th": 72
+          },
+          {
+            "id": "t7",
+            "kind": "object",
+            "label": "RefundOrder",
+            "tone": "slate",
+            "sub": "Monitor.Enter",
+            "w": 214,
+            "h": 70,
+            "tw": 260,
+            "th": 72
+          }
+        ],
+        "counters": [
+          {
+            "id": "w",
+            "label": "Stuck in your code",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "14:10. Nobody can order any more. The processor is at 3 percent, no error, nothing in the log. The service is alive, but it doesn’t do anything.",
+            "ms": 3300,
+            "set": {},
+            "lines": []
+          },
+          {
+            "caption": "`dotnet-stack` writes down what **every** thread is doing at this moment. It takes less than a second.",
+            "ms": 2700,
+            "set": {
+              "t0": {
+                "in": "t",
+                "slot": 0
+              },
+              "t1": {
+                "in": "t",
+                "slot": 1
+              },
+              "t2": {
+                "in": "t",
+                "slot": 2
+              },
+              "t3": {
+                "in": "t",
+                "slot": 3
+              },
+              "t4": {
+                "in": "t",
+                "slot": 4
+              },
+              "t5": {
+                "in": "t",
+                "slot": 5
+              },
+              "t6": {
+                "in": "t",
+                "slot": 6
+              },
+              "t7": {
+                "in": "t",
+                "slot": 7
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Most of them are harmless. Helpers of the runtime, and pool threads that have nothing to do. They always look like this.",
+            "ms": 3100,
+            "set": {
+              "t0": {
+                "state": "waiting"
+              },
+              "t1": {
+                "state": "waiting"
+              },
+              "t2": {
+                "state": "waiting"
+              },
+              "t3": {
+                "state": "waiting"
+              },
+              "t4": {
+                "state": "waiting"
+              },
+              "t5": {
+                "state": "waiting"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "So look for names from **your** code. There are two: `ShipOrder` and `RefundOrder`. Both are standing in front of a lock.",
+            "ms": 3300,
+            "set": {
+              "t6": {
+                "state": "hot",
+                "tone": "amber"
+              },
+              "t7": {
+                "state": "hot",
+                "tone": "amber"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "Once more, two seconds later. Same place, both of them. So they aren’t slow. They’re **stuck**.",
+            "ms": 2900,
+            "set": {
+              "t6": {
+                "tone": "red",
+                "sub": "still Monitor.Enter"
+              },
+              "t7": {
+                "tone": "red",
+                "sub": "still Monitor.Enter"
+              }
+            },
+            "counters": {
+              "w": "2 threads"
+            },
+            "tones": {
+              "w": "risk"
+            },
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "And now, with the evidence in your pocket, you may restart. Before that nobody would ever have found out.",
+            "ms": 3000,
+            "set": {},
+            "lines": [
+              4,
+              5
+            ]
+          }
+        ],
+        "code": "dotnet-stack report -p 4711 > first.txt\nLowLevelLifoSemaphore.WaitForSignal          // a pool thread without work: harmless\nMonitor.Enter  ←  Shop.ShipOrder             // your code, in front of a lock\ndotnet-stack report -p 4711 > second.txt     // two seconds later: did anything move?\ndotnet-dump collect -p 4711                  // for the questions you’ll have tomorrow",
+        "lang": "text",
+        "predict": {
+          "prompt": "Everybody’s shouting: “Restart it!” What do you do first?",
+          "options": [
+            "Restart, every second counts",
+            "Ten seconds for the stacks and a dump, then restart",
+            "Look for the mistake in the code"
+          ],
+          "answer": 1,
+          "explanation": "The restart helps, and destroys all the evidence. Tomorrow at 14:10 you’ll be standing here again, just as clueless.",
+          "revealAt": 0
+        }
+      },
+      "scene": {
+        "code": "What do the stacks look like?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "From the picture to the cure",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Two threads in Monitor.Enter, always the same ones",
+                  "a deadlock",
+                  "the same order of locks everywhere"
+                ],
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Many in Monitor.Enter, changing",
+                  "one till for everybody",
+                  "less work inside the lock"
+                ],
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Dozens in Task.Wait, and more every second",
+                  "a starving pool",
+                  "await, all the way up"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "Nothing of yours, orders hang all the same",
+                  "a forgotten wait",
+                  "a limit for every wait"
+                ],
+                "tone": "blue",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "One thread, processor 25 %, always in one method",
+                  "an endless loop",
+                  "the loop, or a Regex without a limit"
+                ],
+                "tone": "amber",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "You see",
+              "It’s",
+              "The cure"
+            ],
+            "widths": [
+              1.6,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "First the evidence, then the restart",
+            "kind": "box",
+            "items": [],
+            "sub": "Two times dotnet-stack, one dump: ten seconds. Then restart. Write these three lines on the emergency sheet today.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 375,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 479,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Two locks",
+      "text": "The classic among the standstills. Two threads, two locks, two orders.",
+      "keyIdea": "A deadlock needs two locks taken in different orders. The same order everywhere makes it impossible.",
+      "sim": {
+        "title": "Two locks",
+        "source": "local",
+        "note": "Local run: the deadlock was read from a dump with dotnet-dump analyze, for object locks and for the Lock type. The table is shortened.",
+        "zones": [
+          {
+            "id": "a",
+            "label": "Thread 7abe",
+            "sub": "",
+            "tone": "teal",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 230,
+            "cellH": 120,
+            "tCellW": 162,
+            "tCellH": 180,
+            "x": 20,
+            "y": 70,
+            "w": 250,
+            "h": 170,
+            "tx": 10,
+            "ty": 80,
+            "tw": 180,
+            "th": 230
+          },
+          {
+            "id": "l",
+            "label": "Two locks",
+            "sub": "",
+            "tone": "amber",
+            "icon": "lock",
+            "layout": "column",
+            "cellW": 300,
+            "cellH": 64,
+            "tCellW": 162,
+            "tCellH": 94,
+            "x": 340,
+            "y": 70,
+            "w": 320,
+            "h": 170,
+            "tx": 210,
+            "ty": 80,
+            "tw": 180,
+            "th": 230
+          },
+          {
+            "id": "b",
+            "label": "Thread 7abf",
+            "sub": "",
+            "tone": "teal",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 230,
+            "cellH": 120,
+            "tCellW": 162,
+            "tCellH": 180,
+            "x": 730,
+            "y": 70,
+            "w": 250,
+            "h": 170,
+            "tx": 410,
+            "ty": 80,
+            "tw": 180,
+            "th": 230
+          },
+          {
+            "id": "d",
+            "label": "What the dump says",
+            "sub": "",
+            "tone": "slate",
+            "icon": "terminal",
+            "look": "console",
+            "layout": "column",
+            "cellW": 2000,
+            "cellH": 30,
+            "tCellH": 36,
+            "x": 20,
+            "y": 262,
+            "w": 960,
+            "h": 132,
+            "tx": 10,
+            "ty": 330,
+            "tw": 580,
+            "th": 150
+          }
+        ],
+        "actors": [
+          {
+            "id": "s",
+            "kind": "object",
+            "label": "ShipOrder",
+            "tone": "teal",
+            "sub": "ships",
+            "w": 200,
+            "h": 80,
+            "tw": 148,
+            "th": 80
+          },
+          {
+            "id": "r",
+            "kind": "object",
+            "label": "RefundOrder",
+            "tone": "teal",
+            "sub": "refunds",
+            "w": 200,
+            "h": 80,
+            "tw": 148,
+            "th": 80
+          },
+          {
+            "id": "x",
+            "kind": "object",
+            "label": "stock",
+            "tone": "amber",
+            "sub": "free",
+            "w": 260,
+            "h": 50,
+            "tw": 148,
+            "th": 66
+          },
+          {
+            "id": "y",
+            "kind": "object",
+            "label": "payments",
+            "tone": "amber",
+            "sub": "free",
+            "w": 260,
+            "h": 50,
+            "tw": 148,
+            "th": 66
+          },
+          {
+            "id": "d0",
+            "kind": "line",
+            "label": "Lock        held by    also wanted by",
+            "tone": "slate"
+          },
+          {
+            "id": "d1",
+            "kind": "line",
+            "label": "stock       7abe       7abf",
+            "tone": "red"
+          },
+          {
+            "id": "d2",
+            "kind": "line",
+            "label": "payments    7abf       7abe",
+            "tone": "red"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Shipping an order needs two locks: first the stock, then the payments. It takes the first one.",
+            "ms": 2600,
+            "set": {
+              "s": {
+                "in": "a",
+                "slot": 0
+              },
+              "r": {
+                "in": "b",
+                "slot": 0
+              },
+              "x": {
+                "in": "l",
+                "slot": 0,
+                "sub": "held by ShipOrder",
+                "state": "hot"
+              },
+              "y": {
+                "in": "l",
+                "slot": 1
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "At the same moment somebody else is working on a refund. That one takes the payments **first**.",
+            "ms": 2700,
+            "set": {
+              "x": {
+                "state": "live"
+              },
+              "y": {
+                "sub": "held by RefundOrder",
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Now each of them wants the lock that the other one has. And neither gives anything back.",
+            "ms": 2900,
+            "set": {
+              "y": {
+                "state": "live"
+              },
+              "s": {
+                "sub": "wants payments",
+                "state": "blocked",
+                "tone": "red"
+              },
+              "r": {
+                "sub": "wants stock",
+                "state": "blocked",
+                "tone": "red"
+              }
+            },
+            "lines": [
+              1,
+              2
+            ]
+          },
+          {
+            "caption": "They’ll stand like this until somebody restarts the service. And everybody who needs one of the two locks lines up behind them.",
+            "ms": 3500,
+            "set": {},
+            "lines": []
+          },
+          {
+            "caption": "In a dump, `syncblk` shows it in black and white: which lock, and which thread **holds** it.",
+            "ms": 2900,
+            "set": {
+              "d0": {
+                "in": "d",
+                "slot": 0
+              },
+              "d1": {
+                "in": "d",
+                "slot": 1
+              },
+              "d2": {
+                "in": "d",
+                "slot": 2
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "With the newer `Lock` type, `syncblk` stays empty. There the owner is in a field of the object, `_owningThreadId`.",
+            "ms": 3300,
+            "set": {},
+            "lines": [
+              4
+            ]
+          },
+          {
+            "caption": "The cure doesn’t cost anything: **everybody in the same order**. First the stock, then the payments, everywhere.",
+            "ms": 3000,
+            "set": {
+              "s": {
+                "sub": "ships",
+                "state": "live",
+                "tone": "green"
+              },
+              "r": {
+                "sub": "waits for stock",
+                "state": "waiting",
+                "tone": "teal"
+              },
+              "x": {
+                "sub": "held by ShipOrder",
+                "tone": "green"
+              },
+              "y": {
+                "sub": "held by ShipOrder",
+                "tone": "green"
+              },
+              "d1": {
+                "tone": "slate",
+                "state": "waiting"
+              },
+              "d2": {
+                "tone": "slate",
+                "state": "waiting"
+              }
+            },
+            "lines": [
+              5
+            ]
+          }
+        ],
+        "code": "lock (stock) { lock (payments) { Ship(order); } }\nlock (payments) { lock (stock) { Refund(order); } }      // the other way round\n> syncblk                                                // object locks: owner per lock\n> dumpheap -type System.Threading.Lock, then dumpobj     // Lock, since .NET 9\nlock (stock) { lock (payments) { Refund(order); } }      // the same order everywhere",
+        "lang": "text"
+      },
+      "scene": {
+        "code": "What do the stacks look like?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "From the picture to the cure",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Two threads in Monitor.Enter, always the same ones",
+                  "a deadlock",
+                  "the same order of locks everywhere"
+                ],
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Many in Monitor.Enter, changing",
+                  "one till for everybody",
+                  "less work inside the lock"
+                ],
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Dozens in Task.Wait, and more every second",
+                  "a starving pool",
+                  "await, all the way up"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "Nothing of yours, orders hang all the same",
+                  "a forgotten wait",
+                  "a limit for every wait"
+                ],
+                "tone": "blue",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "One thread, processor 25 %, always in one method",
+                  "an endless loop",
+                  "the loop, or a Regex without a limit"
+                ],
+                "tone": "amber",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "You see",
+              "It’s",
+              "The cure"
+            ],
+            "widths": [
+              1.6,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "First the evidence, then the restart",
+            "kind": "box",
+            "items": [],
+            "sub": "Two times dotnet-stack, one dump: ten seconds. Then restart. Write these three lines on the emergency sheet today.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 375,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 479,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Four threads a second",
+      "text": "This one is far more common in web applications, and it looks quite different: no lock anywhere, and yet everything stands still.",
+      "keyIdea": "`.Result` and `.Wait()` hold on to a thread. The answer needs one too. Under load that ends in starvation.",
+      "metrics": [
+        {
+          "label": "First 43 seconds",
+          "value": "4 answers",
+          "tone": "risk"
+        },
+        {
+          "label": "The processor",
+          "value": "6 %",
+          "tone": "warn"
+        }
+      ],
+      "sim": {
+        "title": "Four threads a second",
+        "source": "local",
+        "note": "Local run: .NET 10, 4 processors, 200 callers. Threads and line at the end of each ten seconds. The line below is simplified.",
+        "zones": [
+          {
+            "id": "x",
+            "label": "200 customers, second by second",
+            "sub": "",
+            "tone": "blue",
+            "icon": "clock",
+            "axis": {
+              "to": 50,
+              "step": 10,
+              "unit": "s",
+              "rows": [
+                "threads",
+                "requests in line",
+                "answers"
+              ]
+            },
+            "cellH": 66,
+            "tCellH": 74,
+            "x": 20,
+            "y": 70,
+            "w": 960,
+            "h": 258,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 288
+          },
+          {
+            "id": "q",
+            "label": "The line in front of the pool",
+            "sub": "",
+            "tone": "amber",
+            "icon": "queue",
+            "layout": "row",
+            "cellW": 134,
+            "cellH": 60,
+            "tCellW": 80,
+            "tCellH": 70,
+            "x": 20,
+            "y": 340,
+            "w": 960,
+            "h": 96,
+            "tx": 10,
+            "ty": 372,
+            "tw": 580,
+            "th": 110
+          }
+        ],
+        "actors": [
+          {
+            "id": "t0",
+            "kind": "bar",
+            "label": "62",
+            "tone": "teal"
+          },
+          {
+            "id": "w0",
+            "kind": "bar",
+            "label": "140",
+            "tone": "amber"
+          },
+          {
+            "id": "n0",
+            "kind": "bar",
+            "label": "4",
+            "tone": "red"
+          },
+          {
+            "id": "t1",
+            "kind": "bar",
+            "label": "102",
+            "tone": "teal"
+          },
+          {
+            "id": "w1",
+            "kind": "bar",
+            "label": "108",
+            "tone": "amber"
+          },
+          {
+            "id": "n1",
+            "kind": "bar",
+            "label": "0",
+            "tone": "red"
+          },
+          {
+            "id": "t2",
+            "kind": "bar",
+            "label": "142",
+            "tone": "teal"
+          },
+          {
+            "id": "w2",
+            "kind": "bar",
+            "label": "76",
+            "tone": "amber"
+          },
+          {
+            "id": "n2",
+            "kind": "bar",
+            "label": "0",
+            "tone": "red"
+          },
+          {
+            "id": "t3",
+            "kind": "bar",
+            "label": "182",
+            "tone": "teal"
+          },
+          {
+            "id": "w3",
+            "kind": "bar",
+            "label": "44",
+            "tone": "amber"
+          },
+          {
+            "id": "n3",
+            "kind": "bar",
+            "label": "0",
+            "tone": "red"
+          },
+          {
+            "id": "t4",
+            "kind": "bar",
+            "label": "",
+            "tone": "teal"
+          },
+          {
+            "id": "w4",
+            "kind": "bar",
+            "label": "",
+            "tone": "amber"
+          },
+          {
+            "id": "n4",
+            "kind": "bar",
+            "label": "200",
+            "tone": "green"
+          },
+          {
+            "id": "q0",
+            "kind": "object",
+            "label": "order",
+            "tone": "amber",
+            "w": 122,
+            "h": 46,
+            "tw": 72,
+            "th": 52
+          },
+          {
+            "id": "q1",
+            "kind": "object",
+            "label": "order",
+            "tone": "amber",
+            "w": 122,
+            "h": 46,
+            "tw": 72,
+            "th": 52
+          },
+          {
+            "id": "q2",
+            "kind": "object",
+            "label": "order",
+            "tone": "amber",
+            "w": 122,
+            "h": 46,
+            "tw": 72,
+            "th": 52
+          },
+          {
+            "id": "q3",
+            "kind": "object",
+            "label": "order",
+            "tone": "amber",
+            "w": 122,
+            "h": 46,
+            "tw": 72,
+            "th": 52
+          },
+          {
+            "id": "q4",
+            "kind": "object",
+            "label": "…",
+            "tone": "amber",
+            "w": 122,
+            "h": 46,
+            "tw": 72,
+            "th": 52
+          },
+          {
+            "id": "q5",
+            "kind": "object",
+            "label": "answer",
+            "tone": "blue",
+            "w": 122,
+            "h": 46,
+            "tw": 72,
+            "th": 52
+          },
+          {
+            "id": "q6",
+            "kind": "object",
+            "label": "answer",
+            "tone": "blue",
+            "w": 122,
+            "h": 46,
+            "tw": 72,
+            "th": 52
+          }
+        ],
+        "counters": [
+          {
+            "id": "a",
+            "label": "Answers so far",
+            "value": "0"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "200 customers. Each request asks another service, which takes 100 ms. The code says `.Result`: the thread stands there until the answer has come.",
+            "ms": 3500,
+            "set": {},
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "After ten seconds: 62 threads, 140 requests in line. And only 4 answers, all of them right at the beginning.",
+            "ms": 3100,
+            "set": {
+              "t0": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  0,
+                  10
+                ]
+              },
+              "w0": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  0,
+                  10
+                ]
+              },
+              "n0": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  0,
+                  10
+                ]
+              }
+            },
+            "counters": {
+              "a": "4"
+            },
+            "tones": {
+              "a": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The answers from the other service have been there for a long time. But somebody has to hand them over, and that takes a thread. They stand **at the back** of the line.",
+            "ms": 4000,
+            "set": {
+              "q0": {
+                "in": "q",
+                "slot": 0
+              },
+              "q1": {
+                "in": "q",
+                "slot": 1
+              },
+              "q2": {
+                "in": "q",
+                "slot": 2
+              },
+              "q3": {
+                "in": "q",
+                "slot": 3
+              },
+              "q4": {
+                "in": "q",
+                "slot": 4
+              },
+              "q5": {
+                "in": "q",
+                "slot": 5,
+                "state": "hot"
+              },
+              "q6": {
+                "in": "q",
+                "slot": 6,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "The pool notices that nothing’s moving. So it adds threads: **four a second**, no more.",
+            "ms": 2700,
+            "set": {
+              "q5": {
+                "state": "live"
+              },
+              "q6": {
+                "state": "live"
+              },
+              "t1": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  10,
+                  10
+                ]
+              },
+              "w1": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  10,
+                  10
+                ]
+              },
+              "n1": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  10,
+                  10
+                ]
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "And what does a new thread do? It takes the **first** in line. A new order. And is stuck as well.",
+            "ms": 3000,
+            "set": {
+              "q0": {
+                "state": "blocked",
+                "tone": "red"
+              },
+              "t2": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  20,
+                  10
+                ]
+              },
+              "w2": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  20,
+                  10
+                ]
+              },
+              "n2": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  20,
+                  10
+                ]
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "102 threads, 142, 182. Not a single answer. In the vital signs: processor 6 percent.",
+            "ms": 2800,
+            "set": {
+              "t3": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  30,
+                  10
+                ]
+              },
+              "w3": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  30,
+                  10
+                ]
+              },
+              "n3": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  30,
+                  10
+                ]
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "Only after 43 seconds is there nobody left in line. Then the answers get their turn, and all 200 come at once.",
+            "ms": 3400,
+            "set": {
+              "q0": {
+                "state": "gone"
+              },
+              "q1": {
+                "state": "gone"
+              },
+              "q2": {
+                "state": "gone"
+              },
+              "q3": {
+                "state": "gone"
+              },
+              "q4": {
+                "state": "gone"
+              },
+              "q5": {
+                "state": "hot"
+              },
+              "q6": {
+                "state": "hot"
+              },
+              "t4": {
+                "in": "x",
+                "slot": 0,
+                "span": [
+                  40,
+                  3
+                ]
+              },
+              "w4": {
+                "in": "x",
+                "slot": 1,
+                "span": [
+                  40,
+                  3
+                ]
+              },
+              "n4": {
+                "in": "x",
+                "slot": 2,
+                "span": [
+                  43,
+                  6
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "a": "204"
+            },
+            "tones": {
+              "a": "warn"
+            },
+            "lines": [
+              2
+            ]
+          }
+        ],
+        "code": "app.MapGet(\"/order\", () => client.GetStringAsync(url).Result);      // the thread stands and waits\nthe answer is there  →  needs a free thread to hand it over\nthe pool: + 4 threads a second, as long as nothing’s moving",
+        "lang": "text",
+        "predict": {
+          "prompt": "The other service has answered long ago. Why does the customer still not get anything?",
+          "options": [
+            "The answer got lost",
+            "A thread is needed to hand it over, and all of them are standing",
+            "The other service is too slow"
+          ],
+          "answer": 1,
+          "explanation": "The 200 threads wait for answers, and the answers wait for a thread. That’s starvation: nobody’s working, and nobody’s free.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "What do the stacks look like?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "From the picture to the cure",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Two threads in Monitor.Enter, always the same ones",
+                  "a deadlock",
+                  "the same order of locks everywhere"
+                ],
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Many in Monitor.Enter, changing",
+                  "one till for everybody",
+                  "less work inside the lock"
+                ],
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Dozens in Task.Wait, and more every second",
+                  "a starving pool",
+                  "await, all the way up"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "Nothing of yours, orders hang all the same",
+                  "a forgotten wait",
+                  "a limit for every wait"
+                ],
+                "tone": "blue",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "One thread, processor 25 %, always in one method",
+                  "an endless loop",
+                  "the loop, or a Regex without a limit"
+                ],
+                "tone": "amber",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "You see",
+              "It’s",
+              "The cure"
+            ],
+            "widths": [
+              1.6,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "First the evidence, then the restart",
+            "kind": "box",
+            "items": [],
+            "sub": "Two times dotnet-stack, one dump: ten seconds. Then restart. Write these three lines on the emergency sheet today.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 375,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 479,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "More threads, or await?",
+      "text": "The first page of every search engine recommends a setting. Let’s see how far that gets us.",
+      "keyIdea": "More threads move the edge. `await` takes it away.",
+      "metrics": [
+        {
+          "label": "400 customers, 200 threads",
+          "value": "73 answers",
+          "tone": "risk"
+        },
+        {
+          "label": "400 customers, await",
+          "value": "57,805 answers",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "More threads, or await?",
+        "source": "local",
+        "note": "Local run: the answers in 15 seconds, .NET 10, 4 processors. The other service takes 100 ms for each answer.",
+        "zones": [
+          {
+            "id": "a",
+            "label": ".Result, 200 threads",
+            "sub": "",
+            "tone": "blue",
+            "icon": "thread",
+            "axis": {
+              "to": 60000,
+              "step": 20000,
+              "unit": "",
+              "rows": [
+                "200 customers",
+                "260 customers",
+                "400 customers"
+              ]
+            },
+            "cellH": 74,
+            "tCellH": 80,
+            "x": 20,
+            "y": 70,
+            "w": 470,
+            "h": 282,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 306
+          },
+          {
+            "id": "b",
+            "label": "await",
+            "sub": "",
+            "tone": "blue",
+            "icon": "refresh",
+            "axis": {
+              "to": 60000,
+              "step": 20000,
+              "unit": "",
+              "rows": [
+                "200 customers",
+                "260 customers",
+                "400 customers"
+              ]
+            },
+            "cellH": 74,
+            "tCellH": 80,
+            "x": 510,
+            "y": 70,
+            "w": 470,
+            "h": 282,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 306
+          }
+        ],
+        "actors": [
+          {
+            "id": "a0",
+            "kind": "bar",
+            "label": "28,879",
+            "tone": "green"
+          },
+          {
+            "id": "a1",
+            "kind": "bar",
+            "label": "13,660",
+            "tone": "amber"
+          },
+          {
+            "id": "a2",
+            "kind": "bar",
+            "label": "73",
+            "tone": "red"
+          },
+          {
+            "id": "b0",
+            "kind": "bar",
+            "label": "29,214",
+            "tone": "green"
+          },
+          {
+            "id": "b1",
+            "kind": "bar",
+            "label": "37,837",
+            "tone": "green"
+          },
+          {
+            "id": "b2",
+            "kind": "bar",
+            "label": "57,805",
+            "tone": "green"
+          }
+        ],
+        "counters": [
+          {
+            "id": "t",
+            "label": "Threads on the left",
+            "value": "…"
+          },
+          {
+            "id": "n",
+            "label": "Threads on the right",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "The quick cure from the internet: tell the pool to have 200 threads ready from the start.",
+            "ms": 2500,
+            "set": {},
+            "counters": {
+              "t": "258"
+            },
+            "tones": {
+              "t": "warn"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "And it works! 200 customers, 28,879 answers in 15 seconds. Everybody’s happy.",
+            "ms": 2600,
+            "set": {
+              "a0": {
+                "in": "a",
+                "slot": 0,
+                "span": [
+                  0,
+                  28879
+                ],
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Then come 60 more. For eight seconds there’s **not one** answer. After that it slowly recovers.",
+            "ms": 3000,
+            "set": {
+              "a0": {
+                "state": "live"
+              },
+              "a1": {
+                "in": "a",
+                "slot": 1,
+                "span": [
+                  0,
+                  13660
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "279"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "And with 400: 73 answers in 15 seconds. The cure gives up on exactly the day when many customers come.",
+            "ms": 3200,
+            "set": {
+              "a1": {
+                "state": "live"
+              },
+              "a2": {
+                "in": "a",
+                "slot": 2,
+                "span": [
+                  0,
+                  400
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "t": "284"
+            },
+            "tones": {
+              "t": "risk"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "The same with `await`. No thread waits for anything. 200, 260, 400 customers: it gets **more** each time.",
+            "ms": 3200,
+            "set": {
+              "a2": {
+                "state": "live"
+              },
+              "b0": {
+                "in": "b",
+                "slot": 0,
+                "span": [
+                  0,
+                  29214
+                ]
+              },
+              "b1": {
+                "in": "b",
+                "slot": 1,
+                "span": [
+                  0,
+                  37837
+                ]
+              },
+              "b2": {
+                "in": "b",
+                "slot": 2,
+                "span": [
+                  0,
+                  57805
+                ]
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "With 12 threads instead of 284. So more threads are a plaster for tonight. Tomorrow you put in the `await`, all the way up.",
+            "ms": 3600,
+            "set": {},
+            "counters": {
+              "n": "12"
+            },
+            "tones": {
+              "n": "ok"
+            },
+            "lines": [
+              1,
+              2
+            ]
+          }
+        ],
+        "code": "ThreadPool.SetMinThreads(200, 200);                  // or DOTNET_ThreadPool_ForceMinWorkerThreads\nvar text = await client.GetStringAsync(url, ct);     // nobody stands and waits",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "200 threads are enough for 200 customers. Now 260 come. What happens?",
+          "options": [
+            "It gets a little slower",
+            "For several seconds nothing works at all",
+            "60 customers get an error"
+          ],
+          "answer": 1,
+          "explanation": "60 requests stand in line, and the answers stand behind them. The starving begins again from the start.",
+          "revealAt": 1
+        }
+      },
+      "scene": {
+        "code": "What do the stacks look like?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "From the picture to the cure",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Two threads in Monitor.Enter, always the same ones",
+                  "a deadlock",
+                  "the same order of locks everywhere"
+                ],
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Many in Monitor.Enter, changing",
+                  "one till for everybody",
+                  "less work inside the lock"
+                ],
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Dozens in Task.Wait, and more every second",
+                  "a starving pool",
+                  "await, all the way up"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "Nothing of yours, orders hang all the same",
+                  "a forgotten wait",
+                  "a limit for every wait"
+                ],
+                "tone": "blue",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "One thread, processor 25 %, always in one method",
+                  "an endless loop",
+                  "the loop, or a Regex without a limit"
+                ],
+                "tone": "amber",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "You see",
+              "It’s",
+              "The cure"
+            ],
+            "widths": [
+              1.6,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "First the evidence, then the restart",
+            "kind": "box",
+            "items": [],
+            "sub": "Two times dotnet-stack, one dump: ten seconds. Then restart. Write these three lines on the emergency sheet today.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 375,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 479,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Waiting without a thread",
+      "text": "`await` everywhere, so nothing can stand still any more? It can. Only you don’t see it so easily.",
+      "keyIdea": "With `await` nobody stands there. Pending work shows up in `dumpasync`, and a limit makes it an error with a name.",
+      "sim": {
+        "title": "Waiting without a thread",
+        "source": "local",
+        "note": "Local run: 200 tasks that wait for an answer that never comes, .NET 10, read from a dump with dotnet-dump.",
+        "zones": [
+          {
+            "id": "s",
+            "label": "All stacks: 51 lines",
+            "sub": "",
+            "tone": "slate",
+            "icon": "thread",
+            "layout": "row",
+            "cellW": 280,
+            "cellH": 180,
+            "tCellW": 556,
+            "tCellH": 80,
+            "x": 20,
+            "y": 70,
+            "w": 300,
+            "h": 230,
+            "tx": 10,
+            "ty": 80,
+            "tw": 580,
+            "th": 120
+          },
+          {
+            "id": "m",
+            "label": "What’s pending, from the dump",
+            "sub": "",
+            "tone": "blue",
+            "icon": "memory",
+            "layout": "column",
+            "cellW": 616,
+            "cellH": 62,
+            "tCellW": 556,
+            "tCellH": 84,
+            "x": 340,
+            "y": 70,
+            "w": 640,
+            "h": 230,
+            "tx": 10,
+            "ty": 220,
+            "tw": 580,
+            "th": 300
+          }
+        ],
+        "actors": [
+          {
+            "id": "n",
+            "kind": "object",
+            "label": "0 lines from your code",
+            "tone": "slate",
+            "sub": "nobody’s standing anywhere",
+            "w": 250,
+            "h": 80,
+            "tw": 460,
+            "th": 62
+          },
+          {
+            "id": "h",
+            "kind": "object",
+            "label": "HandleOrderAsync",
+            "tone": "blue",
+            "sub": "200 of them, waiting for …",
+            "w": 520,
+            "h": 52,
+            "tw": 480,
+            "th": 66
+          },
+          {
+            "id": "r",
+            "kind": "object",
+            "label": "ReserveStockAsync",
+            "tone": "blue",
+            "sub": "200 of them, waiting for …",
+            "w": 520,
+            "h": 52,
+            "tw": 480,
+            "th": 66
+          },
+          {
+            "id": "w",
+            "kind": "object",
+            "label": "WaitForWarehouseAsync",
+            "tone": "red",
+            "sub": "200 of them, waiting for an answer that never comes",
+            "w": 520,
+            "h": 52,
+            "tw": 480,
+            "th": 66
+          }
+        ],
+        "counters": [
+          {
+            "id": "o",
+            "label": "Orders hanging",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "Another case. 200 orders have been hanging for minutes. Processor 0, a handful of threads, nobody in line.",
+            "ms": 2900,
+            "set": {},
+            "counters": {
+              "o": "200"
+            },
+            "tones": {
+              "o": "risk"
+            },
+            "lines": []
+          },
+          {
+            "caption": "The stacks! 51 lines, and **not one** of them from your code. Nobody’s standing anywhere.",
+            "ms": 2900,
+            "set": {
+              "n": {
+                "in": "s",
+                "slot": 0,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Of course. That’s what `await` is for: whoever waits doesn’t need a thread. A waiting order is only an object in the memory, with a note “continue here”.",
+            "ms": 4000,
+            "set": {
+              "n": {
+                "state": "waiting"
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "So look for these notes. In a dump the command `dumpasync` finds them all.",
+            "ms": 2500,
+            "set": {
+              "h": {
+                "in": "m",
+                "slot": 0
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "200 times the same chain. `HandleOrderAsync` waits for `ReserveStockAsync`, and that one for the warehouse.",
+            "ms": 3000,
+            "set": {
+              "r": {
+                "in": "m",
+                "slot": 1
+              },
+              "w": {
+                "in": "m",
+                "slot": 2,
+                "state": "hot"
+              }
+            },
+            "lines": [
+              3
+            ]
+          },
+          {
+            "caption": "The warehouse never answers, and nobody had asked **how long** you’re willing to wait. So the answer is: for ever.",
+            "ms": 3300,
+            "set": {},
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "Every wait for somebody outside gets a limit. Then after five seconds there’s an error with a name, instead of silence.",
+            "ms": 3200,
+            "set": {
+              "w": {
+                "sub": "TimeoutException after 5 s",
+                "tone": "green",
+                "state": "live"
+              }
+            },
+            "counters": {
+              "o": "0"
+            },
+            "tones": {
+              "o": "ok"
+            },
+            "lines": [
+              4
+            ]
+          }
+        ],
+        "code": "dotnet-stack report -p 4711                         // knows only threads\nvar answer = await warehouse.AskAsync(order);       // no thread, no limit\ndotnet-dump analyze …   > dumpasync --coalesce      // knows who’s waiting for whom\nawait warehouse.AskAsync(order, ct).WaitAsync(TimeSpan.FromSeconds(5), ct);",
+        "lang": "text",
+        "predict": {
+          "prompt": "200 orders are hanging in an await. What do you see in the stacks of all threads?",
+          "options": [
+            "200 threads in WaitForWarehouseAsync",
+            "Nothing from your code",
+            "One thread that waits for all 200"
+          ],
+          "answer": 1,
+          "explanation": "With await nobody stands there. The stacks only show who’s using a thread at the moment.",
+          "revealAt": 0
+        }
+      },
+      "scene": {
+        "code": "What do the stacks look like?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "From the picture to the cure",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Two threads in Monitor.Enter, always the same ones",
+                  "a deadlock",
+                  "the same order of locks everywhere"
+                ],
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Many in Monitor.Enter, changing",
+                  "one till for everybody",
+                  "less work inside the lock"
+                ],
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Dozens in Task.Wait, and more every second",
+                  "a starving pool",
+                  "await, all the way up"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "Nothing of yours, orders hang all the same",
+                  "a forgotten wait",
+                  "a limit for every wait"
+                ],
+                "tone": "blue",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "One thread, processor 25 %, always in one method",
+                  "an endless loop",
+                  "the loop, or a Regex without a limit"
+                ],
+                "tone": "amber",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "You see",
+              "It’s",
+              "The cure"
+            ],
+            "widths": [
+              1.6,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "First the evidence, then the restart",
+            "kind": "box",
+            "items": [],
+            "sub": "Two times dotnet-stack, one dump: ten seconds. Then restart. Write these three lines on the emergency sheet today.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 375,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 479,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "One till for everybody",
+      "text": "Between “fast” and “stuck” there’s a third thing: it works, but no more than one at a time.",
+      "keyIdea": "A lock is a till. Put only into it what really has to go through one after the other.",
+      "metrics": [
+        {
+          "label": "Work inside",
+          "value": "1,165/s",
+          "tone": "risk"
+        },
+        {
+          "label": "Work outside",
+          "value": "3,579/s",
+          "tone": "ok"
+        }
+      ],
+      "sim": {
+        "title": "One till for everybody",
+        "source": "local",
+        "note": "Local run: .NET 10 on 4 processors, about one millisecond of work for each answer. Caller and service share the machine.",
+        "zones": [
+          {
+            "id": "a",
+            "label": "Work inside the lock",
+            "sub": "",
+            "tone": "blue",
+            "icon": "lock",
+            "axis": {
+              "to": 4000,
+              "step": 1000,
+              "unit": "/s",
+              "rows": [
+                "1 customer",
+                "4 customers",
+                "50 customers"
+              ]
+            },
+            "cellH": 74,
+            "tCellH": 80,
+            "x": 20,
+            "y": 70,
+            "w": 470,
+            "h": 282,
+            "tx": 10,
+            "ty": 80,
+            "tw": 285,
+            "th": 306
+          },
+          {
+            "id": "b",
+            "label": "Only the sum is inside",
+            "sub": "",
+            "tone": "blue",
+            "icon": "check",
+            "axis": {
+              "to": 4000,
+              "step": 1000,
+              "unit": "/s",
+              "rows": [
+                "1 customer",
+                "4 customers",
+                "50 customers"
+              ]
+            },
+            "cellH": 74,
+            "tCellH": 80,
+            "x": 510,
+            "y": 70,
+            "w": 470,
+            "h": 282,
+            "tx": 305,
+            "ty": 80,
+            "tw": 285,
+            "th": 306
+          }
+        ],
+        "actors": [
+          {
+            "id": "a0",
+            "kind": "bar",
+            "label": "938",
+            "tone": "teal"
+          },
+          {
+            "id": "a1",
+            "kind": "bar",
+            "label": "1,086",
+            "tone": "amber"
+          },
+          {
+            "id": "a2",
+            "kind": "bar",
+            "label": "1,165",
+            "tone": "amber"
+          },
+          {
+            "id": "b0",
+            "kind": "bar",
+            "label": "738",
+            "tone": "teal"
+          },
+          {
+            "id": "b1",
+            "kind": "bar",
+            "label": "3,570",
+            "tone": "green"
+          },
+          {
+            "id": "b2",
+            "kind": "bar",
+            "label": "3,579",
+            "tone": "green"
+          }
+        ],
+        "counters": [
+          {
+            "id": "p",
+            "label": "Processor",
+            "value": "…"
+          }
+        ],
+        "keys": [
+          {
+            "caption": "No standstill this time, just slow. One customer alone: 938 answers a second.",
+            "ms": 2500,
+            "set": {
+              "a0": {
+                "in": "a",
+                "slot": 0,
+                "span": [
+                  0,
+                  938
+                ]
+              }
+            },
+            "counters": {
+              "p": "24 %"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Four customers, four processors. You’d expect almost four times as much. It’s 1,086.",
+            "ms": 2700,
+            "set": {
+              "a1": {
+                "in": "a",
+                "slot": 1,
+                "span": [
+                  0,
+                  1086
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "p": "32 %"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "Fifty: 1,165. Each of them waits 40 ms for something that takes one. And the processor is **bored**, at 29 percent.",
+            "ms": 3300,
+            "set": {
+              "a1": {
+                "state": "live"
+              },
+              "a2": {
+                "in": "a",
+                "slot": 2,
+                "span": [
+                  0,
+                  1165
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "p": "29 %"
+            },
+            "tones": {
+              "p": "warn"
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "They’re all waiting at the same till. The work is done **inside** the lock, so only one at a time can do it.",
+            "ms": 3000,
+            "set": {
+              "a2": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              1
+            ]
+          },
+          {
+            "caption": "So take the work outside. Only the one line that changes the shared number stays inside.",
+            "ms": 2700,
+            "set": {
+              "b0": {
+                "in": "b",
+                "slot": 0,
+                "span": [
+                  0,
+                  738
+                ]
+              }
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "3,570 with four customers, 3,579 with fifty. Now all four processors are working.",
+            "ms": 2700,
+            "set": {
+              "b1": {
+                "in": "b",
+                "slot": 1,
+                "span": [
+                  0,
+                  3570
+                ],
+                "state": "hot"
+              },
+              "b2": {
+                "in": "b",
+                "slot": 2,
+                "span": [
+                  0,
+                  3579
+                ],
+                "state": "hot"
+              }
+            },
+            "counters": {
+              "p": "86 %"
+            },
+            "tones": {
+              "p": "ok"
+            },
+            "lines": [
+              2
+            ]
+          },
+          {
+            "caption": "And quite without a lock, with `Interlocked`, it was 5,080. In the vital signs `lock_contentions` gives such a place away.",
+            "ms": 3200,
+            "set": {
+              "b1": {
+                "state": "live"
+              },
+              "b2": {
+                "state": "live"
+              }
+            },
+            "lines": [
+              3,
+              4
+            ]
+          }
+        ],
+        "code": "lock (_gate) { var price = Calculate(order); _sum += price; }\nvar price = Calculate(order); lock (_gate) { _sum += price; }\nInterlocked.Add(ref _sum, price);\ndotnet.monitor.lock_contentions      // 1,059 a second with four customers, afterwards 2",
+        "lang": "csharp",
+        "predict": {
+          "prompt": "One customer gets 938 answers a second, on one of four processors. All of them need the same lock for their work. How many do 50 customers get?",
+          "options": [
+            "About 3,700",
+            "About 1,100",
+            "About 46,000"
+          ],
+          "answer": 1,
+          "explanation": "The lock lets one through at a time. More customers and more processors only make the line longer.",
+          "revealAt": 0
+        }
+      },
+      "scene": {
+        "code": "What do the stacks look like?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "From the picture to the cure",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Two threads in Monitor.Enter, always the same ones",
+                  "a deadlock",
+                  "the same order of locks everywhere"
+                ],
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Many in Monitor.Enter, changing",
+                  "one till for everybody",
+                  "less work inside the lock"
+                ],
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Dozens in Task.Wait, and more every second",
+                  "a starving pool",
+                  "await, all the way up"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "Nothing of yours, orders hang all the same",
+                  "a forgotten wait",
+                  "a limit for every wait"
+                ],
+                "tone": "blue",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "One thread, processor 25 %, always in one method",
+                  "an endless loop",
+                  "the loop, or a Regex without a limit"
+                ],
+                "tone": "amber",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "You see",
+              "It’s",
+              "The cure"
+            ],
+            "widths": [
+              1.6,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "First the evidence, then the restart",
+            "kind": "box",
+            "items": [],
+            "sub": "Two times dotnet-stack, one dump: ten seconds. Then restart. Write these three lines on the emergency sheet today.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 375,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 479,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "From the picture to the cure",
+      "text": "Five pictures you’ll meet again and again.",
+      "question": {
+        "prompt": "In the stacks 80 threads are in `Task.Wait`, called from `GetCustomer`. Two seconds later there are 88. What do you do tonight, and what tomorrow?",
+        "options": [
+          "Tonight more servers, tomorrow nothing",
+          "Tonight a higher minimum of threads, tomorrow await instead of .Result",
+          "Tonight a restart every hour, tomorrow a bigger machine"
+        ],
+        "answer": 1,
+        "explanation": "The minimum gives the pool a head start and helps for the moment. The cause is a blocked thread per request, and only await takes that away."
+      },
+      "scene": {
+        "code": "What do the stacks look like?",
+        "nodes": [
+          {
+            "id": "g",
+            "title": "From the picture to the cure",
+            "kind": "grid",
+            "items": [
+              {
+                "cells": [
+                  "Two threads in Monitor.Enter, always the same ones",
+                  "a deadlock",
+                  "the same order of locks everywhere"
+                ],
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "cells": [
+                  "Many in Monitor.Enter, changing",
+                  "one till for everybody",
+                  "less work inside the lock"
+                ],
+                "tone": "amber",
+                "id": "1"
+              },
+              {
+                "cells": [
+                  "Dozens in Task.Wait, and more every second",
+                  "a starving pool",
+                  "await, all the way up"
+                ],
+                "tone": "red",
+                "id": "2"
+              },
+              {
+                "cells": [
+                  "Nothing of yours, orders hang all the same",
+                  "a forgotten wait",
+                  "a limit for every wait"
+                ],
+                "tone": "blue",
+                "id": "3"
+              },
+              {
+                "cells": [
+                  "One thread, processor 25 %, always in one method",
+                  "an endless loop",
+                  "the loop, or a Regex without a limit"
+                ],
+                "tone": "amber",
+                "id": "4"
+              }
+            ],
+            "tone": "slate",
+            "columns": [
+              "You see",
+              "It’s",
+              "The cure"
+            ],
+            "widths": [
+              1.6,
+              1,
+              1.3
+            ],
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "First the evidence, then the restart",
+            "kind": "box",
+            "items": [],
+            "sub": "Two times dotnet-stack, one dump: ten seconds. Then restart. Write these three lines on the emergency sheet today.",
+            "tone": "green",
+            "at": {
+              "x": 24,
+              "y": 375,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 479,
+              "w": 576
+            }
+          }
+        ]
+      }
+    },
+    {
+      "title": "Recap",
+      "kind": "recap",
+      "text": "Standstill isn’t a mystery either. Somebody holds something, or somebody waits without a limit.\\n\\nIn an interview, tell it as a story: “Processor low, threads rising by four a second. That’s starvation. I took the stacks and found `.Result` in one place.”",
+      "scene": {
+        "code": "Take the stacks twice   ·   look for your own names   ·   who holds what?   ·   then restart",
+        "nodes": [
+          {
+            "id": "a",
+            "title": "Standing",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "two locks",
+                "value": "same order",
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "text": ".Result, .Wait()",
+                "value": "await",
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "text": "one big lock",
+                "value": "work outside",
+                "tone": "amber",
+                "id": "2"
+              }
+            ],
+            "tone": "red",
+            "at": {
+              "x": 24,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 90,
+              "w": 576
+            }
+          },
+          {
+            "id": "b",
+            "title": "Not even standing",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "await without limit",
+                "value": "WaitAsync",
+                "tone": "blue",
+                "id": "0"
+              },
+              {
+                "text": "stacks are empty",
+                "value": "dumpasync",
+                "tone": "blue",
+                "id": "1"
+              }
+            ],
+            "tone": "blue",
+            "at": {
+              "x": 351,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 256,
+              "w": 576
+            }
+          },
+          {
+            "id": "c",
+            "title": "Plasters",
+            "kind": "rows",
+            "items": [
+              {
+                "text": "more threads",
+                "value": "only for tonight",
+                "tone": "amber",
+                "id": "0"
+              },
+              {
+                "text": "restart",
+                "value": "only with evidence",
+                "tone": "amber",
+                "id": "1"
+              }
+            ],
+            "tone": "amber",
+            "at": {
+              "x": 678,
+              "y": 90,
+              "w": 299
+            },
+            "tall": {
+              "x": 12,
+              "y": 388,
+              "w": 576
+            }
+          },
+          {
+            "id": "p",
+            "title": "Measured",
+            "kind": "cells",
+            "items": [
+              {
+                "text": "43 s",
+                "value": "without an answer",
+                "tone": "red",
+                "id": "0"
+              },
+              {
+                "text": "73 vs 57,805",
+                "value": "at 400 customers",
+                "tone": "red",
+                "id": "1"
+              },
+              {
+                "text": "0 of 51",
+                "value": "lines were ours",
+                "tone": "blue",
+                "id": "2"
+              },
+              {
+                "text": "1,165 → 3,579",
+                "value": "work outside",
+                "tone": "green",
+                "id": "3"
+              }
+            ],
+            "tone": "slate",
+            "at": {
+              "x": 24,
+              "y": 262,
+              "w": 952
+            },
+            "tall": {
+              "x": 12,
+              "y": 520,
+              "w": 576
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "wrapUp": {
+    "interviewAnswer": "Before anybody restarts, I take the stacks twice and a dump. Threads that stand in the same lock both times are a deadlock, and in the dump syncblk names the owners. Dozens of threads in Task.Wait and four more every second mean that the thread pool is starving because of blocking calls. A higher minimum of threads is a plaster, await all the way up is the cure. If the stacks don’t show anything of mine, the work is waiting in an await, and dumpasync shows for whom. That’s why every wait for something outside gets a limit.",
+    "codeCaption": "The work outside of the lock, and a limit for every wait.",
+    "code": "using System.Collections.Concurrent;\n\nvar till = new Till();\nvar watch = System.Diagnostics.Stopwatch.StartNew();\n\n// 1. The work outside of the lock: all processors can help.\nParallel.For(0, 2_000, i => till.Sell(customer: i % 100));\nConsole.WriteLine($\"2000 sales in {watch.ElapsedMilliseconds} ms, the sum is {till.Sum}\");\n\n// 2. Every wait for somebody outside has a limit.\nvar warehouse = new TaskCompletionSource<string>();              // never answers\ntry\n{\n    await warehouse.Task.WaitAsync(TimeSpan.FromMilliseconds(300));\n}\ncatch (TimeoutException)\n{\n    Console.WriteLine(\"the warehouse didn't answer in time\");    // an error with a name\n}\n\nsealed class Till\n{\n    private readonly Lock _gate = new();                         // the lock type since .NET 9\n    private readonly ConcurrentDictionary<int, int> _perCustomer = [];\n    private long _sum;\n\n    public long Sum => Interlocked.Read(ref _sum);\n\n    public void Sell(int customer)\n    {\n        var price = Calculate(customer);                         // outside: this takes long\n        _perCustomer.AddOrUpdate(customer, 1, (_, count) => count + 1);\n        lock (_gate) { _sum += price; }                          // inside: only what is shared\n    }\n\n    private static int Calculate(int customer)\n    {\n        Thread.SpinWait(20_000);\n        return customer % 7 + 1;\n    }\n}",
+    "traps": [
+      "**Restarting first.** The restart helps, and takes the only evidence with it.",
+      "**Raising the minimum of threads and calling it fixed.** With 260 instead of 200 customers nothing worked for eight seconds.",
+      "**`.Result` “just this once”.** One blocking call on a busy path is enough to starve the whole service.",
+      "**Expecting pending awaits in the stacks.** They don’t have a thread. Use `dumpasync`.",
+      "**Relying on `syncblk` with the new `Lock`.** It only knows object locks. The owner is in `_owningThreadId`.",
+      "**Calling foreign code or a service inside a lock.** You don’t know how long it takes, and which locks it takes itself."
+    ]
+  },
+  "quiz": [
+    {
+      "prompt": "The processor is at 4 %, and the number of threads rises by four a second. What’s the most likely cause?",
+      "options": [
+        "Many new customers",
+        "Blocking calls such as `.Result` on the threads of the pool",
+        "The garbage collector"
+      ],
+      "answer": 1,
+      "explanation": "The pool adds threads because work isn’t moving. If they were working, the processor would be busy."
+    },
+    {
+      "prompt": "Two stacks, taken two seconds apart: the same two threads are in `Monitor.Enter` in the same methods. What do you look at next?",
+      "options": [
+        "The size of the heap",
+        "Who holds these two locks",
+        "The network"
+      ],
+      "answer": 1,
+      "explanation": "`syncblk` in a dump shows the owner of each lock. If each of the two holds what the other one wants, it’s a deadlock."
+    },
+    {
+      "prompt": "Orders are hanging, but there’s no line of your code in any stack. What does that mean?",
+      "options": [
+        "The orders have been lost",
+        "They’re waiting in an `await`, and that doesn’t need a thread",
+        "dotnet-stack is broken"
+      ],
+      "answer": 1,
+      "explanation": "Pending async methods are objects on the heap. `dumpasync` lists them, together with what they’re waiting for."
+    },
+    {
+      "prompt": "A lock protects a method that takes 5 ms. How many of these calls can one server do per second at most, with 64 processors?",
+      "options": [
+        "200",
+        "12,800",
+        "64"
+      ],
+      "answer": 0,
+      "explanation": "One after the other: 1,000 ms divided by 5 ms. The other 63 processors can only watch."
+    },
+    {
+      "prompt": "How do you make a deadlock of two locks impossible?",
+      "options": [
+        "By making the locks faster",
+        "By taking them in the same order everywhere",
+        "By using more threads"
+      ],
+      "answer": 1,
+      "explanation": "If everybody begins with the same lock, nobody can hold the second one while waiting for the first."
+    }
+  ]
+}
