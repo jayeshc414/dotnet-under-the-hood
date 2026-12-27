@@ -698,6 +698,19 @@ Slips found along the way:
 - Code inside bold text had shown its backticks since the first lessons, and 19 new texts showed `\n\n` instead of a new paragraph. The checks had looked at sizes and overlaps, but never at the words. A walk over all 1,998 pages found 446 places; a test now looks at every text of the course.
 - Eleven pages were wider than a phone's screen, because a long name such as `ASPNETCORE_FORWARDEDHEADERS_ENABLED` couldn't wrap. Now it can.
 
+## Module 34: How I built Redis in .NET (done)
+
+Four lessons on the code of `redis-clone-dotnet`, with every number from a run of that code (`tools/runs/redisclone`). In the course the module comes before the drills, which are 35 and 36 now.
+
+- **Parsing RESP with Pipelines and Span:** `SET` in 38 bytes, cut at all 37 places, is read correctly every time; strings cost 190 ns and 329 bytes per command, slices 54 ns and none; a kept slice shows somebody else's bytes; starting again with every read makes 100,000 arguments take 675 instead of 1.2 ms; 100 commands per write bring 709,950 a second instead of 21,183.
+- **A skip list for sorted sets:** three visits instead of seven to find Gus; 31 comparisons among 100,000 members and 40 among a million; spans give the place in 0.93 µs, a `SortedSet<T>` needs 298 because it counts, but it inserts twice as fast.
+- **Surviving a crash: log and snapshot:** after `kill -9` the log misses nothing, whatever the fsync setting, and a snapshot every second misses 13,571 of 57,362 writes; `always` gives 4,178 writes a second to one client and 59,848 to 50, because one fsync serves 16; copying the references of a million keys stops everybody for 232 ms; a rewrite makes 61 bytes out of 2.5 MB.
+- **Waiting without a thread: BLPOP and streams:** 5,000 clients in `BLPOP` need 24 threads; in 2,000 races between job and timeout nothing is lost; workers that crash lose 10 of 100 jobs with `BLPOP` and none with `BLMOVE` or a consumer group.
+
+Notes:
+- A power cut wasn't tried out. The lesson says so, and says what follows from the page cache.
+- The first runs of `lost`, `race` and `kill` used the same ports side by side and mixed up their numbers. Every server takes a free port of its own now.
+
 ## Next
 
 - Phase 4: the track for forward deployed engineers. See the plan.
