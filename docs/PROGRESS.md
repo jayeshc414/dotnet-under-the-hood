@@ -726,6 +726,22 @@ Notes:
 - `git merge` went through in one copy and left the mistake in it, because this copy did its own rounding. That wasn't planned, and it's the best part of the lesson.
 - Code in four more languages has colours now: SQL, XML, shell and ini files.
 
+## Module 36: FDE II: Connecting to customer systems (done)
+
+The portal from module 35 has to talk to what's already there: a SOAP service, a file in a folder, messages in both directions, the customer's own logins, and an API that wants to be left in peace. Everything ran for real, each time against a stand-in for the other side (`tools/runs/soap`, `nightlyfiles`, `webhooks`, `sso`, `limits`). The drills are modules 37 and 38 now.
+
+- **The old system speaks SOAP:** an envelope looked at on the wire; fields in the wrong order arrive as zero without an error; errors with their text inside; what a client costs that's made anew for each call; dates without a time zone.
+- **A file in a folder, every night:** a file that's still being written gives you 1,197 of 48,041 lines and says nothing; the wrong encoding breaks 10,696 names; cutting at semicolons makes 296 articles wrong without an error; an import that dies at 30,000; five questions at the door stop eight of eight accidents.
+- **Webhooks, in and out:** the signature belongs to the bytes that came; answer first and work afterwards, but only after writing it down; twice at the same moment; an old message that arrives late; and as the sender: ten attempts over three days, a queue for each customer, and no way to addresses inside. With a model to try out attempts and outages.
+- **Their login, your app:** the four hops of a sign-in; why an e-mail address isn't an identity; the day on which the customer changes their keys; three letters that a self-written SAML check lets in; a cookie that grows until the proxy says 502; and who tells you that somebody has left.
+- **They allow 50 calls a second:** 1,191,457 calls for 48,000 articles aren't a second faster than 48,000; `Retry-After` makes everybody come back at the same time; a brake of your own, in one place for all servers; lists and changes instead of single calls: five calls instead of a million. With a model of a night.
+- Scenarios: *Their API gives up at 50 calls a second, and our sync wants 500* (a server with ten places that doesn't tell anybody), *Cancelled on Tuesday, at the door on Wednesday* (a late message isn't a duplicate), *3,112 articles are gone, and every import says "success"* (a new column, and 344 articles that had been missing for two years).
+
+Notes:
+- The brake that goes by the time of the answers first got stuck at one call at a time: a single lucky answer had set its idea of what's normal. It goes by the middle of 20 now, and the scenario says why.
+- After 20 minutes of far too many calls, the stand-in needed almost five more minutes until it was usable again: 14,000 calls were still in its queue, and nobody was waiting for them.
+- The 344 articles weren't planned. The old import in the scenario skipped every name with a semicolon in it, from the first day on, and the comparison of the two imports found them.
+
 ## Next
 
-- Phase 4 goes on: integrating with customer systems, data migration, deploying at the customer's, debugging without access, and demos and handover. See the plan.
+- Phase 4 goes on: data migration, deploying at the customer's, debugging without access, and demos and handover. See the plan.
