@@ -367,6 +367,31 @@ public class SimEngineTests
         Assert.Equal(11.8, SimModels.SyncHours(48_000, 50, 100) * 3600, 1.3);
     }
 
+    [Theory]
+    [InlineData(1_000, 7.1)]
+    [InlineData(2_000, 13.9)]
+    [InlineData(2_232, 15.7)]
+    [InlineData(2_565, 19.1)]
+    [InlineData(10_013, 54.8)]
+    [InlineData(10_338, 56.8)]
+    [InlineData(51_946, 98.7)]
+    public void Sample_model_matches_the_run(int wrong, double seen)
+    {
+        // tools/runs/moving, checks: 2,000 times 100 random orders of 1.3 million were compared.
+        Assert.Equal(seen, SimModels.SeenBySample(wrong, 1_300_000, 100), 2.0);
+    }
+
+    [Fact]
+    public void Load_model_counts_only_whole_portions()
+    {
+        // Without a break it's rows by speed; in one go it never gets finished if the line breaks earlier.
+        Assert.Equal(98.4, SimModels.LoadMinutes(SimModels.RowsToMove, 1_000, SimModels.RowsToMove, 120)!.Value, 0.1);
+        Assert.Null(SimModels.LoadMinutes(SimModels.RowsToMove, 1_000, SimModels.RowsToMove, 30));
+        // 6.7 minutes for a portion: four fit into half an hour, and 3.3 minutes are lost each time.
+        Assert.Equal(108.4, SimModels.LoadMinutes(SimModels.RowsToMove, 1_000, 400_000, 30)!.Value, 0.1);
+        Assert.Null(SimModels.LoadMinutes(SimModels.RowsToMove, 1_000, 2_000_000, 30));
+    }
+
     public static TheoryData<string, double, double> PlanningSettings()
     {
         var data = new TheoryData<string, double, double>();
@@ -375,6 +400,8 @@ public class SimEngineTests
         for (var n = 2; n <= 4; n++) { foreach (var l in new[] { 0, 20, 40 }) { data.Add("one-by-one", n, l); } }
         foreach (var n in new[] { 1, 2, 5, 8, 12, 24, 36, 62, 75, 76, 100, 120 }) { foreach (var t in new[] { 3, 5, 7, 10 }) { data.Add("webhook-retries", n, t); } }
         foreach (var n in new[] { 50, 250, 1000, 2000 }) { foreach (var r in new[] { 10, 50, 200 }) { data.Add("sync-night", n, r); } }
+        foreach (var n in new[] { 1000, 2000, 5000, 10000 }) { foreach (var e in new[] { 10, 30, 60, 120 }) { data.Add("load-breaks", n, e); } }
+        foreach (var n in new[] { 500, 2000, 10000, 52000 }) { foreach (var p in new[] { 20, 100, 1000, 3000 }) { data.Add("sample-check", n, p); } }
         return data;
     }
 
@@ -388,6 +415,8 @@ public class SimEngineTests
             "all-on-time" => [new() { Id = "teams", Min = 1, Max = 8, Value = count }, new() { Id = "chance", Min = 50, Max = 95, Step = 5, Value = second }],
             "webhook-retries" => [new() { Id = "away", Min = 1, Max = 120, Value = count }, new() { Id = "tries", Min = 3, Max = 10, Value = second }],
             "sync-night" => [new() { Id = "items", Min = 50, Max = 2000, Step = 50, Value = count }, new() { Id = "rate", Min = 10, Max = 200, Step = 10, Value = second }, new() { Id = "list", Min = 1, Max = 500, Value = 100 }],
+            "load-breaks" => [new() { Id = "speed", Min = 1000, Max = 10000, Step = 1000, Value = count }, new() { Id = "every", Min = 10, Max = 120, Step = 10, Value = second }, new() { Id = "size", Min = 50, Max = 2000, Step = 50, Value = 400 }],
+            "sample-check" => [new() { Id = "wrong", Min = 500, Max = 52000, Step = 500, Value = count }, new() { Id = "picked", Min = 20, Max = 3000, Step = 20, Value = second }],
             _ => [new() { Id = "customers", Min = 2, Max = 4, Value = count }, new() { Id = "loss", Min = 0, Max = 40, Step = 5, Value = second }],
         };
         Assert.Empty(SimEngine.Validate(new SimSpec { Title = "test", Model = model, Sliders = [.. sliders] }));

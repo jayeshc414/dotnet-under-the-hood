@@ -742,6 +742,22 @@ Notes:
 - After 20 minutes of far too many calls, the stand-in needed almost five more minutes until it was usable again: 14,000 calls were still in its queue, and nobody was waiting for them.
 - The 344 articles weren't planned. The old import in the scenario skipped every name with a semicolon in it, from the first day on, and the comparison of the two imports found them.
 
+## Module 37: FDE III: Moving their data (done)
+
+An order system from 2009 has to move: 12,359 customers, 1.3 million orders, 4.6 million lines, with everything that collects in 17 years. The old system is made up, everything that happens to it ran for real on SQL Server 2025 in a container (`tools/runs/moving`). The drills are modules 38 and 39 now.
+
+- **What's really in the old system:** asking the data before anybody writes a loader; four seconds of questions find nineteen kinds of surprises, the other way needs twenty starts; dates that never were, 270 customers with the address x@x.de, a status that's in no handbook.
+- **From the old fields to the new ones:** eleven rules on a list that the customer can read, each with the name of whoever decided it; what no rule fits is put aside and not guessed; the same company twice; a price for a hundred pieces; ids that stay the same in each rehearsal.
+- **Six million rows, and the plug is pulled:** 67 minutes or 35 seconds; 1,770 MB or 205; a bulk copy that doesn't ask foreign keys; a loader that's killed twelve times and still has everything exactly once, because rows and bookmark are written together. With a model of a line that keeps breaking.
+- **Is it all there?** Eight mistakes built in on purpose, and which check sees which one; the sum is right to the cent and 205 of 207 months are wrong; one cent in 1.3 million orders found with two queries; `CHECKSUM_AGG` that doesn't notice 9,996 wrong customers. With a model of what 100 samples are worth.
+- **The weekend on which it happens:** at once or bit by bit, with the case of the bank TSB; three rehearsals; 888 of 3,972 changes that the column CHANGED doesn't know about; 491 rows written after the freeze; the last decision, worked out backwards; and a way back that gets longer with each hour.
+- Scenario: *Halfway through the weekend, the totals are off by 0.3%*. 27.8 million too little and 34.9 million too much, and an explanation that fits to 0.2% and is wrong.
+
+Notes:
+- That explanation wasn't planned. The totals that two people have typed over for years make up almost exactly the difference that two quite different mistakes leave behind. It came out when the difference was taken apart for the scenario.
+- February stays right when all times go through UTC, and so did February 2015: the 1st of February and the 1st of March were Sundays in both years, and nobody orders on Sundays.
+- In the animations, two plans (which warehouse changes when, and the weekend by the clock) are marked as models. Everything else in the module was measured.
+
 ## Next
 
-- Phase 4 goes on: data migration, deploying at the customer's, debugging without access, and demos and handover. See the plan.
+- Phase 4 goes on: deploying at the customer's, debugging without access, and demos and handover. See the plan.

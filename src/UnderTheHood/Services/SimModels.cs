@@ -26,6 +26,8 @@ public static partial class SimModels
         ["one-by-one"] = OneByOne,
         ["webhook-retries"] = WebhookRetries,
         ["sync-night"] = SyncNight,
+        ["load-breaks"] = LoadBreaks,
+        ["sample-check"] = SampleCheck,
     };
 
     /// <summary>Bytes one boxed <c>int</c> takes on the 64-bit heap: object header, method table pointer, 4-byte value, padding. Measured with GC.GetAllocatedBytesForCurrentThread.</summary>
