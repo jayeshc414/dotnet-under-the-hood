@@ -18,6 +18,11 @@ public class CodeHighlighterTests
         { "yaml", "on: [push]   # when\njobs:\n  test:\n    timeout-minutes: 15\n    steps:\n      - run: echo \"Hi ${{ github.actor }}\" it's\n        env: { KEY: '${{ secrets.KEY }}' }" },
         { "hcl", "resource \"docker_volume\" \"orders\" {\n  name = \"${var.prefix}-orders\" # one\n  count = 2 // two\n}\n/* three */" },
         { "bicep", "@allowed(['dev', 'prod'])\nparam env string\nvar prod = env == 'prod' // yes\nresource plan 'Microsoft.Web/serverfarms@2024-11-01' existing = { name: 'plan-${env}' }\nvar long = '''\nit's\n'''" },
+        { "sql", "select [No], upper(name) from dbo.Orders where city = 'O''Fallon' and total > @min -- one\n/* two */ order by 1;" },
+        { "sql", "select 'never closed" },
+        { "xml", "<?xml version=\"1.0\"?>\n<soap:Envelope xmlns:soap=\"http://x\">\n  <soap:Body><Price xsi:nil='true' /></soap:Body> <!-- a -->\n</soap:Envelope>" },
+        { "shell", "KEY=1 ./doctor --proxy \"$HTTPS_PROXY\" | grep -v ok # one\nsudo systemctl start shop && echo it's ${HOME}/x \\\n  --now" },
+        { "ini", "# one\n[Service]\nExecStart=/opt/shop/shop --urls http://*:5000\nRestart=on-failure\n; two\nplain" },
         { "yaml", "a: \"never closed ${{ x" },
         { "text", "anything 'goes\n  here" },
         { "csharp", "var x = $\"{a:N0}\"; // y" },
@@ -53,6 +58,18 @@ public class CodeHighlighterTests
     [InlineData("html", "<button type=\"button\">", "type", "Type")]
     [InlineData("razor", "<p>@total</p>", "@total", "Preprocessor")]
     [InlineData("razor", "@code { int x; }", "int", "Keyword")]
+    [InlineData("sql", "SELECT Name FROM Orders", "SELECT", "Keyword")]
+    [InlineData("sql", "select count(*) from orders", "count", "Type")]
+    [InlineData("sql", "where o.date = '2026-01-01'", "'2026-01-01'", "String")]
+    [InlineData("sql", "where id = @id -- mine", "@id", "Preprocessor")]
+    [InlineData("sql", "where id = @id -- mine", "-- mine", "Comment")]
+    [InlineData("xml", "<soap:Body>", "soap:Body", "Keyword")]
+    [InlineData("xml", "<a xmlns:xsi=\"x\">", "xmlns:xsi", "Type")]
+    [InlineData("shell", "cat a | grep -v ok", "grep", "Keyword")]
+    [InlineData("shell", "dotnet publish --self-contained", "--self-contained", "Type")]
+    [InlineData("shell", "echo $HOME", "$HOME", "Preprocessor")]
+    [InlineData("ini", "[Unit]\nAfter=network.target", "[Unit]", "Type")]
+    [InlineData("ini", "[Unit]\nAfter=network.target", "After", "Keyword")]
     [InlineData("yaml", "timeout-minutes: 15", "timeout-minutes", "Keyword")]
     [InlineData("yaml", "timeout-minutes: 15", "15", "Number")]
     [InlineData("yaml", "- uses: a/b@v7   # pinned", "# pinned", "Comment")]

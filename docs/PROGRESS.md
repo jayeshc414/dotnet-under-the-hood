@@ -711,6 +711,21 @@ Notes:
 - A power cut wasn't tried out. The lesson says so, and says what follows from the page cache.
 - The first runs of `lost`, `race` and `kill` used the same ports side by side and mixed up their numbers. Every server takes a free port of its own now.
 
+## Module 35: FDE I: Discovery and scoping (done)
+
+The first of six modules for forward deployed engineers: people who build at the customer's, with the customer's systems and data. All of them tell one story, an ordering portal for a wholesaler of spare parts whose order system is from 2009. The customer, the data and the assumptions are made up; the programs behind the numbers are real (`tools/runs/discovery`). The drills are modules 36 and 37 now.
+
+- **The first meeting:** seven people say how things are, and 78,187 orders say something else in almost every point; averaged over a day there are 13 orders an hour, and between 8 and 9 on the worst Monday 181; what to ask, whom, and what goes out in writing the same evening.
+- **From a wish to a plan:** 31 wishes, cut into slices that somebody can use; with the risky piece first you know after 17 days instead of 32 whether it works, with single days of trying after two; one day of trying shows that reading all prices takes 2:25 hours one by one and 3:14 minutes by the hundred; the order of the work alone saves twice as many hours.
+- **How long will it take?** Seven pieces add up to 34 days, and not one project in a hundred is done by then: half need 46, 85 of 100 are done in 52, or 58 if the bad luck comes together. Four people who are each 80% sure make 41%. Three sliders to try it out.
+- **Saying no, with options:** fourteen "half days" are almost 24; a correction of one line, merged into seven copies of the code with real git, is right in three of them; the same wishes as settings are right in all seven.
+- Scenario in the new area "At the customer's": *Live in two weeks, and the handbook is from 2014*. Three of ten calls answer as described, and a price as text turns 12.40 into 1,240 on a computer that is set to English.
+
+Notes:
+- The histogram first said that 34 days are kept in 0.6% of all cases, because every piece was independent. That's too kind to the plan and too hard on it at once: with pieces that go wrong together it's 13%, but the late end is six days later. The lesson shows both.
+- `git merge` went through in one copy and left the mistake in it, because this copy did its own rounding. That wasn't planned, and it's the best part of the lesson.
+- Code in four more languages has colours now: SQL, XML, shell and ini files.
+
 ## Next
 
-- Phase 4: the track for forward deployed engineers. See the plan.
+- Phase 4 goes on: integrating with customer systems, data migration, deploying at the customer's, debugging without access, and demos and handover. See the plan.

@@ -52,6 +52,7 @@ solution, so CI does not build them.
 | `roles` | `dotnet run -c Release`. The real Azure.Identity and Azure.Storage.Blobs against a stand-in that checks the rights like Azure does | Contributor for everything, and still a 403 |
 | `alerts` | `dotnet run -c Release` (also `-- night` for the night in question, `-- when` for the times, `-- budget` for what's left of the month's allowance). A month of a shop as a model, minute by minute, and the rules that decide when the phone rings | At the fifteenth alert, nobody got up; Metrics |
 | `answers` | `dotnet run -c Release` (also `-- show` for every question that goes wrong, `-- ask "…"` for one). 60 questions, 44 passages of a help page and a real search (Lucene.NET). There's no language model in it: a stand-in reads what the search hands it | The assistant was sure, and wrong |
+| `discovery` | `dotnet run -c Release -- claims` (also `look`, `peak`, `risks`, `order`, `wishes`, `spike`, `doc`, `fair`, `estimate`, `dial`, `parallel`, `forecast`, `branches`; the last one wants git). A customer with a year of made-up orders, projects played through 100,000 times, a stand-in for an old interface, and one correction in seven copies of the code | FDE I: Discovery and scoping; Live in two weeks, and the handbook is from 2014 |
 
 `leak` and `regex` also call `dotnet-gcdump` and `dotnet-stack`. Set `UTH_GCDUMP` and `UTH_STACK` to their paths.
 

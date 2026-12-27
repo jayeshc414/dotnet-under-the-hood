@@ -318,4 +318,51 @@ public class SimEngineTests
         if (second.Length > 0) { spec.Sliders.Add(new SimSlider { Id = second, Label = "Cards", Min = 1, Max = 6, Value = cards }); }
         Assert.Empty(SimEngine.Validate(spec));
     }
+
+    [Theory]
+    // 200,000 simulated projects each (tools/runs/discovery, dial).
+    [InlineData(1, 3, 7.6, 10.9)]
+    [InlineData(4, 1.5, 22.0, 23.6)]
+    [InlineData(7, 1.5, 38.5, 40.6)]
+    [InlineData(7, 3, 55.8, 62.9)]
+    [InlineData(7, 5, 78.9, 92.9)]
+    [InlineData(12, 5, 135.5, 153.6)]
+    public void Estimate_model_matches_the_simulated_projects(int pieces, double worst, double half, double most)
+    {
+        Assert.Equal(1, SimModels.ProjectSpread(pieces, worst).Sum(), 0.001);
+        Assert.Equal(half, SimModels.ProjectDays(pieces, worst, 0.5), 0.3);
+        Assert.Equal(most, SimModels.ProjectDays(pieces, worst, 0.85), 0.3);
+    }
+
+    [Fact]
+    public void Planning_models_count_right()
+    {
+        Assert.Equal([80, 64, 51, 41], Enumerable.Range(1, 4).Select(t => SimModels.AllOnTime(t, 80)));
+        var (turns, queue) = SimModels.FinishDays(3, 0);
+        Assert.Equal([29, 29.5, 30], turns);
+        Assert.Equal([10, 20, 30], queue);
+        Assert.True(SimModels.FinishDays(3, 20).Turns[0] > 36);
+    }
+
+    public static TheoryData<string, double, double> PlanningSettings()
+    {
+        var data = new TheoryData<string, double, double>();
+        for (var n = 1; n <= 12; n++) { foreach (var f in new[] { 1.5, 3, 5 }) { data.Add("estimate-range", n, f); } }
+        for (var n = 1; n <= 8; n++) { foreach (var c in new[] { 50, 80, 95 }) { data.Add("all-on-time", n, c); } }
+        for (var n = 2; n <= 4; n++) { foreach (var l in new[] { 0, 20, 40 }) { data.Add("one-by-one", n, l); } }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(PlanningSettings))]
+    public void Planning_models_stay_on_the_canvas(string model, double count, double second)
+    {
+        SimSlider[] sliders = model switch
+        {
+            "estimate-range" => [new() { Id = "pieces", Min = 1, Max = 12, Value = count }, new() { Id = "worst", Min = 1.5, Max = 5, Step = 0.5, Value = second }],
+            "all-on-time" => [new() { Id = "teams", Min = 1, Max = 8, Value = count }, new() { Id = "chance", Min = 50, Max = 95, Step = 5, Value = second }],
+            _ => [new() { Id = "customers", Min = 2, Max = 4, Value = count }, new() { Id = "loss", Min = 0, Max = 40, Step = 5, Value = second }],
+        };
+        Assert.Empty(SimEngine.Validate(new SimSpec { Title = "test", Model = model, Sliders = [.. sliders] }));
+    }
 }

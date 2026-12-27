@@ -11,7 +11,7 @@ public static class CodeHighlighter
 {
     public static readonly IReadOnlySet<string> Languages = new HashSet<string>(StringComparer.Ordinal)
     {
-        "csharp", "razor", "ts", "tsx", "css", "html", "json", "yaml", "hcl", "bicep", "text",
+        "csharp", "razor", "ts", "tsx", "css", "html", "xml", "json", "yaml", "hcl", "bicep", "sql", "shell", "ini", "text",
     };
 
     private static readonly HashSet<string> ScriptKeywords = new(StringComparer.Ordinal)
@@ -33,6 +33,21 @@ public static class CodeHighlighter
         "extension", "func", "metadata", "param", "targetScope", "type", "using", "var",
     };
 
+    /// <summary>SQL doesn't care about upper and lower case. Types and joins count as keywords; functions are known by their bracket.</summary>
+    private static readonly HashSet<string> SqlKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "add", "after", "all", "alter", "and", "any", "apply", "as", "asc", "begin", "between", "bigint", "bit", "break", "by", "case", "catch", "char",
+        "check", "clustered", "collate", "column", "commit", "constraint", "create", "cross", "cursor", "database", "date", "datetime", "datetime2",
+        "datetimeoffset", "decimal", "declare", "default", "delete", "deleted", "desc", "distinct", "drop", "else", "end", "escape", "except", "exec",
+        "execute", "exists", "explain", "fetch", "first", "float", "for", "foreign", "from", "full", "function", "go", "grant", "group", "having",
+        "identity", "if", "ignore", "in", "include", "index", "inner", "insert", "inserted", "int", "integer", "intersect", "into", "is", "isolation",
+        "join", "key", "left", "level", "like", "limit", "matched", "merge", "money", "next", "nocount", "nolock", "nonclustered", "not", "null",
+        "numeric", "nvarchar", "of", "off", "offset", "on", "only", "or", "order", "outer", "output", "over", "partition", "primary", "print", "proc",
+        "procedure", "real", "references", "returning", "returns", "revoke", "right", "rollback", "row", "rows", "schema", "select", "set", "smallint",
+        "table", "text", "then", "throw", "time", "to", "top", "tran", "transaction", "trigger", "truncate", "try", "union", "unique", "update",
+        "using", "values", "varbinary", "varchar", "view", "when", "where", "while", "with",
+    };
+
     private static readonly HashSet<string> SettingsKeywords = new(StringComparer.Ordinal) { "existing", "false", "for", "if", "in", "null", "true" };
 
     public static IReadOnlyList<Token> Tokenize(string code, string lang) => lang switch
@@ -40,10 +55,13 @@ public static class CodeHighlighter
         "csharp" => CSharpHighlighter.Tokenize(code),
         "ts" or "tsx" or "json" => new Scanner(code).Script(lang == "tsx"),
         "css" => new Scanner(code).Css(),
-        "html" => new Scanner(code).Markup(razor: false),
+        "html" or "xml" => new Scanner(code).Markup(razor: false),
         "razor" => new Scanner(code).Markup(razor: true),
         "yaml" => new Scanner(code).Yaml(),
         "hcl" or "bicep" => new Scanner(code).Settings(hash: lang == "hcl"),
+        "sql" => new Scanner(code).Sql(),
+        "shell" => new Scanner(code).Shell(),
+        "ini" => new Scanner(code).Ini(),
         _ => [new Token(TokenKind.Plain, code)],
     };
 
@@ -271,12 +289,97 @@ public static class CodeHighlighter
             return true;
         }
 
+        public IReadOnlyList<Token> Sql()
+        {
+            while (_i < code.Length)
+            {
+                var c = At();
+                if (Starts("--")) { Take(TokenKind.Comment, LineEnd()); }
+                else if (Starts("/*")) { Take(TokenKind.Comment, After("*/", _i + 2)); }
+                else if (c == '\'')
+                {
+                    // A quote inside a text is written twice, so it closes one text and opens the next: the same colour.
+                    var end = code.IndexOf('\'', _i + 1);
+                    Take(TokenKind.String, end < 0 ? code.Length : end + 1);
+                }
+                else if (c == '[' && char.IsLetter(At(1))) { Take(TokenKind.Plain, After("]", _i)); }
+                else if (c is '@' or '$' && IsWord(At(1))) { Take(TokenKind.Preprocessor, WordEnd(_i + 1)); }
+                else if (char.IsDigit(c)) { Take(TokenKind.Number, NumberEnd()); }
+                else if (IsWord(c))
+                {
+                    var end = WordEnd(_i);
+                    var name = _i > 0 && code[_i - 1] == '.';
+                    var call = end < code.Length && code[end] == '(';
+                    Take(name ? TokenKind.Plain : SqlKeywords.Contains(code[_i..end]) ? TokenKind.Keyword : call ? TokenKind.Type : TokenKind.Plain, end);
+                }
+                else { Take(TokenKind.Plain, _i + 1); }
+            }
+            Flush();
+            return _tokens;
+        }
+
+        /// <summary>Commands as typed into a terminal: the program, its options, variables and texts.</summary>
+        public IReadOnlyList<Token> Shell()
+        {
+            var command = true;
+            while (_i < code.Length)
+            {
+                var c = At();
+                var starts = _i == 0 || char.IsWhiteSpace(code[_i - 1]);
+                if (c == '#' && starts) { Take(TokenKind.Comment, LineEnd()); }
+                else if (c == '"' || (c == '\'' && !InsideWord())) { Take(TokenKind.String, StringEnd(_i)); command = false; }
+                else if (c == '$' && (IsWord(At(1)) || At(1) == '{'))
+                {
+                    Take(TokenKind.Preprocessor, At(1) == '{' ? After("}", _i) : WordEnd(_i + 1));
+                    command = false;
+                }
+                else if (c == '-' && starts && (char.IsLetter(At(1)) || At(1) == '-')) { Take(TokenKind.Type, WordEnd(_i + 1, dashes: true)); }
+                else if (IsWord(c) || c is '.' or '/' or '~')
+                {
+                    var end = _i;
+                    while (end < code.Length && !char.IsWhiteSpace(code[end]) && code[end] is not (';' or '|' or '&' or '"' or '\'' or '$' or '(' or ')')) { end++; }
+                    end = Math.Max(end, _i + 1);
+                    // NAME=value before the program sets a variable for it.
+                    Take(command ? TokenKind.Keyword : TokenKind.Plain, end);
+                    command = command && code[..end].EndsWith('=');
+                }
+                else
+                {
+                    if (c is '|' or '&' or ';' or '(' || (c == '\n' && !(_i > 0 && code[_i - 1] == '\\'))) { command = true; }
+                    Take(TokenKind.Plain, _i + 1);
+                }
+            }
+            Flush();
+            return _tokens;
+        }
+
+        /// <summary>Settings by section, such as the unit files of systemd: [Section], Name=value.</summary>
+        public IReadOnlyList<Token> Ini()
+        {
+            while (_i < code.Length)
+            {
+                var c = At();
+                if (c is '#' or ';' && FirstInLine()) { Take(TokenKind.Comment, LineEnd()); }
+                else if (c == '[' && FirstInLine()) { Take(TokenKind.Type, Math.Min(After("]", _i), LineEnd())); }
+                else if (IsWord(c) && FirstInLine())
+                {
+                    var end = _i;
+                    while (end < code.Length && code[end] is not ('=' or '\n')) { end++; }
+                    Take(end < code.Length && code[end] == '=' ? TokenKind.Keyword : TokenKind.Plain, end);
+                }
+                else { Take(TokenKind.Plain, _i + 1); }
+            }
+            Flush();
+            return _tokens;
+        }
+
         public IReadOnlyList<Token> Markup(bool razor)
         {
             while (_i < code.Length)
             {
                 var c = At();
                 if (Starts("<!--")) { Take(TokenKind.Comment, After("-->", _i + 4)); }
+                else if (Starts("<?")) { Take(TokenKind.Preprocessor, After("?>", _i + 2)); }
                 else if (razor && Starts("@*")) { Take(TokenKind.Comment, After("*@", _i + 2)); }
                 else if (razor && Starts("@code"))
                 {
@@ -296,16 +399,23 @@ public static class CodeHighlighter
         private void Tag(bool razor)
         {
             Take(TokenKind.Plain, _i + (At(1) is '/' or '!' ? 2 : 1));
-            Take(TokenKind.Keyword, WordEnd(_i, dashes: true));
+            Take(TokenKind.Keyword, NameEnd(_i));
             while (_i < code.Length && At() != '>')
             {
                 var c = At();
                 if (c is '"' or '\'') { Take(TokenKind.String, StringEnd(_i)); }
                 else if (razor && c == '@') { Take(TokenKind.Preprocessor, WordEnd(_i + 1)); }
-                else if (char.IsLetter(c)) { Take(TokenKind.Type, WordEnd(_i, dashes: true)); }
+                else if (char.IsLetter(c)) { Take(TokenKind.Type, NameEnd(_i)); }
                 else { Take(TokenKind.Plain, _i + 1); }
             }
             if (_i < code.Length) { Take(TokenKind.Plain, _i + 1); }
+        }
+
+        /// <summary>The end of a name in a tag, which may carry a prefix: soap:Envelope, xmlns:xsi.</summary>
+        private int NameEnd(int from)
+        {
+            var end = WordEnd(from, dashes: true);
+            return end < code.Length - 1 && code[end] == ':' && char.IsLetter(code[end + 1]) ? WordEnd(end + 1, dashes: true) : end;
         }
     }
 }
