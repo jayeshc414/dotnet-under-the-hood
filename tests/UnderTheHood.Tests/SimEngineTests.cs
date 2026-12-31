@@ -404,8 +404,26 @@ public class SimEngineTests
         foreach (var n in new[] { 500, 2000, 10000, 52000 }) { foreach (var p in new[] { 20, 100, 1000, 3000 }) { data.Add("sample-check", n, p); } }
         foreach (var n in new[] { 0, 1, 2, 5, 10 }) { foreach (var l in new[] { 0, 5, 40, 90 }) { data.Add("restart-loop", n, l); } }
         foreach (var n in new[] { 1, 2, 5, 10 }) { foreach (var g in new[] { 1, 3, 7, 14 }) { data.Add("update-rings", n, g); } }
+        foreach (var n in new[] { 4, 8, 12, 32, 64, 128 }) { foreach (var k in new[] { 1, 2, 3 }) { data.Add("narrowing", n, k); } }
+        foreach (var n in new[] { 1, 11, 101, 401, 501 }) { foreach (var w in new[] { 1, 10, 25, 50 }) { data.Add("far-away", n, w); } }
         return data;
     }
+
+    // Counted with a real program: tools/runs/afar, narrow
+    [Fact]
+    public void Halving_takes_as_many_tries_as_in_the_run()
+    {
+        var tries = SimModels.Halves(32, 9, 24);
+        Assert.Equal([false, false, true, false, false, false, false, true, false, false, true, true], tries);
+        Assert.All(Enumerable.Range(1, 64), i => Assert.True(SimModels.Halves(64, i).Count <= 8));
+    }
+
+    // Measured with a relay between the program and SQL Server: tools/runs/afar, lab.sh slow
+    [Theory]
+    [InlineData(401, 0.63, 1, 234)]
+    [InlineData(401, 10.22, 1, 4162)]
+    [InlineData(401, 10.22, 8, 548)]
+    public void Page_time_is_close_to_the_run(int asks, double way, int together, double measured) => Assert.InRange(SimModels.PageTime(asks, way, together) / measured, 0.88, 1.12);
 
     // Measured with a real systemd: tools/runs/onsite, lab.sh service
     [Theory]
@@ -451,6 +469,8 @@ public class SimEngineTests
             "sample-check" => [new() { Id = "wrong", Min = 500, Max = 52000, Step = 500, Value = count }, new() { Id = "picked", Min = 20, Max = 3000, Step = 20, Value = second }],
             "restart-loop" => [new() { Id = "pause", Min = 0, Max = 10, Value = count }, new() { Id = "late", Min = 0, Max = 90, Step = 5, Value = second }, new() { Id = "limit", Min = 1, Max = 20, Value = 5 }],
             "update-rings" => [new() { Id = "first", Min = 1, Max = 10, Value = count }, new() { Id = "gap", Min = 1, Max = 14, Value = second }, new() { Id = "notice", Min = 1, Max = 14, Value = 3 }, new() { Id = "every", Min = 2, Max = 20, Value = 4 }],
+            "narrowing" => [new() { Id = "n", Min = 4, Max = 128, Step = 4, Value = count }, new() { Id = "together", Min = 1, Max = 3, Value = second }, new() { Id = "each", Min = 1, Max = 30, Value = 10 }],
+            "far-away" => [new() { Id = "asks", Min = 1, Max = 501, Step = 10, Value = count }, new() { Id = "way", Min = 1, Max = 50, Value = second }, new() { Id = "together", Min = 1, Max = 8, Value = 1 }],
             _ => [new() { Id = "customers", Min = 2, Max = 4, Value = count }, new() { Id = "loss", Min = 0, Max = 40, Step = 5, Value = second }],
         };
         Assert.Empty(SimEngine.Validate(new SimSpec { Title = "test", Model = model, Sliders = [.. sliders] }));

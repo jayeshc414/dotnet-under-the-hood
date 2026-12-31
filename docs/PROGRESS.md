@@ -776,6 +776,23 @@ Notes:
 - Libraries in a layer of their own only stay the same if the dates of the files are fixed. With a build cache you don't notice that, on an empty build machine you do.
 - Marked as models: two examples (whose file is it, and a copy for each wish), one comparison (three ways to keep customers apart), and the two with sliders. Everything else in the module was measured.
 
+## Module 39: FDE V: Debugging on a machine you can’t touch (done)
+
+Now it runs in forty houses, and something breaks in one of them. You can't get in, and the only witness is a crooked photo. Everything ran for real (`tools/runs/afar`), with a made-up customer: a week of logs with 14 secrets in them, SQL Server 2025, two containers, real browsers. The drills are modules 40 and 41 now.
+
+- **"It doesn't work, see photo":** from a photo to eight lines in 138,755; seven refusals and five buyers behind one complaint; five patterns that leave 9 of 14 secrets in the log, and an allowlist that leaves none and still answers all six questions; two clocks that are 220 seconds apart, put right with a single call.
+- **Here it works, there it doesn't:** 32 differences, and two of them have to come together. One at a time finds nothing, always the half finds them in 12 tries. With a model of how long you'll be on the phone, and commands that break on the way because a chat turns the signs into nicer ones.
+- **"It hangs again. We'll restart it":** three looks at the threads, half a second each; four sizes of dumps, 9 to 638 MB; what's in them that nobody expects; an address that becomes a line, with the files of the right version only; and the cure, a queue and a time limit.
+- **"From the 13th on, it's broken":** a report that's wrong from the 1st to the 12th and only fails from the 13th on; 583 countries and languages; a Swedish minus; three languages that find all nine faults when no two can; a strict German database in seconds.
+- **Here fast, there slow:** 401 questions, 0.2 seconds or 4.1; seven megabytes that don't mind the distance; eight numbers, here and there; a name server that says nothing for five seconds; and a test that counts instead of measuring time. With a model to try out.
+- Scenarios: *Every delivery in India comes a day early* (the right repair would have made 56 of 88 orders wrong, because people had helped themselves), and *Since Monday, every page takes four seconds* ("we haven't changed anything").
+
+Notes:
+- A password that comes from an environment variable is even in the smallest kind of dump, the one that's documented as the one without personal data. In the first try it was there for a silly reason: the made-up log had it as a text in the program itself. So the run was repeated with random passwords, one from a file and one from a variable. The one from the file is only in the large dumps.
+- `dotnet-stack symbolicate` 11.0 answers "line 20e" for an address with a letter in it. That looked like a mistake in the run, but it's one in the tool: its pattern only reads digits. The lesson says so, and there's a small lookup of its own in the run.
+- No pair of languages finds all nine faults. All 583 were tried against each other.
+- Marked as models: the two with sliders, and six examples. Everything else was measured.
+
 ## Next
 
-- Phase 4 goes on: debugging without access, and demos and handover. See the plan.
+- Phase 4 goes on: demos and handover, and the interview drills for this job. See the plan.
