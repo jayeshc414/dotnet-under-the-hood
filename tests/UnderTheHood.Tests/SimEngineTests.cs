@@ -402,7 +402,39 @@ public class SimEngineTests
         foreach (var n in new[] { 50, 250, 1000, 2000 }) { foreach (var r in new[] { 10, 50, 200 }) { data.Add("sync-night", n, r); } }
         foreach (var n in new[] { 1000, 2000, 5000, 10000 }) { foreach (var e in new[] { 10, 30, 60, 120 }) { data.Add("load-breaks", n, e); } }
         foreach (var n in new[] { 500, 2000, 10000, 52000 }) { foreach (var p in new[] { 20, 100, 1000, 3000 }) { data.Add("sample-check", n, p); } }
+        foreach (var n in new[] { 0, 1, 2, 5, 10 }) { foreach (var l in new[] { 0, 5, 40, 90 }) { data.Add("restart-loop", n, l); } }
+        foreach (var n in new[] { 1, 2, 5, 10 }) { foreach (var g in new[] { 1, 3, 7, 14 }) { data.Add("update-rings", n, g); } }
         return data;
+    }
+
+    // Measured with a real systemd: tools/runs/onsite, lab.sh service
+    [Theory]
+    [InlineData(0, 40, 5, null, 2.5)]    // as it comes out of the box: gives up after 2.5 seconds
+    [InlineData(1, 40, 5, null, 7.0)]    // measured: 6.8
+    [InlineData(5, 40, 9, 43.6, null)]   // 8 restarts, up at the first try after the database is there
+    public void Restart_model_matches_systemd(double pause, double late, int starts, double? up, double? givesUp)
+    {
+        var (all, runs, gone) = SimModels.Restarts(pause, late, 5);
+        Assert.Equal(starts, all.Count);
+        Assert.Equal(up, runs is { } r ? Math.Round(r, 1) : null);
+        Assert.Equal(givesUp, gone is { } g ? Math.Round(g, 1) : null);
+    }
+
+    [Fact]
+    public void A_pause_of_two_seconds_is_enough_for_systemd_never_to_give_up() => Assert.Null(SimModels.Restarts(2, 600, 5).GivesUp);
+
+    [Theory]
+    [InlineData(2, 7, 3, 4, 10, 2)]     // 2, 8 and 30 customers; numbers 4 and 8 have it, somebody calls on day 10, the last ring is spared
+    [InlineData(2, 2, 3, 4, 5, 10)]     // the third ring begins before the call
+    [InlineData(4, 7, 3, 4, 3, 1)]      // the first ring already has one
+    [InlineData(2, 7, 3, 20, 17, 2)]    // so rare that only the last ring has it
+    public void Rings_spare_whoever_would_have_come_later(int first, int gap, int notice, int every, int day, int hit)
+    {
+        var (sizes, bad, noticed, broken) = SimModels.Rings(first, gap, notice, every);
+        Assert.Equal(40, sizes.Sum());
+        Assert.Equal(40 / every, bad.Sum());
+        Assert.Equal(day, noticed);
+        Assert.Equal(hit, broken);
     }
 
     [Theory]
@@ -417,6 +449,8 @@ public class SimEngineTests
             "sync-night" => [new() { Id = "items", Min = 50, Max = 2000, Step = 50, Value = count }, new() { Id = "rate", Min = 10, Max = 200, Step = 10, Value = second }, new() { Id = "list", Min = 1, Max = 500, Value = 100 }],
             "load-breaks" => [new() { Id = "speed", Min = 1000, Max = 10000, Step = 1000, Value = count }, new() { Id = "every", Min = 10, Max = 120, Step = 10, Value = second }, new() { Id = "size", Min = 50, Max = 2000, Step = 50, Value = 400 }],
             "sample-check" => [new() { Id = "wrong", Min = 500, Max = 52000, Step = 500, Value = count }, new() { Id = "picked", Min = 20, Max = 3000, Step = 20, Value = second }],
+            "restart-loop" => [new() { Id = "pause", Min = 0, Max = 10, Value = count }, new() { Id = "late", Min = 0, Max = 90, Step = 5, Value = second }, new() { Id = "limit", Min = 1, Max = 20, Value = 5 }],
+            "update-rings" => [new() { Id = "first", Min = 1, Max = 10, Value = count }, new() { Id = "gap", Min = 1, Max = 14, Value = second }, new() { Id = "notice", Min = 1, Max = 14, Value = 3 }, new() { Id = "every", Min = 2, Max = 20, Value = 4 }],
             _ => [new() { Id = "customers", Min = 2, Max = 4, Value = count }, new() { Id = "loss", Min = 0, Max = 40, Step = 5, Value = second }],
         };
         Assert.Empty(SimEngine.Validate(new SimSpec { Title = "test", Model = model, Sliders = [.. sliders] }));

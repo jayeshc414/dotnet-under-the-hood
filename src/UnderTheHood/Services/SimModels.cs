@@ -28,6 +28,8 @@ public static partial class SimModels
         ["sync-night"] = SyncNight,
         ["load-breaks"] = LoadBreaks,
         ["sample-check"] = SampleCheck,
+        ["restart-loop"] = RestartLoop,
+        ["update-rings"] = UpdateRings,
     };
 
     /// <summary>Bytes one boxed <c>int</c> takes on the 64-bit heap: object header, method table pointer, 4-byte value, padding. Measured with GC.GetAllocatedBytesForCurrentThread.</summary>

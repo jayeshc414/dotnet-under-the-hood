@@ -758,6 +758,24 @@ Notes:
 - February stays right when all times go through UTC, and so did February 2015: the 1st of February and the 1st of March were Sundays in both years, and nobody orders on Sundays.
 - In the animations, two plans (which warehouse changes when, and the weekend by the clock) are marked as models. Everything else in the module was measured.
 
+## Module 38: FDE IV: Installing at the customer’s (done)
+
+The portal leaves the office. It's installed behind somebody else's firewall, in a house without internet, as a service on somebody else's server, and in the end at forty customers at once. Everything ran for real (`tools/runs/onsite`): network namespaces with a firewall, a server with a real systemd in a container, the OWASP core rule set, five kinds of Linux, and forty databases on SQL Server 2025. The drills are modules 39 and 40 now.
+
+- **Behind their firewall:** a call that's refused after 56 ms, and one that takes 100 seconds; ten errors in the words of the network team; a "doctor" that asks eight questions in five seconds; a firewall that takes 6 of 40 honest remarks for an attack, and refuses PUT.
+- **A delivery without internet:** "self-contained" runs on none of five bare Linux systems; an image with one wrong byte is "loaded", with exit code 0; a list, a signature, and a key that takes another way; 14.7 MB or 0.2 for the next version; 283 findings or 26.
+- **Your program as a service:** the same files, and 12,5 kg becomes 125; five starts in 2.5 seconds and then never again; a worker that throws and ends with exit code 0; what an intruder can do, as root, with an account of its own, and locked in. With a model of a database that comes later.
+- **Their settings, their secrets:** an update that overwrites their address; "Proxi" is ignored, "30" means thirty days, two lists become a mixture; four places for a password, and Anna can read two of them; a semicolon in it; five ways to get rid of a certificate error, and what each of them is worth.
+- **One for all, or one for each?** Ten ways to read the orders of forty customers in one table, and five of them show those of others, up to 984,616; the same with a rule in the database; a page takes 4.2 seconds while somebody else runs reports, and 3 ms with a limit for each customer; giving one customer yesterday back.
+- **Forty customers, one update:** ask the databases and not the list; numbered steps; one customer whose data doesn't fit, found in 33 ms a week before; an index that stops the shop, and an edition that can't do it any other way; rings, with a model to try them out; a setting instead of a copy.
+- Scenarios: *Some orders come back with a 403, and your log is empty* (an honest remark has 15 points, a real attack 10), and *Their security team blocks your container registry* (the direction is what was forbidden, and the same image has ten findings more after four days).
+
+Notes:
+- "Runs anywhere" first looked better than it was: on two of the five systems the program printed six lines before it died, and only those had been looked at.
+- The update program in the last lesson first had a mistake that only its own test found. A lock that belongs to the session stays on the connection when that goes back into the pool, and the next one waited for a minute, for nothing. It's one of the traps now.
+- Libraries in a layer of their own only stay the same if the dates of the files are fixed. With a build cache you don't notice that, on an empty build machine you do.
+- Marked as models: two examples (whose file is it, and a copy for each wish), one comparison (three ways to keep customers apart), and the two with sliders. Everything else in the module was measured.
+
 ## Next
 
-- Phase 4 goes on: deploying at the customer's, debugging without access, and demos and handover. See the plan.
+- Phase 4 goes on: debugging without access, and demos and handover. See the plan.

@@ -13,7 +13,8 @@ public class CodeSampleCompilationTests
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
             .Split(Path.PathSeparator)
             .Where(p => Path.GetFileName(p).StartsWith("System.", StringComparison.Ordinal) ||
-                        Path.GetFileName(p) is "mscorlib.dll" or "netstandard.dll")
+                        // SocketException is a Win32Exception, and that one lives in an assembly of its own
+                        Path.GetFileName(p) is "mscorlib.dll" or "netstandard.dll" or "Microsoft.Win32.Primitives.dll")
             .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p))
             .ToArray());
 
